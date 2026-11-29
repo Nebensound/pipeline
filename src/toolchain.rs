@@ -4,7 +4,10 @@
 //!
 //! Every program runs without the variables of this process that steer Cargo,
 //! rustc and rustup ([`steers`]), so that no setting that comes as a variable
-//! changes what a check finds or what a build hands on. A variable a caller
+//! changes what a check finds or what a build hands on, and without those a
+//! step of the workflow hands the tool itself (`NEBENSOUND_*`, such as the
+//! pull request of the run): they are the tool's input, and a test of the
+//! repository that starts the tool would read them as its own. A variable a caller
 //! sets on the command it gets, such as the toolchain it names in
 //! `RUSTUP_TOOLCHAIN`, is set after the removals. Settings that come as files
 //! still apply, and the tool does not hunt them down: a directory override
@@ -23,15 +26,18 @@ use std::process::{Command, Stdio};
 /// not what they do.
 pub const KEPT: &[&str] = &["CARGO_HOME", "RUSTUP_HOME"];
 
-/// Whether a variable of this process steers Cargo, rustc, rustdoc or rustup
-/// and is taken out of what the programs the tool starts inherit: every one
-/// whose name starts with `CARGO` or `RUST`, such as `RUSTFLAGS`,
-/// `CARGO_TARGET_DIR`, `RUSTUP_TOOLCHAIN` or `CARGO_INCREMENTAL`, less
-/// [`KEPT`]. Whoever starts the toolchain sets what it needs itself.
+/// Whether a variable of this process steers Cargo, rustc, rustdoc or rustup,
+/// or the tool itself, and is taken out of what the programs the tool starts
+/// inherit: every one whose name starts with `CARGO` or `RUST`, such as
+/// `RUSTFLAGS`, `CARGO_TARGET_DIR`, `RUSTUP_TOOLCHAIN` or
+/// `CARGO_INCREMENTAL`, less [`KEPT`], and every one whose name starts with
+/// `NEBENSOUND_`, such as `NEBENSOUND_PULL_REQUEST`. Whoever starts the
+/// toolchain sets what it needs itself.
 #[must_use]
 pub fn steers(name: &OsStr) -> bool {
     let name = name.to_string_lossy();
-    (name.starts_with("CARGO") || name.starts_with("RUST")) && !KEPT.contains(&name.as_ref())
+    ((name.starts_with("CARGO") || name.starts_with("RUST")) && !KEPT.contains(&name.as_ref()))
+        || name.starts_with("NEBENSOUND_")
 }
 
 /// A command that starts `program` in the folder `dir`, with the search path

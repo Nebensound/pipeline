@@ -1047,7 +1047,7 @@ fn nothing_to_check_is_said_and_passes() {
 }
 
 #[test]
-fn only_what_steers_the_toolchain_is_taken_out() {
+fn only_what_steers_the_toolchain_or_the_tool_is_taken_out() {
     for name in [
         "RUSTFLAGS",
         "RUSTDOCFLAGS",
@@ -1058,6 +1058,12 @@ fn only_what_steers_the_toolchain_is_taken_out() {
         "CARGO_TARGET_DIR",
         "CARGO_INCREMENTAL",
         "CARGO_LLVM_COV_TARGET_DIR",
+        // What a step hands the tool, which a test that starts the tool
+        // would read as its own.
+        "NEBENSOUND_PULL_REQUEST",
+        "NEBENSOUND_TITLE",
+        "NEBENSOUND_BODY",
+        "NEBENSOUND_PRE_BRANCH",
     ] {
         assert!(toolchain::steers(OsStr::new(name)), "{name}");
     }
@@ -1068,6 +1074,8 @@ fn only_what_steers_the_toolchain_is_taken_out() {
         "HOME",
         "TMPDIR",
         "XCARGO",
+        "XNEBENSOUND_",
+        "GITHUB_STEP_SUMMARY",
     ] {
         assert!(!toolchain::steers(OsStr::new(name)), "{name}");
     }
