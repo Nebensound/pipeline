@@ -69,7 +69,7 @@ Upstream defines `lints` as `anyOf` of the lint tables (`Lints`) and an object
 it sits inside an `anyOf`: any `[lints.rust]`, `[lints.clippy]`,
 `[lints.rustdoc]` or `[lints.cargo]` table is rejected as "not valid under any
 of the schemas listed in the 'anyOf' keyword", whatever it holds, and so is
-the `unexpected_cfgs` entry with `check-cfg` that `check-rust` asks for. That
+the `unexpected_cfgs` entry with `check-cfg` that the Rust check asks for. That
 happens with the upstream files fetched from SchemaStore as well, and the
 schemas already know the `check-cfg` key (`DetailedLint`), so it is not a
 missing key. A single alternative in an `anyOf` fails the same way, the
@@ -83,10 +83,10 @@ second alternative. `Lints` itself stays as upstream has it, so
 longer rejected here. What stays: a table of a tool holds lints, a lint is a
 level or a detailed lint, `workspace` must be a boolean, and a value of another
 type (for example a misspelled `workspac = true`, which is no table) still
-fails. Two passing test cases of `check-toml` hold a manifest each, with a form
-that Cargo and upstream both accept: `tests/pass/cargo-lints/Cargo.toml` carries
-the `check-cfg` entry in `[lints.rust]`,
-`tests/pass/cargo-lints-workspace/Cargo.toml` carries `[lints] workspace = true`.
+fails. Two passing test cases of the TOML check hold a manifest each, with a
+form that Cargo and upstream both accept: `cases/check/toml/pass/cargo-lints/Cargo.toml`
+carries the `check-cfg` entry in `[lints.rust]`,
+`cases/check/toml/pass/cargo-lints-workspace/Cargo.toml` carries `[lints] workspace = true`.
 `cargo xtask check` runs the check against them, so a new copy of the files that
 brings the `anyOf` back turns the gate red here.
 
@@ -122,4 +122,4 @@ and a mistake while the file is written.
 The TOML check always validates `.nebensound/repo.toml` against the copy here,
 the one of the pipeline version that reads the file. The public address of the
 copy on `main`, and the `#:schema` line that points an editor at it, stand in
-the [README of the repository](../README.md#check-toml).
+the [README of the repository](../README.md#toml).

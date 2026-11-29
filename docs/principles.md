@@ -27,11 +27,13 @@ is one more case to think through in each later change, and one more place
 where a change can go wrong in every repository at once.
 
 **Today.** `Declare` is the preparing job: it runs phase 0, reports the versions
-and hands the plan to the jobs after it, except `Publish`, which works out the
-versions itself. The
-checks are cut differently: one job per unit, with one step per check, so
-reading checks and checks that run code share a job. Every check adds a step of
-its own to `nebensound.yml` and its name to a list there.
+and hands on the entries of the jobs of the checks. Each of those jobs is the
+same call of the tool with its entry and works out what it needs itself, its
+versions included; `nebensound.yml` names no check. The builds are cut
+differently still: the version writers and the build blocks take the plan
+`Declare` hands on, and every build adds a step of its own to the job of the
+builds and its name to a list there (#232). `Publish` works out the versions
+itself.
 
 ## 2. Reading and executing are kept apart
 
@@ -45,10 +47,10 @@ change files, replace a program on the `PATH`, write into the log. A reading
 check in the same job can therefore no longer vouch for its own result. Kept
 apart, the reading checks hold whatever the code of the repository does.
 
-**Today.** The unit job runs `check-rust` and `check-python`, which build and
-test the repository's code, in the same job as the reading checks of that
-unit. The job of the repository also runs `cargo xtask check --all` there.
-The link check of the Markdown and the HTML check hands lychee only the
+**Today.** The reading checks of every unit run in one job, `Check files`, and
+every executing check runs in a job of its own per unit, as the repository's
+own checks (`cargo xtask check --all`) do in `Check xtask`; only passed or
+failed reaches the closing job `Check`. The link check of the Markdown and the HTML check hands lychee only the
 configuration the tool writes from the keys of `lychee.toml` it knows, and
 reads `.lycheeignore` itself: no key can make lychee start a command, end
 without checking, send a link to an address it does not check, or read
@@ -82,10 +84,13 @@ settings that come as files, such as a rustup override on the checkout or
 Cargo's configuration files, which the tool does not neutralise.
 
 **Today.** The checks for CSS, Dockerfiles, HTML, JSON, Markdown, Python,
-Rust, TOML and YAML, the builds `cargo-package`, `cargo-release` and `docker`
-and the version writer `cargo` are thin blocks that call the tool. Phase 0, the
-release stage in `Publish` and every other step of `nebensound.yml` are one
-call of the tool each; a test of the xtask holds every step to that. The Python
+Rust, TOML and YAML run from the tool, each job of the checks as one call. The
+builds `cargo-package`, `cargo-release` and `docker` and the version writer
+`cargo` are thin blocks that call the tool. Phase 0, the release stage in
+`Publish` and every other step of `nebensound.yml` are one call of the tool
+each, beside the steps of GitHub's own actions that check out the repository,
+keep the Cargo cache under the key and the paths the tool computed, and hand
+the archives of the builds on; a test of the xtask holds every step to that. The Python
 check runs Python in three places, each because only the interpreter can
 answer: whether pytest imports, whether a file holds a statement, and whether a
 package of the wheel imports. The action `tool`, which every job runs, is the
@@ -170,14 +175,15 @@ code has been reviewed, and only then may a job with more rights act on it.
 [the README](../README.md#calling-the-pipeline) passes none. The workflow grants
 its jobs `contents: read`, and one job asks for more:
 
-| Job                                   | Token                                          | Runs code of the repository                                                                                                                                                       |
-| ------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Declare`                             | read                                           | No. The tool reads the files and the history; when the event does not name the visibility, phase 0 asks for it with the read token.                                               |
-| `Check repository`, `Check component` | read                                           | Yes: `check-rust`, `check-python` and `cargo xtask check --all`.                                                                                                                  |
-| `Check`                               | read                                           | No. It gets the tool, gathers results and reads the plan.                                                                                                                         |
-| `Build repository`, `Build component` | read                                           | Yes: the builds compile the code, start what they built and build images, a build with targets in one job per target.                                                             |
-| `Build`                               | read                                           | No. It gets the tool and gathers results.                                                                                                                                         |
-| `Publish`                             | `contents: write`, after a push to `main` only | No. It runs the tool, fetched or built without the cache, with Git and curl, and gh, which only reads, to verify a fetched tool; it uploads the builds' archives and starts none. |
+| Job                                                            | Token                                          | Runs code of the repository                                                                                                                                                       |
+| -------------------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Declare`                                                      | read                                           | No. The tool reads the files and the history; when the event does not name the visibility, phase 0 asks for it with the read token.                                               |
+| `Check files`                                                  | `contents: read`, set on the job               | No. It runs only programs of the pipeline on the repository's files, and starts no toolchain of a language.                                                                       |
+| `Check <check> (<unit>)` for an executing check, `Check xtask` | `contents: read`, set on the job               | Yes: the Rust check, the Python check and `cargo xtask check --all`. Each saves the Cargo cache it restored, which only the same entry restores again.                            |
+| `Check`                                                        | read                                           | No. It gets the tool and gathers results.                                                                                                                                         |
+| `Build repository`, `Build component`                          | read                                           | Yes: the builds compile the code, start what they built and build images, a build with targets in one job per target.                                                             |
+| `Build`                                                        | read                                           | No. It gets the tool and gathers results.                                                                                                                                         |
+| `Publish`                                                      | `contents: write`, after a push to `main` only | No. It runs the tool, fetched or built without the cache, with Git and curl, and gh, which only reads, to verify a fetched tool; it uploads the builds' archives and starts none. |
 
 The table holds for a caller, which pins the workflow. In this repository the
 gate calls the workflow at its own commit, so on a pull request every job runs
@@ -204,36 +210,33 @@ grants more permissions than any job asks for, so that later parts need no
 change in every repository (see [Calling the workflow](calling.md#permissions));
 no job uses them today.
 
-What is a goal and not yet true:
-
-- Reading and executing checks share a job (rule 2), so a result of a reading
-  check in a unit with Rust or Python code is only as good as that code allows.
+The jobs of the checks hold no secret and no token that can write. On a pull
+request from a fork GitHub hands every job a token that only reads and no
+secret, whatever the caller grants, and such a run of a first-time contributor
+waits for a maintainer's approval; the workflow uses no
+`pull_request_target`. A cache a pull request's run saves is seen only by the
+runs of that pull request.
 
 ## What does not hold yet
 
 What differs today, and the open issue that changes it. Where no issue exists
 yet, it says so.
 
-- **The cut of the jobs** (rules 1 and 2). The checks run in one job per unit,
-  reading and executing together, and each check adds a step to
-  `nebensound.yml` and its name to the list in `Not written yet`. The
-  [phases](phases.md#one-job-per-unit) and the README describe this cut. The
-  tool's side of the new cut is there: the register names the side of every
-  check the tool runs, `declare` hands on the entries of the checks, and
-  `nebensound-repo job` runs one of them (see
-  [the tool](tool.md#the-entries-of-the-checks)); no job runs it yet. The
-  workflow switches with #191, the builds follow with #232.
-- **Every job works out what it starts from** (rule 1). Only `Publish` does so
-  today; the other jobs follow with the cut of the jobs. Until then the
-  matrices, the version writers, the Rust check, the builds and the steps of
-  `Check` that look at the version writers and publish targets take the plan
-  `Declare` hands on. The calls no longer need it: without a plan, `run`,
+- **The cut of the jobs of the builds** (rules 1 and 3). The checks run as the
+  entries of one matrix, each job one call of the tool. The version writers and
+  the builds still run through building blocks in the job of the builds, which
+  take the plan `Declare` hands on, and each build adds a step to
+  `nebensound.yml` and its name to the list in `Not written yet`; a run still
+  ends in two closing jobs, `Check` and `Build`. They follow with #232.
+- **Every job works out what it starts from** (rule 1). `Publish` and the jobs
+  of the checks do so; the version writers and the builds still take the plan
+  `Declare` hands on, until #232. The calls no longer need it: without a plan,
   `build` and `write-versions` resolve the versions from the history and read
   the pull request from the variables of the run, as `declare` does.
 - **The rule on building blocks** in `AGENTS.md` and the README: a block
   performs one step and is named after its register entry with the category in
-  front. It describes the cut above, one named block per step. No issue exists
-  yet that replaces it.
+  front. It holds for the version writers and the builds until #232; the checks
+  have no blocks.
 - **The action `tool`** holds logic in shell (rule 3): the step that fetches
   the release's binary, which cannot be anything else, and the fingerprint and
   the build of the tool from source, for a commit that carries no release. No

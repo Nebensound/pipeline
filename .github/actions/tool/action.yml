@@ -196,7 +196,7 @@ runs:
         mkdir -p "$TOOL_HOME"
         cp target/release/nebensound-repo "$TOOL_HOME/nebensound-repo"
 
-    # Several unit jobs can miss at once; the first to finish keeps its build,
+    # Several jobs can miss at once; the first to finish keeps its build,
     # and the others are told the key is taken, which fails nothing.
     - name: Keep the build for the next job
       if: >-

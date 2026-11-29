@@ -15,7 +15,7 @@ cargo run --quiet -- register > docs/register.md
 
 A name stands here once the format knows it. Whether a step behind it is built
 yet is a separate question: [the phases](phases.md) say which phases run today,
-and a check whose building block is not written yet fails by name in its unit.
+and a check the tool does not run yet fails by name in the job `Check files`.
 
 What a name means does not change within an edition. Versions are resolved from
 the declaration of every earlier commit, read in its edition with the register
