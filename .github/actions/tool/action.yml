@@ -137,8 +137,8 @@ runs:
     # carries none, and two commits that leave the tool untouched share one
     # build. The tool's package is the root of the repository, so the content
     # is everything there but the folders the build never reads: the building
-    # blocks and the workflows, the documents, the tests, the xtask's code and
-    # Cargo's output. A file that is not one of these counts, so that nothing
+    # blocks and the workflows, the documents, the tests and the test cases of
+    # the checks, the xtask's code and Cargo's output. A file that is not one of these counts, so that nothing
     # the build reads can be left out of the key.
     #
     # It names the runner's image as well, by the variables GitHub's images set
@@ -156,8 +156,9 @@ runs:
         fingerprint="$(
           cd "$source_dir"
           find . \
-            \( -path ./.git -o -path ./.github -o -path ./docs -o -path ./tests \
-            -o -path ./xtask/src -o -path ./xtask/tests -o -path ./target \) -prune \
+            \( -path ./.git -o -path ./.github -o -path ./cases -o -path ./docs \
+            -o -path ./tests -o -path ./xtask/src -o -path ./xtask/tests \
+            -o -path ./target \) -prune \
             -o -type f -print0 \
             | LC_ALL=C sort -z \
             | xargs -0 sha256sum \
@@ -195,7 +196,7 @@ runs:
         mkdir -p "$TOOL_HOME"
         cp target/release/nebensound-repo "$TOOL_HOME/nebensound-repo"
 
-    # Several unit jobs can miss at once; the first to finish keeps its build,
+    # Several jobs can miss at once; the first to finish keeps its build,
     # and the others are told the key is taken, which fails nothing.
     - name: Keep the build for the next job
       if: >-

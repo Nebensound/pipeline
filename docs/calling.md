@@ -104,7 +104,7 @@ The `#:schema` line of `.nebensound/repo.toml` points at `main`, so an editor
 completes and marks keys by the newest schema, which can be ahead of the
 workflow the repository pins. A key the newest schema knows can therefore be
 fine in the editor and an error in the run. The check does not follow the line:
-`check-toml` and phase 0 always use the schema of the pinned version, whether
+The TOML check and phase 0 always use the schema of the pinned version, whether
 the line is there or not. When the editor and the run disagree, the run is
 right for this repository; raise the pin to use the key. See
 [the declaration](declaration.md#the-file).
@@ -116,7 +116,7 @@ pipeline's default rule by rule, so it names only the rule it wants different;
 nothing of the default has to be repeated. [Linter rules](../README.md#linter-rules)
 in the README states how, with an example of a one-rule configuration file.
 The same holds for Stylelint, whose one file at the root the tool reads the
-same way, and for Ruff, whose configuration `check-python` lays over the
+same way, and for Ruff, whose configuration the Python check lays over the
 default through Ruff's own `extend`.
 `nebensound-repo check` shows each rule a repository's configuration sets and
 how it stands to the default.

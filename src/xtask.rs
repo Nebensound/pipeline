@@ -1,5 +1,5 @@
 //! `nebensound-repo xtask`: the repository's own checks, as its xtask runs
-//! them, `cargo xtask check --all`, as the last step of `Check repository`.
+//! them, `cargo xtask check --all`, as the job `Check xtask` runs them.
 //!
 //! The toolchain is the one the xtask pins: the `rust-toolchain.toml` (or
 //! `rust-toolchain`) in `xtask/`, else the one in the repository root. rustup

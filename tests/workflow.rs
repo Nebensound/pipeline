@@ -4,6 +4,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::process::Command;
 
@@ -39,6 +40,22 @@ fn logged(workflow: bool, write: impl FnOnce(&mut Log<'_>)) -> String {
 }
 
 #[test]
+fn what_a_step_hands_the_tool_is_named_by_its_prefix() {
+    for name in [
+        "NEBENSOUND_PULL_REQUEST",
+        "NEBENSOUND_TITLE",
+        "NEBENSOUND_BODY",
+        "NEBENSOUND_PRE_BRANCH",
+        "NEBENSOUND_NAME",
+    ] {
+        assert!(workflow::handed_in(OsStr::new(name)), "{name}");
+    }
+    for name in ["XNEBENSOUND_", "NEBENSOUND", "GITHUB_STEP_SUMMARY", "PATH"] {
+        assert!(!workflow::handed_in(OsStr::new(name)), "{name}");
+    }
+}
+
+#[test]
 fn a_variable_counts_only_when_it_is_set_and_not_empty() {
     let variables = run(&[("A", "x"), ("B", "")]);
     let read = |name: &str| variables.get(name).cloned();
@@ -55,6 +72,16 @@ fn only_true_is_a_push_to_a_pre_branch() {
         assert_eq!(workflow::pre_branch(&read), expected, "{value}");
     }
     assert!(!workflow::pre_branch(&|_| None));
+}
+
+#[test]
+fn only_true_is_a_run_on_github_actions() {
+    for (value, expected) in [("true", true), ("false", false), ("", false)] {
+        let variables = run(&[("GITHUB_ACTIONS", value)]);
+        let read = |name: &str| variables.get(name).cloned();
+        assert_eq!(workflow::on_github(&read), expected, "{value}");
+    }
+    assert!(!workflow::on_github(&|_| None));
 }
 
 #[test]

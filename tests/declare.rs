@@ -119,26 +119,16 @@ fn version(git: &Git, args: &[&str]) -> String {
 }
 
 #[test]
-fn phase_0_passes_and_hands_on_the_plan_and_the_matrices() {
+fn phase_0_passes_and_hands_on_the_plan_the_entries_and_the_builds() {
     let git = repository();
     let files = Files::new();
     let (text, code) = declare(&git, &files, &[("NEBENSOUND_VISIBILITY", "public")]);
     assert_eq!(code, 0, "{text}");
     let outputs = files.outputs();
     let names: Vec<&str> = outputs.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["plan", "units", "builds", "entries"]);
+    assert_eq!(names, ["plan", "entries", "builds"]);
     let plan: Value = serde_json::from_str(&outputs[0].1).unwrap();
     assert_eq!(plan["audience"], "public");
-    let units: Value = serde_json::from_str(&outputs[1].1).unwrap();
-    assert!(
-        units
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|unit| !unit["checks"].as_array().unwrap().is_empty()),
-        "{units}"
-    );
-    assert_eq!(units[0]["kind"], "repository");
     let builds: Value = serde_json::from_str(&outputs[2].1).unwrap();
     assert_eq!(
         builds,
@@ -152,16 +142,20 @@ fn phase_0_passes_and_hands_on_the_plan_and_the_matrices() {
         "::group::The excluded packages",
         r#"[{"path":"vendor/x","reason":"code of others, 100% as it came"}]"#,
         "::notice title=Excluded package::The Rust package at vendor/x is excluded from every \
-         step of check-rust: code of others, 100%25 as it came",
-        "::group::The units that run a check",
-        "::group::The units that build",
+         step of the Rust check: code of others, 100%25 as it came",
         "::group::The entries of the checks",
+        "::group::The units that build",
     ] {
         assert!(text.lines().any(|found| found == line), "{line}\n{text}");
     }
+    assert!(
+        text.find("::group::The entries of the checks").unwrap()
+            < text.find("::group::The units that build").unwrap(),
+        "{text}"
+    );
     // The entries of the checks: no unit runs an executing check, so the
     // reading checks of every unit in one entry, and nothing else.
-    let entries: Value = serde_json::from_str(&outputs[3].1).unwrap();
+    let entries: Value = serde_json::from_str(&outputs[1].1).unwrap();
     assert_eq!(
         entries,
         json!([{"entry": "reading", "job": "Check files", "runs-on": "ubuntu-latest",
@@ -363,7 +357,7 @@ fn a_change_of_the_audience_that_cannot_be_named_in_the_summary_fails() {
         text.contains("::error::the summary of the run cannot be written to "),
         "{text}"
     );
-    assert!(!text.contains("::group::The units"), "{text}");
+    assert!(!text.contains("::group::The entries"), "{text}");
 }
 
 #[test]
@@ -764,7 +758,7 @@ fn a_change_of_the_audience_is_named_with_both_values() {
 }
 
 #[test]
-fn the_matrices_take_what_the_plan_starts() {
+fn the_matrix_of_the_builds_takes_what_the_plan_starts() {
     let plan = json!({
         "units": [
             {"kind": "repository", "name": null, "path": ".", "checks": ["json"], "build": null},
@@ -779,17 +773,11 @@ fn the_matrices_take_what_the_plan_starts() {
     });
     let register = Register::builtin().unwrap();
     assert_eq!(
-        declare::units(&plan),
-        json!([{"kind": "repository", "name": null, "path": ".", "checks": ["json"],
-                "build": null}])
-    );
-    assert_eq!(
         declare::builds(&plan, false, &register),
         json!([{"kind": "component", "name": "a", "path": "a", "checks": [], "build": "docker",
                 "writers": ["cargo"], "job": "Build component a", "runs-on": "ubuntu-latest"}])
     );
     assert_eq!(declare::builds(&plan, true, &register), json!([]));
-    assert_eq!(declare::units(&json!({})), json!([]));
     assert_eq!(declare::builds(&json!({}), false, &register), json!([]));
 }
 

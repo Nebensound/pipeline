@@ -1,19 +1,20 @@
 //! A preset on a repository the way a real project of its kind holds it:
-//! phase 0 passes without a gap, an error or a warning, and every check, build
-//! and version writer the plan starts has its building block, so that no step
-//! `Not written yet` fails for it.
+//! phase 0 passes without a gap, an error or a warning, every check the plan
+//! starts is one the tool runs, and every build and version writer it starts
+//! has its building block, so that nothing fails for not being written yet.
 //!
 //! The repository is not trimmed until nothing is reported: it holds what a
 //! project of the preset holds, with the files every repository holds and the
 //! caller of the workflow, and phase 0 runs with the name, the default branch
 //! and the visibility a run hands it.
 //!
-//! The blocks are read from `.github/actions/` beside the tool, where the
-//! workflow calls them; `cargo xtask check` holds that folder, the register and
-//! the lists of written blocks in `nebensound.yml` to each other. It reads
-//! files outside the package: in the crate `cargo package` builds, they are not
-//! there to be read, so the package leaves this file out (see its
-//! `Cargo.toml`).
+//! A check the tool runs names its side in the register (a test of the
+//! register holds that). The blocks are read from `.github/actions/` beside
+//! the tool, where the workflow calls them; `cargo xtask check` holds that
+//! folder, the register and the list of written builds in `nebensound.yml` to
+//! each other. It reads files outside the package: in the crate `cargo
+//! package` builds, they are not there to be read, so the package leaves this
+//! file out (see its `Cargo.toml`).
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -21,6 +22,7 @@ mod support;
 
 use std::path::Path;
 
+use nebensound_repo::Register;
 use serde_json::Value;
 use support::{Git, call};
 
@@ -392,6 +394,15 @@ fn phase0(git: &Git, name: &str) -> (String, Value) {
     (text, serde_json::from_str(&plan).expect("the plan is JSON"))
 }
 
+/// Whether the tool runs the check `name`: its register entry names its side.
+fn runs(name: &str) -> bool {
+    Register::builtin()
+        .expect("the register")
+        .check
+        .iter()
+        .any(|(check, entry)| check.as_str() == name && entry.kind.is_some())
+}
+
 /// Whether the building block `name` exists, the folder the workflow calls.
 fn written(name: &str) -> bool {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -443,15 +454,17 @@ fn a_python_service_passes_phase_0_without_a_gap() {
     let version = &plan["versions"][0];
     assert!(version["version"].is_string(), "{plan}");
 
-    // Nothing of it fails in a step `Not written yet`.
-    let mut blocks: Vec<String> = names(&unit["checks"])
+    // Nothing of it fails for not being written yet: the tool runs every
+    // check, and the build and the version writers have their blocks.
+    let checks: Vec<&str> = names(&unit["checks"])
         .into_iter()
-        .map(|check| format!("check-{check}"))
+        .filter(|check| !runs(check))
         .collect();
-    blocks.push(format!(
+    assert!(checks.is_empty(), "not written yet: {checks:?}");
+    let mut blocks = vec![format!(
         "build-{}",
         unit["build"].as_str().expect("a build")
-    ));
+    )];
     blocks.extend(
         names(&version["writers"])
             .into_iter()
@@ -462,9 +475,12 @@ fn a_python_service_passes_phase_0_without_a_gap() {
 }
 
 #[test]
-fn a_block_that_is_not_written_is_seen() {
-    // The check above would pass for a plan of blocks that are all missing if
-    // it looked in the wrong place.
-    assert!(written("check-python"));
-    assert!(!written("check-nothing-like-it"));
+fn a_check_or_a_block_that_is_not_written_is_seen() {
+    // The check above would pass for a plan of checks and blocks that are
+    // all missing if it looked in the wrong place.
+    assert!(runs("python"));
+    assert!(!runs("cpp"));
+    assert!(!runs("nothing-like-it"));
+    assert!(written("build-docker"));
+    assert!(!written("build-nothing-like-it"));
 }

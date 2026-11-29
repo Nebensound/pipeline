@@ -18,7 +18,7 @@ Thank you for helping. Every change follows the rules in
 
 Commit messages and pull request titles follow
 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), for
-example `feat: add check-toml` or `fix: report a missing declaration`.
+example `feat: add the TOML check` or `fix: report a missing declaration`.
 
 ## Merging
 

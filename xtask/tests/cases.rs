@@ -1,11 +1,27 @@
-//! The test cases of the building blocks, and running a block against one.
+//! The test cases of the checks and of the building blocks, and running one.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 mod support;
 
+use std::path::Path;
+
 use support::{Scene, write};
-use xtask::cases::{self, Expect, Read};
+use xtask::cases::{self, Expect, Owner, Read};
+
+#[test]
+fn an_owner_names_itself_and_the_folder_of_its_cases() {
+    let root = Path::new("/repository");
+    let check = Owner::Check("json".to_owned());
+    assert_eq!(check.label(), "check json");
+    assert_eq!(check.cases(root), root.join("cases/check/json"));
+    let block = Owner::Block("build-docker".to_owned());
+    assert_eq!(block.label(), "build-docker");
+    assert_eq!(
+        block.cases(root),
+        root.join(".github/actions/build-docker/tests")
+    );
+}
 
 #[test]
 fn cases_are_found_passing_first_each_kind_by_name() {
@@ -24,7 +40,7 @@ fn cases_are_found_passing_first_each_kind_by_name() {
             ),
         ],
     );
-    let found = cases::discover(&block).unwrap();
+    let found = cases::discover(&block.join("tests")).unwrap();
     let names: Vec<(&str, &Expect)> = found
         .iter()
         .map(|case| (case.name.as_str(), &case.expect))
@@ -63,7 +79,7 @@ fn what_is_no_case_is_refused() {
     ] {
         let scene = Scene::new();
         write(scene.path(), files);
-        let error = cases::discover(scene.path()).unwrap_err();
+        let error = cases::discover(&scene.path().join("tests")).unwrap_err();
         assert!(error.to_string().contains(message), "{files:?}: {error}");
     }
 }
@@ -117,7 +133,7 @@ fn a_run_is_judged_against_what_the_case_expects() {
     );
     assert_eq!(
         cases::judge(&fail, &[], false, &log).unwrap(),
-        "the block fails, but without the finding the case names: no line matches `missing*`, `other`"
+        "it fails, but without the finding the case names: no line matches `missing*`, `other`"
     );
     assert_eq!(
         cases::judge(&Expect::Fail(vec!["one *".to_owned()]), &[], false, &log),
@@ -141,7 +157,7 @@ fn a_case_may_forbid_commands() {
             ("tests/fail/c/expected-finding", "x"),
         ],
     );
-    let found = cases::discover(&block).unwrap();
+    let found = cases::discover(&block.join("tests")).unwrap();
     let forbidden: Vec<(&str, &[String])> = found
         .iter()
         .map(|case| (case.name.as_str(), case.forbidden.as_slice()))
@@ -160,7 +176,7 @@ fn a_case_may_forbid_commands() {
         scene.path(),
         &[("tests/pass/a/forbidden-line", "# only a comment\n")],
     );
-    let error = cases::discover(scene.path()).unwrap_err();
+    let error = cases::discover(&scene.path().join("tests")).unwrap_err();
     assert!(error.to_string().contains("names no command"), "{error}");
 }
 
@@ -262,7 +278,7 @@ fn a_command_counts_only_outside_a_stopped_stretch() {
     let forbidden = ["::warning::x*".to_owned(), "##[warning]y*".to_owned()];
     assert_eq!(
         cases::judge(&Expect::Pass, &forbidden, true, &log).unwrap(),
-        "the block starts a command the case forbids: `::warning::x before` (`::warning::x*`), \
+        "it starts a command the case forbids: `::warning::x before` (`::warning::x*`), \
          `##[warning]y outside` (`##[warning]y*`)"
     );
     // The tool's own annotation on a file whose name holds the older form is

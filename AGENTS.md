@@ -47,21 +47,31 @@ the issue that changes it, or says that none exists yet.
    checks; the review of the change does that. Annotations are a reading aid,
    not proof.
 
-## Building blocks
+## Checks and building blocks
 
+- A check is an entry of the register, code of the tool and its test cases. It
+  has no building block and no step of its own: the jobs of the checks run the
+  entries the preparing job hands on, each the same call of the tool, and the
+  register says on which side a check is (`kind`). A check added to the
+  register and the tool changes no workflow file.
 - A building block performs **one step** and is named after its register entry
-  with the category in front: `version-<writer>`, `check-<name>`,
-  `build-<name>`, `publish-<target>`. It is never named after a preset: nobody
-  executes a preset.
-- A check that does not exist yet fails by name instead of being left out. A
-  missing check reports nothing and leaves a pull request without a signal.
-- A building block arrives with its test cases: at least one passing and one
-  failing case under `tests/pass/` and `tests/fail/` beside its `action.yml`,
-  each failing case naming the finding it must produce (see
-  [the README](README.md#test-cases-of-the-building-blocks)). The gate runs them
-  on every pull request through `cargo xtask check --all`, so the cases are the
-  proof that a block works; a run linked once in the pull request that adds the
-  block is not needed. A change to what a block finds changes its cases with it.
+  with the category in front: `version-<writer>`, `build-<name>`,
+  `publish-<target>`. It is never named after a preset: nobody executes a
+  preset. Today the version writers and the builds have blocks; they are cut
+  like the checks with #232.
+- A check, a build, a version writer or a publish target that does not exist
+  yet fails by name instead of being left out. A missing one reports nothing
+  and leaves a pull request without a signal.
+- A check arrives with its test cases, in a folder of its own: at least one
+  passing and one failing case under `cases/check/<name>/pass/` and
+  `cases/check/<name>/fail/`. A building block arrives with its cases under
+  `tests/pass/` and `tests/fail/` beside its `action.yml`. Each failing case
+  names the finding it must produce (see
+  [the README](README.md#test-cases-of-the-checks-and-the-building-blocks)).
+  The gate runs them on every pull request through `cargo xtask check --all`,
+  never through `cargo test`, so the cases are the proof that a check or a
+  block works; a run linked once in the pull request that adds it is not
+  needed. A change to what a check or a block finds changes its cases with it.
 
 ## The tool
 
@@ -122,12 +132,12 @@ raised.
 While the repository is on `0.0.x`, a pull request may be merged into `main`
 once all four hold:
 
-1. The gate is green. Until every check of the base set has a building block,
-   the gate cannot be green, and the rule reads instead: the only failures are
-   the named `Not written yet` steps and the closing `Check` that sums them up.
-   For the checks without a building block, the local check results stated in
-   the pull request stand in: nothing fails, and every check that could not be
-   run is named with its reason.
+1. The gate is green. Until every check of the base set is written, the gate
+   cannot be green, and the rule reads instead: the only failures are the
+   checks named as not written yet and the closing `Check` that sums them up.
+   For the checks not written yet, the local check results stated in the pull
+   request stand in: nothing fails, and every check that could not be run is
+   named with its reason.
 2. It was reviewed in a separate session that did not write it, with the
    findings as inline comments. Author and reviewer may act through the same
    GitHub account; what counts is that the reviewer starts without the

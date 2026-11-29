@@ -10,7 +10,7 @@ and what runs on a pull request and on a push.
 | Phase   | Jobs                                                                                                                                                        |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Declare | `nebensound / Declare`                                                                                                                                      |
-| Check   | `nebensound / Check repository`, `nebensound / Check component <name>` and `nebensound / Check`                                                             |
+| Check   | `nebensound / Check files`, `nebensound / Check <check> (<unit>)` for each executing check and unit, `nebensound / Check xtask` and `nebensound / Check`    |
 | Build   | `nebensound / Build repository`, `nebensound / Build component <name>`, each with `(<target>)` behind it for a build with targets, and `nebensound / Build` |
 | Publish | `nebensound / Publish`, after a push to `main` only                                                                                                         |
 
@@ -67,25 +67,24 @@ it start from. It writes nothing and tags nothing. It is one call,
    and the version of every unit that carries one, its current version and the
    version writers it selects. On a pull request the plan carries the versions
    of the table: each is the one the merge would get, with `-pr.<number>`
-   behind it. The units that start at least one check go on to the Check phase,
-   the units whose build is not `null` and that the plan gives a version of
-   this run go on to the Build phase, each with the version writers it selects,
-   and the whole plan is handed on with them: a later job checks out no
-   history, so a version writer takes the versions from the plan. The plan also
-   carries for whom the repository is meant.
+   behind it. The units whose build is not `null` and that the plan gives a
+   version of this run go on to the Build phase, each with the version writers
+   it selects, and the whole plan is handed on with them: a build job checks
+   out no history, so a version writer takes the versions from the plan. The
+   jobs of the checks take nothing of it: each works out what it needs itself.
+   The plan also carries for whom the repository is meant.
 5. On a pull request into `main` that changes the audience, the old and the new
    value are named in the summary of the run, as a notice and in the step
    summary.
 6. Then every Rust package `[[exclude]]` takes out as a whole
    (`nebensound-repo excluded-packages`) is named in the summary of the run with
    its reason, as a notice.
-7. Last the two matrices are handed on beside the plan: the units that start
-   at least one check, and the builds of this run, each with the version
-   writers its unit selects, the name of its job and its runner. A build whose
-   register entry lists targets stands once per target, on the runner the
-   register names for it. After a push to a pre-branch no unit builds. Beside
-   them stand the entries of the checks, the matrix the call `job` runs
-   ([the tool](tool.md#the-entries-of-the-checks)), which no job takes yet.
+7. Last the two matrices are handed on beside the plan: the entries of the
+   jobs of the checks ([the tool](tool.md#the-entries-of-the-checks)), and the
+   builds of this run, each with the version writers its unit selects, the
+   name of its job and its runner. A build whose register entry lists targets
+   stands once per target, on the runner the register names for it. After a
+   push to a pre-branch no unit builds.
 
 The preparing job decides which jobs start. An error ends it where it is
 found, in phase 0 or in the versions: nothing is handed on, no check runs,
@@ -134,7 +133,7 @@ because this job reads the history and the tags of the pull request as its
 merge would put them on `main`. After a push to `main` nothing is held to it:
 the merge has happened, and failing then would only leave `main` red. The
 publish blocks of the registries are not written yet, so such a target also
-fails by name in `Check` until they are.
+fails by name in `Check files` until they are.
 
 When the read of the pull request's merge finds an error that phase 0 on the
 commit at hand did not, such as a version the merge cannot be given, there is
@@ -151,71 +150,74 @@ published.
 
 ## Check
 
-### One job per unit
+### The jobs of the checks
 
-Every unit that starts a check gets a job of its own, named
-`nebensound / Check repository` for the repository and
-`nebensound / Check component <name>` for a component. A check runs once, at the
-outermost unit it is in force for, so a unit whose checks all run further out
-gets no job. The job first gets the tool as Declare does; built from source,
-it comes from the cache Declare filled, and is built only when the cache
-misses. Then its steps:
+The checks run as one matrix of the same call: every job is
+`nebensound-repo job <entry>` with one entry Declare handed on, and works out
+everything else from the repository at the commit of the run (see
+[the tool](tool.md#the-entries-of-the-checks)). The register says on which side
+a check is, and the workflow names no check:
 
-1. **Not written yet.** It fails, by name, for every check of the unit that has
-   no building block yet, so that a pull request says what is missing instead of
-   passing without anyone having looked. The checks that are written still run.
-   The building blocks written today are listed in
-   [the README](../README.md#building-blocks).
-2. **One step per check** of the unit, each the building block
-   `check-<name>` over exactly the files `nebensound-repo files <check> <unit>`
-   names: the unit's files that the check covers, less what `[[exclude]]` takes
-   out. Every step runs even when one before it failed, so one run shows every
-   finding of the unit.
-3. **`xtask check --all`**, in the job of the repository only, and only when
-   `xtask/Cargo.toml` exists. It runs `cargo xtask check --all`
-   (`nebensound-repo xtask`) from the repository root with the toolchain the
-   xtask pins (the `rust-toolchain.toml` in `xtask/`, else the one in the
-   repository root); an xtask that pins none fails the step. This is where a
-   repository's own checks run, as mandatory as the register's, without a
-   workflow or a ruleset entry of their own. The xtask's code is Rust like any
-   other, so phase 0 demands a unit that runs the `rust` check over `xtask/`.
+- **`nebensound / Check files`**, in every run: every check that only reads the
+  repository's files (`kind = "reading"`), in every unit the plan starts it at.
+  It also fails, by name, for everything the run asks for that nobody has
+  written yet: every check the tool does not run, and every build, version
+  writer and publish target the tool does not carry out, so that a pull
+  request says what is missing instead of passing without anyone having
+  looked. It checks out the commit at hand and no history, and runs no code of
+  the repository.
+- **`nebensound / Check <check> (<unit>)`**, one for each check that runs code
+  of the repository (`kind = "executing"`, today `rust` and `python`) and each
+  unit the plan starts it at, such as `nebensound / Check rust (repository)` or
+  `nebensound / Check python (component tools)`. The Rust check writes the
+  versions before its package test, so its job checks out the whole history and
+  reads the versions from it, on a pull request for its squash merge, as
+  Declare does.
+- **`nebensound / Check xtask`**, where `xtask/Cargo.toml` exists: the
+  repository's own checks, `cargo xtask check --all` (`nebensound-repo xtask`),
+  from the repository root with the toolchain the xtask pins (the
+  `rust-toolchain.toml` in `xtask/`, else the one in the repository root); an
+  xtask that pins none fails the job. This is where a repository's own checks
+  run, as mandatory as the register's, without a workflow or a ruleset entry of
+  their own. The xtask's code is Rust like any other, so phase 0 demands a unit
+  that runs the `rust` check over `xtask/`.
+
+A check runs once, at the outermost unit it is in force for. Each check covers
+exactly the files `nebensound-repo files <check> <unit>` names: the unit's
+files that the check covers, less what `[[exclude]]` takes out. Every job
+first gets the tool as Declare does; built from source, it comes from the
+cache Declare filled, and is built only when the cache misses. Then it sets up
+the pinned programs of the checks it runs and runs them, each check in every
+unit even when one before it failed, so one run shows every finding. A job
+that starts Cargo keeps what Cargo downloads and what the dependencies built
+in a cache, under a key and paths the tool computes, through GitHub's own
+cache action. Every job of the checks holds a token that only reads, and none
+gets a secret.
 
 ### Where a failed check is found
 
 The job `nebensound / Check` only gathers: it reports that something failed and
-holds no finding. It checks nothing out; it gets the tool as Declare does and
-calls it with what it is handed (`nebensound-repo gather` and `nebensound-repo
-unwritten`). The finding is in the job of the unit that failed, in the step
-of the check, where it is written to the log and, where the check can point at
-a file, as an annotation on it, shown on the pull request's Files tab and in
-the summary of the run.
-A failure of the preparing job is in `nebensound / Declare`, which lists every
-finding.
+holds no finding, and it does not repeat which check failed. It checks nothing
+out; it gets the tool as Declare does and calls it with the results it is
+handed (`nebensound-repo gather`). The finding is in the job of the check that
+failed, which stands red in the list of the run, where it is written to the
+log and, where the check can point at a file, as an annotation on it, shown on
+the pull request's Files tab and in the summary of the run. `Check files`
+writes its log in one group per check and a table of every reading check by
+unit into the summary of the run: `passed`, `failed`, `not written yet`, or
+`not run` when its programs could not be set up. What else is not written yet
+stands in a list below the table. A failure of the preparing job is in
+`nebensound / Declare`, which lists every finding.
 
 ### The summary
 
-`nebensound / Check` runs after Declare and every unit job, whatever their
-result. It fails when the preparing job did not pass, naming it as the place
-to look, or when any unit job did not pass,
-and it passes when every check the plan started passed, or when the plan started
-none.
-
-Its second step, **Version writers not written yet**, fails by name for every
-version writer a unit of the plan selects that has no building block
-`version-<writer>` yet, the way a check without one fails in its unit job. A
-writer belongs to a unit that carries a version, which need not run a check,
-so it is named here. The writers written today are listed in
-[the README](../README.md#version-cargo).
-
-Its third step, **Publish targets not written yet**, does the same for every
-publish target a unit of the plan names that has no building block
-`publish-<target>` yet, the dots of the target turned into hyphens
-(`crates.io` is `publish-crates-io`), whether the commit touches the unit or
-not. It fails on the pull request, before anything is merged, rather than in
-Publish afterwards. One target is written without a block: `release-assets`,
-which the release stage carries out itself (see [Publish](#publish)). Every
-other target has no building block yet, so a unit that publishes there fails
-`nebensound / Check` today.
+`nebensound / Check` runs after Declare and every job of the checks, whatever
+their result, also when the run was cancelled. It fails when the preparing job
+did not pass, naming it as the place to look, and when any job of the checks
+did not pass: failed, was cancelled, or did not run at all. When Declare
+passes, it always hands on the entry `Check files`, so the jobs of the checks
+are never left out by design, and a ruleset would count a skipped required
+check as passed. It passes only when every job of the checks passed.
 
 ## Build
 
@@ -241,12 +243,14 @@ built from a tree whose checks failed. It checks the repository out, gets the
 tool as Declare does, and runs its steps:
 
 1. **Not written yet.** It fails, by name, when the unit's build has no
-   building block yet, so that a pull request says what is missing. The builds
-   written today are listed in [the README](../README.md#building-blocks).
+   building block yet, so that a pull request says what is missing; so has
+   `nebensound / Check files` already. The builds written today are listed in
+   [the README](../README.md#building-blocks).
 2. **One step per version writer** the unit selects, each the building block
    `version-<writer>` with the plan, so that the manifest carries the version
    of the run. A version writer without a building block has already failed
-   `nebensound / Check`, so no build starts without its version.
+   `nebensound / Check files` and with it `nebensound / Check`, so no build
+   starts without its version.
 3. **The build**, the building block `build-<name>` over the unit's path, with
    the plan where the build takes the unit's version of the run, as
    `build-docker` and `build-cargo-release` do. It builds the artifact once,
@@ -388,8 +392,9 @@ called workflow.
 
 A ruleset requires a name in both parts. Of the names a run reports today, it
 requires `nebensound / Check` and `nebensound / Build`, and only those: the
-unit jobs change with the repository, so a ruleset that required one would
-block a pull request when the unit goes away or is renamed, and the preparing
+jobs of the checks and of the builds change with the repository, so a ruleset
+that required one would block a pull request when its check or unit goes away
+or is renamed, and the preparing
 job, Declare, is part of what `Check` and `Build` sum up: when it fails, both
 fail. Of the reported jobs,
 only `Check` is meant for a ruleset to require for the checks, and only `Build`
@@ -423,8 +428,9 @@ A pull request and a push to `main` run the same jobs, Declare, Check and
 Build, with the same steps, and a push to `main` runs Publish after them.
 The versions depend on the event: on a pull request Declare shows the version
 the merge would get with `-pr.<number>` behind it, and the plan carries the
-same versions, which the package test of `check-rust` and the build jobs write
-and build with. A pull request into a pre-branch is a pull request like any
+same versions, which the build jobs write and build with; the job of the Rust
+check reads the same versions for its package test from the history and the
+pull request itself. A pull request into a pre-branch is a pull request like any
 other: it gets the checks, the version with `-pr.<number>` behind it and the
 builds, so what lands on a pre-branch was built before.
 
@@ -440,11 +446,10 @@ A push to a pre-branch runs Declare and Check as a push to `main` does.
 Versions and pre-releases of pre-branches are not built yet, so Declare
 reports no version and says so, as a notice and as a line in the summary of
 the run, no unit builds, `Build` passes with a sentence that says so, and
-Publish does not run: nothing is published. The plan Declare hands on is the
-one a push to `main` would get, so the package test of `check-rust` writes the
-versions phase 0 reads into its own checkout, packages and puts the files back,
-as on `main`; no job reports those versions in the summary or builds with
-them.
+Publish does not run: nothing is published. The job of the Rust check reads
+the history as a push to `main` would, so its package test writes the versions
+phase 0 reads into its own checkout, packages and puts the files back, as on
+`main`; no job reports those versions in the summary or builds with them.
 
 A newer push or edit of a pull request cancels its run that is still going:
 only the newest state of a pull request counts. A run after a push, to `main`

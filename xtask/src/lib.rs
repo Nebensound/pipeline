@@ -2,15 +2,16 @@
 //!
 //! There are two, the standard tasks of a repository's xtask:
 //!
-//! - `check` holds the building blocks, the register and `nebensound.yml` to
-//!   each other ([`layout`]), and runs every building block against its test
-//!   cases ([`cases`]) through the tool of this commit, on every system, a
-//!   check or a build after `nebensound-repo setup --pinned <name>` has set up
-//!   the programs the register names for it, in a run on GitHub Actions with
+//! - `check` holds the register, the building blocks, the test cases of the
+//!   checks and `nebensound.yml` to each other ([`layout`]), and runs every
+//!   check the tool runs and every building block against its test cases
+//!   ([`cases`]) through the tool of this commit, on every system, a check or a
+//!   build after `nebensound-repo setup --pinned <name>` has set up the
+//!   programs the register names for it, in a run on GitHub Actions with
 //!   `--with-runtimes` as well. A block whose work the tool does not carry out
-//!   is named as a problem: its cases cannot run.
-//!   The central workflow runs `cargo xtask check --all` as the last step of
-//!   `Check repository`.
+//!   is named as a problem: its cases cannot run. The central workflow runs
+//!   `cargo xtask check --all` in the job of the repository's own checks,
+//!   `Check xtask`.
 //! - `setup` calls `nebensound-repo setup` for this repository, with the tool
 //!   of this commit, to find or install the programs its checks call, and with
 //!   `--with-runtimes` a runtime one of them needs.
@@ -29,7 +30,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::cases::ACTIONS;
+use crate::cases::Owner;
 
 /// Nothing to report.
 const OK: u8 = 0;
@@ -42,15 +43,16 @@ const USAGE: &str = "\
 Usage: cargo xtask check --all
        cargo xtask setup [<option> ...]
 
-check --all   Holds the building blocks, the register and nebensound.yml to
-              each other, and runs every building block against its test cases
-              in tests/pass/ and tests/fail/, through the tool of this
-              commit, on every system. Every block's work is carried out by
-              the tool: the checks css, dockerfile, html, json, markdown,
-              python, rust, toml, yaml, the builds cargo-package,
-              cargo-release and docker and the version writer cargo. A build
-              with targets builds for the one of this machine. For a check or
-              a build,
+check --all   Holds the register, the building blocks, the test cases of the
+              checks and nebensound.yml to each other, and runs every check
+              the tool runs against its test cases in cases/check/<name>/pass/
+              and cases/check/<name>/fail/, and every building block against
+              its test cases in tests/pass/ and tests/fail/ beside its
+              action.yml, through the tool of this commit, on every system.
+              Every block's work is carried out by the tool: the builds
+              cargo-package, cargo-release and docker and the version writer
+              cargo. A build with targets builds for the one of this machine.
+              For a check or a build,
               `nebensound-repo setup --pinned <name>` first sets up the
               programs the register names for it, and a runtime one of them
               needs is taken from the computer. In a run on GitHub Actions the
@@ -188,7 +190,8 @@ pub fn run(args: &[String], setup: &Setup, out: &mut dyn Write) -> u8 {
 fn check(setup: &Setup, out: &mut dyn Write) -> u8 {
     say(
         out,
-        "Holding the building blocks, the register and nebensound.yml to each other\n",
+        "Holding the register, the building blocks, the test cases of the checks and \
+         nebensound.yml to each other\n",
     );
     let layout = match layout::check(&setup.root) {
         Ok(layout) => layout,
@@ -217,7 +220,14 @@ fn check(setup: &Setup, out: &mut dyn Write) -> u8 {
             ),
         );
     }
-    let failures = match cases(&direct, setup, out) {
+    let owners: Vec<Owner> = layout
+        .checks
+        .iter()
+        .cloned()
+        .map(Owner::Check)
+        .chain(direct.into_iter().map(Owner::Block))
+        .collect();
+    let failures = match cases(&owners, setup, out) {
         Ok(failures) => failures,
         Err(error) => {
             say(out, &format!("::error::{error}\n"));
@@ -226,7 +236,10 @@ fn check(setup: &Setup, out: &mut dyn Write) -> u8 {
     } + layout.problems.len()
         + other.len();
     if failures == 0 {
-        say(out, "Every building block holds to its test cases.\n");
+        say(
+            out,
+            "Every check and every building block holds to its test cases.\n",
+        );
         OK
     } else {
         say(out, &format!("{failures} problem(s), each named above.\n"));
@@ -278,10 +291,10 @@ fn programs(options: &[String], setup: &Setup, out: &mut dyn Write) -> u8 {
     }
 }
 
-/// Runs the cases of `direct` through the tool, names each with how it went,
-/// and returns how many did not go as expected.
-fn cases(direct: &[String], setup: &Setup, out: &mut dyn Write) -> Result<usize, Error> {
-    if direct.is_empty() {
+/// Runs the cases of every owner through the tool, names each with how it
+/// went, and returns how many did not go as expected.
+fn cases(owners: &[Owner], setup: &Setup, out: &mut dyn Write) -> Result<usize, Error> {
+    if owners.is_empty() {
         return Ok(0);
     }
     let scratch = tempfile::tempdir_in(&setup.scratch).map_err(|error| {
@@ -304,23 +317,24 @@ fn cases(direct: &[String], setup: &Setup, out: &mut dyn Write) -> Result<usize,
         with_runtimes: cases::on_github(&setup.env),
     };
     let mut failures = 0;
-    for block in direct {
-        if let Some(problem) = cases::set_up(bench, &setup.root, block, out) {
-            say(out, &format!("::error::{block}: {problem}\n"));
+    for owner in owners {
+        let name = owner.label();
+        if let Some(problem) = cases::set_up(bench, &setup.root, owner, out) {
+            say(out, &format!("::error::{name}: {problem}\n"));
             failures += 1;
         }
-        for case in cases::discover(&setup.root.join(ACTIONS).join(block))? {
+        for case in cases::discover(&owner.cases(&setup.root))? {
             let label = case.label();
-            match cases::direct(bench, block, &case, out) {
-                Ok(None) => say(out, &format!("{block}, {label}: as expected\n")),
+            match cases::direct(bench, owner, &case, out) {
+                Ok(None) => say(out, &format!("{name}, {label}: as expected\n")),
                 Ok(Some(problem)) => {
-                    say(out, &format!("::error::{block}, {label}: {problem}\n"));
+                    say(out, &format!("::error::{name}, {label}: {problem}\n"));
                     failures += 1;
                 }
                 Err(error) => {
                     say(
                         out,
-                        &format!("::error::{block}, {label}: cannot be run: {error}\n"),
+                        &format!("::error::{name}, {label}: cannot be run: {error}\n"),
                     );
                     failures += 1;
                 }
@@ -383,8 +397,7 @@ fn build(setup: &Setup, out: &mut dyn Write) -> Result<PathBuf, Error> {
     match built {
         Some(executable) if output.status.success() => Ok(executable),
         _ => Err(Error::new(
-            "Cargo built no tool `nebensound-repo`, so no case of a block that runs from the tool \
-             can run"
+            "Cargo built no tool `nebensound-repo`, so no case of a check or a block can run"
                 .to_owned(),
         )),
     }
