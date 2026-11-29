@@ -736,8 +736,8 @@ fn through_the_tool(
     out: &mut dyn Write,
 ) -> Result<Option<String>, Error> {
     let kind = kind(owner)?;
-    // A check is handed no plan: a job of the checks works out its versions
-    // itself. A block gets it when its action.yml takes it.
+    // A block gets the plan when its action.yml takes it; a check never does
+    // (see `tool_runs`).
     let planned = match owner {
         Owner::Check(_) => false,
         Owner::Block(block) => Action::load(&bench.root.join(ACTIONS).join(block))?.takes("plan"),
@@ -816,15 +816,12 @@ fn tool_runs(
                     "no unit of the case starts the check `{check}`, so the check never runs"
                 )));
             }
-            let mut call = vec!["run".to_owned()];
-            if planned {
-                call.extend(with_plan.iter().cloned());
-            }
-            call.extend([check.to_owned(), "--".to_owned()]);
+            // A check gets no plan: it works out its versions itself.
+            let call = ["run".to_owned(), check.to_owned(), "--".to_owned()];
             units
                 .into_iter()
                 .map(|unit| {
-                    let mut args = call.clone();
+                    let mut args = call.to_vec();
                     args.push(unit);
                     (Vec::new(), args)
                 })
