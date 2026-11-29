@@ -632,7 +632,9 @@ Cargo builds into after the entry ran, before the cache step saves them, and
 says in a group of the log what it took out: they keep only what the
 dependencies the workspace's `Cargo.lock` takes from a registry or from Git
 built, under the names Cargo gives their artifacts, taken from each name in
-`build/`, `.fingerprint/` and `deps/` before its last `-`; in `deps/` also
+`build/`, `.fingerprint/` and `deps/` as it is or before its last `-` (the
+layout of Cargo's newer build folder, which the coverage run uses, keeps a
+package's artifacts in `build/<package>/`); in `deps/` also
 under the name of a library the fingerprint of such a dependency names, where
 it differs from the package's, such as `debug_unreachable` of
 `new_debug_unreachable`. Everything the

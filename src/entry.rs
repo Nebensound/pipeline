@@ -391,9 +391,11 @@ pub fn dependencies(lockfile: &str) -> BTreeSet<String> {
 /// its own (it holds `CACHEDIR.TAG` or `.rustc_info.json`, as the folder of
 /// the coverage run does), which is pruned the same way, or the folder of a
 /// profile: of that only `build/`, `.fingerprint/` and `deps/` stay, and of
-/// them only what [`dependencies`] names, taken from each entry's name
-/// before its last `-`, where Cargo puts the hash, and in `deps/` also the
-/// libraries the fingerprints that stay name. Every other file goes:
+/// them only what [`dependencies`] names, as an entry is named or before its
+/// last `-`, where Cargo puts the hash, and in `deps/` also the libraries the
+/// fingerprints that stay name. In the layout of Cargo's newer build folder,
+/// which the coverage run uses, a package's artifacts lie in `build/<package>/`
+/// and stay or go with it. Every other file goes:
 /// the binaries, the incremental state, the documentation and the packages
 /// built for the package test. What cannot be taken out stays: it makes the
 /// cache larger, never its use wrong.
@@ -467,8 +469,11 @@ fn prune_profile(dir: &Path, keep: &BTreeSet<String>) -> usize {
     taken + prune_named(&dir.join("deps"), &libraries)
 }
 
-/// Takes out of the folder `dir` every entry whose name before its last `-`
-/// `keep` does not name: how many it took out.
+/// Takes out of the folder `dir` every entry whose name `keep` names neither
+/// as it is nor before its last `-`: how many it took out. Cargo names an
+/// entry `<name>-<hash>`, and in the layout of its newer build folder a
+/// package's folder in `build/` after the package alone, such as
+/// `build/proc-macro2/`, with a folder per hash in it.
 fn prune_named(dir: &Path, keep: &BTreeSet<String>) -> usize {
     let mut taken = 0;
     for artifact in fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -476,7 +481,7 @@ fn prune_named(dir: &Path, keep: &BTreeSet<String>) -> usize {
         let stem = name
             .rsplit_once('-')
             .map_or(name.as_str(), |(stem, _)| stem);
-        if !keep.contains(stem) {
+        if !keep.contains(&name) && !keep.contains(stem) {
             taken += remove(&artifact.path());
         }
     }

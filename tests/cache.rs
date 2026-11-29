@@ -165,6 +165,10 @@ fn only_what_the_dependencies_built_stays() {
             "target/llvm-cov-target/app.profraw",
             "target/llvm-cov-target/debug/deps/libserde-9c.rlib",
             "target/llvm-cov-target/debug/deps/app-0d",
+            "target/llvm-cov-target/debug/build/proc-macro2/1b/out/libproc_macro2-1b.rlib",
+            "target/llvm-cov-target/debug/build/serde/2c/fingerprint/lib-serde",
+            "target/llvm-cov-target/debug/build/app/3d/out/app-3d",
+            "target/llvm-cov-target/debug/app/app",
             "target/release/.rustc_info.json/inside",
             "crates/x/target/debug/deps/libserde-1e.rlib",
             "crates/x/target/debug/deps/x-2f",
@@ -190,7 +194,7 @@ fn only_what_the_dependencies_built_stays() {
     assert_eq!(
         text,
         "::group::The Cargo cache\n\
-         target/: took out 18 entries that belong to no dependency of the lockfile, so that the \
+         target/: took out 20 entries that belong to no dependency of the lockfile, so that the \
          cache keeps what the dependencies built.\n\
          crates/x/target/: took out 1 entries that belong to no dependency of the lockfile, so \
          that the cache keeps what the dependencies built.\n\
@@ -220,6 +224,8 @@ fn only_what_the_dependencies_built_stays() {
             "target/debug/deps/libserde-1a.rmeta",
             "target/debug/deps/serde-1a.d",
             "target/llvm-cov-target/CACHEDIR.TAG",
+            "target/llvm-cov-target/debug/build/proc-macro2/1b/out/libproc_macro2-1b.rlib",
+            "target/llvm-cov-target/debug/build/serde/2c/fingerprint/lib-serde",
             "target/llvm-cov-target/debug/deps/libserde-9c.rlib",
         ]
     );
