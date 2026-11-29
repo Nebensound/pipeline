@@ -2,8 +2,8 @@
 //! attributes that lower Clippy's lints for them, and Clippy's configuration.
 //!
 //! Each source here is Rust as a repository writes it. What Clippy itself does
-//! with the lints and these attributes is shown by the cases of the block
-//! `check-rust`, which run the real toolchain.
+//! with the lints and these attributes is shown by the cases of the Rust check
+//! under `cases/check/rust/`, which run the real toolchain.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 

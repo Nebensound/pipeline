@@ -1173,8 +1173,8 @@ exemption goes when its call goes. On a module it covers the whole module.
 **Nothing switches them off for a whole crate.** The command line wins over a
 `[lints]` or `[workspace.lints]` table of the manifest and over an `-A` in
 `RUSTFLAGS` or in the `rustflags` of Cargo's configuration, which is held by
-cases of the block (for what it does not win over, see the end of this
-section).
+cases of the check under `cases/check/rust/` (for what it does not win over,
+see the end of this section).
 An attribute in the source wins over the command line, and no form of the
 command line gives both an error that a crate cannot lower and the exemption:
 `-F` (forbid) refuses every attribute that names the lint, the exemption
