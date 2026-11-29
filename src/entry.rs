@@ -23,9 +23,13 @@
 //! Each entry carries, as data, the name of its job, its runner, how much of
 //! the history its checkout needs (`fetch-depth`: the whole for a check that
 //! writes the versions before it tests a package, the commit at hand for every
-//! other) and, for an entry that starts Cargo, its cache ([`Cache`]).
+//! other) and, for an entry that starts Cargo, its cache ([`Cache`]), which the
+//! call prunes after the entry ran, before the cache step saves it
+//! ([`prune`]).
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -104,6 +108,12 @@ pub struct Entry {
 /// match. So a cache restored under an older key, or one that holds what
 /// another commit built, changes how long the entry takes, never what it
 /// finds.
+///
+/// Of the folders Cargo builds into, it keeps only what the dependencies the
+/// lockfile names built: the call takes out what the workspace's own packages
+/// built before the cache step saves it ([`prune`]). Those change with every
+/// commit, so they would only make the cache larger and slower to restore and
+/// to save.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cache {
     /// The key it is saved under.
@@ -111,8 +121,19 @@ pub struct Cache {
     /// The start of the keys an older cache of the same entry is restored
     /// from when none is saved under the key.
     pub restore: String,
-    /// What it holds: what Cargo downloaded, and the folder it builds into.
+    /// What it holds: what Cargo downloaded, and the folders it builds into.
     pub paths: Vec<String>,
+}
+
+impl Cache {
+    /// The folders Cargo builds into among its paths, from the root of the
+    /// repository: every path that is not in Cargo's home.
+    pub fn targets(&self) -> impl Iterator<Item = &str> {
+        self.paths
+            .iter()
+            .map(String::as_str)
+            .filter(|path| !path.starts_with("~/"))
+    }
 }
 
 /// The file names whose contents go into the key of a Cargo cache, wherever
@@ -128,9 +149,10 @@ const KEYED: &[&str] = &[
 /// folder `.cargo` wherever it stands.
 const KEYED_CONFIG: &[&str] = &["config", "config.toml"];
 
-/// The version of the form of the key: raised when what it covers changes,
-/// so that no cache saved under the old form is taken for the new.
-const KEY_FORM: &str = "v1";
+/// The version of the form of the key: raised when what it covers or what
+/// the cache holds changes, so that no cache saved under the old form is
+/// taken for the new.
+const KEY_FORM: &str = "v2";
 
 /// What Cargo downloads, in its home on the runner: the index and the
 /// archives of the registry and the clones of Git dependencies. The sources
@@ -332,6 +354,129 @@ fn hex(bytes: &[u8]) -> String {
         let _ = write!(text, "{byte:02x}");
         text
     })
+}
+
+/// What [`prune`] keeps in a folder Cargo builds into: the names under which
+/// the dependencies the lockfile takes from a registry or from Git leave
+/// their artifacts. A package leaves them under its own name in `build/` and
+/// `.fingerprint/`, and under its library's name, with `-` turned into `_`
+/// and with and without `lib` in front, in `deps/`. A dependency whose
+/// library goes by another name is taken out with the workspace's own
+/// packages and built again: that changes how long an entry takes, never
+/// what it finds.
+#[must_use]
+pub fn dependencies(lockfile: &str) -> BTreeSet<String> {
+    let lock: toml::Table = toml::from_str(lockfile).unwrap_or_default();
+    lock.get("package")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|package| package.get("source").is_some())
+        .filter_map(|package| package.get("name").and_then(toml::Value::as_str))
+        .flat_map(|name| {
+            let crate_name = name.replace('-', "_");
+            [name.to_owned(), format!("lib{crate_name}"), crate_name]
+        })
+        .collect()
+}
+
+/// Takes out of every folder Cargo builds into among the cache's paths
+/// ([`Cache::targets`]) what does not belong to a dependency, below `root`,
+/// the root of the repository, and says in the log what it took out. The
+/// cache step saves the folders after the entry, so they then hold only what
+/// the dependencies built, as the lockfile of the folder's workspace names
+/// them: the nearest `Cargo.lock` from the folder up to `root`. Without one,
+/// nothing is a dependency, and only what Cargo downloaded stays.
+///
+/// In a folder Cargo builds into, each folder is either a target folder of
+/// its own (it holds `CACHEDIR.TAG` or `.rustc_info.json`, as the folder of
+/// the coverage run does), which is pruned the same way, or the folder of a
+/// profile: of that only `build/`, `.fingerprint/` and `deps/` stay, and of
+/// them only what [`dependencies`] names, taken from each entry's name
+/// before its last `-`, where Cargo puts the hash. Every other file goes:
+/// the binaries, the incremental state, the documentation and the packages
+/// built for the package test. What cannot be taken out stays: it makes the
+/// cache larger, never its use wrong.
+pub fn prune(cache: &Cache, root: &Path, log: &mut Log<'_>) {
+    log.command("::group::The Cargo cache");
+    for target in cache.targets() {
+        let dir = root.join(target);
+        if !dir.is_dir() {
+            log.line(&format!("{target}: Cargo built nothing here."));
+            continue;
+        }
+        let keep = dependencies(&lockfile(&dir, root));
+        let taken = prune_target(&dir, &keep);
+        log.line(&format!(
+            "{target}: took out {taken} entries that belong to no dependency of the lockfile, so \
+             that the cache keeps what the dependencies built."
+        ));
+    }
+    log.command("::endgroup::");
+}
+
+/// The text of the nearest `Cargo.lock` above the folder `dir`, up to `root`;
+/// empty when there is none.
+fn lockfile(dir: &Path, root: &Path) -> String {
+    dir.ancestors()
+        .skip(1)
+        .take_while(|folder| folder.starts_with(root))
+        .find_map(|folder| fs::read_to_string(folder.join("Cargo.lock")).ok())
+        .unwrap_or_default()
+}
+
+/// Prunes the target folder `dir`: how many entries it took out.
+fn prune_target(dir: &Path, keep: &BTreeSet<String>) -> usize {
+    let mut taken = 0;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            if entry.file_name() != "CACHEDIR.TAG" {
+                taken += remove(&path);
+            }
+        } else if path.join("CACHEDIR.TAG").exists() || path.join(".rustc_info.json").exists() {
+            taken += prune_target(&path, keep);
+        } else {
+            taken += prune_profile(&path, keep);
+        }
+    }
+    taken
+}
+
+/// Prunes the folder of a profile, `dir`: how many entries it took out.
+fn prune_profile(dir: &Path, keep: &BTreeSet<String>) -> usize {
+    let mut taken = 0;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let kept = entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && ["build", ".fingerprint", "deps"]
+                .contains(&entry.file_name().to_string_lossy().as_ref());
+        if !kept {
+            taken += remove(&path);
+            continue;
+        }
+        for artifact in fs::read_dir(&path).into_iter().flatten().flatten() {
+            let name = artifact.file_name().to_string_lossy().into_owned();
+            let stem = name
+                .rsplit_once('-')
+                .map_or(name.as_str(), |(stem, _)| stem);
+            if !keep.contains(stem) {
+                taken += remove(&artifact.path());
+            }
+        }
+    }
+    taken
+}
+
+/// Removes a file, a link or a folder with everything in it: 1 when it went,
+/// 0 when it could not be removed.
+fn remove(path: &Path) -> usize {
+    let removed = if fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    usize::from(removed.is_ok())
 }
 
 impl Entry {

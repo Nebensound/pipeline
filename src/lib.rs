@@ -1029,9 +1029,9 @@ fn versions_of(job: &Job) -> Option<&PullRequest> {
 /// Whether the call reads the files of the repository alone, without its
 /// history.
 ///
-/// So are the calls of the building blocks in a unit job, whose checkout holds
-/// only the commit at hand: the history is read in Declare, and the versions
-/// come with the plan it hands on. Which programs `setup` needs follows from
+/// So are the calls of the building blocks in a build job, whose checkout
+/// holds only the commit at hand: the history is read in Declare, and the
+/// versions come with the plan it hands on. Which programs `setup` needs follows from
 /// the checks the plan starts, never from a version, so a question about a
 /// release does not keep anyone from setting up the programs either, and
 /// Dependabot needs no version. A check that writes versions, and a build that
@@ -1360,8 +1360,9 @@ fn run_check(
 }
 
 /// `job`: the entry it is handed, when the plan of the commit at hand holds
-/// it, with the programs it needs set up first in their pinned versions. The
-/// computer is the one the variables of the run describe.
+/// it, with the programs it needs set up first in their pinned versions, and
+/// in a run on GitHub Actions, for an entry with a cache, the cache pruned
+/// after it ran. The computer is the one the variables of the run describe.
 #[cfg(feature = "program")]
 fn run_entry(
     context: &Execution<'_>,
@@ -1430,6 +1431,15 @@ fn run_entry(
         }
         entry::Work::Xtask => xtask::run(&context.cli.repository, &environment.search_path, out),
     };
+    // After the entry and before the cache step saves the cache: what the
+    // workspace's own packages built changes with every commit. The step is
+    // there only in a run on GitHub Actions; elsewhere nothing saves a cache,
+    // and what Cargo built is left alone.
+    if let Some(cache) = &held.cache
+        && workflow::on_github(context.variables)
+    {
+        entry::prune(cache, repository.root(), out);
+    }
     if passed { OK } else { FOUND }
 }
 

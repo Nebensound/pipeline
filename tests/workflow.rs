@@ -58,6 +58,16 @@ fn only_true_is_a_push_to_a_pre_branch() {
 }
 
 #[test]
+fn only_true_is_a_run_on_github_actions() {
+    for (value, expected) in [("true", true), ("false", false), ("", false)] {
+        let variables = run(&[("GITHUB_ACTIONS", value)]);
+        let read = |name: &str| variables.get(name).cloned();
+        assert_eq!(workflow::on_github(&read), expected, "{value}");
+    }
+    assert!(!workflow::on_github(&|_| None));
+}
+
+#[test]
 fn the_pull_request_is_its_number_and_the_message_of_its_squash_merge() {
     let variables = run(&[
         ("NEBENSOUND_PULL_REQUEST", "17"),

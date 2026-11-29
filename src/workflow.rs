@@ -45,6 +45,14 @@ pub fn given(variables: Variables<'_>, name: &str) -> Option<String> {
     variables(name).filter(|value| !value.is_empty())
 }
 
+/// Whether the call runs in a step on GitHub Actions: `GITHUB_ACTIONS` is
+/// `true`, as the runner sets it for every step. Only there does a step of
+/// the workflow save a cache after the call.
+#[must_use]
+pub fn on_github(variables: Variables<'_>) -> bool {
+    variables("GITHUB_ACTIONS").as_deref() == Some("true")
+}
+
 /// Whether the run follows a push to a pre-branch: `NEBENSOUND_PRE_BRANCH`
 /// is `true`. The workflow decides it once for the whole run, and every call
 /// that would read the versions of such a branch as those of `main` reads it.
