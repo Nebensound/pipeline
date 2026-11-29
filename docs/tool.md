@@ -632,7 +632,10 @@ Cargo builds into after the entry ran, before the cache step saves them, and
 says in a group of the log what it took out: they keep only what the
 dependencies the workspace's `Cargo.lock` takes from a registry or from Git
 built, under the names Cargo gives their artifacts, taken from each name in
-`build/`, `.fingerprint/` and `deps/` before its last `-`. Everything the
+`build/`, `.fingerprint/` and `deps/` before its last `-`; in `deps/` also
+under the name of a library the fingerprint of such a dependency names, where
+it differs from the package's, such as `debug_unreachable` of
+`new_debug_unreachable`. Everything the
 workspace's own packages built goes, and so does every other file of a
 profile: binaries, incremental state, documentation and the packages of the
 package test. A folder that holds `CACHEDIR.TAG` or `.rustc_info.json`, such

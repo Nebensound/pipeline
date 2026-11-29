@@ -13,14 +13,20 @@ use std::path::Path;
 use nebensound_repo::entry::{self, Cache};
 use nebensound_repo::workflow::Log;
 
-/// A lockfile with two dependencies from outside, one of them from Git, and
-/// two packages of the workspace, which come from no source.
+/// A lockfile with three dependencies from outside, one of them from Git and
+/// one whose library goes by another name, and two packages of the
+/// workspace, which come from no source.
 const LOCKFILE: &str = r#"version = 4
 
 [[package]]
 name = "app"
 version = "0.1.0"
 dependencies = ["proc-macro2", "serde"]
+
+[[package]]
+name = "new_debug_unreachable"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
 name = "proc-macro2"
@@ -91,8 +97,10 @@ fn a_dependency_is_kept_under_every_name_cargo_gives_its_artifacts() {
     assert_eq!(
         entry::dependencies(LOCKFILE),
         names(&[
+            "libnew_debug_unreachable",
             "libproc_macro2",
             "libserde",
+            "new_debug_unreachable",
             "proc-macro2",
             "proc_macro2",
             "serde"
@@ -131,8 +139,14 @@ fn only_what_the_dependencies_built_stays() {
             "target/debug/app",
             "target/debug/app.d",
             "target/debug/.fingerprint/serde-1a/lib-serde",
+            "target/debug/.fingerprint/serde-1a/dep-lib-serde",
+            "target/debug/.fingerprint/serde-1a/invoked.timestamp",
             "target/debug/.fingerprint/proc-macro2-2b/lib-proc-macro2",
             "target/debug/.fingerprint/app-3c/lib-app",
+            "target/debug/.fingerprint/new_debug_unreachable-5a/lib-debug_unreachable",
+            "target/debug/.fingerprint/new_debug_unreachable-5a/lib-debug_unreachable.json",
+            "target/debug/deps/libdebug_unreachable-5a.rlib",
+            "target/debug/deps/debug_unreachable-5a.d",
             "target/debug/build/serde-4d/build-script-build",
             "target/debug/build/app-5e/out/generated.rs",
             "target/debug/deps/libserde-1a.rlib",
@@ -192,9 +206,15 @@ fn only_what_the_dependencies_built_stays() {
             "crates/x/target/debug/deps/libserde-1e.rlib",
             "elsewhere/file",
             "target/CACHEDIR.TAG",
+            "target/debug/.fingerprint/new_debug_unreachable-5a/lib-debug_unreachable",
+            "target/debug/.fingerprint/new_debug_unreachable-5a/lib-debug_unreachable.json",
             "target/debug/.fingerprint/proc-macro2-2b/lib-proc-macro2",
+            "target/debug/.fingerprint/serde-1a/dep-lib-serde",
+            "target/debug/.fingerprint/serde-1a/invoked.timestamp",
             "target/debug/.fingerprint/serde-1a/lib-serde",
             "target/debug/build/serde-4d/build-script-build",
+            "target/debug/deps/debug_unreachable-5a.d",
+            "target/debug/deps/libdebug_unreachable-5a.rlib",
             "target/debug/deps/libproc_macro2-2b.rlib",
             "target/debug/deps/libserde-1a.rlib",
             "target/debug/deps/libserde-1a.rmeta",

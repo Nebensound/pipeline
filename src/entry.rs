@@ -360,10 +360,9 @@ fn hex(bytes: &[u8]) -> String {
 /// the dependencies the lockfile takes from a registry or from Git leave
 /// their artifacts. A package leaves them under its own name in `build/` and
 /// `.fingerprint/`, and under its library's name, with `-` turned into `_`
-/// and with and without `lib` in front, in `deps/`. A dependency whose
-/// library goes by another name is taken out with the workspace's own
-/// packages and built again: that changes how long an entry takes, never
-/// what it finds.
+/// and with and without `lib` in front, in `deps/`. Where a library goes by
+/// another name, the fingerprint of its package names it, and [`prune`]
+/// keeps it under that name as well.
 #[must_use]
 pub fn dependencies(lockfile: &str) -> BTreeSet<String> {
     let lock: toml::Table = toml::from_str(lockfile).unwrap_or_default();
@@ -393,7 +392,8 @@ pub fn dependencies(lockfile: &str) -> BTreeSet<String> {
 /// the coverage run does), which is pruned the same way, or the folder of a
 /// profile: of that only `build/`, `.fingerprint/` and `deps/` stay, and of
 /// them only what [`dependencies`] names, taken from each entry's name
-/// before its last `-`, where Cargo puts the hash. Every other file goes:
+/// before its last `-`, where Cargo puts the hash, and in `deps/` also the
+/// libraries the fingerprints that stay name. Every other file goes:
 /// the binaries, the incremental state, the documentation and the packages
 /// built for the package test. What cannot be taken out stays: it makes the
 /// cache larger, never its use wrong.
@@ -444,28 +444,62 @@ fn prune_target(dir: &Path, keep: &BTreeSet<String>) -> usize {
 }
 
 /// Prunes the folder of a profile, `dir`: how many entries it took out.
+///
+/// `.fingerprint/` and `build/` keep what `keep` names. `deps/` keeps that
+/// and the libraries the kept fingerprints name, so that a dependency whose
+/// library goes by another name than its package, such as
+/// `new_debug_unreachable` with the library `debug_unreachable`, stays with
+/// everything built on it.
 fn prune_profile(dir: &Path, keep: &BTreeSet<String>) -> usize {
     let mut taken = 0;
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
         let kept = entry.file_type().is_ok_and(|kind| kind.is_dir())
             && ["build", ".fingerprint", "deps"]
                 .contains(&entry.file_name().to_string_lossy().as_ref());
         if !kept {
-            taken += remove(&path);
-            continue;
+            taken += remove(&entry.path());
         }
-        for artifact in fs::read_dir(&path).into_iter().flatten().flatten() {
-            let name = artifact.file_name().to_string_lossy().into_owned();
-            let stem = name
-                .rsplit_once('-')
-                .map_or(name.as_str(), |(stem, _)| stem);
-            if !keep.contains(stem) {
-                taken += remove(&artifact.path());
-            }
+    }
+    taken += prune_named(&dir.join(".fingerprint"), keep);
+    taken += prune_named(&dir.join("build"), keep);
+    let mut libraries = keep.clone();
+    libraries.extend(libraries_in(&dir.join(".fingerprint")));
+    taken + prune_named(&dir.join("deps"), &libraries)
+}
+
+/// Takes out of the folder `dir` every entry whose name before its last `-`
+/// `keep` does not name: how many it took out.
+fn prune_named(dir: &Path, keep: &BTreeSet<String>) -> usize {
+    let mut taken = 0;
+    for artifact in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = artifact.file_name().to_string_lossy().into_owned();
+        let stem = name
+            .rsplit_once('-')
+            .map_or(name.as_str(), |(stem, _)| stem);
+        if !keep.contains(stem) {
+            taken += remove(&artifact.path());
         }
     }
     taken
+}
+
+/// The libraries the fingerprints in `dir` name: for every file `lib-<name>`
+/// in a folder of it, `<name>` and `lib<name>`, the names under which Cargo
+/// leaves the library's artifacts in `deps/`.
+fn libraries_in(dir: &Path) -> BTreeSet<String> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|folder| fs::read_dir(folder.path()).into_iter().flatten().flatten())
+        .filter_map(|file| {
+            let name = file.file_name().to_string_lossy().into_owned();
+            name.strip_prefix("lib-")
+                .filter(|library| !library.contains('.'))
+                .map(str::to_owned)
+        })
+        .flat_map(|library| [format!("lib{library}"), library])
+        .collect()
 }
 
 /// Removes a file, a link or a folder with everything in it: 1 when it went,
