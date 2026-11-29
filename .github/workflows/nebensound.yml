@@ -3,10 +3,10 @@ name: nebensound
 # The one workflow a repository calls. No inputs: what the repository is stands
 # in its .nebensound/repo.toml.
 #
-# The preparing job (Declare: phase 0 and the versions), the checks (Check),
-# the builds (Build) and, after a push to main, the release stage on main
-# (Publish). The preparing job decides which jobs start: when it fails,
-# nothing starts, and Check and Build fail.
+# The preparing job (Declare: phase 0 and the versions), the jobs of the checks
+# and their closing job (Check), the builds (Build) and, after a push to main,
+# the release stage on main (Publish). The preparing job decides which jobs
+# start: when it fails, nothing starts, and Check and Build fail.
 #
 # The caller starts it on a pull request (opened, synchronize, reopened and
 # edited) and on a push to main, pre or pre-*. A run of `edited` is a run like
@@ -72,13 +72,14 @@ jobs:
     # start from. It writes nothing and tags nothing. When it fails, it hands
     # nothing on and nothing starts.
     #
-    # The matrices of the jobs of the units and of the builds, and the whole
-    # plan, for what needs the versions in a job whose checkout holds no
-    # history: the version writers. It hands on all three; a matrix cannot
-    # leave out an entry, so only the units that run a check, and only those
-    # that build in this run, go on (see `nebensound-repo declare`).
+    # The entries of the jobs of the checks, the matrix of the builds, and the
+    # whole plan, for what still needs the versions in a job whose checkout
+    # holds no history: the version writers and the builds. A job of the
+    # checks works out its versions itself. A matrix cannot leave out an
+    # entry, so only the builds of this run go on (see `nebensound-repo
+    # declare`).
     outputs:
-      units: ${{ steps.phase0.outputs.units }}
+      entries: ${{ steps.phase0.outputs.entries }}
       builds: ${{ steps.phase0.outputs.builds }}
       plan: ${{ steps.phase0.outputs.plan }}
 
@@ -111,43 +112,44 @@ jobs:
         id: phase0
         uses: $/.github/actions/phase0
 
-  # One job per unit, as the plan of phase 0 names them, and in it one step per
-  # check the unit runs. Each building block asks the tool which files its
-  # check covers in the unit, less what `[[exclude]]` takes out, and checks
-  # exactly those; the list does not travel through a job output, which is
-  # limited in size. `uses:` takes no expression, so every building block is
-  # named here and switched by the check it implements:
+  # The jobs of the checks: one per entry Declare hands on, each the same call
+  # of the tool with its entry. One entry runs every check that only reads the
+  # repository's files, in every unit (Check files); one runs each check that
+  # runs code of the repository, once per unit it runs in (such as Check rust
+  # (repository)); and one runs the repository's own checks where it has an
+  # xtask (Check xtask). Which check is on which side the register says, and
+  # what a job does the tool works out from the repository at the commit of
+  # the run. The workflow names no check: a check added to the register and
+  # the tool changes nothing here.
   #
-  #   - name: <check>
-  #     if: ${{ !cancelled() && contains(matrix.checks, '<check>') }}
-  #     uses: $/.github/actions/check-<check>
-  #     with:
-  #       working-directory: ${{ matrix.path }}
+  # A reading check and an executing one never share a job, and only passed
+  # or failed leaves a job. The entry of the reading checks stands in every
+  # run, so when Declare passes the matrix is never empty; when Declare fails
+  # this job is skipped, and Check fails for Declare. Every job holds a token
+  # that only reads, and none gets a secret.
   #
-  # A check that writes the versions before it tests a package also gets
-  # `plan: ${{ needs.declare.outputs.plan }}`, and nothing else.
-  #
-  # Every step runs after a failing one, so that one run shows every finding of
-  # the unit. Each building block adds its step below and its name to the list
-  # `WRITTEN_CHECKS` in "Not written yet"; `cargo xtask check` fails until the
-  # register, the blocks and these steps agree.
-  units:
-    name: >-
-      ${{ matrix.kind == 'repository' && 'Check repository'
-      || format('Check component {0}', matrix.name) }}
+  # The entry names its job, its runner, how much of the history its checkout
+  # needs and, for an entry that starts Cargo, its cache. Each job runs to its
+  # end whatever another found, so that one run shows every finding.
+  checks:
+    name: ${{ matrix.job }}
     needs: declare
-    if: needs.declare.outputs.units != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 90
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.declare.outputs.units) }}
+        include: ${{ fromJSON(needs.declare.outputs.entries) }}
 
     steps:
+      # The commit at hand, and the whole history for an entry that resolves
+      # versions from it: the Rust check, whose package test writes them.
       - name: Check out the calling repository
         uses: actions/checkout@v7
         with:
+          fetch-depth: ${{ matrix.fetch-depth }}
           persist-credentials: false
 
       # The released binary, as in Declare; else from the cache Declare
@@ -158,98 +160,46 @@ jobs:
           commit: ${{ job.workflow_sha }}
           repository: ${{ job.workflow_repository }}
 
-      # A check the register knows and nobody has written yet. It fails by
-      # name, so that a pull request says what is missing instead of passing
-      # without anyone having looked. It stands first, so that it is the first
-      # thing read; the checks that are written still run.
-      - name: Not written yet
+      # What Cargo downloads and builds, for an entry that starts Cargo: the
+      # key, the keys an older cache is restored from and the paths are the
+      # tool's, as the entry carries them, and an entry without a cache
+      # carries none. A cache changes how fast an entry runs, not what it
+      # finds.
+      - name: Cache what Cargo builds
+        if: matrix.cache
+        uses: actions/cache@v6
+        with:
+          key: ${{ matrix.cache.key }}
+          restore-keys: ${{ matrix.cache.restore-keys }}
+          path: ${{ matrix.cache.path }}
+
+      # The entry reaches the tool as one argument, through the environment
+      # and never written into the script, and the tool refuses it unless the
+      # plan of this commit holds exactly that entry. So do the pull request's
+      # number, title and description, from which an entry that resolves the
+      # versions reads the pull request's squash merge, as Declare does.
+      - name: Run the entry
         env:
-          CHECKS: ${{ toJSON(matrix.checks) }}
-          WRITTEN_CHECKS: '["css", "dockerfile", "html", "json", "markdown", "python", "rust", "toml", "yaml"]'
-          UNIT_PATH: ${{ matrix.path }}
-        run: nebensound-repo unwritten checks --unit="$UNIT_PATH" --planned "$CHECKS" --written "$WRITTEN_CHECKS"
+          ENTRY: ${{ toJSON(matrix) }}
+          NEBENSOUND_PULL_REQUEST: ${{ github.event.pull_request.number }}
+          NEBENSOUND_TITLE: ${{ github.event.pull_request.title }}
+          NEBENSOUND_BODY: ${{ github.event.pull_request.body }}
+        run: nebensound-repo -C "$GITHUB_WORKSPACE" job "$ENTRY"
 
-      - name: css
-        if: ${{ !cancelled() && contains(matrix.checks, 'css') }}
-        uses: $/.github/actions/check-css
-        with:
-          working-directory: ${{ matrix.path }}
-
-      - name: dockerfile
-        if: ${{ !cancelled() && contains(matrix.checks, 'dockerfile') }}
-        uses: $/.github/actions/check-dockerfile
-        with:
-          working-directory: ${{ matrix.path }}
-
-      - name: html
-        if: ${{ !cancelled() && contains(matrix.checks, 'html') }}
-        uses: $/.github/actions/check-html
-        with:
-          working-directory: ${{ matrix.path }}
-
-      - name: json
-        if: ${{ !cancelled() && contains(matrix.checks, 'json') }}
-        uses: $/.github/actions/check-json
-        with:
-          working-directory: ${{ matrix.path }}
-
-      - name: markdown
-        if: ${{ !cancelled() && contains(matrix.checks, 'markdown') }}
-        uses: $/.github/actions/check-markdown
-        with:
-          working-directory: ${{ matrix.path }}
-
-      - name: python
-        if: ${{ !cancelled() && contains(matrix.checks, 'python') }}
-        uses: $/.github/actions/check-python
-        with:
-          working-directory: ${{ matrix.path }}
-
-      - name: rust
-        if: ${{ !cancelled() && contains(matrix.checks, 'rust') }}
-        uses: $/.github/actions/check-rust
-        with:
-          working-directory: ${{ matrix.path }}
-          plan: ${{ needs.declare.outputs.plan }}
-
-      - name: toml
-        if: ${{ !cancelled() && contains(matrix.checks, 'toml') }}
-        uses: $/.github/actions/check-toml
-        with:
-          working-directory: ${{ matrix.path }}
-
-      - name: yaml
-        if: ${{ !cancelled() && contains(matrix.checks, 'yaml') }}
-        uses: $/.github/actions/check-yaml
-        with:
-          working-directory: ${{ matrix.path }}
-
-      # The repository's own checks, as its xtask runs them: the last step of
-      # `Check repository`, so that they are as mandatory as the register's
-      # without a workflow or a ruleset entry of their own. Without
-      # xtask/Cargo.toml the step is skipped and nothing else changes.
-      #
-      # The toolchain is the one the xtask pins: the rust-toolchain.toml in
-      # xtask/, else the one in the repository root, as `nebensound-repo
-      # xtask` finds it. An xtask that pins none fails here rather than
-      # running on whatever the runner brings. That the xtask's own code is
-      # checked is phase 0's demand: xtask/ needs a unit that runs the rust
-      # check, like any other Rust code.
-      - name: xtask check --all
-        if: >-
-          ${{ !cancelled() && matrix.kind == 'repository'
-          && hashFiles('xtask/Cargo.toml') != '' }}
-        run: nebensound-repo -C "$GITHUB_WORKSPACE" xtask
-
-  # The one name a ruleset can require. A matrix gives one context per unit,
-  # and those names change with the repository; this job gathers them. It
-  # checks nothing out: the tool reads only what the job is handed, the
-  # results of the jobs it waits for and the plan of Declare.
+  # The one name a ruleset can require for the checks. The jobs of the checks
+  # are a matrix whose names change with the repository; this job gathers them
+  # into one result. It runs whatever happened before it, and passes only when
+  # Declare passed and every job of the checks passed: a ruleset counts a
+  # skipped required check as passed, and the jobs of the checks are never
+  # left out by design. It does not repeat which check failed: the job that
+  # failed stands in the list of the run, and Check files writes its table of
+  # check by unit into the summary. It checks nothing out and reads nothing of
+  # the repository, only the results of the jobs it waits for.
   check:
     name: Check
     needs:
       - declare
-      - units
+      - checks
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -266,43 +216,16 @@ jobs:
       - name: Gather the checks
         env:
           DECLARE: ${{ needs.declare.result }}
-          CHECKS: ${{ needs.units.result }}
+          CHECKS: ${{ needs.checks.result }}
         run: nebensound-repo gather checks --declare "$DECLARE" --checks "$CHECKS"
-
-      # A version writer the register knows and nobody has written yet, as a
-      # check without a building block fails in `Not written yet`: by name, so
-      # that a pull request says what is missing. Here, since a writer belongs
-      # to a unit that carries a version, not to a unit that runs a check.
-      # Each building block `version-<writer>` adds its name to the list.
-      - name: Version writers not written yet
-        if: ${{ !cancelled() }}
-        env:
-          PLAN: ${{ needs.declare.outputs.plan }}
-          WRITTEN: '["cargo"]'
-        run: nebensound-repo unwritten writers --written "$WRITTEN" --plan /dev/stdin <<< "$PLAN"
-
-      # A publish target the register knows and nobody has written yet fails by
-      # name, as a version writer without a building block does: here, on the
-      # pull request, and not only in Publish once the merge has happened. A
-      # target belongs to a unit that carries a version, and every unit that
-      # names one fails here, whether the commit touches it or not. Each
-      # building block `publish-<target>` adds its target to the list, and so
-      # does a target the release stage carries out itself: release-assets,
-      # which attaches the archives to the drafts in Publish.
-      - name: Publish targets not written yet
-        if: ${{ !cancelled() }}
-        env:
-          PLAN: ${{ needs.declare.outputs.plan }}
-          WRITTEN: '["release-assets"]'
-        run: nebensound-repo unwritten targets --written "$WRITTEN" --plan /dev/stdin <<< "$PLAN"
 
   # One job per build of this run, as Declare names them: one per unit that
   # builds, and for a build whose register entry lists targets one per target,
   # on the runner the register names for it. Declare gives each its name, with
   # the target in it, and its runner. Each starts only when Check passed:
   # nothing is built from a tree that failed. The condition names the results
-  # itself, since the implicit success() would also skip the builds when
-  # `units` was skipped because no unit runs a check.
+  # it waits for itself, so that what keeps a build from starting stands in
+  # one place.
   #
   # The job first writes the unit's version with each version writer it
   # selects, and then builds. A unit starts one build, so one of the build steps
@@ -329,8 +252,8 @@ jobs:
   # Neither runs after a step that failed: a build from versions that were not
   # written would hand on the wrong artifact. Each build block adds its step
   # below and its name to the list `WRITTEN_BUILDS` in "Not written yet"; a
-  # version writer is held by "Version writers not written yet" in Check, which
-  # fails before any build starts. `cargo xtask check` fails until the
+  # version writer the tool does not carry out fails the job Check files, and
+  # with it Check, before any build starts. `cargo xtask check` fails until the
   # register, the blocks and these steps agree.
   builds:
     name: ${{ matrix.job }}

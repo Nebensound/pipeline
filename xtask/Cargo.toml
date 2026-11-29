@@ -1,9 +1,10 @@
 # The tasks of this repository, reached from the root as `cargo xtask` through the
-# alias in .cargo/config.toml. Its `check` task runs every building block against
-# its test cases and holds the building blocks, the register and nebensound.yml to
-# each other. The central workflow runs `cargo xtask check --all` as the last step
-# of `Check repository`, as it does for every repository with an xtask. Its
-# `setup` task calls `nebensound-repo setup` for this repository.
+# alias in .cargo/config.toml. Its `check` task runs every check of the tool and
+# every building block against its test cases and holds the register, the
+# building blocks, the test cases of the checks and nebensound.yml to each other.
+# The central workflow runs `cargo xtask check --all` in the job `Check xtask`, as
+# it does for every repository with an xtask. Its `setup` task calls
+# `nebensound-repo setup` for this repository.
 #
 # A member of the workspace at the root, beside the tool, with the one lockfile
 # there; not a default member, so a Cargo command at the root without
@@ -11,7 +12,7 @@
 # release or published.
 [package]
 name         = "xtask"
-description  = "Runs the building blocks of the pipeline against their test cases."
+description  = "Runs the checks and building blocks of the pipeline against their test cases."
 edition      = "2024"
 rust-version = "1.98"
 license      = "EUPL-1.2"

@@ -1,17 +1,20 @@
-//! The test cases of the building blocks, and running a block against one.
+//! The test cases of the checks and of the building blocks, and running a
+//! check or a block against one.
 //!
-//! A block's cases lie beside its `action.yml`: `tests/pass/<case>/` and
-//! `tests/fail/<case>/`. Each case is a small repository of its own, with its
-//! own `.nebensound/repo.toml`. To run one, the xtask copies it into a fresh
-//! Git repository.
+//! The cases of a check lie in a folder of their own, `cases/check/<name>/`;
+//! those of a block lie beside its `action.yml`, under `tests/`. Either way
+//! the folder holds `pass/<case>/` and `fail/<case>/`. Each case is a small
+//! repository of its own, with its own `.nebensound/repo.toml`. To run one,
+//! the xtask copies it into a fresh Git repository.
 //!
-//! Every block's work is carried out by the tool ([`FROM_THE_TOOL`]), so a
-//! case runs through the tool itself ([`direct`]), on every system: before the
-//! cases of a check or a build the programs the register names for it are set
-//! up ([`set_up`]), and for each case phase 0 runs with `nebensound-repo check`
-//! and `plan`, the way `Declare` does. Then a check runs `nebensound-repo run`
-//! once for every unit the plan starts the check for, as a workflow run calls
-//! it, with the plan when the block takes one. A version writer runs
+//! Every check the tool runs and every block whose work the tool carries out
+//! ([`FROM_THE_TOOL`]) runs its cases through the tool itself ([`direct`]), on
+//! every system: before the cases of a check or a build the programs the
+//! register names for it are set up ([`set_up`]), and for each case phase 0
+//! runs with `nebensound-repo check` and `plan`, the way `Declare` does. Then a
+//! check runs `nebensound-repo run` once for every unit the plan starts the
+//! check for, the call a job of the checks makes for each check and unit, and
+//! works out its versions itself, as that job does. A version writer runs
 //! `nebensound-repo write-versions` once with the plan, provided a unit of the
 //! plan selects the writer. A build runs `nebensound-repo build` once for every
 //! unit the plan starts the build for and gives a version of the run, after the
@@ -38,27 +41,51 @@ use tempfile::TempDir;
 use crate::action::Action;
 use crate::{Error, process, say};
 
-/// The blocks whose work the tool carries out: the checks `nebensound-repo
-/// run` carries out, the builds `nebensound-repo build` carries out and the
-/// version writer `nebensound-repo write-versions` is. Their steps set up the
-/// programs and call the tool, so nothing of their work is left in them: their
-/// cases run through the tool itself, on every system ([`direct`]). Today that
-/// is every block; the cases of a block not named here cannot run.
+/// The blocks whose work the tool carries out: the builds `nebensound-repo
+/// build` carries out and the version writer `nebensound-repo write-versions`
+/// is. Their steps set up the programs and call the tool, so nothing of their
+/// work is left in them: their cases run through the tool itself, on every
+/// system ([`direct`]). Today that is every block; the cases of a block not
+/// named here cannot run.
 pub const FROM_THE_TOOL: &[&str] = &[
     "build-cargo-package",
     "build-cargo-release",
     "build-docker",
-    "check-css",
-    "check-dockerfile",
-    "check-html",
-    "check-json",
-    "check-markdown",
-    "check-python",
-    "check-rust",
-    "check-toml",
-    "check-yaml",
     "version-cargo",
 ];
+
+/// Whose test cases they are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Owner {
+    /// A check the tool runs, by its name in the register. Its cases lie in a
+    /// folder of their own under [`CHECKS`].
+    Check(String),
+    /// A building block, by the name of its directory under [`ACTIONS`]. Its
+    /// cases lie beside its `action.yml`, under `tests/`.
+    Block(String),
+}
+
+impl Owner {
+    /// How the owner is named in a message: `check <name>`, or the block's
+    /// directory.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self {
+            Self::Check(name) => format!("check {name}"),
+            Self::Block(block) => block.clone(),
+        }
+    }
+
+    /// The folder that holds its `pass/` and `fail/`, in the repository at
+    /// `root`.
+    #[must_use]
+    pub fn cases(&self, root: &Path) -> PathBuf {
+        match self {
+            Self::Check(name) => root.join(CHECKS).join(name),
+            Self::Block(block) => root.join(ACTIONS).join(block).join("tests"),
+        }
+    }
+}
 
 /// The call of the tool that writes the versions of a version writer whose
 /// block runs from the tool, without the plan it is handed.
@@ -74,18 +101,18 @@ fn writer_call(writer: &str) -> Result<&'static [&'static str], Error> {
 
 /// What a case is told when phase 0 fails on it.
 const PHASE0_FAILS: &str =
-    "phase 0 fails on the case, so the block never runs; a case has to pass phase 0";
+    "phase 0 fails on the case, so its check or block never runs; a case has to pass phase 0";
 
-/// The file in a failing case that names the findings the block must report.
-/// It is not copied into the case's repository.
+/// The file in a failing case that names the findings its check or block must
+/// report. It is not copied into the case's repository.
 ///
 /// Each line that is not empty and is no comment (it starts with `#`, but not
-/// with `##[`) must match a whole line the block printed, where `*` stands for
+/// with `##[`) must match a whole line the tool printed, where `*` stands for
 /// any text.
 pub const FINDING: &str = "expected-finding";
 
 /// The file in a case, passing or failing, that names commands no line the
-/// block prints may start, such as a workflow command that text from the
+/// tool prints may start, such as a workflow command that text from the
 /// case's repository would start. It is not copied into the case's
 /// repository either.
 ///
@@ -98,18 +125,21 @@ pub const FORBIDDEN: &str = "forbidden-line";
 /// Where the building blocks lie, from the repository root.
 pub const ACTIONS: &str = ".github/actions";
 
-/// Entries under `tests/pass/` and `tests/fail/` that are no case and are
-/// passed over: files a desktop leaves behind and Git ignores, so that the
-/// gate never sees them. Counting them would fail the layout locally where
-/// the gate passes.
+/// Where the test cases of the checks lie, from the repository root, one
+/// folder per check.
+pub const CHECKS: &str = "cases/check";
+
+/// Entries under `pass/` and `fail/` that are no case and are passed over:
+/// files a desktop leaves behind and Git ignores, so that the gate never sees
+/// them. Counting them would fail the layout locally where the gate passes.
 pub const LEFT_BEHIND: &[&str] = &[".DS_Store"];
 
-/// What a case expects of its block.
+/// What a case expects of its check or block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expect {
-    /// The block succeeds.
+    /// It succeeds.
     Pass,
-    /// The block fails, and prints a line matching each of these patterns.
+    /// It fails, and the tool prints a line matching each of these patterns.
     Fail(Vec<String>),
 }
 
@@ -122,7 +152,7 @@ pub struct Case {
     pub dir: PathBuf,
     /// What it expects.
     pub expect: Expect,
-    /// The patterns of the commands the block must not start (see
+    /// The patterns of the commands the tool must not start (see
     /// [`FORBIDDEN`]); empty when it names none.
     pub forbidden: Vec<String>,
 }
@@ -138,19 +168,20 @@ impl Case {
     }
 }
 
-/// The cases of the block in `block`: the passing ones first, each kind in the
-/// order of its names. A block without a `tests/` folder has none. What
-/// [`LEFT_BEHIND`] names is passed over.
+/// The cases in the folder `folder`, which holds `pass/` and `fail/` (see
+/// [`Owner::cases`]): the passing ones first, each kind in the order of its
+/// names. A folder that does not exist holds none. What [`LEFT_BEHIND`] names
+/// is passed over.
 ///
 /// # Errors
 ///
-/// When an entry under `tests/pass/` or `tests/fail/` is no case: not a
-/// directory, a failing case without its findings, a passing case with some,
-/// or a case whose [`FORBIDDEN`] file names no command.
-pub fn discover(block: &Path) -> Result<Vec<Case>, Error> {
+/// When an entry under `pass/` or `fail/` is no case: not a directory, a
+/// failing case without its findings, a passing case with some, or a case
+/// whose [`FORBIDDEN`] file names no command.
+pub fn discover(folder: &Path) -> Result<Vec<Case>, Error> {
     let mut cases = Vec::new();
     for (kind, failing) in [("pass", false), ("fail", true)] {
-        let dir = block.join("tests").join(kind);
+        let dir = folder.join(kind);
         if !dir.exists() {
             continue;
         }
@@ -424,16 +455,15 @@ pub fn judge(
         .collect();
     if !started.is_empty() {
         return Some(format!(
-            "the block starts a command the case forbids: {}",
+            "it starts a command the case forbids: {}",
             started.join(", ")
         ));
     }
     match expect {
         Expect::Pass if success => None,
-        Expect::Pass => Some("the block fails on a case that is meant to pass".to_owned()),
+        Expect::Pass => Some("it fails on a case that is meant to pass".to_owned()),
         Expect::Fail(_) if success => Some(
-            "the block passes a case that is meant to fail, so it lets the mistake through"
-                .to_owned(),
+            "it passes a case that is meant to fail, so it lets the mistake through".to_owned(),
         ),
         Expect::Fail(patterns) => {
             let missing: Vec<&str> = patterns
@@ -454,7 +484,7 @@ pub fn judge(
                 None
             } else {
                 Some(format!(
-                    "the block fails, but without the finding the case names: no line matches {}",
+                    "it fails, but without the finding the case names: no line matches {}",
                     missing
                         .iter()
                         .map(|pattern| format!("`{pattern}`"))
@@ -560,38 +590,42 @@ pub fn builds(plan: &str, build: &str) -> Result<Vec<Built>, Error> {
         .collect())
 }
 
-/// What a block is, by the category in front of its name.
+/// What the owner of a case is.
 enum Kind<'a> {
-    /// `check-<name>`.
+    /// A check.
     Check(&'a str),
-    /// `version-<writer>`.
+    /// A block `version-<writer>`.
     Version(&'a str),
-    /// `build-<name>`.
+    /// A block `build-<name>`.
     Build(&'a str),
 }
 
-/// What a block is, by the category in front of its name.
-fn kind(block: &str) -> Result<Kind<'_>, Error> {
-    if let Some(check) = block.strip_prefix("check-") {
-        Ok(Kind::Check(check))
-    } else if let Some(writer) = block.strip_prefix("version-") {
+/// What the owner of a case is: a check, or a block by the category in front
+/// of its name.
+fn kind(owner: &Owner) -> Result<Kind<'_>, Error> {
+    let block = match owner {
+        Owner::Check(name) => return Ok(Kind::Check(name)),
+        Owner::Block(block) => block,
+    };
+    if let Some(writer) = block.strip_prefix("version-") {
         Ok(Kind::Version(writer))
     } else if let Some(build) = block.strip_prefix("build-") {
         Ok(Kind::Build(build))
     } else {
         Err(Error::new(format!(
-            "`{block}` is no check, version writer or build, and the xtask runs the cases of \
+            "`{block}` is no version writer or build, and the xtask runs the cases of a block of \
              those only"
         )))
     }
 }
 
-/// Where the cases of a block that runs from the tool run.
+/// Where the cases that run from the tool run.
 #[derive(Clone, Copy, Debug)]
 pub struct Direct<'a> {
     /// The tool of this commit.
     pub tool: &'a Path,
-    /// The root of this repository, where the blocks lie.
+    /// The root of this repository, where the checks' cases and the blocks
+    /// lie.
     pub root: &'a Path,
     /// The environment every call of the tool starts from (see
     /// [`process::environment`]).
@@ -614,29 +648,36 @@ pub fn on_github(env: &[(OsString, OsString)]) -> bool {
         .any(|(name, value)| name == "GITHUB_ACTIONS" && value == "true")
 }
 
-/// Sets up the programs of the check or build of the block `block`, whose
-/// work the tool carries out, before its cases run: `nebensound-repo setup
-/// --pinned <name>` on the repository at `root`, the call a block that needs
-/// programs makes first. It installs the pinned version of every program the
-/// register names for the check or build where it is missing; for a build
-/// that calls none, such as `cargo-package`, it installs nothing. So the cases
-/// do not depend on which blocks ran before them.
+/// Sets up the programs of the check, or of the build of the block, `owner`
+/// before its cases run: `nebensound-repo setup --pinned <name>` on the
+/// repository at `root`, the call a job of the checks and a build block make
+/// first. It installs the pinned version of every program the register names
+/// for the check or build where it is missing; for a build that calls none,
+/// such as `cargo-package`, it installs nothing. So the cases do not depend
+/// on which ran before them.
 ///
 /// A runtime one of those programs needs is the computer's when it is new
 /// enough. On a developer's computer the call goes without `--with-runtimes`,
 /// so no runtime is installed unless someone agrees. In a run on GitHub
 /// Actions ([`Direct::with_runtimes`]) it goes with `--with-runtimes`, as the
-/// block's call does, so that a runtime the runner image lacks or carries too
-/// old is installed in the version the register pins, and the cases do not
-/// depend on the image. Nothing when it went well, else what went wrong. What
-/// the tool prints is folded into a group.
-pub fn set_up(bench: Direct<'_>, root: &Path, block: &str, out: &mut dyn Write) -> Option<String> {
+/// job's and the block's call does, so that a runtime the runner image lacks
+/// or carries too old is installed in the version the register pins, and the
+/// cases do not depend on the image. Nothing when it went well, else what went
+/// wrong. What the tool prints is folded into a group.
+pub fn set_up(
+    bench: Direct<'_>,
+    root: &Path,
+    owner: &Owner,
+    out: &mut dyn Write,
+) -> Option<String> {
     // A version writer calls no program of the register: what it runs is the
     // tool alone.
-    let name = block
-        .strip_prefix("check-")
-        .or_else(|| block.strip_prefix("build-"))?;
-    say(out, &format!("::group::{block}, the programs it calls\n"));
+    let name = match owner {
+        Owner::Check(name) => name.as_str(),
+        Owner::Block(block) => block.strip_prefix("build-")?,
+    };
+    let label = owner.label();
+    say(out, &format!("::group::{label}, the programs it calls\n"));
     let args: &[&str] = if bench.with_runtimes {
         &["setup", "--pinned", "--with-runtimes", name]
     } else {
@@ -654,45 +695,53 @@ pub fn set_up(bench: Direct<'_>, root: &Path, block: &str, out: &mut dyn Write) 
     }
 }
 
-/// Runs the case of the block `block`, whose work the tool carries out,
-/// through the tool: nothing when it went as expected, else what went wrong.
-/// Everything the run prints is folded into a group.
+/// Runs the case of `owner`, a check or a block whose work the tool carries
+/// out, through the tool: nothing when it went as expected, else what went
+/// wrong. Everything the run prints is folded into a group.
 ///
 /// Phase 0 runs as `Declare` runs it on GitHub, with the name, default branch
 /// and visibility a case declares for: `check`, and `plan` for the units.
-/// Then the tool does what the block's step calls it for, as a workflow run
-/// calls it, so that the findings are annotations: `run` checks every unit
-/// the plan starts the check for; `write-versions` writes the versions of the
+/// Then the tool does what a job of the checks or the block's step calls it
+/// for, as a workflow run calls it, so that the findings are annotations:
+/// `run` checks every unit the plan starts the check for, and works out the
+/// versions it writes itself; `write-versions` writes the versions of the
 /// plan; `build` builds every unit the plan starts the build for, after the
-/// version writers it selects. A check or build block that takes the plan
-/// gets it with `--plan`, as its step in `nebensound.yml` hands it to the
-/// block; a version writer always does. The tool gets it in a file beside the
-/// case. What the tool prints is shown with `    | ` in front, as a step's
-/// output is.
+/// version writers it selects. A build block that takes the plan gets it with
+/// `--plan`, as its step in `nebensound.yml` hands it to the block; a version
+/// writer always does. The tool gets it in a file beside the case. What the
+/// tool prints is shown with `    | ` in front, as a step's output is.
 ///
 /// # Errors
 ///
 /// When the case cannot be run at all.
 pub fn direct(
     bench: Direct<'_>,
-    block: &str,
+    owner: &Owner,
     case: &Case,
     out: &mut dyn Write,
 ) -> Result<Option<String>, Error> {
-    say(out, &format!("::group::{block}, {}\n", case.label()));
-    let verdict = through_the_tool(bench, block, case, out);
+    say(
+        out,
+        &format!("::group::{}, {}\n", owner.label(), case.label()),
+    );
+    let verdict = through_the_tool(bench, owner, case, out);
     say(out, "::endgroup::\n");
     verdict
 }
 
 fn through_the_tool(
     bench: Direct<'_>,
-    block: &str,
+    owner: &Owner,
     case: &Case,
     out: &mut dyn Write,
 ) -> Result<Option<String>, Error> {
-    let kind = kind(block)?;
-    let planned = Action::load(&bench.root.join(ACTIONS).join(block))?.takes("plan");
+    let kind = kind(owner)?;
+    // A check is handed no plan: a job of the checks works out its versions
+    // itself. A block gets it when its action.yml takes it.
+    let planned = match owner {
+        Owner::Check(_) => false,
+        Owner::Block(block) => Action::load(&bench.root.join(ACTIONS).join(block))?.takes("plan"),
+    };
     let (temp, workspace) = fresh(bench.scratch, bench.git, case)?;
     let runner = temp.path().join("runner");
     let phase0 = [
@@ -750,9 +799,9 @@ fn through_the_tool(
 /// arguments of the call itself.
 type ToolRun = (Vec<String>, Vec<String>);
 
-/// The runs of the tool a block of `kind` asks for on the plan of phase 0,
-/// each with the version writers before it and the call itself, or why the
-/// block never runs. `with_plan` hands the tool the plan.
+/// The runs of the tool an owner of `kind` asks for on the plan of phase 0,
+/// each with the version writers before it and the call itself, or why it
+/// never runs. `with_plan` hands the tool the plan.
 fn tool_runs(
     kind: &Kind<'_>,
     plan: &str,
@@ -764,7 +813,7 @@ fn tool_runs(
             let units = units(plan, check)?;
             if units.is_empty() {
                 return Ok(Err(format!(
-                    "no unit of the case starts the check `{check}`, so the block never runs"
+                    "no unit of the case starts the check `{check}`, so the check never runs"
                 )));
             }
             let mut call = vec!["run".to_owned()];

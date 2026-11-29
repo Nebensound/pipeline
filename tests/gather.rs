@@ -43,37 +43,51 @@ fn every_result_has_the_name_github_gives_it() {
 }
 
 #[test]
-fn the_checks_pass_when_every_started_check_passed_or_none_started() {
+fn the_checks_pass_only_when_every_job_of_the_checks_passed() {
     let (passed, text) = said(|log| gather::checks(Outcome::Success, Outcome::Success, log));
     assert!(passed, "{text}");
-    assert_eq!(text, "Every check the plan started passed.\n");
+    assert_eq!(text, "Every job of the checks passed.\n");
 
+    // Declare always hands on the job Check files, so jobs of the checks that
+    // did not run are no pass: a ruleset would count a skipped required
+    // check as passed.
     let (passed, text) = said(|log| gather::checks(Outcome::Success, Outcome::Skipped, log));
-    assert!(passed, "{text}");
+    assert!(!passed, "{text}");
     assert_eq!(
         text,
-        "The plan starts no check here; there was nothing to do.\n"
+        "::error::The jobs of the checks did not run, though Declare passed and always hands on \
+         the job Check files, so nothing was checked.\n"
     );
 
+    // Which check failed is not repeated: the closing job says where to look.
     for outcome in [Outcome::Failure, Outcome::Cancelled] {
         let (passed, text) = said(|log| gather::checks(Outcome::Success, outcome, log));
         assert!(!passed, "{text}");
         assert_eq!(
             text,
             format!(
-                "::error::At least one check did not pass ({}).\n",
+                "::error::At least one job of the checks did not pass ({}). The job that did not \
+                 pass stands in the list of this run with its log, and the job Check files writes \
+                 a table of every reading check by unit into the summary of the run.\n",
                 outcome.as_str()
             )
         );
     }
 
-    let (passed, text) = said(|log| gather::checks(Outcome::Failure, Outcome::Skipped, log));
-    assert!(!passed, "{text}");
-    assert_eq!(
-        text,
-        "::error::The preparing job Declare did not pass (failure), so nothing was checked. Its \
-         log says why.\n"
-    );
+    for declare in [Outcome::Failure, Outcome::Cancelled, Outcome::Skipped] {
+        for checks in [Outcome::Success, Outcome::Skipped, Outcome::Cancelled] {
+            let (passed, text) = said(|log| gather::checks(declare, checks, log));
+            assert!(!passed, "{text}");
+            assert_eq!(
+                text,
+                format!(
+                    "::error::The preparing job Declare did not pass ({}), so nothing was \
+                     checked. Its log says why.\n",
+                    declare.as_str()
+                )
+            );
+        }
+    }
 }
 
 #[test]
@@ -174,9 +188,9 @@ fn the_closing_jobs_call_the_tool_with_the_results_they_are_handed() {
         &[],
     );
     assert_eq!(code, 1, "{text}");
-    assert_eq!(
-        text,
-        "::error::At least one check did not pass (failure).\n"
+    assert!(
+        text.starts_with("::error::At least one job of the checks did not pass (failure). "),
+        "{text}"
     );
 
     let (text, code) = call(
@@ -191,7 +205,7 @@ fn the_closing_jobs_call_the_tool_with_the_results_they_are_handed() {
         ],
         &[],
     );
-    assert_eq!(code, 0, "{text}");
+    assert_eq!(code, 1, "{text}");
 
     let builds = [
         "nebensound-repo",

@@ -328,8 +328,9 @@ pub enum Command {
     // It may call GitHub through curl, so it is part of the feature `program`.
     #[cfg(feature = "program")]
     Declare,
-    /// Fail by name for what the register knows and nobody has written a
-    /// building block for yet, as the steps `Not written yet` do.
+    /// Fail by name for a build the register knows and nobody has written a
+    /// building block for yet, as the step `Not written yet` of a build's job
+    /// does.
     // Only a workflow run calls it, so it is part of the feature `program`.
     #[cfg(feature = "program")]
     Unwritten {
@@ -373,18 +374,6 @@ pub enum Command {
 #[cfg(feature = "program")]
 #[derive(Debug, Clone, Subcommand)]
 pub enum Unwritten {
-    /// The checks of a unit, as its matrix entry names them.
-    Checks {
-        /// The path of the unit.
-        #[arg(long)]
-        unit: String,
-        /// Its checks, as a JSON list of names.
-        #[arg(long)]
-        planned: String,
-        /// The checks that have a block, as a JSON list of names.
-        #[arg(long)]
-        written: String,
-    },
     /// The build of a unit, as its matrix entry names it.
     Build {
         /// The path of the unit.
@@ -394,24 +383,6 @@ pub enum Unwritten {
         #[arg(long)]
         planned: String,
         /// The builds that have a block, as a JSON list of names.
-        #[arg(long)]
-        written: String,
-    },
-    /// The version writers the plan names.
-    Writers {
-        /// The plan `nebensound-repo plan` printed; empty when there is none.
-        #[arg(long, value_name = "FILE")]
-        plan: PathBuf,
-        /// The version writers that have a block, as a JSON list of names.
-        #[arg(long)]
-        written: String,
-    },
-    /// The publish targets the plan names.
-    Targets {
-        /// The plan `nebensound-repo plan` printed; empty when there is none.
-        #[arg(long, value_name = "FILE")]
-        plan: PathBuf,
-        /// The publish targets that have a block, as a JSON list of names.
         #[arg(long)]
         written: String,
     },
@@ -426,7 +397,7 @@ pub enum Gather {
         /// How the job Declare ended.
         #[arg(long, value_enum)]
         declare: gather::Outcome,
-        /// How the jobs of the units ended.
+        /// How the jobs of the checks ended.
         #[arg(long, value_enum)]
         checks: gather::Outcome,
     },
@@ -1539,48 +1510,20 @@ fn alone_call(
     if passed { OK } else { FOUND }
 }
 
-/// `unwritten`: whether everything the run asks for has a block, or why the
-/// call does not read.
+/// `unwritten`: whether the build has a block, or why the call does not read.
 #[cfg(feature = "program")]
 fn unwritten_call(what: &Unwritten, log: &mut workflow::Log<'_>) -> Result<bool, String> {
-    let plan_of = |file: &PathBuf| {
-        fs::read_to_string(file)
-            .map_err(|error| format!("the plan {} does not read: {error}", file.display()))
-    };
-    Ok(match what {
-        Unwritten::Checks {
-            unit,
-            planned,
-            written,
-        } => unwritten::checks(
-            unit,
-            &unwritten::names(planned, "the checks of the unit")?,
-            &unwritten::names(written, "the list of written checks")?,
-            log,
-        ),
-        Unwritten::Build {
-            unit,
-            planned,
-            written,
-        } => unwritten::build(
-            unit,
-            planned,
-            &unwritten::names(written, "the list of written builds")?,
-            log,
-        ),
-        Unwritten::Writers { plan, written } => unwritten::named(
-            &plan_of(plan)?,
-            unwritten::Named::Writers,
-            &unwritten::names(written, "the list of written version writers")?,
-            log,
-        )?,
-        Unwritten::Targets { plan, written } => unwritten::named(
-            &plan_of(plan)?,
-            unwritten::Named::Targets,
-            &unwritten::names(written, "the list of written publish targets")?,
-            log,
-        )?,
-    })
+    let Unwritten::Build {
+        unit,
+        planned,
+        written,
+    } = what;
+    Ok(unwritten::build(
+        unit,
+        planned,
+        &unwritten::names(written, "the list of written builds")?,
+        log,
+    ))
 }
 
 /// `declare`: phase 0 with what the run knows of the repository, then, when
