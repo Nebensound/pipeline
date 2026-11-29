@@ -9,7 +9,7 @@
 use nebensound_repo::Declaration;
 use nebensound_repo::model::Publish;
 use nebensound_repo::names::{
-    BuildName, CheckName, EcosystemName, PresetName, TargetName, VersionWriterName,
+    BuildName, CheckName, EcosystemName, PresetName, ProgramName, TargetName, VersionWriterName,
 };
 use nebensound_repo::path::RelativePath;
 use nebensound_repo::register::{
@@ -283,7 +283,12 @@ const COVERAGE_TABLE: &[Coverage] = &[
     (
         "json",
         &[".json", ".jsonc", ".geojson"],
-        &["composer.lock", "flake.lock", "Pipfile.lock"],
+        &[
+            "composer.lock",
+            "flake.lock",
+            "Pipfile.lock",
+            ".prettierrc.json5",
+        ],
     ),
     ("markdown", &[".md", ".markdown"], &[]),
     ("php", &[".php"], &[]),
@@ -305,7 +310,7 @@ const COVERAGE_TABLE: &[Coverage] = &[
         ],
     ),
     ("typst", &[".typ"], &[]),
-    ("yaml", &[".yml", ".yaml"], &[]),
+    ("yaml", &[".yml", ".yaml"], &[".prettierrc", ".stylelintrc"]),
 ];
 
 /// The manifest table, ecosystem for ecosystem: the file names each one is
@@ -395,6 +400,14 @@ fn a_check_is_found_by_extension_or_by_whole_name() {
     // TOML without an extension, named whole like a lockfile.
     assert_eq!(register.check_for("Pipfile"), Some(&named("toml")));
     assert_eq!(register.check_for("api/Pipfile"), Some(&named("toml")));
+    // Configuration files the tool reads for a linter, by the format it reads
+    // them in: YAML for a name without an extension, JSON5 for `.json5`.
+    assert_eq!(register.check_for(".prettierrc"), Some(&named("yaml")));
+    assert_eq!(register.check_for(".stylelintrc"), Some(&named("yaml")));
+    assert_eq!(
+        register.check_for(".prettierrc.json5"),
+        Some(&named("json"))
+    );
     // A lockfile is assigned by its name, never by the extension `.lock`.
     assert_eq!(register.check_for("yarn.lock"), None);
     assert_eq!(register.check_for("Gemfile.lock"), None);
@@ -406,6 +419,47 @@ fn a_check_is_found_by_extension_or_by_whole_name() {
     assert_eq!(register.check_for("Scripts/Start.R"), Some(&named("r")));
     assert_eq!(register.check_for("notes.unknown"), None);
     assert_eq!(register.check_for("LICENSE"), None);
+}
+
+/// Every name a program of `register` lists as a configuration the tool reads
+/// for it that no check covers, with the program.
+fn uncovered_configuration(register: &Register) -> Vec<String> {
+    register
+        .program
+        .iter()
+        .flat_map(|(program, definition)| {
+            definition
+                .configuration
+                .iter()
+                .filter(|name| register.check_for(name).is_none())
+                .map(move |name| format!("{name} of {program}"))
+        })
+        .collect()
+}
+
+#[test]
+fn every_configuration_the_tool_reads_for_a_linter_belongs_to_a_check() {
+    // A name no check covers stops phase 0 as `language-without-check` in
+    // every repository that writes its configuration in it.
+    assert_eq!(uncovered_configuration(&builtin()), Vec::<String>::new());
+}
+
+#[test]
+fn a_configuration_name_no_check_covers_is_found() {
+    // The test above holds the register to something: a name added without a
+    // check that covers it is named.
+    let mut register = builtin();
+    let prettier = ProgramName::new("prettier").expect("a name");
+    register
+        .program
+        .get_mut(&prettier)
+        .expect("the register pins Prettier")
+        .configuration
+        .push(".prettierrc.unknown".to_owned());
+    assert_eq!(
+        uncovered_configuration(&register),
+        [".prettierrc.unknown of prettier"]
+    );
 }
 
 #[test]

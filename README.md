@@ -344,8 +344,8 @@ runs even when one before it failed, so one run shows every finding.
 
 ### `json`
 
-The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of the unit, and every `composer.lock`,
-`flake.lock` and `Pipfile.lock`:
+The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of the unit, every `composer.lock`,
+`flake.lock` and `Pipfile.lock`, and every `.prettierrc.json5`:
 
 - `.json` and `.geojson` are strict JSON, exactly one value per file. The tool
   judges it itself, with the JSON parser it links (`serde_json`), and names
@@ -356,12 +356,19 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
   judges it with the JSONC parser it links (`jsonc-parser`), which refuses what
   JSON5 would add: unquoted keys, single quotes, missing commas, hexadecimal
   numbers, `NaN`, `Infinity`. It reports the first place a file breaks.
+- `.prettierrc.json5` is JSON5, judged with the same parser and the options
+  the tool reads Prettier's configuration with: comments, unquoted keys, single
+  quotes, trailing commas and the rest of what JSON5 adds, but no missing comma.
+  Prettier formats it with its parser `json5`, which it guesses from the
+  extension. At the root the tool reads the file as Prettier's configuration
+  before it formats, so what it cannot read fails the check by name there too.
 - `composer.lock`, `flake.lock` and `Pipfile.lock` are strict JSON like
   `.json`, but not format-checked: the tool that writes them
   decides their layout (Composer and pipenv indent with four spaces). Every file
   of the check whose name ends in `.lock` is such a lockfile, as the register
   gives `json` no other.
-- The three extensions are formatted the way Prettier writes them, with the
+- The three extensions and `.prettierrc.json5` are formatted the way Prettier
+  writes them, with the
   options the tool reads from the repository's Prettier file and
   `.editorconfig` at the root and hands Prettier, which looks for no
   configuration and no ignore file itself (see
@@ -591,7 +598,19 @@ first key or table of `.nebensound/repo.toml`:
 
 ### `yaml`
 
-The check `yaml` reads; it checks every `.yml` and `.yaml` file of the unit:
+The check `yaml` reads; it checks every `.yml` and `.yaml` file of the unit,
+and every `.prettierrc` and `.stylelintrc`: the tool reads a configuration
+without an extension as YAML, which holds JSON as well, and Prettier guesses its
+parser `yaml` from both names. A `.prettierrc` written as JSON the way
+Prettier's parser `json` writes it, an object over several lines with two
+spaces, passes unchanged; a tab or an object squeezed onto one line without
+spaces is reported as unformatted. The YAML parser reads every document of a
+file, while the tool reads such a configuration only when it holds one: a
+`.prettierrc` of several documents at the root fails this check all the same,
+since the tool reads Prettier's configuration before it formats, while a
+`.stylelintrc` of several documents fails only in the check `css`, which reads
+it. Elsewhere than at the root either file is not read at all, and phase 0
+names it ([`unread-configuration`](docs/declaration.md#unread-configuration)).
 
 - Formatted the way Prettier writes it, run as in [`json`](#json).
 - Valid YAML, judged by the tool with the YAML parser it links (`yaml-rust2`):

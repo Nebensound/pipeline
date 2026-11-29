@@ -30,8 +30,14 @@ extensions = [".md", ".markdown"]
 programs   = ["lychee", "markdownlint", "prettier"]
 kind       = "reading"
 
+# A configuration file the tool reads for a linter belongs to the check for the
+# format the tool reads it in: by its extension, or else by its name. The tool
+# reads a name without an extension as YAML, which holds JSON as well, so
+# `.prettierrc` and `.stylelintrc` belong to `yaml`; it reads
+# `.prettierrc.json5` as JSON5, which the JSON check reads by that extension.
 [check.yaml]
 extensions = [".yml", ".yaml"]
+filenames  = [".prettierrc", ".stylelintrc"]
 programs   = ["actionlint", "prettier"]
 kind       = "reading"
 
@@ -43,7 +49,7 @@ kind       = "reading"
 # extension and no lockfile, so it is linted and formatted like a .toml file.
 [check.json]
 extensions = [".json", ".jsonc", ".geojson"]
-filenames  = ["composer.lock", "flake.lock", "Pipfile.lock"]
+filenames  = ["composer.lock", "flake.lock", "Pipfile.lock", ".prettierrc.json5"]
 programs   = ["prettier"]
 kind       = "reading"
 

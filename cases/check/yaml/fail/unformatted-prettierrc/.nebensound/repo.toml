@@ -1,0 +1,5 @@
+# A .prettierrc written as JSON on one line without spaces: Prettier writes
+# it with spaces inside the braces.
+[repo]
+audience = "public"
+pipeline = "none"

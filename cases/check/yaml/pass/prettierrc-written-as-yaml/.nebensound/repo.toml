@@ -1,0 +1,5 @@
+# The only addition is a .prettierrc written as YAML: the YAML check covers
+# it by its name, and the tool hands Prettier what it says.
+[repo]
+audience = "public"
+pipeline = "none"

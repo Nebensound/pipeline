@@ -1,0 +1,4 @@
+# The only addition is a .stylelintrc: the YAML check covers it by its name.
+[repo]
+audience = "public"
+pipeline = "none"

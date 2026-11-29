@@ -232,7 +232,7 @@ fn the_page_names_the_side_of_every_check() {
         &[
             "`json`",
             "`.json`, `.jsonc`, `.geojson`",
-            "`composer.lock`, `flake.lock`, `Pipfile.lock`",
+            "`composer.lock`, `flake.lock`, `Pipfile.lock`, `.prettierrc.json5`",
             "`prettier`",
             "none",
             "`reading`",

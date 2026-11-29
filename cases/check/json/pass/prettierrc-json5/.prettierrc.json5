@@ -1,0 +1,5 @@
+// Options for Prettier, in JSON5.
+{
+  semi: false,
+  singleQuote: true,
+}
