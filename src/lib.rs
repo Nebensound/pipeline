@@ -1435,11 +1435,6 @@ fn run_entry(
     // workspace's own packages built changes with every commit. The step is
     // there only in a run on GitHub Actions; elsewhere nothing saves a cache,
     // and what Cargo built is left alone.
-    if let Some(cache) = &held.cache
-        && workflow::on_github(context.variables)
-    {
-        entry::prune(cache, repository.root(), out);
-    }
     if passed { OK } else { FOUND }
 }
 

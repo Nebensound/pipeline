@@ -255,7 +255,7 @@ fn a_plan_gives_one_reading_entry_one_per_executing_check_and_one_for_the_xtask(
     let key = rust["cache"]["key"].as_str().unwrap();
     let restore = rust["cache"]["restore-keys"].as_str().unwrap();
     assert!(
-        restore.starts_with("nebensound-cargo-v2a-rust-"),
+        restore.starts_with("nebensound-cargo-v2b-rust-"),
         "{restore}"
     );
     assert!(restore.ends_with("-ubuntu-latest-"), "{restore}");
@@ -263,7 +263,7 @@ fn a_plan_gives_one_reading_entry_one_per_executing_check_and_one_for_the_xtask(
     assert_eq!(key.len(), restore.len() + 64, "{key}");
     assert_eq!(
         rust["cache"]["path"],
-        "~/.cargo/registry/index/\n~/.cargo/registry/cache/\n~/.cargo/git/db/"
+        "~/.cargo/registry/index/\n~/.cargo/registry/cache/\n~/.cargo/git/db/\ntarget/"
     );
     assert!(matches!(
         &entries[1].work,
@@ -286,14 +286,14 @@ fn a_plan_gives_one_reading_entry_one_per_executing_check_and_one_for_the_xtask(
         xtask["cache"]["key"]
             .as_str()
             .unwrap()
-            .starts_with("nebensound-cargo-v2a-xtask-ubuntu-latest-"),
+            .starts_with("nebensound-cargo-v2b-xtask-ubuntu-latest-"),
         "{xtask}"
     );
     assert!(
         xtask["cache"]["path"]
             .as_str()
             .unwrap()
-            .ends_with("\n~/.cargo/git/db/"),
+            .ends_with("\ntarget/\nxtask/target/"),
         "{xtask}"
     );
     assert_eq!(shown.len(), 4, "{shown:#?}");
@@ -344,7 +344,7 @@ fn a_unit_below_the_root_builds_into_its_own_target() {
         rust["cache"]["path"]
             .as_str()
             .unwrap()
-            .ends_with("\n~/.cargo/git/db/"),
+            .ends_with("\ncrates/app/target/"),
         "{rust}"
     );
     // No xtask, no entry for it.
@@ -669,10 +669,8 @@ fn an_executing_entry_sets_up_its_check_and_runs_it() {
     on_github.push(("GITHUB_ACTIONS", "true"));
     let (text, code) = computer.job(&root, &rust, &on_github);
     assert_eq!(code, 1, "{text}");
-    assert!(
-        text.contains("::group::The Cargo cache\n::endgroup::"),
-        "{text}"
-    );
+    assert!(!text.contains("::group::The Cargo cache"), "{text}");
+    assert!(deps.join("demo-2b").exists());
 }
 
 /// This repository, as the tool's tests find it.
