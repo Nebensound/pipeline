@@ -4,6 +4,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::process::Command;
 
@@ -36,6 +37,22 @@ fn logged(workflow: bool, write: impl FnOnce(&mut Log<'_>)) -> String {
     write(&mut log);
     drop(log);
     String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn what_a_step_hands_the_tool_is_named_by_its_prefix() {
+    for name in [
+        "NEBENSOUND_PULL_REQUEST",
+        "NEBENSOUND_TITLE",
+        "NEBENSOUND_BODY",
+        "NEBENSOUND_PRE_BRANCH",
+        "NEBENSOUND_NAME",
+    ] {
+        assert!(workflow::handed_in(OsStr::new(name)), "{name}");
+    }
+    for name in ["XNEBENSOUND_", "NEBENSOUND", "GITHUB_STEP_SUMMARY", "PATH"] {
+        assert!(!workflow::handed_in(OsStr::new(name)), "{name}");
+    }
 }
 
 #[test]

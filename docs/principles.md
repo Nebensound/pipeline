@@ -210,12 +210,15 @@ grants more permissions than any job asks for, so that later parts need no
 change in every repository (see [Calling the workflow](calling.md#permissions));
 no job uses them today.
 
-The jobs of the checks hold no secret and no token that can write. On a pull
-request from a fork GitHub hands every job a token that only reads and no
-secret, whatever the caller grants, and such a run of a first-time contributor
-waits for a maintainer's approval; the workflow uses no
-`pull_request_target`. A cache a pull request's run saves is seen only by the
-runs of that pull request.
+The jobs of the checks hold no secret and no token that can write, in every
+repository and for every pull request, a fork's included, whatever the
+repository's settings for forks: each asks for `contents: read` only, and the
+workflow declares no secret and hands none to a step. Whether a fork's run
+waits for a maintainer's approval is the repository's setting (this
+repository's is in
+[its settings](repository-settings.md#workflow-runs-from-forks)); the workflow
+uses no `pull_request_target`. A cache a pull request's run saves is seen only
+by the runs of that pull request.
 
 ## What does not hold yet
 

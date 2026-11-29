@@ -39,6 +39,16 @@ use crate::versions::PullRequest;
 /// changing the variables of the process every test shares.
 pub type Variables<'a> = &'a dyn Fn(&str) -> Option<String>;
 
+/// Whether a variable is one a step of the workflow hands the tool: every one
+/// whose name starts with `NEBENSOUND_`, such as `NEBENSOUND_PULL_REQUEST`.
+/// They are the tool's input, and no program that runs code of the repository
+/// inherits them: a test of the repository that starts the tool would read
+/// them as its own, and its code has no use for the run's pull request.
+#[must_use]
+pub fn handed_in(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy().starts_with("NEBENSOUND_")
+}
+
 /// A variable that is set and not empty.
 #[must_use]
 pub fn given(variables: Variables<'_>, name: &str) -> Option<String> {

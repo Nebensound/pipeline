@@ -26,8 +26,9 @@
 //! ([`VARIABLES`], [`REMOVED`]): uv keeps its cache, the Python it installs,
 //! the links it would put on a `PATH` and the project's environment in the
 //! check's folder, takes only a Python it downloads itself, and prints no
-//! progress bars; no interpreter writes bytecode into the checkout, and no
-//! variable of the computer steers which Python runs or what it imports. Other
+//! progress bars; no interpreter writes bytecode into the checkout, no
+//! variable of the computer steers which Python runs or what it imports, and
+//! none a step of the workflow hands the tool reaches the project's code. Other
 //! settings still apply, and the check does not hunt them down: the variables
 //! of uv it does not set, such as an index, and uv's configuration files in
 //! the user's folders. A hosted runner has none, so they are ways a run on a
@@ -64,6 +65,7 @@ use crate::path::RelativePath;
 use crate::report::shown;
 use crate::setup::fetch;
 use crate::setup::install::search_path_with;
+use crate::workflow;
 
 /// The variables every program of the check gets, each with the folder in the
 /// check's folder it names, or its value.
@@ -349,12 +351,15 @@ fn steps(session: &mut Session<'_, '_, '_>, paths: &Paths, taken: &[String]) -> 
 }
 
 /// A command that starts `program` in `dir` with this search path, with the
-/// settings of [`VARIABLES`] and without those of [`REMOVED`], and with
-/// nothing on its standard input.
+/// settings of [`VARIABLES`], without those of [`REMOVED`] and those a step
+/// of the workflow hands the tool ([`workflow::handed_in`]), and with nothing
+/// on its standard input.
 fn command(paths: &Paths, program: impl AsRef<OsStr>, dir: &Path, search: &OsStr) -> Command {
     let mut command = Command::new(program);
     command
         .current_dir(dir)
+        .env_clear()
+        .envs(std::env::vars_os().filter(|(name, _)| !workflow::handed_in(name)))
         .env("PATH", search)
         .stdin(Stdio::null());
     for name in REMOVED {

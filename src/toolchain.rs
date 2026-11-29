@@ -6,8 +6,8 @@
 //! rustc and rustup ([`steers`]), so that no setting that comes as a variable
 //! changes what a check finds or what a build hands on, and without those a
 //! step of the workflow hands the tool itself (`NEBENSOUND_*`, such as the
-//! pull request of the run): they are the tool's input, and a test of the
-//! repository that starts the tool would read them as its own. A variable a caller
+//! pull request of the run, [`workflow::handed_in`]), as every program that
+//! runs code of the repository, the Python check's as well. A variable a caller
 //! sets on the command it gets, such as the toolchain it names in
 //! `RUSTUP_TOOLCHAIN`, is set after the removals. Settings that come as files
 //! still apply, and the tool does not hunt them down: a directory override
@@ -21,6 +21,8 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::workflow;
+
 /// The variables that start like those that steer Cargo, rustc and rustup
 /// and are kept all the same: they say where Cargo and the toolchains are,
 /// not what they do.
@@ -30,14 +32,14 @@ pub const KEPT: &[&str] = &["CARGO_HOME", "RUSTUP_HOME"];
 /// or the tool itself, and is taken out of what the programs the tool starts
 /// inherit: every one whose name starts with `CARGO` or `RUST`, such as
 /// `RUSTFLAGS`, `CARGO_TARGET_DIR`, `RUSTUP_TOOLCHAIN` or
-/// `CARGO_INCREMENTAL`, less [`KEPT`], and every one whose name starts with
-/// `NEBENSOUND_`, such as `NEBENSOUND_PULL_REQUEST`. Whoever starts the
-/// toolchain sets what it needs itself.
+/// `CARGO_INCREMENTAL`, less [`KEPT`], and every one a step of the workflow
+/// hands the tool ([`workflow::handed_in`]). Whoever starts the toolchain sets
+/// what it needs itself.
 #[must_use]
 pub fn steers(name: &OsStr) -> bool {
-    let name = name.to_string_lossy();
-    ((name.starts_with("CARGO") || name.starts_with("RUST")) && !KEPT.contains(&name.as_ref()))
-        || name.starts_with("NEBENSOUND_")
+    let text = name.to_string_lossy();
+    ((text.starts_with("CARGO") || text.starts_with("RUST")) && !KEPT.contains(&text.as_ref()))
+        || workflow::handed_in(name)
 }
 
 /// A command that starts `program` in the folder `dir`, with the search path
