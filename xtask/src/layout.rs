@@ -1,33 +1,36 @@
-//! The register, the building blocks under `.github/actions/` and
-//! `nebensound.yml` say the same thing.
+//! The register, the building blocks under `.github/actions/`, the test cases
+//! of the checks under `cases/check/` and `nebensound.yml` say the same thing.
+//!
+//! A check has no block: it is an entry of the register, code of the tool and
+//! its test cases, in a folder of its own, `cases/check/<name>/`. Every check
+//! the tool runs, one whose register entry names its side (`kind`), has such a
+//! folder with at least one passing and one failing case, and every folder
+//! there belongs to such a check. The workflow names no check: its jobs of the
+//! checks run the entries the preparing job hands on, each the same call of
+//! the tool, so a check added to the register and the tool changes no workflow
+//! file. A check the register knows and the tool does not run fails by name in
+//! the job of the reading checks; that is the tool's, not a list here.
 //!
 //! A block's directory is named after its register entry, with the category in
-//! front: `check-<name>`, `version-<writer>`, `build-<name>`,
-//! `publish-<target>`, the dots of a target turned into hyphens. So the
-//! directory is the assignment, and no table has to be kept beside it.
+//! front: `version-<writer>`, `build-<name>`, `publish-<target>`, the dots of a
+//! target turned into hyphens. So the directory is the assignment, and no
+//! table has to be kept beside it.
 //!
-//! Every block belongs to a register entry, and every block of a check, a
-//! version writer or a build is called from a step of `nebensound.yml` that is
-//! named after the entry and switched on it, in exactly the form the workflow
-//! documents for its kind, and in the job of its kind: a check in the check
-//! job, a version writer and a build in the build job, every version writer
-//! above every build. A check or build step hands its block the plan of
-//! phase 0 exactly when the block's `action.yml` declares the input `plan`,
-//! since that is when the block's test cases get it. A check or a build the
-//! register knows and nobody has written yet has no directory: a step
-//! `Not written yet` fails for it by name, so the list of written checks in
-//! one such step and the list of written builds in another name exactly the
-//! checks and builds that have a block. Each list stands in the job of its
-//! kind, the one whose units it fails for: a list in another job leaves the
-//! units of its own kind without the step. A version writer is held the same
-//! way by the step `Version writers not written yet`, and a publish target by
-//! the step `Publish targets not written yet`, which also counts the targets
-//! the tool's release stage carries out itself ([`IN_RELEASE`]): those have no
-//! block. Every block brings its test
-//! cases, at least one passing and one failing, and each of its steps carries
-//! only the keys a thin block needs ([`BLOCK_STEP_KEYS`]). Beside the blocks
-//! lie only the workflow's own machinery ([`MACHINERY`]), which belongs to no
-//! register entry; it is called from `nebensound.yml` all the same.
+//! Every block belongs to a register entry, and every block of a version
+//! writer or a build is called from a step of `nebensound.yml` that is named
+//! after the entry and switched on it, in exactly the form the workflow
+//! documents for its kind, and in the job of the builds, every version writer
+//! above every build. A build step hands its block the plan of phase 0 exactly
+//! when the block's `action.yml` declares the input `plan`, since that is when
+//! the block's test cases get it. A build the register knows and nobody has
+//! written yet has no directory: the step `Not written yet` of the job of the
+//! builds fails for it by name, so its list of written builds names exactly
+//! the builds that have a block, and stands in the job whose units it fails
+//! for. Every block brings its test cases, at least one passing and one
+//! failing, and each of its steps carries only the keys a thin block needs
+//! ([`BLOCK_STEP_KEYS`]). Beside the blocks lie only the workflow's own
+//! machinery ([`MACHINERY`]), which belongs to no register entry; it is called
+//! from `nebensound.yml` all the same.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -37,7 +40,7 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::Error;
 use crate::action::Action;
-use crate::cases::{self, ACTIONS, Case, Expect};
+use crate::cases::{self, ACTIONS, CHECKS, Case, Expect};
 
 /// The directories under `.github/actions/` that are no building block: the
 /// workflow's own machinery.
@@ -49,29 +52,11 @@ pub const REGISTER: &str = "register.toml";
 /// The central workflow, from the repository root.
 pub const WORKFLOW: &str = ".github/workflows/nebensound.yml";
 
-/// The steps that fail for every check, and for every build, without a
-/// block. Which of the two a step is says its list: [`WRITTEN_CHECKS`] or
-/// [`WRITTEN_BUILDS`].
+/// The step that fails for every build without a block.
 const NOT_WRITTEN: &str = "Not written yet";
 
-/// The variable of a step [`NOT_WRITTEN`] that lists the written checks.
-const WRITTEN_CHECKS: &str = "WRITTEN_CHECKS";
-
-/// The variable of a step [`NOT_WRITTEN`] that lists the written builds.
+/// The variable of the step [`NOT_WRITTEN`] that lists the written builds.
 const WRITTEN_BUILDS: &str = "WRITTEN_BUILDS";
-
-/// The step that fails for every version writer without a block.
-const WRITERS_NOT_WRITTEN: &str = "Version writers not written yet";
-
-/// The step that fails for every publish target without a block.
-const TARGETS_NOT_WRITTEN: &str = "Publish targets not written yet";
-
-/// The publish targets the tool's call `release` carries out itself, in the
-/// job Publish, between the drafts and their publishing, and not a block in a
-/// step of its own: `release-assets` attaches the archives of the builds to
-/// the drafts, which take no file once they are published. Each is written,
-/// and has no block.
-pub const IN_RELEASE: &[&str] = &["release-assets"];
 
 /// The keys of a step that calls a block, in the form `nebensound.yml`
 /// documents for it. Any other key changes what the block does in the job:
@@ -91,20 +76,15 @@ const CALL_KEYS: &[&str] = &["if", "name", "uses", "with"];
 /// decision or a place into the block instead of the tool.
 pub const BLOCK_STEP_KEYS: &[&str] = &["name", "id", "shell", "env", "run", "uses", "with"];
 
-/// The input a step hands a check or build block: the unit's own path, so
-/// that every unit is checked and built where it lies.
+/// The input a step hands a build block: the unit's own path, so that every
+/// unit is built where it lies.
 const CALL_WITH: (&str, &str) = ("working-directory", "${{ matrix.path }}");
 
 /// The plan of phase 0: the one input of a version writer's block, and the
-/// one a step hands a check or build block beside [`CALL_WITH`] exactly when
-/// the block declares the input `plan`: a check that writes the versions it
-/// carries before it tests a package, or a build that labels what it builds
-/// with the unit's version. It says what the commit is, not where or how to
-/// check or build.
+/// one a step hands a build block beside [`CALL_WITH`] exactly when the block
+/// declares the input `plan`: a build that labels what it builds with the
+/// unit's version. It says what the commit is, not where or how to build.
 const CALL_PLAN: (&str, &str) = ("plan", "${{ needs.declare.outputs.plan }}");
-
-/// The matrix of the check job: one entry per unit that runs a check.
-const CHECK_JOB: &str = "${{ fromJSON(needs.declare.outputs.units) }}";
 
 /// The matrix of the build job: one entry per unit that builds in the run.
 const BUILD_JOB: &str = "${{ fromJSON(needs.declare.outputs.builds) }}";
@@ -123,15 +103,6 @@ struct Form {
     /// when the block declares the input `plan`.
     planned: bool,
 }
-
-/// A check runs after a check that failed before it, so that one run shows
-/// every finding of the unit.
-const CHECK: Form = Form {
-    job: CHECK_JOB,
-    switch: "${{ !cancelled() && contains(matrix.checks, '{}') }}",
-    with: &[CALL_WITH],
-    planned: true,
-};
 
 /// A version writer writes the versions of the plan before the unit's build,
 /// in the build job.
@@ -157,8 +128,20 @@ const BUILD: Form = Form {
 pub struct Layout {
     /// The building blocks, by directory name.
     pub blocks: Vec<String>,
+    /// The checks whose test cases are to run, by name: every folder under
+    /// `cases/check/` that belongs to a check the tool runs.
+    pub checks: Vec<String>,
     /// Every disagreement, one sentence each.
     pub problems: Vec<String>,
+}
+
+/// One folder under `cases/check/`: the test cases of one check.
+#[derive(Debug)]
+pub struct Folder {
+    /// Its name, which is the name of the check.
+    pub name: String,
+    /// Its test cases.
+    pub cases: Result<Vec<Case>, Error>,
 }
 
 /// One directory under `.github/actions/`.
@@ -179,8 +162,8 @@ pub struct Directory {
     pub cases: Result<Vec<Case>, Error>,
 }
 
-/// Compares the register, the blocks and `nebensound.yml` of the repository at
-/// `root`.
+/// Compares the register, the blocks, the test cases of the checks and
+/// `nebensound.yml` of the repository at `root`.
 ///
 /// # Errors
 ///
@@ -189,7 +172,8 @@ pub fn check(root: &Path) -> Result<Layout, Error> {
     let register = read(&root.join(REGISTER))?;
     let workflow = read(&root.join(WORKFLOW))?;
     let directories = directories(&root.join(ACTIONS))?;
-    compare(&register, &workflow, &directories)
+    let folders = folders(&root.join(CHECKS))?;
+    compare(&register, &workflow, &directories, &folders)
 }
 
 fn read(path: &Path) -> Result<String, Error> {
@@ -230,8 +214,38 @@ pub fn directories(dir: &Path) -> Result<Vec<Directory>, Error> {
                 action,
                 plan,
                 steps,
-                cases: cases::discover(&path),
+                cases: cases::discover(&path.join("tests")),
             }
+        })
+        .collect();
+    found.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(found)
+}
+
+/// Every folder under `dir`, the test cases of one check each, in the order
+/// of their names. Without `dir` there are none, and a check the tool runs is
+/// told that its cases are missing.
+///
+/// # Errors
+///
+/// When `dir` exists and cannot be listed.
+pub fn folders(dir: &Path) -> Result<Vec<Folder>, Error> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let entries = fs::read_dir(dir)
+        .map_err(|error| Error::new(format!("cannot list {}: {error}", dir.display())))?;
+    let mut found: Vec<Folder> = entries
+        .map_while(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .map(|path| Folder {
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            cases: cases::discover(&path),
         })
         .collect();
     found.sort_by(|left, right| left.name.cmp(&right.name));
@@ -245,16 +259,22 @@ struct Entry {
     name: String,
 }
 
-/// Every block name the register allows, with its entry, and the entries
-/// whose block names fall together.
-fn entries(register: &str) -> Result<(BTreeMap<String, Entry>, Vec<String>), Error> {
+/// What the register says to the layout: every block name it allows, with
+/// its entry, the entries whose block names fall together, and the checks
+/// the tool runs, those whose entry names their side.
+struct Entries {
+    blocks: BTreeMap<String, Entry>,
+    clashes: Vec<String>,
+    checks: BTreeSet<String>,
+}
+
+fn entries(register: &str) -> Result<Entries, Error> {
     let table: toml::Table = register
         .parse()
         .map_err(|error| Error::new(format!("the register is no TOML: {error}")))?;
     let mut blocks: BTreeMap<String, Entry> = BTreeMap::new();
     let mut clashes = Vec::new();
     for (category, prefix) in [
-        ("check", "check"),
         ("version", "version"),
         ("build", "build"),
         ("target", "publish"),
@@ -277,7 +297,19 @@ fn entries(register: &str) -> Result<(BTreeMap<String, Entry>, Vec<String>), Err
             }
         }
     }
-    Ok((blocks, clashes))
+    let checks = table
+        .get("check")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter(|(_, check)| check.get("kind").is_some())
+        .map(|(name, _)| name.clone())
+        .collect();
+    Ok(Entries {
+        blocks,
+        clashes,
+        checks,
+    })
 }
 
 /// A step of `nebensound.yml` that calls a block.
@@ -305,21 +337,14 @@ struct Call {
 struct Calls {
     /// The steps that call a block.
     steps: Vec<Call>,
-    /// The list of written checks, or why there is none.
-    written: Result<Vec<String>, String>,
-    /// The list of written version writers, or why there is none.
-    writers: Result<Vec<String>, String>,
     /// The list of written builds, or why there is none.
     builds: Result<Vec<String>, String>,
-    /// The list of written publish targets, or why there is none.
-    targets: Result<Vec<String>, String>,
-    /// Every list of written checks or builds that stands outside the job of
-    /// its kind, one sentence each.
+    /// Every list of written builds that stands outside the job of the
+    /// builds, one sentence each.
     misplaced: Vec<String>,
 }
 
-/// The steps that call a block, and the lists of written checks, version
-/// writers, builds and publish targets.
+/// The steps that call a block, and the list of written builds.
 fn calls(workflow: &str) -> Result<Calls, Error> {
     let documents = YamlLoader::load_from_str(workflow)
         .map_err(|error| Error::new(format!("nebensound.yml is no YAML: {error}")))?;
@@ -330,10 +355,7 @@ fn calls(workflow: &str) -> Result<Calls, Error> {
         return Err(Error::new("nebensound.yml has no jobs".to_owned()));
     };
     let mut found = Vec::new();
-    let mut written = Vec::new();
-    let mut writers = Vec::new();
     let mut builds = Vec::new();
-    let mut targets = Vec::new();
     let mut misplaced = Vec::new();
     let string = |yaml: &Yaml| yaml.as_str().unwrap_or_default().to_owned();
     for (key, job) in jobs {
@@ -362,38 +384,22 @@ fn calls(workflow: &str) -> Result<Calls, Error> {
                         .collect(),
                 });
             }
-            let env = &step["env"];
-            match text("name").as_str() {
-                NOT_WRITTEN => {
-                    for (variable, lists, job, what) in [
-                        (WRITTEN_CHECKS, &mut written, CHECK_JOB, "checks"),
-                        (WRITTEN_BUILDS, &mut builds, BUILD_JOB, "builds"),
-                    ] {
-                        if env[variable].is_badvalue() {
-                            continue;
-                        }
-                        lists.push(string(&env[variable]));
-                        if matrix.trim() != job {
-                            misplaced.push(format!(
-                                "nebensound.yml lists the written {what} in `{NOT_WRITTEN}` of a \
-                                 job whose matrix is not `{job}`: the units that run the {what} \
-                                 would not fail for one without a block"
-                            ));
-                        }
-                    }
+            let written = &step["env"][WRITTEN_BUILDS];
+            if text("name") == NOT_WRITTEN && !written.is_badvalue() {
+                builds.push(string(written));
+                if matrix.trim() != BUILD_JOB {
+                    misplaced.push(format!(
+                        "nebensound.yml lists the written builds in `{NOT_WRITTEN}` of a job \
+                         whose matrix is not `{BUILD_JOB}`: the units that run the builds would \
+                         not fail for one without a block"
+                    ));
                 }
-                WRITERS_NOT_WRITTEN => writers.push(string(&env["WRITTEN"])),
-                TARGETS_NOT_WRITTEN => targets.push(string(&env["WRITTEN"])),
-                _ => {}
             }
         }
     }
     Ok(Calls {
         steps: found,
-        written: listed(&written, NOT_WRITTEN, WRITTEN_CHECKS, "checks"),
-        writers: listed(&writers, WRITERS_NOT_WRITTEN, "WRITTEN", "version writers"),
         builds: listed(&builds, NOT_WRITTEN, WRITTEN_BUILDS, "builds"),
-        targets: listed(&targets, TARGETS_NOT_WRITTEN, "WRITTEN", "publish targets"),
         misplaced,
     })
 }
@@ -424,26 +430,29 @@ fn names_of(list: Result<Vec<String>, String>, problems: &mut Vec<String>) -> BT
     }
 }
 
-/// Compares the three.
+/// Compares the four.
 ///
 /// # Errors
 ///
 /// When the register is no TOML, or `nebensound.yml` no workflow.
-pub fn compare(register: &str, workflow: &str, directories: &[Directory]) -> Result<Layout, Error> {
-    let (entries, mut problems) = entries(register)?;
+pub fn compare(
+    register: &str,
+    workflow: &str,
+    directories: &[Directory],
+    folders: &[Folder],
+) -> Result<Layout, Error> {
+    let Entries {
+        blocks: entries,
+        clashes: mut problems,
+        checks: runs,
+    } = entries(register)?;
     let Calls {
         steps: calls,
-        written,
-        writers,
         builds,
-        targets,
         misplaced,
     } = calls(workflow)?;
     problems.extend(misplaced);
-    let written = names_of(written, &mut problems);
-    let writers = names_of(writers, &mut problems);
     let builds = names_of(builds, &mut problems);
-    let targets = names_of(targets, &mut problems);
     let names: BTreeSet<&str> = directories.iter().map(|dir| dir.name.as_str()).collect();
     let mut blocks = Vec::new();
 
@@ -459,6 +468,13 @@ pub fn compare(register: &str, workflow: &str, directories: &[Directory]) -> Res
             }
             continue;
         }
+        if let Some(check) = name.strip_prefix("check-") {
+            problems.push(format!(
+                "`{name}` is a building block of a check, and a check has none: it is an entry \
+                 of the register, code of the tool and its test cases under {CHECKS}/{check}/"
+            ));
+            continue;
+        }
         let Some(entry) = entries.get(name) else {
             problems.push(format!(
                 "`{name}` belongs to no register entry, and it is no machinery of the workflow \
@@ -468,15 +484,14 @@ pub fn compare(register: &str, workflow: &str, directories: &[Directory]) -> Res
             continue;
         };
         blocks.push(name.to_owned());
-        let (form, list, step) = match entry.category {
-            "check" => (&CHECK, &written, NOT_WRITTEN),
-            "version" => (&VERSION, &writers, WRITERS_NOT_WRITTEN),
-            "build" => (&BUILD, &builds, NOT_WRITTEN),
+        let form = match entry.category {
+            "version" => &VERSION,
+            "build" => &BUILD,
             category => {
                 problems.push(format!(
                     "`{name}` is a block for the {category} `{}`, and the xtask knows only how \
-                     a check, a version writer and a build are called and tested; it has to \
-                     learn the other kind first",
+                     a version writer and a build are called and tested; it has to learn the \
+                     other kind first",
                     entry.name
                 ));
                 continue;
@@ -484,28 +499,13 @@ pub fn compare(register: &str, workflow: &str, directories: &[Directory]) -> Res
         };
         problems.extend(held(name, &entry.name, form, &dir.plan, &called));
         problems.extend(foreign_keys(name, &dir.steps));
-        if !list.contains(&entry.name) {
+        if entry.category == "build" && !builds.contains(&entry.name) {
             problems.push(format!(
-                "`{name}` exists, but `{step}` still fails for `{}`",
+                "`{name}` exists, but `{NOT_WRITTEN}` still fails for `{}`",
                 entry.name
             ));
         }
-        match &dir.cases {
-            Err(error) => problems.push(error.to_string()),
-            Ok(cases) => {
-                for (kind, failing) in [("passing", false), ("failing", true)] {
-                    let any = cases
-                        .iter()
-                        .any(|case| matches!(case.expect, Expect::Fail(_)) == failing);
-                    if !any {
-                        let folder = if failing { "fail" } else { "pass" };
-                        problems.push(format!(
-                            "`{name}` has no {kind} test case under tests/{folder}/"
-                        ));
-                    }
-                }
-            }
-        }
+        problems.extend(without_kind(&dir.cases, &format!("`{name}`"), "tests"));
     }
     problems.extend(order(&entries, &calls));
     for call in &calls {
@@ -516,36 +516,75 @@ pub fn compare(register: &str, workflow: &str, directories: &[Directory]) -> Res
             ));
         }
     }
-    let targets: BTreeSet<String> = targets
-        .into_iter()
-        .filter(|target| !IN_RELEASE.contains(&target.as_str()))
-        .collect();
-    for (list, prefix, step, what) in [
-        (&written, "check", NOT_WRITTEN, ""),
-        (&builds, "build", NOT_WRITTEN, "the build "),
-        (&writers, "version", WRITERS_NOT_WRITTEN, ""),
-        (&targets, "publish", TARGETS_NOT_WRITTEN, ""),
-    ] {
-        problems.extend(without_block(list, &names, prefix, step, what));
+    for name in builds
+        .iter()
+        .filter(|name| !names.contains(format!("build-{name}").as_str()))
+    {
+        problems.push(format!(
+            "`{NOT_WRITTEN}` counts the build `{name}` as written, but it has no block"
+        ));
     }
-    Ok(Layout { blocks, problems })
+    let (checks, cases) = held_cases(&runs, folders);
+    problems.extend(cases);
+    Ok(Layout {
+        blocks,
+        checks,
+        problems,
+    })
 }
 
-/// Every name a list of written ones counts that has no block, one sentence
-/// each. A block is named after its entry with the dots turned into hyphens,
-/// as a target such as `crates.io` is.
-fn without_block<'a>(
-    list: &'a BTreeSet<String>,
-    names: &'a BTreeSet<&str>,
-    prefix: &'a str,
-    step: &'a str,
-    what: &'a str,
-) -> impl Iterator<Item = String> + 'a {
-    list.iter()
-        .filter(move |name| {
-            !names.contains(format!("{prefix}-{}", name.replace('.', "-")).as_str())
+/// The checks whose cases are to run, and what is wrong with the folders of
+/// the cases: a check the tool runs (`runs`) without a folder, a folder of a
+/// check the tool does not run, and a folder without a passing or a failing
+/// case.
+fn held_cases(runs: &BTreeSet<String>, folders: &[Folder]) -> (Vec<String>, Vec<String>) {
+    let mut problems = Vec::new();
+    let mut checks = Vec::new();
+    let found: BTreeSet<&str> = folders.iter().map(|folder| folder.name.as_str()).collect();
+    for name in runs.iter().filter(|name| !found.contains(name.as_str())) {
+        problems.push(format!(
+            "the check `{name}` has no test cases: they belong under {CHECKS}/{name}/pass/ and \
+             {CHECKS}/{name}/fail/"
+        ));
+    }
+    for folder in folders {
+        let name = &folder.name;
+        if !runs.contains(name) {
+            problems.push(format!(
+                "{CHECKS}/{name}/ belongs to no check the tool runs: the register has no check \
+                 `{name}` that names its side"
+            ));
+            continue;
+        }
+        checks.push(name.clone());
+        problems.extend(without_kind(
+            &folder.cases,
+            &format!("the check `{name}`"),
+            &format!("{CHECKS}/{name}"),
+        ));
+    }
+    (checks, problems)
+}
+
+/// What is wrong with the cases of `what`, which lie under `place`: they
+/// cannot be read, or there is no passing or no failing one among them.
+fn without_kind(cases: &Result<Vec<Case>, Error>, what: &str, place: &str) -> Vec<String> {
+    let cases = match cases {
+        Ok(cases) => cases,
+        Err(error) => return vec![error.to_string()],
+    };
+    [("passing", false), ("failing", true)]
+        .into_iter()
+        .filter(|(_, failing)| {
+            !cases
+                .iter()
+                .any(|case| matches!(case.expect, Expect::Fail(_)) == *failing)
         })
-        .map(move |name| format!("`{step}` counts {what}`{name}` as written, but it has no block"))
+        .map(|(kind, failing)| {
+            let folder = if failing { "fail" } else { "pass" };
+            format!("{what} has no {kind} test case under {place}/{folder}/")
+        })
+        .collect()
 }
 
 /// Every step of the block `name` that carries a key outside

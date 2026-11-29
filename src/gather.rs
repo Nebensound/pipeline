@@ -1,7 +1,7 @@
 //! `nebensound-repo gather`: the one result of the checks and the one result
 //! of the builds, as the closing jobs `Check` and `Build` give them.
 //!
-//! A matrix gives one result per unit, and those names change with the
+//! A matrix gives one result per job, and those names change with the
 //! repository; a ruleset can only require a name that stays. So `Check` and
 //! `Build` each turn the results of the jobs they wait for into one. They read
 //! nothing of the repository: what they are handed is what GitHub says of
@@ -10,6 +10,10 @@
 //! The preparing job `Declare` decides which jobs start. When it does not
 //! pass, whether for an error of phase 0 or for one in the versions of a pull
 //! request, nothing starts, and both fail and name it as the place to look.
+//!
+//! `Check` does not repeat which check failed: the job that failed stands red
+//! in the list of the run, and the job `Check files` writes its table of check
+//! by unit into the summary of the run. It says where to look.
 
 use clap::ValueEnum;
 
@@ -43,8 +47,13 @@ impl Outcome {
 }
 
 /// The result of the checks, from how the preparing job (`declare`) and the
-/// jobs of the units (`checks`) ended: whether it passes. A plan that starts no check
-/// skips the jobs of the units, and that passes.
+/// jobs of the checks (`checks`) ended: whether it passes.
+///
+/// It passes only when both passed. When Declare passes, it hands on the
+/// entry of the reading checks in every run, so the jobs of the checks are
+/// never left out by design: skipped, as cancelled, is no pass. A ruleset
+/// counts a skipped required check as passed, so this job runs whatever
+/// happened before it and fails unless everything it waits for passed.
 pub fn checks(declare: Outcome, checks: Outcome, log: &mut Log<'_>) -> bool {
     if declare != Outcome::Success {
         log.error(&format!(
@@ -56,16 +65,21 @@ pub fn checks(declare: Outcome, checks: Outcome, log: &mut Log<'_>) -> bool {
     }
     match checks {
         Outcome::Success => {
-            log.line("Every check the plan started passed.");
+            log.line("Every job of the checks passed.");
             true
         }
         Outcome::Skipped => {
-            log.line("The plan starts no check here; there was nothing to do.");
-            true
+            log.error(
+                "The jobs of the checks did not run, though Declare passed and always hands on \
+                 the job Check files, so nothing was checked.",
+            );
+            false
         }
         other => {
             log.error(&format!(
-                "At least one check did not pass ({}).",
+                "At least one job of the checks did not pass ({}). The job that did not pass \
+                 stands in the list of this run with its log, and the job Check files writes a \
+                 table of every reading check by unit into the summary of the run.",
                 other.as_str()
             ));
             false

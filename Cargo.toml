@@ -12,14 +12,14 @@
 
 # One workspace, one lockfile: the tool and the xtask of this repository. A
 # Cargo command at the root without `--package` or `--workspace` builds the
-# tool alone. The test cases of the building blocks are Cargo projects of their
-# own, each judged as a repository of its own; everything below
-# `.github/actions` stays out of this workspace, so that Cargo, run inside a
-# case, finds the case and not this workspace.
+# tool alone. The test cases of the checks and of the building blocks are Cargo
+# projects of their own, each judged as a repository of its own; everything
+# below `cases` and `.github/actions` stays out of this workspace, so that
+# Cargo, run inside a case, finds the case and not this workspace.
 [workspace]
 members         = ["xtask"]
 default-members = ["."]
-exclude         = [".github/actions"]
+exclude         = [".github/actions", "cases"]
 
 [package]
 name         = "nebensound-repo"

@@ -37,7 +37,7 @@ reason = "drawn in an editor that writes it; no tool here formats it"
 - The `#:schema` line gives an editor the
   [JSON Schema of the file](../schemas/nebensound-declaration.json),
   for completion and for marking an unknown key where it is written. The
-  `check-toml` building block checks the file against the same schema whether
+  TOML check checks the file against the same schema whether
   the line is there or not, and always against the schema of the version the
   caller pins, while the line points at `main` and can run ahead of that
   version (see [Calling the workflow](calling.md#the-schema-line-runs-ahead-of-the-pin)).
@@ -167,7 +167,9 @@ A default for components, offered only on request: a component that leaves its
 ### `[component.<name>]`
 
 The name is the key of the table. It identifies the unit in the report of phase
-0, in the plan and in the name of its job (`nebensound / Check component <name>`).
+0, in the plan and in the names of its jobs (such as
+`nebensound / Check rust (component <name>)` and
+`nebensound / Build component <name>`).
 A name holds lowercase letters, digits, `-` and `.`, starts and ends on a letter
 or digit, and holds no `..`; it is meant to survive a Git tag, a file name, a
 shell argument and a URL without quoting. No two units may share a name,
@@ -232,7 +234,7 @@ only once.
 | `reason` | string | required | Why nobody looks there. It must say something: a blank reason is an error. |
 
 An exclusion takes the file out of phase 0 and out of its check alike: every
-building block checks exactly the files `nebensound-repo files <check> <unit>`
+check checks exactly the files `nebensound-repo files <check> <unit>`
 names, and those are the unit's files less what `[[exclude]]` takes out.
 
 Rust code is excluded by the package, never by the file. An entry that takes a
@@ -241,14 +243,14 @@ that holds its `Cargo.toml`, is an error (see
 [`partial-package-exclusion`](#partial-package-exclusion)). Inside a package,
 Rust has its own means: `#[rustfmt::skip]`, `#[coverage(off)]` with a
 justification, `#[allow(...)]`. A package excluded as a whole is meant for code
-of others inside the repository, such as a vendored copy: `check-rust` leaves it
+of others inside the repository, such as a vendored copy: the Rust check leaves it
 out of every step and compiles it only as a dependency of others (see
-[the README](../README.md#check-rust)), and every run names it with its reason.
+[the README](../README.md#rust)), and every run names it with its reason.
 A package in a Git submodule cannot be excluded this way: phase 0 sees the files
 Git tracks, where a submodule is a single entry, and the gate checks out no
 submodules.
 
-`[[exclude]]` is the only way out of a check: a tool's own ignore setting takes nothing out of a building block, and
+`[[exclude]]` is the only way out of a check: a tool's own ignore setting takes nothing out of a check, and
 phase 0 fails on every file such a setting takes out that no `[[exclude]]` entry
 does (see [`unexcused-ignore`](#unexcused-ignore) and
 [the README](../README.md#exclusions)).
@@ -371,7 +373,7 @@ a person takes the step to `0.1.0` or `1.0.0`; no commit message leads to
 `1.0.0`. It is three numbers, as `"1.0.0"`, without a leading zero, a prefix
 such as `v` or a suffix. Anything else, a pre-release part such as `-pre.1`
 included, stops phase 0, as described under
-[When the file cannot be read](#when-the-file-cannot-be-read), and `check-toml`
+[When the file cannot be read](#when-the-file-cannot-be-read), and the TOML check
 marks it at its line and column. How the value takes effect is described under
 [How a version is resolved](#how-a-version-is-resolved).
 
@@ -781,8 +783,8 @@ write the path without the character.
 
 Error. A file is not excluded, and no check in the register covers its kind.
 Exclude it with a reason if nobody should look at it. If it is a kind of file
-that belongs checked, the register needs a check for it, if need be one whose
-building block fails until it is written. A `.gitkeep` or `.keep` that holds
+that belongs checked, the register needs a check for it, if need be one that
+fails by name until it is written. A `.gitkeep` or `.keep` that holds
 content lands here too: empty it, or give it a name that says what it is.
 
 ### `childless-generator`
@@ -992,11 +994,11 @@ already, so nothing there is held to it.
 ### `unexcused-ignore`
 
 Error. A tool's own setting takes a file out of what that tool reads in a
-building block (a line of `.prettierignore`, for example), and no `[[exclude]]`
-entry takes it out. The building block checks the file all the same, since it
+check (a line of `.prettierignore`, for example), and no `[[exclude]]`
+entry takes it out. The check checks the file all the same, since it
 reads no such setting; run by hand, the tool would skip it. Give the file an
 `[[exclude]]` entry with a reason, or let the setting keep it in. A lockfile
-the register names is never reported: no building block hands a lockfile to
+the register names is never reported: no check hands a lockfile to
 Prettier, and Taplo lints without its configuration, so taking one out takes
 nothing out of a check. A `.rs` file
 that rustfmt's `ignore` takes out is excused only by an entry that takes out its
@@ -1004,7 +1006,7 @@ whole package (see
 [`partial-package-exclusion`](#partial-package-exclusion)); inside a package,
 `#[rustfmt::skip]` is the means. A Python file that holds `# ruff: noqa`
 without rule codes takes itself out of Ruff's linter, which honours the line in
-`check-python` as well: give the file an `[[exclude]]` entry, or switch single
+the Python check as well: give the file an `[[exclude]]` entry, or switch single
 rules off instead (`# ruff: noqa: <code>`). A file that the default list of
 Ruff's or Pyright's `exclude` leaves out, such as one below `node_modules`, is
 never reported. An `include` of Ruff or Pyright is reported where it leaves
@@ -1228,7 +1230,7 @@ root of a checkout of this repository:
 cargo run --quiet -- -C <repository> check                 # the whole report
 cargo run --quiet -- -C <repository> explain <path>        # what holds for one path, and why
 cargo run --quiet -- -C <repository> plan                  # what a run would start
-cargo run --quiet -- -C <repository> files <check> <unit>  # what one building block checks
+cargo run --quiet -- -C <repository> files <check> <unit>  # what one check checks there
 cargo run --quiet -- -C <repository> excluded-packages     # the Rust packages taken out as a whole
 cargo run --quiet -- -C <repository> setup                 # find or install the programs its checks call
 ```

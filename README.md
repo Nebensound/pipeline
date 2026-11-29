@@ -7,12 +7,15 @@ publishes what that declaration says.
 ## What it is
 
 - **One reusable workflow**, which a repository calls.
-- **Its building blocks.** Each block performs one step and is named after its
-  entry in the register, with the category in front: `version-<writer>`,
-  `check-<name>`, `build-<name>`, `publish-<target>`.
+- **The checks.** A check is an entry of the register, code of the tool and its
+  test cases. The workflow names none: its jobs of the checks each run one
+  entry the tool hands on.
+- **The building blocks of the builds.** Each block performs one step and is
+  named after its entry in the register, with the category in front:
+  `version-<writer>`, `build-<name>`, `publish-<target>`.
 - **The tool `nebensound-repo`.** It reads a repository's declaration, checks
-  it against the tree and tells the workflow which blocks to run for which part
-  of the repository.
+  it against the tree, tells the workflow which jobs to start for which part of
+  the repository, and runs the checks.
 
 The commands of `nebensound-repo` are limited to the tasks of a repository. The
 tool has no external subcommands and never starts a program because a
@@ -159,22 +162,26 @@ of a pull request, keeps a read token. Why the caller grants more is in
 A run reports as `nebensound / Declare` (the preparing job: phase 0, the
 declaration read and checked against the tree, and the version of every unit,
 as a table in the summary of the run; when it fails, nothing after it starts),
-one job per unit that runs a check
-(`nebensound / Check repository`, `nebensound / Check component <name>`),
-`nebensound / Check`, which sums the units up, one job per unit that builds
-and has a version of the run, that is, one the commit touches
-(`nebensound / Build repository`, `nebensound / Build component <name>`), for a
-build with targets one per target with the target behind the name, and
-`nebensound / Build`, which sums the builds up. After a push to `main`,
-`nebensound / Publish` tags and releases every unit with a version of the run,
-and attaches the archives of its build to the release of a unit that publishes
-to `release-assets` before that release is published (see
-[the phases](docs/phases.md#publish)). A ruleset requires
-`nebensound / Check` and `nebensound / Build`. A check
-or a build the register knows but that has no building block yet fails by name
-in the step `Not written yet` of its unit's job, and a version writer or a
-publish target without one in the step `Version writers not written yet` or
-`Publish targets not written yet` of `nebensound / Check`.
+then the jobs of the checks: `nebensound / Check files`, which runs every check
+that only reads the repository's files, in every unit, and writes a table of
+check by unit into the summary of the run; one job for each check that runs
+code of the repository, once per unit it runs in
+(`nebensound / Check rust (repository)`,
+`nebensound / Check python (component <name>)`); and `nebensound / Check xtask`
+where the repository has an xtask. `nebensound / Check` sums the jobs of the
+checks up. Then one job per unit that builds and has a version of the run, that
+is, one the commit touches (`nebensound / Build repository`,
+`nebensound / Build component <name>`), for a build with targets one per target
+with the target behind the name, and `nebensound / Build`, which sums the
+builds up. After a push to `main`, `nebensound / Publish` tags and releases
+every unit with a version of the run, and attaches the archives of its build to
+the release of a unit that publishes to `release-assets` before that release is
+published (see [the phases](docs/phases.md#publish)). A ruleset requires
+`nebensound / Check` and `nebensound / Build`. A check the register knows that
+the tool does not run yet, and a build, a version writer or a publish target the
+run asks for that nobody has written, fails by name in
+`nebensound / Check files`; a build without its block fails in the step
+`Not written yet` of its job as well.
 
 This repository calls the workflow the same way, with one difference: its own
 [`gate.yml`](.github/workflows/gate.yml) calls the workflow at the commit that
@@ -183,49 +190,59 @@ The tool `nebensound-repo` is the package at the root of this repository, and
 the xtask the other member of its one Cargo workspace, so the repository unit is
 the tool and its version the tool's: its declaration selects the version writer
 `cargo`, the Rust check over the workspace, the build `cargo-release` and
-Dependabot for Cargo, the parts of the preset `rust-binary` that have a
-building block. Its tags `vX.Y.Z` are the only ones. Every pull request and
+Dependabot for Cargo, the parts of the preset `rust-binary` that are written. Its tags `vX.Y.Z` are the only ones. Every pull request and
 every push to `main` builds the tool for each target of `cargo-release`, and
 each binary has to print the version of the run. Every merge to `main` touches
 the repository and is released in full, as `vX.Y.Z`, the latest release, with
 nothing attached yet. The build `cargo-package` is held to its test cases
 instead.
 
-## Building blocks
+## The checks
 
-Every check block checks one unit, and exactly the files `nebensound-repo files
+A check is an entry of the register, code of the tool and its test cases; it
+has no building block and no step of its own. The preparing job hands on one
+entry per job of the checks, and every such job is the same call of the tool
+with its entry, `nebensound-repo job <entry>`, which works out everything else
+from the repository at the commit of the run (see
+[the tool](docs/tool.md#the-entries-of-the-checks)). The register says on which
+side a check is: a reading check runs only programs of the pipeline on the
+repository's files and runs in `Check files`, with every other reading check of
+every unit; an executing check runs code of the repository and runs in a job of
+its own for each unit it runs in. The two never share a job, and only passed or
+failed leaves one. A check added to the register and the tool changes no
+workflow file.
+
+Every check checks one unit, and exactly the files `nebensound-repo files
 <check> <unit path>` names: the files Git tracks below the unit's path whose
 extension the register gives that check, less what an `[[exclude]]` entry of
 the declaration takes out. A file nobody committed is not judged, and a
-committed one is not missed. Each finding is an annotation on its file. A
-version writer writes the versions of the plan, and a build block builds one
-unit (see [`build-cargo-package`](#build-cargo-package),
-[`build-cargo-release`](#build-cargo-release) and
-[`build-docker`](#build-docker)).
+committed one is not missed. Each finding is an annotation on its file.
 
-The unit job gets the tool the same way `Declare` does
+Every job of the checks gets the tool the same way `Declare` does
 ([`.github/actions/tool`](.github/actions/tool)): the verified binary of the
 release on the pinned commit, or, where there is none, a build from source that
 comes from the cache phase 0 fills and is built only when the cache misses. So
 do the build jobs and the closing jobs `Check` and `Build`, whose steps are
-calls of the tool as well. The list does not travel through a job output, which
-is limited in size.
+calls of the tool as well. The list of files does not travel through a job
+output, which is limited in size. A job of the checks checks out the commit at
+hand, and the whole history only for an entry that resolves the versions from
+it: the Rust check, whose package test writes them.
 
-The checks for CSS, Dockerfiles, HTML, JSON, Markdown, TOML and YAML run from
-the tool. Their blocks do two things:
+For each check it runs, the call does two things:
 `nebensound-repo setup --pinned --with-runtimes <check>` puts the pinned
 version of every program the check calls into the tool's folder in the cache
 directory, with a runtime one of them needs where the runner has none that is
-new enough, and `nebensound-repo run <check> <unit path>` runs the
-check over exactly the files `files` names. `run` starts the programs the
-register pins with the flags described below, each part even when one before it
-failed, and reports every finding with its file, and its line and column where
-the program gives them: as an annotation in a workflow run, and as a line that
-starts with `file:line:col:` elsewhere. A finding that fails nothing, such as a
-Hadolint finding below the failure threshold, is a warning. What the programs
-print stands in the output as well.
+new enough, and `nebensound-repo run <check> <unit path>` runs the check over
+exactly the files `files` names. `run` starts the programs the register pins
+with the flags described below, each part even when one before it failed, and
+reports every finding with its file, and its line and column where the program
+gives them: as an annotation in a workflow run, and as a line that starts with
+`file:line:col:` elsewhere. A finding that fails nothing, such as a Hadolint
+finding below the failure threshold, is a warning. What the programs print
+stands in the output as well. `Check files` groups its log by check and writes
+a table of check by unit into the log and into the summary of the run.
 
-The same call runs a check on a developer's computer, on Linux and macOS alike,
+The same `run` checks on a developer's computer, on Linux and macOS alike,
 once `nebensound-repo setup` has put the programs in place. `run` installs
 nothing: it takes the pinned copy of a program first and the computer's
 otherwise, and fails with a pointer to `setup` where there is neither, while
@@ -239,12 +256,12 @@ judges itself and starts no program for it. What `run` hands the programs, the
 schemas for Taplo and for the Dependabot configuration and the pipeline's
 linter defaults, is compiled into the tool.
 
-### `check-css`
+### `css`
 
-[`.github/actions/check-css`](.github/actions/check-css) checks every `.css`
-and `.scss` file of the unit through `nebensound-repo run css`:
+The check `css` reads; it checks every `.css` and `.scss` file of the unit
+through `nebensound-repo run css`:
 
-- Formatted the way Prettier writes it, run as in `check-json`.
+- Formatted the way Prettier writes it, run as in [`json`](#json).
 - No Stylelint finding, with the repository's configuration laid over the
   pipeline's default, `stylelint-config-standard`, and for `.scss`
   `stylelint-config-standard-scss` read with `postcss-scss` (see
@@ -264,10 +281,9 @@ pinned Stylelint, since it calls Stylelint's internals, and starts it on its
 runtime, Node.js. Both parts run even when the other failed, so one run shows
 every finding.
 
-### `check-dockerfile`
+### `dockerfile`
 
-[`.github/actions/check-dockerfile`](.github/actions/check-dockerfile) checks
-every `Dockerfile`, `Containerfile` and `.dockerfile` file of the unit with
+The check `dockerfile` reads; it checks every `Dockerfile`, `Containerfile` and `.dockerfile` file of the unit with
 dockerfmt 1.0.0 and Hadolint 2.15.1, the release binaries the register pins by
 SHA-256, through `nebensound-repo run dockerfile`. Building the image, scanning
 it and running it belong to the build.
@@ -289,14 +305,13 @@ it and running it belong to the build.
 
 Both parts run even when the other failed, so one run shows every finding.
 
-### `check-html`
+### `html`
 
-[`.github/actions/check-html`](.github/actions/check-html) checks every `.html`
-and `.htm` file of the unit through `nebensound-repo run html`. HTML that a
+The check `html` reads; it checks every `.html` and `.htm` file of the unit through `nebensound-repo run html`. HTML that a
 build generates is checked like written HTML once it is committed; the build
 output of a run is not.
 
-- Formatted the way Prettier writes it, run as in `check-json`.
+- Formatted the way Prettier writes it, run as in [`json`](#json).
 - Every page carries a title (`page/title`), a description
   (`<meta name="description">`, `page/description`), exactly one `h1`
   (`page/one-h1`), and alternative text on every image (`page/image-alt`; an
@@ -312,7 +327,7 @@ output of a run is not.
   `<head>` for a missing title or description, the `<body>` for a missing
   `h1`), with the rule and what is missing.
 - Every link into the repository leads to a file and an `id` that exist,
-  lychee run as in `check-markdown`, with the same `lychee.toml` handling: a
+  lychee run as in [`markdown`](#markdown), with the same `lychee.toml` handling: a
   stylesheet or an image counts as much as an anchor. A link from the root of a
   site, such as `/style.css` or `/login`, is not checked, since where the site
   is served is not in the declaration; links to the outside are not checked in
@@ -327,10 +342,9 @@ is read by nothing, and phase 0 names it with the warning
 Prettier cannot read needs an `[[exclude]]` entry with its reason. Every part
 runs even when one before it failed, so one run shows every finding.
 
-### `check-json`
+### `json`
 
-[`.github/actions/check-json`](.github/actions/check-json) checks every
-`.json`, `.jsonc` and `.geojson` file of the unit, and every `composer.lock`,
+The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of the unit, and every `composer.lock`,
 `flake.lock` and `Pipfile.lock`:
 
 - `.json` and `.geojson` are strict JSON, exactly one value per file. The tool
@@ -359,11 +373,12 @@ runs even when one before it failed, so one run shows every finding.
 
 Every part runs even when one before it failed, so one run shows every finding.
 
-### `check-markdown`
+### `markdown`
 
-[`.github/actions/check-markdown`](.github/actions/check-markdown) checks every `.md` and `.markdown` file of the unit:
+The check `markdown` reads; it checks every `.md` and `.markdown` file of the
+unit:
 
-- Formatted the way Prettier writes it, run as in `check-json`.
+- Formatted the way Prettier writes it, run as in [`json`](#json).
 - No Markdownlint finding, with the repository's rules laid over the
   pipeline's default (see [Linter rules](#linter-rules)). markdownlint's library
   gets the files and the configuration the tool reads from one file at the
@@ -397,17 +412,17 @@ Every part runs even when one before it failed, so one run shows every finding.
   the output, and every broken link in it is a finding on the file that holds
   it, at the line and column lychee names.
 
-### `check-python`
+### `python`
 
-[`.github/actions/check-python`](.github/actions/check-python) checks one uv
+The check `python` executes, in a job of its own per unit; it checks one uv
 project, the unit's path: its `pyproject.toml` lies there, and its `uv.lock`
-there or at the root of the uv workspace above it. The block sets up the
+there or at the root of the uv workspace above it. Its job sets up the
 programs the register pins for the check and calls `nebensound-repo run
 python`, which runs the steps below in this order, each in a group of the log
 (see [the tool](docs/tool.md#the-python-check)). The
 interpreter is the one `.python-version` names, at the unit or at that root,
 installed by uv from its own downloads and never taken from the machine; like
-the toolchain of `check-rust`, it is no input. uv, Ruff, Pyright and
+the toolchain of the Rust check, it is no input. uv, Ruff, Pyright and
 coverage.py are the programs [the register](docs/register.md#programs) pins,
 each by its version and digests, and nowhere else; coverage.py is laid over the
 project's environment as the wheel the register pins, which the tool fetches
@@ -461,10 +476,10 @@ uv's cache, the interpreter and the project's environment lie in the tool's
 folder in the temporary directory, which it removes again, and Ruff, pytest and
 Python write no cache and no bytecode into the checkout.
 
-### `check-rust`
+### `rust`
 
-[`.github/actions/check-rust`](.github/actions/check-rust) checks one Cargo
-workspace, the unit's path. The block sets up cargo-llvm-cov as the register
+The check `rust` executes, in a job of its own per unit; it checks one Cargo
+workspace, the unit's path. Its job sets up cargo-llvm-cov as the register
 pins it and calls `nebensound-repo run rust`, which runs the steps below in this
 order, each in a group of the log, up to the first that fails (see
 [the tool](docs/tool.md#running-a-check)). The toolchain is
@@ -491,8 +506,9 @@ can tell the check to look away:
   pinned nightly toolchain, where `#[coverage(off)]` takes effect).
 - Every published package builds and passes its tests from its own packaged
   contents, outside the source tree. The versions are written first, as
-  [`version-cargo`](#version-cargo) writes them, from the plan the block hands
-  the tool, and every manifest and lockfile is put back as it is committed when
+  [`version-cargo`](#version-cargo) writes them, from the history of the run's
+  checkout, which the job of the check holds whole, for the pull request the
+  run names, and every manifest and lockfile is put back as it is committed when
   the step ends: a package without a version is not published, so only a unit with a
   version is verified here, on a pull request with the version its merge would
   get. The writing starts from the units of the workspace alone, as Cargo
@@ -523,10 +539,9 @@ the summary of the run with its reason, as a notice. Each package is judged on
 its own: one that lies inside an excluded package and that the declaration
 keeps in with an `[[include]]` is checked in every step, coverage included.
 
-### `check-toml`
+### `toml`
 
-[`.github/actions/check-toml`](.github/actions/check-toml) checks every `.toml`
-file and every `Pipfile` of the unit, and `Cargo.lock`, `uv.lock`,
+The check `toml` reads; it checks every `.toml` file and every `Pipfile` of the unit, and `Cargo.lock`, `uv.lock`,
 `poetry.lock` and `pdm.lock`, with Taplo 0.10.0, the release binary the register
 pins by SHA-256:
 
@@ -574,11 +589,11 @@ first key or table of `.nebensound/repo.toml`:
 #:schema https://raw.githubusercontent.com/Nebensound/pipeline/main/schemas/nebensound-declaration.json
 ```
 
-### `check-yaml`
+### `yaml`
 
-[`.github/actions/check-yaml`](.github/actions/check-yaml) checks every `.yml` and `.yaml` file of the unit:
+The check `yaml` reads; it checks every `.yml` and `.yaml` file of the unit:
 
-- Formatted the way Prettier writes it, run as in `check-json`.
+- Formatted the way Prettier writes it, run as in [`json`](#json).
 - Valid YAML, judged by the tool with the YAML parser it links (`yaml-rust2`):
   the first error that stops the parser, such as a syntax error or an alias
   that names no anchor declared before it in its document, and every key that
@@ -607,6 +622,252 @@ first key or table of `.nebensound/repo.toml`:
   with `<<` counts as part of the mapping that merges it. An unknown
   key fails the check with the file and the path of the key named, instead of
   surfacing only after the merge.
+
+### Linter rules
+
+Markdownlint and Stylelint run with a default of the pipeline:
+[`rules/markdownlint.jsonc`](rules/markdownlint.jsonc)
+(`MD013` off, since Prettier does not wrap prose) and
+[`rules/stylelint.yaml`](rules/stylelint.yaml)
+(`stylelint-config-standard`, for `.scss` `stylelint-config-standard-scss`).
+`run` hands each linter the default
+compiled into the tool of the pipeline version that runs. A repository's own
+configuration is laid over that default rule by rule: its file names only the
+rules it wants different, every rule it does not name keeps the default's value,
+and a later change of the default reaches it without a change of its own.
+`nebensound-repo check` shows, per check, every rule the repository sets and how
+it stands to the default (see
+[the tool](docs/tool.md#the-rules)).
+
+A repository whose pull request template begins on a second-level heading
+needs one Markdownlint rule changed, for that folder only. Instead of an inline
+`<!-- markdownlint-disable-file MD041 -->` in the template, the one file of its
+Markdownlint configuration at the root, `.markdownlint-cli2.jsonc`, holds the one
+rule for the folder, as a pattern:
+
+```jsonc
+{
+  "overrides": [
+    {
+      "filter": [".github/**"],
+      "combine": "merge",
+      "config": {
+        "MD041": false,
+      },
+    },
+  ],
+}
+```
+
+`MD013` stays off there and everywhere else, as the default has it. Where the
+rule is to hold in the whole repository, it stands under `config` in the same
+file. markdownlint never looks for its configuration: the tool reads the first
+of `.markdownlint-cli2.jsonc`, `.markdownlint-cli2.yaml`, `.markdownlint.jsonc`,
+`.markdownlint.json`, `.markdownlint.yaml` and `.markdownlint.yml` at the root,
+as data, and hands markdownlint the rules of each file. Another of them at the
+root, one in a folder below it and one written in JavaScript are not read, and
+fail phase 0 (`unread-configuration`) and the check, unless an `[[exclude]]`
+entry takes them out. A key the tool does not know or one that names code or
+another file, such as `customRules` or `extends`, fails the check (see
+[the configuration of a linter](docs/tool.md#the-configuration-of-a-linter)).
+A file may also switch a rule of the default off or loosen it; the rules report
+shows every difference. markdownlint, Prettier and Stylelint are under this
+rule, beside lychee, whose `lychee.toml` the tool reads key by key. The tool
+reads Prettier's options from Prettier's one file and `.editorconfig` at the
+root and hands them over as flags (see [the tool](docs/tool.md#prettier));
+Stylelint follows below. The other linters still find and read the
+repository's configuration themselves, or follow a file it names: Hadolint,
+actionlint, the Dockerfile formatter, Ruff, Taplo's
+formatter and Pyright (see
+[what does not hold yet](docs/principles.md#what-does-not-hold-yet)).
+
+Stylelint never looks for its configuration either: the tool reads the first
+of `.stylelintrc`, `.stylelintrc.json`, `.stylelintrc.yaml` and
+`.stylelintrc.yml` at the root, as data, and hands Stylelint the rules of each
+stylesheet. It carries over `rules`, `overrides` entries that hold `files` and
+`rules`, their patterns counted from the root, and options that are data, such
+as `reportNeedlessDisables`; every rule is one of the pinned Stylelint or of
+its plugin for SCSS, whose rules count for the `.scss` files only. Another of
+the files at the root, one in a folder below it (`.config` too), one written in
+JavaScript and the `stylelint` key of a `package.json` are not read and are
+named, and every key that names a module or another file (`extends`,
+`plugins`, `customSyntax`, `processors`, `referenceFiles`, `formatter`),
+`fix` and `quiet` at any value but `false`, `defaultSeverity: warning` and
+every key the tool does not know fail the check by name (see
+[the tool](docs/tool.md#stylelint)). The HTML check runs no linter with rules
+of its own: its page rules are code of the tool and cannot be switched off.
+
+Ruff runs with a default of the pipeline as well:
+[`rules/ruff.toml`](rules/ruff.toml),
+every rule (`ALL`) less the ones Ruff names as conflicting with its formatter,
+one of each of two pairs of docstring rules that contradict each other, the
+copyright notice in every file (`CPY001`), since the licence stands in the
+`LICENSE` every repository holds, and `S101` in tests, since pytest asserts
+with `assert`. The repository's own
+configuration is the one Ruff finds for the unit: `.ruff.toml`, `ruff.toml` or
+the `[tool.ruff]` table of a `pyproject.toml`, in the unit's folder or the
+nearest one above it. The Python check lays it over the default the way Ruff
+lays a configuration over the one its `extend` names: its `ignore`,
+`extend-select` and `extend-per-file-ignores` change single rules and keep the
+rest of the default, its `select` and `per-file-ignores` start over, and every
+other setting it names wins. What its own `extend` names comes along, over the
+default as well. A rule switched off for one line (`# noqa: <code>`) or one
+file (`# ruff: noqa: <code>`) stays the repository's choice.
+`nebensound-repo check` shows every rule and prefix the repository's
+configuration and the files its `extend` names switch on or off, as each file
+writes it, against the same entry of the default, and for an
+`extend-select` entry the entries of the default's `ignore` it switches back
+on (see [the tool](docs/tool.md#the-rules)).
+
+Pyright runs in strict mode, with the repository's configuration laid over it:
+the one Pyright finds for the unit, `pyrightconfig.json` or the
+`[tool.pyright]` table of a `pyproject.toml`. Its rule severities, Python
+version and platform, execution environments and stub paths stay the
+repository's choice, and so does `# pyright: reportX=false` in a file. A lower
+mode is a finding, as `typeCheckingMode` in the configuration and as
+`# pyright: basic` or `# pyright: standard` in a file; strict mode holds all
+the same. A `# type: ignore` without rules before a file's first statement,
+which takes the whole file out of Pyright, is a finding as well; on a line of
+its own it stays the repository's choice.
+
+Hadolint runs without a default of the pipeline: its own rules contradict no
+other tool of the pipeline, so there is nothing to lay beneath them, and
+`nebensound-repo check` reports nothing for it. `nebensound-repo run dockerfile`
+hands it the repository's `.hadolint.yaml` or `.hadolint.yml` at the root, and
+without one an empty configuration, so that no configuration in a user's home
+folder counts.
+`ignored`, `override`, the trusted registries, the label schema, a failure
+threshold and the inline and global ignore pragmas stay the repository's rule
+configuration. What would pass every finding is set aside: `no-fail`, a
+`failure-threshold` of `none` or `ignore` (Hadolint's default, `info`, holds
+then), and every `HADOLINT_*` variable. A configuration Hadolint cannot read
+fails the check, where Hadolint itself would run without it.
+
+Settings that take whole files out stay what they are: set aside by the check
+and held against the declaration by phase 0 (see [Exclusions](#exclusions)).
+
+### Exclusions
+
+`.nebensound/repo.toml` is the only place where a repository takes a file out
+of a check, with an `[[exclude]]` entry and its reason. `nebensound-repo tree`
+shows such a file as excluded, with the reason. Rust code is excluded only as a
+whole package (see [`rust`](#rust)).
+
+No check lets a tool's own way of leaving files out take a file out: an ignore
+file needs no reason and can turn a check green that checked nothing.
+`.gitignore` takes nothing out either. The checks read none of these settings,
+except lychee's `exclude_path`, which `markdown` and `html` apply
+from the `lychee.toml` they read, and rustfmt's `ignore`, which comes
+along with the repository's rustfmt configuration and takes effect on a nightly
+toolchain, and Ruff's `# ruff: noqa`, which a Python file holds itself.
+Settings in a tool's configuration that pass a whole file unchecked are set
+aside on the command line: rustfmt's `disable_all_formatting`, and Prettier's
+`requirePragma`, `checkIgnorePragma`, `rangeStart` and `rangeEnd`, which the
+tool also fails by name in the configuration it reads at any value but the one
+that changes nothing;
+the Python check runs Pyright without its `ignore` and `exclude` and Ruff with
+`--no-force-exclude`, and judges coverage itself, so that coverage.py's `omit`
+takes nothing out. Run by
+hand, the tools read all of them, so phase 0
+holds them against the declaration and fails on every file one of them takes
+out that no `[[exclude]]` entry takes out (`unexcused-ignore`). For lychee,
+that also keeps `exclude_path` from taking a file out in the check: phase 0
+matches it against the path from the root, such as `docs/a.md`, as the check
+does. A setting that takes out less is fine. Phase 0 reads:
+
+| Tool              | Setting                                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------------------------- |
+| Prettier          | `.prettierignore` at the root                                                                            |
+| Taplo             | `include` and `exclude` in `.taplo.toml` or `taplo.toml` at the root                                     |
+| markdownlint-cli2 | `ignores` in `.markdownlint-cli2.jsonc` or `.markdownlint-cli2.yaml`, in every folder                    |
+| lychee            | `exclude_path` in `lychee.toml` at the root                                                              |
+| Pyright           | `include`, `ignore`, `exclude` in `pyrightconfig.json` or `[tool.pyright]`, in every folder              |
+| coverage.py       | `omit` in `.coveragerc`, `.coveragerc.toml`, `setup.cfg`, `tox.ini` or `pyproject.toml`, in every folder |
+| Ruff              | `# ruff: noqa` or `# flake8: noqa` without rule codes, in the Python file itself                         |
+| Ruff              | `exclude`, `extend-exclude` in `.ruff.toml`, `ruff.toml` or `[tool.ruff]`, in every folder               |
+| Ruff              | `include`, `lint.exclude`, `format.exclude` in the configuration that governs a file                     |
+| rustfmt           | `ignore` in `.rustfmt.toml` or `rustfmt.toml`, in every folder                                           |
+| Stylelint         | `.stylelintignore` at the root; `ignoreFiles` in the configuration of every folder                       |
+
+Only the files the tool reads in a check count: a `.prettierignore` that takes
+out a Rust file takes out nothing Prettier would have looked at. Taplo's
+`include` counts only against `.toml` files, the ones Taplo reads without it; a
+`Pipfile` or a lockfile of the `toml` check (`Cargo.lock`, `uv.lock`,
+`poetry.lock`, `pdm.lock`) is taken out of Taplo only by `exclude`. A setting
+that takes out nothing but lockfiles the register names, such as a
+`.prettierignore` naming `composer.lock` or an `exclude` naming `Cargo.lock`,
+takes nothing out of a check: no check hands a lockfile to Prettier, and Taplo
+lints without its configuration. One that takes out another file as well is
+reported at that file only. rustfmt's `ignore` is read in
+every folder, relative to that folder, since which configuration rustfmt applies
+to a file depends on where it runs; a `.rs` file it takes out cannot be excused
+by an `[[exclude]]` entry of its own, only by one that takes out its whole
+package. Stylelint's `ignoreFiles` is read in the configuration Stylelint
+finds in each folder, relative to that folder, in order with its negated
+patterns, and counts for the files below it that no nearer configuration
+governs; a configuration in JavaScript is not judged. The CSS check reads none
+of it: it hands Stylelint no `ignoreFiles`, and a file Stylelint still leaves
+out fails in the check. coverage.py takes its settings from the first of
+`.coveragerc` (or the file `--rcfile` or `COVERAGE_RCFILE` names),
+`.coveragerc.toml`, `setup.cfg`, `tox.ini` and `pyproject.toml` in the folder it
+runs in that exists, where `setup.cfg`, `tox.ini` and `pyproject.toml` count
+only when they hold settings of its own; since that depends on where it runs,
+phase 0 reads `omit` of the run and report sections in every one of them in
+every folder, relative to that folder. In `.coveragerc` the sections are
+`[coverage:run]` and `[coverage:report]`, or `[run]` and `[report]` where the
+prefixed section is missing; in `setup.cfg` and `tox.ini` `[coverage:run]` and
+`[coverage:report]`; in `pyproject.toml` `[tool.coverage.run]` and
+`[tool.coverage.report]`; and in `.coveragerc.toml` the latter, or `[run]` and
+`[report]` where the prefixed table is missing, as coverage.py looks them up.
+coverage.py picks the section before it reads `omit`, so a prefixed section
+without `omit` hides the plain one. In the INI files, an `omit` under
+`[DEFAULT]` counts as set in the section picked, since Python's configparser
+hands it on to every section, and a section name keeps the spaces inside its
+brackets, so `[ run ]` is not `[run]`.
+Ruff's `exclude` and `extend-exclude` are read in the configuration
+Ruff finds in each folder (the first of `.ruff.toml`, `ruff.toml` and a
+`pyproject.toml` with a `[tool.ruff]` table), relative to that folder, `*`
+crossing a `/` and a pattern without a `/` naming a file or folder of that name
+anywhere below, as Ruff matches them; each counts for what lies below its
+folder that no nearer configuration governs, and for the folder of a nearer one
+itself, which Ruff checks with the configuration above it. Ruff's `include`,
+`lint.exclude` and `format.exclude` are read in the configuration that governs
+a file, the nearest one above it, and matched as Ruff matches them: against
+the file's path and, for `lint.exclude` and `format.exclude`, its name, but not
+against the folders above it, so a folder's name there takes nothing out.
+`lint.exclude` takes a file out of `ruff check` alone and `format.exclude` out
+of `ruff format` alone, and the finding names the step. Ruff's default
+`include` takes every `.py` and `.pyi` file, all the check covers, so only an
+`include` of the configuration's own can leave one out; `extend-include` only
+adds to `include` and is never a finding. Where a configuration names another
+in `extend`, the settings of that one count beneath its own, as Ruff lays
+them, each pattern relative to the folder of the file that writes it; an
+`extend` is followed inside the repository only, and one that comes back round
+is a loop, which Ruff refuses (`unreadable-ignore-file`). Pyright's `exclude`
+is read like its `ignore`; its `include` takes out every file below the folder
+of its configuration that none of its entries names. Ruff's `exclude` takes the
+place of its default list, Pyright's adds to its own; what those lists leave
+out (Ruff's `.venv`, `node_modules`, `dist` and the like; Pyright's
+`**/node_modules`, `**/__pycache__` and `**/.*`) is no finding, whether a
+setting names it again or not. A setting phase 0 cannot read fails as well (`unreadable-ignore-file`). A JavaScript options file of markdownlint-cli2
+(`.markdownlint-cli2.cjs` or `.mjs`) is not judged here, since phase 0 cannot read it
+without running it; it fails as a file the tool does not read (`unread-configuration`). A setting
+that switches a rule off for some files, such as markdownlint-cli2's
+`overrides`, takes no file out of the tool and stays the
+repository's rule configuration. lychee's `.lycheeignore` leaves out addresses,
+not files, so phase 0 does not judge it. dockerfmt and Hadolint have no setting
+that takes a file out: `# dockerfmt-ignore` leaves one instruction as written,
+and Hadolint's `ignored` and ignore pragmas switch rules off.
+
+## Building blocks
+
+The version writers and the builds still run through building blocks, each
+called from a step of the job of the builds, until they are cut like the checks
+([#232](https://github.com/Nebensound/pipeline/issues/232)). A version writer
+writes the versions of the plan Declare hands on, and a build block builds one
+unit (see [`build-cargo-package`](#build-cargo-package),
+[`build-cargo-release`](#build-cargo-release) and
+[`build-docker`](#build-docker)).
 
 ### `version-cargo`
 
@@ -646,7 +907,7 @@ version:
 Every change keeps the rest of the file as it is written, and a second call
 changes nothing. Any other unit with the writer gets nothing, and neither does
 one that no commit has touched yet, which has no current version: its manifest
-stays as it is, and the package test of `check-rust` does not package it.
+stays as it is, and the package test of the Rust check does not package it.
 
 The path dependencies followed are those in `[dependencies]`,
 `[dev-dependencies]` and `[build-dependencies]`. A dependency of the tests
@@ -665,12 +926,12 @@ names the way out: touch the required unit in the same pull request; no check
 or build starts, and `nebensound / Check` and `nebensound / Build` fail. Whether
 the registry itself holds the version is for the publish block of that
 registry to check before it publishes.
-Only `Cargo.toml` and `Cargo.lock` files change. `check-rust` writes the
+Only `Cargo.toml` and `Cargo.lock` files change. The Rust check writes the
 versions the same way for its package test, starting from the units of its
 workspace (`--workspace`). The Build phase calls the block in the job of every
 unit that builds in the run and selects the writer, before it builds. A version
 writer without a building block (today `asciidoc`) fails by name in
-`nebensound / Check`.
+`nebensound / Check files`, and with it `nebensound / Check`.
 
 ### `build-cargo-package`
 
@@ -818,289 +1079,55 @@ hands on. Docker, its Buildx and Trivy start without the variables that steer
 them (see
 [the tool](docs/tool.md#starting-docker-and-trivy)).
 
-### Linter rules
-
-Markdownlint and Stylelint run with a default of the pipeline:
-[`rules/markdownlint.jsonc`](rules/markdownlint.jsonc)
-(`MD013` off, since Prettier does not wrap prose) and
-[`rules/stylelint.yaml`](rules/stylelint.yaml)
-(`stylelint-config-standard`, for `.scss` `stylelint-config-standard-scss`).
-`run` hands each linter the default
-compiled into the tool of the pipeline version that runs. A repository's own
-configuration is laid over that default rule by rule: its file names only the
-rules it wants different, every rule it does not name keeps the default's value,
-and a later change of the default reaches it without a change of its own.
-`nebensound-repo check` shows, per check, every rule the repository sets and how
-it stands to the default (see
-[the tool](docs/tool.md#the-rules)).
-
-A repository whose pull request template begins on a second-level heading
-needs one Markdownlint rule changed, for that folder only. Instead of an inline
-`<!-- markdownlint-disable-file MD041 -->` in the template, the one file of its
-Markdownlint configuration at the root, `.markdownlint-cli2.jsonc`, holds the one
-rule for the folder, as a pattern:
-
-```jsonc
-{
-  "overrides": [
-    {
-      "filter": [".github/**"],
-      "combine": "merge",
-      "config": {
-        "MD041": false,
-      },
-    },
-  ],
-}
-```
-
-`MD013` stays off there and everywhere else, as the default has it. Where the
-rule is to hold in the whole repository, it stands under `config` in the same
-file. markdownlint never looks for its configuration: the tool reads the first
-of `.markdownlint-cli2.jsonc`, `.markdownlint-cli2.yaml`, `.markdownlint.jsonc`,
-`.markdownlint.json`, `.markdownlint.yaml` and `.markdownlint.yml` at the root,
-as data, and hands markdownlint the rules of each file. Another of them at the
-root, one in a folder below it and one written in JavaScript are not read, and
-fail phase 0 (`unread-configuration`) and the check, unless an `[[exclude]]`
-entry takes them out. A key the tool does not know or one that names code or
-another file, such as `customRules` or `extends`, fails the check (see
-[the configuration of a linter](docs/tool.md#the-configuration-of-a-linter)).
-A file may also switch a rule of the default off or loosen it; the rules report
-shows every difference. markdownlint, Prettier and Stylelint are under this
-rule, beside lychee, whose `lychee.toml` the tool reads key by key. The tool
-reads Prettier's options from Prettier's one file and `.editorconfig` at the
-root and hands them over as flags (see [the tool](docs/tool.md#prettier));
-Stylelint follows below. The other linters still find and read the
-repository's configuration themselves, or follow a file it names: Hadolint,
-actionlint, the Dockerfile formatter, Ruff, Taplo's
-formatter and Pyright (see
-[what does not hold yet](docs/principles.md#what-does-not-hold-yet)).
-
-Stylelint never looks for its configuration either: the tool reads the first
-of `.stylelintrc`, `.stylelintrc.json`, `.stylelintrc.yaml` and
-`.stylelintrc.yml` at the root, as data, and hands Stylelint the rules of each
-stylesheet. It carries over `rules`, `overrides` entries that hold `files` and
-`rules`, their patterns counted from the root, and options that are data, such
-as `reportNeedlessDisables`; every rule is one of the pinned Stylelint or of
-its plugin for SCSS, whose rules count for the `.scss` files only. Another of
-the files at the root, one in a folder below it (`.config` too), one written in
-JavaScript and the `stylelint` key of a `package.json` are not read and are
-named, and every key that names a module or another file (`extends`,
-`plugins`, `customSyntax`, `processors`, `referenceFiles`, `formatter`),
-`fix` and `quiet` at any value but `false`, `defaultSeverity: warning` and
-every key the tool does not know fail the check by name (see
-[the tool](docs/tool.md#stylelint)). The HTML check runs no linter with rules
-of its own: its page rules are code of the tool and cannot be switched off.
-
-Ruff runs with a default of the pipeline as well:
-[`rules/ruff.toml`](rules/ruff.toml),
-every rule (`ALL`) less the ones Ruff names as conflicting with its formatter,
-one of each of two pairs of docstring rules that contradict each other, the
-copyright notice in every file (`CPY001`), since the licence stands in the
-`LICENSE` every repository holds, and `S101` in tests, since pytest asserts
-with `assert`. The repository's own
-configuration is the one Ruff finds for the unit: `.ruff.toml`, `ruff.toml` or
-the `[tool.ruff]` table of a `pyproject.toml`, in the unit's folder or the
-nearest one above it. `check-python` lays it over the default the way Ruff
-lays a configuration over the one its `extend` names: its `ignore`,
-`extend-select` and `extend-per-file-ignores` change single rules and keep the
-rest of the default, its `select` and `per-file-ignores` start over, and every
-other setting it names wins. What its own `extend` names comes along, over the
-default as well. A rule switched off for one line (`# noqa: <code>`) or one
-file (`# ruff: noqa: <code>`) stays the repository's choice.
-`nebensound-repo check` shows every rule and prefix the repository's
-configuration and the files its `extend` names switch on or off, as each file
-writes it, against the same entry of the default, and for an
-`extend-select` entry the entries of the default's `ignore` it switches back
-on (see [the tool](docs/tool.md#the-rules)).
-
-Pyright runs in strict mode, with the repository's configuration laid over it:
-the one Pyright finds for the unit, `pyrightconfig.json` or the
-`[tool.pyright]` table of a `pyproject.toml`. Its rule severities, Python
-version and platform, execution environments and stub paths stay the
-repository's choice, and so does `# pyright: reportX=false` in a file. A lower
-mode is a finding, as `typeCheckingMode` in the configuration and as
-`# pyright: basic` or `# pyright: standard` in a file; strict mode holds all
-the same. A `# type: ignore` without rules before a file's first statement,
-which takes the whole file out of Pyright, is a finding as well; on a line of
-its own it stays the repository's choice.
-
-Hadolint runs without a default of the pipeline: its own rules contradict no
-other tool of the pipeline, so there is nothing to lay beneath them, and
-`nebensound-repo check` reports nothing for it. `nebensound-repo run dockerfile`
-hands it the repository's `.hadolint.yaml` or `.hadolint.yml` at the root, and
-without one an empty configuration, so that no configuration in a user's home
-folder counts.
-`ignored`, `override`, the trusted registries, the label schema, a failure
-threshold and the inline and global ignore pragmas stay the repository's rule
-configuration. What would pass every finding is set aside: `no-fail`, a
-`failure-threshold` of `none` or `ignore` (Hadolint's default, `info`, holds
-then), and every `HADOLINT_*` variable. A configuration Hadolint cannot read
-fails the check, where Hadolint itself would run without it.
-
-Settings that take whole files out stay what they are: set aside by the block
-and held against the declaration by phase 0 (see [Exclusions](#exclusions)).
-
-### Exclusions
-
-`.nebensound/repo.toml` is the only place where a repository takes a file out
-of a check, with an `[[exclude]]` entry and its reason. `nebensound-repo tree`
-shows such a file as excluded, with the reason. Rust code is excluded only as a
-whole package (see [`check-rust`](#check-rust)).
-
-No block lets a tool's own way of leaving files out take a file out: an ignore
-file needs no reason and can turn a check green that checked nothing.
-`.gitignore` takes nothing out either. The blocks read none of these settings,
-except lychee's `exclude_path`, which `check-markdown` and `check-html` apply
-from the `lychee.toml` they read, and rustfmt's `ignore`, which comes
-along with the repository's rustfmt configuration and takes effect on a nightly
-toolchain, and Ruff's `# ruff: noqa`, which a Python file holds itself.
-Settings in a tool's configuration that pass a whole file unchecked are set
-aside on the command line: rustfmt's `disable_all_formatting`, and Prettier's
-`requirePragma`, `checkIgnorePragma`, `rangeStart` and `rangeEnd`, which the
-tool also fails by name in the configuration it reads at any value but the one
-that changes nothing;
-`check-python` runs Pyright without its `ignore` and `exclude` and Ruff with
-`--no-force-exclude`, and judges coverage itself, so that coverage.py's `omit`
-takes nothing out. Run by
-hand, the tools read all of them, so phase 0
-holds them against the declaration and fails on every file one of them takes
-out that no `[[exclude]]` entry takes out (`unexcused-ignore`). For lychee,
-that also keeps `exclude_path` from taking a file out in the block: phase 0
-matches it against the path from the root, such as `docs/a.md`, as the block
-does. A setting that takes out less is fine. Phase 0 reads:
-
-| Tool              | Setting                                                                                                  |
-| ----------------- | -------------------------------------------------------------------------------------------------------- |
-| Prettier          | `.prettierignore` at the root                                                                            |
-| Taplo             | `include` and `exclude` in `.taplo.toml` or `taplo.toml` at the root                                     |
-| markdownlint-cli2 | `ignores` in `.markdownlint-cli2.jsonc` or `.markdownlint-cli2.yaml`, in every folder                    |
-| lychee            | `exclude_path` in `lychee.toml` at the root                                                              |
-| Pyright           | `include`, `ignore`, `exclude` in `pyrightconfig.json` or `[tool.pyright]`, in every folder              |
-| coverage.py       | `omit` in `.coveragerc`, `.coveragerc.toml`, `setup.cfg`, `tox.ini` or `pyproject.toml`, in every folder |
-| Ruff              | `# ruff: noqa` or `# flake8: noqa` without rule codes, in the Python file itself                         |
-| Ruff              | `exclude`, `extend-exclude` in `.ruff.toml`, `ruff.toml` or `[tool.ruff]`, in every folder               |
-| Ruff              | `include`, `lint.exclude`, `format.exclude` in the configuration that governs a file                     |
-| rustfmt           | `ignore` in `.rustfmt.toml` or `rustfmt.toml`, in every folder                                           |
-| Stylelint         | `.stylelintignore` at the root; `ignoreFiles` in the configuration of every folder                       |
-
-Only the files the tool reads in a block count: a `.prettierignore` that takes
-out a Rust file takes out nothing Prettier would have looked at. Taplo's
-`include` counts only against `.toml` files, the ones Taplo reads without it; a
-`Pipfile` or a lockfile of the `toml` check (`Cargo.lock`, `uv.lock`,
-`poetry.lock`, `pdm.lock`) is taken out of Taplo only by `exclude`. A setting
-that takes out nothing but lockfiles the register names, such as a
-`.prettierignore` naming `composer.lock` or an `exclude` naming `Cargo.lock`,
-takes nothing out of a check: no block hands a lockfile to Prettier, and Taplo
-lints without its configuration. One that takes out another file as well is
-reported at that file only. rustfmt's `ignore` is read in
-every folder, relative to that folder, since which configuration rustfmt applies
-to a file depends on where it runs; a `.rs` file it takes out cannot be excused
-by an `[[exclude]]` entry of its own, only by one that takes out its whole
-package. Stylelint's `ignoreFiles` is read in the configuration Stylelint
-finds in each folder, relative to that folder, in order with its negated
-patterns, and counts for the files below it that no nearer configuration
-governs; a configuration in JavaScript is not judged. The CSS check reads none
-of it: it hands Stylelint no `ignoreFiles`, and a file Stylelint still leaves
-out fails in the block. coverage.py takes its settings from the first of
-`.coveragerc` (or the file `--rcfile` or `COVERAGE_RCFILE` names),
-`.coveragerc.toml`, `setup.cfg`, `tox.ini` and `pyproject.toml` in the folder it
-runs in that exists, where `setup.cfg`, `tox.ini` and `pyproject.toml` count
-only when they hold settings of its own; since that depends on where it runs,
-phase 0 reads `omit` of the run and report sections in every one of them in
-every folder, relative to that folder. In `.coveragerc` the sections are
-`[coverage:run]` and `[coverage:report]`, or `[run]` and `[report]` where the
-prefixed section is missing; in `setup.cfg` and `tox.ini` `[coverage:run]` and
-`[coverage:report]`; in `pyproject.toml` `[tool.coverage.run]` and
-`[tool.coverage.report]`; and in `.coveragerc.toml` the latter, or `[run]` and
-`[report]` where the prefixed table is missing, as coverage.py looks them up.
-coverage.py picks the section before it reads `omit`, so a prefixed section
-without `omit` hides the plain one. In the INI files, an `omit` under
-`[DEFAULT]` counts as set in the section picked, since Python's configparser
-hands it on to every section, and a section name keeps the spaces inside its
-brackets, so `[ run ]` is not `[run]`.
-Ruff's `exclude` and `extend-exclude` are read in the configuration
-Ruff finds in each folder (the first of `.ruff.toml`, `ruff.toml` and a
-`pyproject.toml` with a `[tool.ruff]` table), relative to that folder, `*`
-crossing a `/` and a pattern without a `/` naming a file or folder of that name
-anywhere below, as Ruff matches them; each counts for what lies below its
-folder that no nearer configuration governs, and for the folder of a nearer one
-itself, which Ruff checks with the configuration above it. Ruff's `include`,
-`lint.exclude` and `format.exclude` are read in the configuration that governs
-a file, the nearest one above it, and matched as Ruff matches them: against
-the file's path and, for `lint.exclude` and `format.exclude`, its name, but not
-against the folders above it, so a folder's name there takes nothing out.
-`lint.exclude` takes a file out of `ruff check` alone and `format.exclude` out
-of `ruff format` alone, and the finding names the step. Ruff's default
-`include` takes every `.py` and `.pyi` file, all the check covers, so only an
-`include` of the configuration's own can leave one out; `extend-include` only
-adds to `include` and is never a finding. Where a configuration names another
-in `extend`, the settings of that one count beneath its own, as Ruff lays
-them, each pattern relative to the folder of the file that writes it; an
-`extend` is followed inside the repository only, and one that comes back round
-is a loop, which Ruff refuses (`unreadable-ignore-file`). Pyright's `exclude`
-is read like its `ignore`; its `include` takes out every file below the folder
-of its configuration that none of its entries names. Ruff's `exclude` takes the
-place of its default list, Pyright's adds to its own; what those lists leave
-out (Ruff's `.venv`, `node_modules`, `dist` and the like; Pyright's
-`**/node_modules`, `**/__pycache__` and `**/.*`) is no finding, whether a
-setting names it again or not. A setting phase 0 cannot read fails as well (`unreadable-ignore-file`). A JavaScript options file of markdownlint-cli2
-(`.markdownlint-cli2.cjs` or `.mjs`) is not judged here, since phase 0 cannot read it
-without running it; it fails as a file the tool does not read (`unread-configuration`). A setting
-that switches a rule off for some files, such as markdownlint-cli2's
-`overrides`, takes no file out of the tool and stays the
-repository's rule configuration. lychee's `.lycheeignore` leaves out addresses,
-not files, so phase 0 does not judge it. dockerfmt and Hadolint have no setting
-that takes a file out: `# dockerfmt-ignore` leaves one instruction as written,
-and Hadolint's `ignored` and ignore pragmas switch rules off.
-
 ## A repository's own checks
 
-Checks that belong to one repository alone run through its xtask, inside
-`Check`, without a workflow or a ruleset entry of their own:
+Checks that belong to one repository alone run through its xtask, in a job of
+the checks of their own, without a workflow or a ruleset entry of their own:
 
 - The xtask is a Rust program whose manifest lies at `xtask/Cargo.toml` in the
   repository root, reached from the root as `cargo xtask` (usually through an
   alias in `.cargo/config.toml`).
-- When `xtask/Cargo.toml` exists, the last step of
-  `nebensound / Check repository` runs `cargo xtask check --all` from the
-  repository root, with the toolchain the xtask pins: the `rust-toolchain.toml`
-  in `xtask/`, else the one in the repository root. An xtask that pins none
-  fails the step.
-- A non-zero exit code fails the step, and with it `nebensound / Check`. What
-  the xtask prints stands in the log of that step.
+- When `xtask/Cargo.toml` exists, the preparing job hands on an entry for it,
+  and its job, `nebensound / Check xtask`, runs `cargo xtask check --all` from
+  the repository root, with the toolchain the xtask pins: the
+  `rust-toolchain.toml` in `xtask/`, else the one in the repository root. An
+  xtask that pins none fails the job. Its code is code of the repository, so
+  it never shares a job with the reading checks.
+- A non-zero exit code fails the job, and with it `nebensound / Check`. What
+  the xtask prints stands in the log of that job.
 - Beside `check`, an xtask offers `setup` as its second standard task:
   `cargo xtask setup` calls `nebensound-repo setup`, which finds or installs the
   programs the register's checks call
   ([the tool](docs/tool.md#setting-up-the-programs)),
   and then adds what only that repository needs, such as a program its own
   checks call.
-- A repository without `xtask/Cargo.toml` gets the step skipped and nothing
-  else.
+- A repository without `xtask/Cargo.toml` gets no such job, and nothing else
+  changes.
 - The xtask is Rust code like any other: phase 0 demands a unit that runs the
   `rust` check over `xtask/`.
 
-## Test cases of the building blocks
+## Test cases of the checks and the building blocks
 
-A wrong block is wrong in every repository at once, so every block is held to
-fixed test cases on every pull request here, through this repository's own
-xtask in `xtask/` and the step above.
+A wrong check or block is wrong in every repository at once, so every check
+the tool runs and every block is held to fixed test cases on every pull request
+here, through this repository's own xtask in `xtask/` and its job above.
 
-Each block brings its cases beside its `action.yml`: at least one under
-`tests/pass/` and one under `tests/fail/`. A case is a folder that holds a small
-repository of its own, with its own `.nebensound/repo.toml`. A failing case also
-holds a file `expected-finding`, which names what the block must report: every
-line that is not empty and is no comment (it starts with `#`, but not with
-`##[`) must match a whole line the block prints, with `*` standing for any
-text, for example
+The cases of a check lie in a folder of their own, `cases/check/<name>/`: at
+least one under `pass/` and one under `fail/`. A block brings its cases beside
+its `action.yml`, under `tests/pass/` and `tests/fail/`. A case is a folder
+that holds a small repository of its own, with its own `.nebensound/repo.toml`.
+A failing case also holds a file `expected-finding`, which names what the check
+or block must report: every line that is not empty and is no comment (it starts
+with `#`, but not with `##[`) must match a whole line the tool prints, with `*`
+standing for any text, for example
 `::error file=data.json::not formatted the way Prettier writes it`. That file is
 not part of the case's repository.
 
 A case of either kind may hold a file `forbidden-line`, which names commands
-the block must not start, such as a workflow command that a name or a file of
+the tool must not start, such as a workflow command that a name or a file of
 the case's repository would start: every line that is not empty and is no
 comment is a pattern, as in `expected-finding`, that no command the runner
-would read in a line the block prints may match. Like `expected-finding`
+would read in a line the tool prints may match. Like `expected-finding`
 it is not part of the case's repository.
 
 The lines are read the way the runner of GitHub Actions reads them. The tool
@@ -1119,34 +1146,25 @@ forbids the newer form and `##[warning]x*` the older one, and the tool's own
 `::error file=a##[warning]x.dockerfile::…` is the command `error` and starts no
 warning.
 The failing cases `older-command-form-in-a-file-name` and
-`colons-at-the-start-of-a-file-name` of check-dockerfile, and
-`content-a-program-quotes` of check-json, hold such a file: a name that holds
+`colons-at-the-start-of-a-file-name` of the check `dockerfile`, and
+`content-a-program-quotes` of the check `json`, hold such a file: a name that holds
 `##[warning]x`, a name that starts with `::warning::x`, and a JSON file whose
 broken line, which Prettier quotes, holds `##[warning]quoted`. A name with a
 line break never reaches a check: phase 0 refuses it
 ([`control-character`](docs/declaration.md#control-character)), and a case has
 to pass phase 0, so the tool's own tests show that refusal instead.
 
-`cargo xtask check --all` first holds the blocks, the register and
-`nebensound.yml` to each other:
+`cargo xtask check --all` first holds the register, the blocks, the cases of
+the checks and `nebensound.yml` to each other:
 
+- every check the tool runs, the ones whose register entry names their side,
+  has a folder `cases/check/<name>/`, and every folder there belongs to such a
+  check. A check has no block: a directory `check-<name>` under
+  `.github/actions/` is named as a problem, and so is a step of
+  `nebensound.yml` that calls one, since it calls a block that does not exist;
 - every directory under `.github/actions/` is a block that belongs to a register
-  entry (`check-<name>`, `version-<writer>`, `build-<name>`,
-  `publish-<target>`), or the workflow's own machinery (`phase0`, `tool`);
-- every check block is called from a step of `nebensound.yml` that is named
-  after its entry and switched on it with exactly the condition
-  `${{ !cancelled() && contains(matrix.checks, '<name>') }}`, so that an
-  inverted or widened switch is caught. The step stands in the check job, the
-  one whose matrix is `${{ fromJSON(needs.declare.outputs.units) }}`, and has
-  no other key than `name`,
-  `if`, `uses` and `with`, and hands the block exactly
-  `working-directory: ${{ matrix.path }}`, so that neither
-  `continue-on-error` nor another path silences the check. Beside it the step
-  hands `plan: ${{ needs.declare.outputs.plan }}`, the plan of phase 0, exactly
-  when the block's `action.yml` declares the input `plan`, as `check-rust` does
-  to write the versions before it tests a package, and never otherwise: the
-  block's cases get the plan exactly then, so a step that dropped it would
-  leave every caller's run without what the cases test;
+  entry (`version-<writer>`, `build-<name>`, `publish-<target>`), or the
+  workflow's own machinery (`phase0`, `tool`);
 - every version writer's block is called from a step named after its entry
   and switched on it with exactly `${{ contains(matrix.writers, '<writer>') }}`,
   and every build block from a step named after its entry and switched on it
@@ -1161,16 +1179,12 @@ to pass phase 0, so the tool's own tests show that refusal instead.
   hands the plan exactly when the build block's `action.yml` declares the
   input `plan`, as `build-docker` does to label what it builds with the unit's
   version;
-- the step `Not written yet` of the check job counts exactly the checks that
-  have a block as written (`WRITTEN_CHECKS`), the step `Not written yet` of
-  the build job exactly the builds (`WRITTEN_BUILDS`), the step
-  `Version writers not written yet` exactly the version writers, and the step
-  `Publish targets not written yet` exactly the publish targets, each under
-  the name of its block, the dots of a target turned into hyphens, and beside
-  them `release-assets`, which the tool's release stage carries out itself in
-  `Publish` and which has no block;
-- every block has a passing and a failing case. A `.DS_Store` beside the cases
-  is passed over: Git ignores it, so the gate never sees it;
+- the step `Not written yet` of the build job counts exactly the builds that
+  have a block as written (`WRITTEN_BUILDS`). The version writers and the
+  publish targets have no such list: `nebensound / Check files` fails by name
+  for every one the tool does not carry out;
+- every check and every block has a passing and a failing case. A `.DS_Store`
+  beside the cases is passed over: Git ignores it, so the gate never sees it;
 - every step of a block carries no other key than `name`, `id`, `shell`,
   `env`, `run`, `uses` and `with`, what a thin block needs: the call of the
   tool with its inputs handed in through `env`, the actions the block needs,
@@ -1179,33 +1193,32 @@ to pass phase 0, so the tool's own tests show that refusal instead.
   keeps every caller's job green whatever the tool finds, or an `if` or a
   `working-directory` that puts a decision or a place into the block.
 
-For now the xtask knows only how a check, a version writer and a build are
-called and tested, so a `publish-` block is reported until the xtask learns
-that kind. The first one teaches it, together with its cases.
+For now the xtask knows only how a version writer and a build are called and
+tested, so a `publish-` block is reported until the xtask learns that kind. The
+first one teaches it, together with its cases.
 
-Then it runs every block against its cases, each copied into a fresh Git
-repository. The work of every block runs from the tool (`check-css`,
-`check-dockerfile`, `check-html`, `check-json`, `check-markdown`,
-`check-python`, `check-rust`, `check-toml`, `check-yaml`, `version-cargo`,
-`build-cargo-package`, `build-cargo-release`, `build-docker`), and its steps
-hold nothing of it, so the cases run through the tool itself: the xtask builds
-the tool of this commit
-with Cargo, runs phase 0 on the case with `nebensound-repo check` and `plan`, as
-`Declare` does, and calls the tool as the block's step does, in the environment of a
-workflow run, so that the findings are annotations; its temporary folder
-(`RUNNER_TEMP`) is the case's own, so that what a build leaves there goes with
-the case. A check calls `nebensound-repo run` once for every unit the plan
-starts the check for. The version writer calls `nebensound-repo write-versions`
-once, provided a unit of the plan selects it. A build calls `nebensound-repo
-build` once for every unit the plan starts the build for and gives a version of
-the run, after the version writers the unit selects, each through the tool, and
-only when they passed. A version writer gets the plan, and a check or a build
-that takes it, as `check-rust` does, gets it as its step in `nebensound.yml`
-hands it: the xtask hands it to the tool with `--plan`, in a file beside the
-case. The cases of `check-rust`, `build-cargo-package` and
-`build-cargo-release` install the toolchains a case needs through rustup, and
-those of `check-python` the interpreter a case pins through uv, as the check and
-the build do in a run. The cases of `build-cargo-release` build for the one
+Then it runs every check and every block against its cases, each copied into
+a fresh Git repository. Every check runs from the tool, and so does the work of
+every block (`version-cargo`, `build-cargo-package`, `build-cargo-release`,
+`build-docker`), whose steps hold nothing of it, so the cases run through the
+tool itself: the xtask builds the tool of this commit with Cargo, runs phase 0
+on the case with `nebensound-repo check` and `plan`, as `Declare` does, and
+calls the tool as a job of the checks or the block's step does, in the
+environment of a workflow run, so that the findings are annotations; its
+temporary folder (`RUNNER_TEMP`) is the case's own, so that what a build leaves
+there goes with the case. A check calls `nebensound-repo run` once for every
+unit the plan starts the check for, the call the job of the check makes for
+each unit, without a plan: like the job, it works out the versions it writes
+itself. The version writer calls `nebensound-repo write-versions` once,
+provided a unit of the plan selects it. A build calls `nebensound-repo build`
+once for every unit the plan starts the build for and gives a version of the
+run, after the version writers the unit selects, each through the tool, and
+only when they passed. A version writer gets the plan, and a build that takes
+it gets it as its step in `nebensound.yml` hands it: the xtask hands it to the
+tool with `--plan`, in a file beside the case. The cases of the Rust check, `build-cargo-package` and `build-cargo-release`
+install the toolchains a case needs through rustup, and those of the Python
+check the interpreter a case pins through uv, as the check and the build do in
+a run. The cases of `build-cargo-release` build for the one
 target of the register that is the machine's own, and add it to the toolchain:
 in the gate `x86_64-unknown-linux-musl`; a machine the register lists no target
 for refuses the build by name and the cases fail. The cases of
@@ -1217,20 +1230,20 @@ build it sets up the programs the register names for it with `nebensound-repo
 setup --pinned <name>`, the first call of a block that needs programs: it
 installs the pinned version of every program the check or build calls where it
 is missing (for `cargo-package`, none), so that the cases do not depend on which
-blocks ran before the xtask. A runtime one of those programs needs, such as the
+checks and blocks ran before the xtask. A runtime one of those programs needs, such as the
 Node.js of Stylelint, Prettier and markdownlint, is the one
 `nebensound-repo` finds: a pinned one in the tool's folder first, else the
 computer's, when it is new enough for the programs. On a developer's computer
 the setup goes without `--with-runtimes` and installs no runtime, so a missing
 or too old one is installed only by `cargo xtask setup --with-runtimes` or with
 a yes at the prompt. In a run on GitHub Actions, which is how the gate runs the
-xtask, the setup goes with `--with-runtimes`, as the block's own call does: a
+xtask, the setup goes with `--with-runtimes`, as the job's own call does: a
 Node.js the runner image lacks or carries too old is installed in the version
 the register pins, into the tool's folder, where `nebensound-repo run` finds it
 and puts it in front of the `PATH` of the programs that need it. So the cases
 pass whatever Node.js the image carries; one that is new enough is used as it
-is. A setup that fails is a problem of its own, and the block's cases still run
-with the programs that are there.
+is. A setup that fails is a problem of its own, and the cases still run with
+the programs that are there.
 
 A passing case needs every call to succeed. A failing case needs one to fail
 and the tool to print every finding the case names, so a call that fails for
@@ -1278,11 +1291,12 @@ runtime from the computer or from `--with-runtimes`, which `cargo xtask check
 
 The cases are
 taken out of this repository's own checks with `[[exclude]]` and a reason in
-[`.nebensound/repo.toml`](.nebensound/repo.toml). A case of `check-rust` is a
-whole Cargo package, the only way Rust code can be excluded, and so is a case
-of `build-cargo-package` or `build-cargo-release`. None of them belongs to the
-Cargo workspace at the root: its manifest excludes everything below
-`.github/actions`, so Cargo run inside a case finds the case and not that
+[`.nebensound/repo.toml`](.nebensound/repo.toml): everything below `cases`, and
+the `tests` folder of every block. A case of the Rust check is a whole Cargo
+package, the only way Rust code can be excluded, and so is a case of
+`build-cargo-package` or `build-cargo-release`. None of them belongs to the
+Cargo workspace at the root: its manifest excludes everything below `cases`
+and `.github/actions`, so Cargo run inside a case finds the case and not that
 workspace.
 
 ## Licence

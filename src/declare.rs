@@ -19,8 +19,7 @@
 //!    errors of phase 0. After a push to a pre-branch no version is resolved,
 //!    and a notice and a line in the summary say so instead of the table.
 //! 3. **The plan** (`plan`), with the same versions, so that the version
-//!    writers and the package test of `check-rust` prove what a merge would
-//!    publish.
+//!    writers prove what a merge would publish.
 //! 4. **A change of the audience**, on a pull request: the old and the new
 //!    value as a notice and in the summary of the run, since the value decides
 //!    which rules hold for the repository, and a reviewer should not have to
@@ -28,27 +27,27 @@
 //!    first annotations of a job, and a long list of them would hide this one.
 //! 5. **The excluded packages**: every Rust package `[[exclude]]` takes out as
 //!    a whole, with its reason, as a notice, since the declaration gives the
-//!    reason. `check-rust` leaves such a package out of every step.
-//! 6. **The matrices**: the units that run a check (`units`), and the builds
-//!    of this run (`builds`), each with the version writers its unit selects,
-//!    the name of its job and the runner it runs on. A matrix cannot leave
-//!    out an entry, and a unit that runs no check would get a job with nothing
-//!    in it. A unit that builds carries a version, and it builds only when the
+//!    reason. The Rust check leaves such a package out of every step.
+//! 6. **The entries of the checks** (`entries`): the matrix of the jobs of the
+//!    checks, each the call `job` with its entry ([`crate::entry`]): one entry
+//!    for all reading checks of all units, one per executing check and unit,
+//!    and one for the repository's own check where it has one. The reading
+//!    entry always stands, so the matrix is never empty.
+//! 7. **The builds** (`builds`): the builds of this run, each with the version
+//!    writers its unit selects, the name of its job and the runner it runs
+//!    on. A unit that builds carries a version, and it builds only when the
 //!    plan gives it a version of this run: a unit the commit does not touch
-//!    has no new artifact to hand on. A build whose register entry lists
+//!    has no new artifact to hand on. A matrix cannot leave out an entry, so
+//!    only the builds of this run go on. A build whose register entry lists
 //!    targets builds once per target, each on the runner the register names
 //!    beside it, with the target in the name of its job; any other build
 //!    builds once, on [`RUNNER`]. After a push to a pre-branch no unit builds:
 //!    the run resolves no version of its own.
 //!
-//! 7. **The entries of the checks** (`entries`): the matrix of the jobs of the
-//!    checks as the call `job` runs them ([`crate::entry`]), one entry for all
-//!    reading checks, one per executing check and unit, and one for the
-//!    repository's own check where it has one. No job of the workflow takes
-//!    it yet: the jobs of the units still run the checks.
-//!
-//! The plan, the two matrices and the entries are the outputs of the step,
-//! one line of JSON each.
+//! The plan, the entries and the builds are the outputs of the step, one line
+//! of JSON each. The plan goes on for the version writers and the builds,
+//! which still take their versions from it; the jobs of the checks work out
+//! theirs themselves.
 
 use serde_json::{Value, json};
 
@@ -139,23 +138,6 @@ pub fn audience_change(plan: &Plan) -> Option<String> {
     })
 }
 
-/// The matrix of the units that run a check: the units of the plan, as it
-/// prints them, that start one at least.
-#[must_use]
-pub fn units(plan: &Value) -> Value {
-    plan["units"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|unit| {
-            unit["checks"]
-                .as_array()
-                .is_some_and(|checks| !checks.is_empty())
-        })
-        .cloned()
-        .collect()
-}
-
 /// The runner of a build whose register entry lists no targets: the one
 /// every other job of the workflow runs on.
 pub const RUNNER: &str = "ubuntu-latest";
@@ -219,8 +201,8 @@ pub fn builds(plan: &Value, pre_branch: bool, register: &Register) -> Value {
         .collect()
 }
 
-/// What the preparing job hands on beside the two matrices it derives from
-/// the plan.
+/// What the preparing job hands on beside the matrix of the builds, which it
+/// derives from the plan.
 pub struct Handed<'a> {
     /// The plan.
     pub plan: &'a Plan,
@@ -230,8 +212,9 @@ pub struct Handed<'a> {
     pub excluded: &'a [Excluded],
 }
 
-/// Hands the plan and the matrices on, and names what a reader of the run
-/// should see: whether everything could be handed on.
+/// Hands the plan, the entries of the checks and the builds on, and names
+/// what a reader of the run should see: whether everything could be handed
+/// on.
 pub fn hand_on(
     handed: &Handed<'_>,
     register: &Register,
@@ -266,7 +249,7 @@ pub fn hand_on(
         log.command(&workflow::notice(
             "Excluded package",
             &format!(
-                "The Rust package at {} is excluded from every step of check-rust: {}",
+                "The Rust package at {} is excluded from every step of the Rust check: {}",
                 package.folder,
                 package.reason.as_str()
             ),
@@ -274,10 +257,9 @@ pub fn hand_on(
     }
     // The plan is JSON the tool wrote, so it reads.
     let value: Value = serde_json::from_str(&json).unwrap_or_default();
-    let units = units(&value);
     let builds = builds(&value, run.pre_branch, register);
-    log.command("::group::The units that run a check");
-    log.lines(&format!("{units:#}"));
+    log.command("::group::The entries of the checks");
+    log.lines(&format!("{entries:#}"));
     log.command("::endgroup::");
     log.command("::group::The units that build");
     if run.pre_branch {
@@ -285,16 +267,12 @@ pub fn hand_on(
     }
     log.lines(&format!("{builds:#}"));
     log.command("::endgroup::");
-    log.command("::group::The entries of the checks");
-    log.lines(&format!("{entries:#}"));
-    log.command("::endgroup::");
     match workflow::output(
         variables,
         &[
             ("plan", &json),
-            ("units", &units.to_string()),
-            ("builds", &builds.to_string()),
             ("entries", &entries.to_string()),
+            ("builds", &builds.to_string()),
         ],
     ) {
         Ok(()) => true,
