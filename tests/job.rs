@@ -255,7 +255,7 @@ fn a_plan_gives_one_reading_entry_one_per_executing_check_and_one_for_the_xtask(
     let key = rust["cache"]["key"].as_str().unwrap();
     let restore = rust["cache"]["restore-keys"].as_str().unwrap();
     assert!(
-        restore.starts_with("nebensound-cargo-v2-rust-"),
+        restore.starts_with("nebensound-cargo-v2a-rust-"),
         "{restore}"
     );
     assert!(restore.ends_with("-ubuntu-latest-"), "{restore}");
@@ -263,7 +263,7 @@ fn a_plan_gives_one_reading_entry_one_per_executing_check_and_one_for_the_xtask(
     assert_eq!(key.len(), restore.len() + 64, "{key}");
     assert_eq!(
         rust["cache"]["path"],
-        "~/.cargo/registry/index/\n~/.cargo/registry/cache/\n~/.cargo/git/db/\ntarget/"
+        "~/.cargo/registry/index/\n~/.cargo/registry/cache/\n~/.cargo/git/db/"
     );
     assert!(matches!(
         &entries[1].work,
@@ -286,14 +286,14 @@ fn a_plan_gives_one_reading_entry_one_per_executing_check_and_one_for_the_xtask(
         xtask["cache"]["key"]
             .as_str()
             .unwrap()
-            .starts_with("nebensound-cargo-v2-xtask-ubuntu-latest-"),
+            .starts_with("nebensound-cargo-v2a-xtask-ubuntu-latest-"),
         "{xtask}"
     );
     assert!(
         xtask["cache"]["path"]
             .as_str()
             .unwrap()
-            .ends_with("\ntarget/\nxtask/target/"),
+            .ends_with("\n~/.cargo/git/db/"),
         "{xtask}"
     );
     assert_eq!(shown.len(), 4, "{shown:#?}");
@@ -344,7 +344,7 @@ fn a_unit_below_the_root_builds_into_its_own_target() {
         rust["cache"]["path"]
             .as_str()
             .unwrap()
-            .ends_with("\ncrates/app/target/"),
+            .ends_with("\n~/.cargo/git/db/"),
         "{rust}"
     );
     // No xtask, no entry for it.
@@ -670,11 +670,9 @@ fn an_executing_entry_sets_up_its_check_and_runs_it() {
     let (text, code) = computer.job(&root, &rust, &on_github);
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::group::The Cargo cache\ntarget/: took out 1 entries "),
+        text.contains("::group::The Cargo cache\n::endgroup::"),
         "{text}"
     );
-    assert!(deps.join("libserde-1a.rlib").exists());
-    assert!(!deps.join("demo-2b").exists());
 }
 
 /// This repository, as the tool's tests find it.

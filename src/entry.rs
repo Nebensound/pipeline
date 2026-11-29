@@ -152,7 +152,7 @@ const KEYED_CONFIG: &[&str] = &["config", "config.toml"];
 /// The version of the form of the key: raised when what it covers or what
 /// the cache holds changes, so that no cache saved under the old form is
 /// taken for the new.
-const KEY_FORM: &str = "v2";
+const KEY_FORM: &str = "v2a";
 
 /// What Cargo downloads, in its home on the runner: the index and the
 /// archives of the registry and the clones of Git dependencies. The sources
@@ -231,9 +231,8 @@ pub fn entries(
             // The Rust check is the one executing check that starts Cargo.
             let cache = (check == run::Check::Rust).then(|| {
                 let identity = format!("{}-{}", check.name(), short(&unit.path.to_string()));
-                let mut paths: Vec<String> =
-                    DOWNLOADS.iter().map(|path| (*path).to_owned()).collect();
-                paths.push(target(&unit.path));
+                let paths: Vec<String> = DOWNLOADS.iter().map(|path| (*path).to_owned()).collect();
+                let _ = target(&unit.path);
                 cache(
                     &identity,
                     &pinned(register, name.as_str()),
@@ -255,8 +254,7 @@ pub fn entries(
         }
     }
     if tracked.iter().any(|path| path.to_string() == XTASK) {
-        let mut paths: Vec<String> = DOWNLOADS.iter().map(|path| (*path).to_owned()).collect();
-        paths.extend(["target/".to_owned(), "xtask/target/".to_owned()]);
+        let paths: Vec<String> = DOWNLOADS.iter().map(|path| (*path).to_owned()).collect();
         entries.push(Entry {
             work: Work::Xtask,
             job: XTASK_JOB.to_owned(),
