@@ -101,16 +101,7 @@ whatever it holds.
 
 `Pipfile` is TOML without an extension and belongs to `toml` by its name. It is
 no lockfile, so unlike `Pipfile.lock` it is formatted like any `.toml` file; the
-README of the pipeline says how to format it by hand.
-
-A file the tool reads as a linter's configuration (see
-[the register](register.md#configuration-of-the-programs)) belongs to the check
-for the format the tool reads it in: by its extension, or else by its name, in
-any folder. The tool reads a name without an extension as YAML, which holds
-JSON as well, so `.prettierrc` and `.stylelintrc` belong to `yaml`, written in
-either; `.prettierrc.json5` belongs to `json`, which reads it as JSON5, as the
-tool does. The register's own tests fail for a configuration name no check
-covers. Other files a Python
+README of the pipeline says how to format it by hand. Other files a Python
 project commonly holds stay a gap on purpose: phase 0 reports each of them as
 `language-without-check` until the repository excludes it by its path, with a
 reason of its own.
@@ -126,6 +117,15 @@ reason of its own.
   silently take precedence over it, since both tools take the first file they
   find and never merge. Phase 0 still reads coverage.py's `omit` in
   `.coveragerc`, `setup.cfg` and `tox.ini`, excluded or not.
+
+A file the tool reads as a linter's configuration (see
+[the register](register.md#configuration-of-the-programs)) belongs to the check
+for the format the tool reads it in: by its extension, or else by its name, in
+any folder. The tool reads a name without an extension as YAML, which holds
+JSON as well, so `.prettierrc` and `.stylelintrc` belong to `yaml`, written in
+either; `.prettierrc.json5` belongs to `json`, which reads it as JSON5, as the
+tool does. The register's own tests fail for a configuration name no check
+covers.
 
 ### Where a check runs
 
