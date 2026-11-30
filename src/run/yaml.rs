@@ -1,7 +1,9 @@
 //! The YAML check: every `.yml` and `.yaml` file parses and is formatted the
 //! way Prettier writes it, every GitHub Actions workflow among them passes
 //! actionlint, and the Dependabot configuration among them matches the
-//! Dependabot schema.
+//! Dependabot schema. A `.prettierrc` and a `.stylelintrc` are YAML too, which
+//! holds JSON as well: the tool reads them so, and so does Prettier, which
+//! guesses its parser `yaml` from these names.
 //!
 //! Whether a file parses, and whether the Dependabot configuration matches
 //! its schema, is the tool's own judgement, with `yaml-rust2` and `jsonschema`

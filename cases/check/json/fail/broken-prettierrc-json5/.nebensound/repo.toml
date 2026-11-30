@@ -1,0 +1,4 @@
+# A .prettierrc.json5 with a missing comma, which JSON5 does not take.
+[repo]
+audience = "public"
+pipeline = "none"

@@ -1,0 +1,6 @@
+# The only addition is a .prettierrc.json5 that uses what JSON5 adds: a
+# comment, unquoted keys and a trailing comma. The JSON check reads it as JSON5,
+# as the tool reads Prettier's configuration.
+[repo]
+audience = "public"
+pipeline = "none"

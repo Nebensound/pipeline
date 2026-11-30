@@ -1,0 +1,6 @@
+# A .stylelintrc with more than one space after a colon, which Prettier does
+# not write. A .stylelintrc that is no YAML at all stops phase 0 already: phase
+# 0 reads what it takes out of Stylelint.
+[repo]
+audience = "public"
+pipeline = "none"

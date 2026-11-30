@@ -613,6 +613,7 @@ fn every_kind_of_json_finding_is_reported() {
         "empty.jsonc",
         "folder.json",
         "latin.jsonc",
+        "loose.json5",
         "quoted.jsonc",
         "two.json",
         "unformatted.json",
@@ -622,6 +623,7 @@ fn every_kind_of_json_finding_is_reported() {
         .file("broken.json", "{ \"name\": \"fixture\", }\n")
         .file("empty.jsonc", "// nothing but a comment\n")
         .file("folder.json/inside", "")
+        .file("loose.json5", "// JSON5 takes a comment\n{ a: 1 b: 2 }\n")
         .file("quoted.jsonc", "{ 'name': \"fixture\" }\n")
         .file("two.json", "{} {}\n")
         .file("unformatted.json", "{}\n")
@@ -643,7 +645,8 @@ fn every_kind_of_json_finding_is_reported() {
         "::error file=unformatted.json::not formatted the way Prettier writes it",
         "::error file=unreadable.geojson::Prettier cannot read it: SyntaxError: Unexpected token \
          (1:1)",
-        "8 file(s) parsed, 3 of them as JSONC.",
+        "::error file=loose.json5,line=2,col=7::not valid JSON5: Expected comma",
+        "9 file(s) parsed, 3 of them as JSONC.",
     ] {
         has(&text, line);
     }
@@ -673,6 +676,16 @@ fn json_is_judged_as_strictly_as_before() {
     let strict = |text: &str| run::json::strict_finding(text.as_bytes()).map(|found| found.message);
     let commented =
         |text: &str| run::json::commented_finding(text.as_bytes()).map(|found| found.message);
+    let json5 = |text: &str| run::json::json5_finding(text.as_bytes()).map(|found| found.message);
+    // JSON5 as the tool's reader of Prettier's configuration reads it.
+    assert_eq!(
+        json5("// a comment\n{semi: false, 'quoteProps': 'consistent', list: [1,],}"),
+        None
+    );
+    assert_eq!(
+        json5("").as_deref(),
+        Some("not valid JSON5: the file holds no value, a JSON5 document is exactly one")
+    );
     // What jq passed: one value, also after a byte order mark, also a number
     // beyond the range of a double, also bytes that are no UTF-8 in a string.
     for text in ["{}", "\u{feff}[1]", "1e400", "{\"a\": 1, \"a\": 2}"] {

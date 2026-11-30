@@ -631,8 +631,9 @@ const JSON: ParseOptions = ParseOptions {
 /// quotes, trailing commas, hexadecimal numbers, a leading `+`, a bare
 /// decimal point, `Infinity` and `NaN`, and JSON5's escapes. The parser's
 /// default also takes a missing comma between two entries, which JSON5 does
-/// not, and at which Prettier stops.
-const JSON5: ParseOptions = ParseOptions {
+/// not, and at which Prettier stops. The JSON check reads a `.json5` file
+/// with the same options, so that it judges such a file as this reader does.
+pub(crate) const JSON5: ParseOptions = ParseOptions {
     allow_comments: true,
     allow_loose_object_property_names: true,
     allow_trailing_commas: true,

@@ -1,0 +1,5 @@
+# The only addition is a .prettierrc written as JSON, which YAML holds as well:
+# Prettier formats it with its parser yaml and keeps it as it is.
+[repo]
+audience = "public"
+pipeline = "none"

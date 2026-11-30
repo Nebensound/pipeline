@@ -1,13 +1,17 @@
 //! The JSON check: every `.json`, `.jsonc` and `.geojson` file parses and is
-//! formatted the way Prettier writes it; every JSON lockfile parses.
+//! formatted the way Prettier writes it; every JSON lockfile parses, and so
+//! does `.prettierrc.json5`, which is formatted as well.
 //!
 //! Whether a file parses is the tool's own judgement: `serde_json` reads
-//! strict JSON and `jsonc-parser` JSON with comments, both linked into the
-//! tool. Only the format check starts a program, Prettier.
+//! strict JSON and `jsonc-parser` JSON with comments, and JSON5 as the tool's
+//! reader of Prettier's configuration reads it, both linked into the tool.
+//! Only the format check starts a program, Prettier.
 
+use jsonc_parser::ParseOptions;
 use serde::de::IgnoredAny;
 
 use super::{BOM, Session, Tool, has_extension, is_lockfile};
+use crate::linter_config::prettier::JSON5;
 
 /// What the JSONC parser accepts beyond strict JSON, as jsonc.org defines
 /// JSONC: `//` and `/* */` comments, and trailing commas, which the
@@ -17,7 +21,7 @@ use super::{BOM, Session, Tool, has_extension, is_lockfile};
 /// numbers, a leading `+`, a bare decimal point, `NaN` and `Infinity`, and the
 /// escapes of JSON5. Prettier's own parser would take all of them, so it
 /// cannot be the judge.
-pub const JSONC: jsonc_parser::ParseOptions = jsonc_parser::ParseOptions {
+pub const JSONC: ParseOptions = ParseOptions {
     allow_comments: true,
     allow_trailing_commas: true,
     allow_loose_object_property_names: false,
@@ -44,8 +48,9 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     parsed && formatted
 }
 
-/// Every file parses: strict JSON, or JSONC for a `.jsonc` file. A finding
-/// names the file, and the line and column where the parser stopped.
+/// Every file parses: strict JSON, JSONC for a `.jsonc` file, or JSON5 for a
+/// `.json5` file. A finding names the file, and the line and column where the
+/// parser stopped.
 fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
     let mut passed = true;
     let mut commented = 0;
@@ -58,6 +63,8 @@ fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
         };
         let finding = if jsonc {
             commented_finding(&bytes)
+        } else if has_extension(file, "json5") {
+            json5_finding(&bytes)
         } else {
             strict_finding(&bytes)
         };
@@ -105,20 +112,34 @@ pub fn strict_finding(bytes: &[u8]) -> Option<super::Finding> {
 /// file is that.
 #[must_use]
 pub fn commented_finding(bytes: &[u8]) -> Option<super::Finding> {
-    let text = match super::utf8(bytes, "JSONC") {
+    lenient_finding(bytes, &JSONC, "JSONC")
+}
+
+/// JSON5, as the tool's reader of Prettier's configuration reads it, holding
+/// exactly one value. [`None`] when the file is that.
+#[must_use]
+pub fn json5_finding(bytes: &[u8]) -> Option<super::Finding> {
+    lenient_finding(bytes, &JSON5, "JSON5")
+}
+
+/// The `format` that `options` read, holding exactly one value. [`None`] when
+/// the file is that.
+fn lenient_finding(bytes: &[u8], options: &ParseOptions, format: &str) -> Option<super::Finding> {
+    let text = match super::utf8(bytes, format) {
         Ok(text) => text,
         Err(finding) => return Some(finding),
     };
-    match jsonc_parser::parse_to_value(text, &JSONC) {
+    match jsonc_parser::parse_to_value(text, options) {
         Ok(Some(_)) => None,
         Ok(None) => Some(super::Finding {
             position: None,
-            message: "not valid JSONC: the file holds no value, a JSONC document is exactly one"
-                .to_owned(),
+            message: format!(
+                "not valid {format}: the file holds no value, a {format} document is exactly one"
+            ),
         }),
         Err(error) => Some(super::Finding {
             position: Some((error.line_display(), error.column_display())),
-            message: format!("not valid JSONC: {}", error.kind()),
+            message: format!("not valid {format}: {}", error.kind()),
         }),
     }
 }
