@@ -95,8 +95,7 @@ the ruleset still named three checks: an administrator, who bypasses the
 existing ruleset, could not merge a pull request before its checks had passed
 ("3 of 3 required status checks are expected").
 
-Live since 2026-11-24, at first with `nebensound / Version` and
-`nebensound / Build` beside it.
+Live since 2026-11-24.
 Dropping a required name that the workflow of a pull request no longer reports
 needs this order, since the pull request that drops the job waits for the name
 and cannot merge before: the pull request is green on its own names and
@@ -420,17 +419,13 @@ Done, as the API shows on 2026-11-25:
   changed `grundschutz-standard-branch.json` with `conditions-active.json`,
   applied on 2026-11-24; each reads back identical to its file and fragment as
   in [Applying and reading back](#applying-and-reading-back).
-- `required-checks` with the two names `nebensound / Check` and
-  `nebensound / Build`, applied with `-X PUT` right before `Version` became a
-  step of the preparing job, and read back.
+- `required-checks` with the one name `nebensound / Check`, applied with `-X PUT`
+  and read back.
 - [The one-time step](#the-one-time-step): its listing is empty.
 - This repository, `Nebensound/pipeline`, switched: it carries `central` and
   has no ruleset of its own; the rules of its default branch come from the
   organization's rulesets.
 - The properties `language` and `kind` are deleted.
-
-Done right before the closing job `Build` left the workflow: `required-checks`
-with the one name `nebensound / Check`, applied with `-X PUT` and read back.
 
 Still to do, each time it comes up:
 
