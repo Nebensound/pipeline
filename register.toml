@@ -7,9 +7,9 @@
 # Adopting a change means raising the crate.
 
 # The version writers: each receives a unit's canonical .nebensound version as a
-# derived copy. How the copy is written is the knowledge of the building block
-# version-<name>, not of this file; an entry makes the name one a pipeline may
-# select, and says in words what it writes.
+# derived copy. How the copy is written is the knowledge of the tool, not of
+# this file; an entry makes the name one a pipeline may select, and says in
+# words what it writes.
 
 [version.cargo]
 copy = "the package version in the unit's Cargo.toml, written through Cargo"

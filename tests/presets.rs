@@ -1,7 +1,7 @@
 //! A preset on a repository the way a real project of its kind holds it:
-//! phase 0 passes without a gap, an error or a warning, every check the plan
-//! starts is one the tool runs, and every build and version writer it starts
-//! has its building block, so that nothing fails for not being written yet.
+//! phase 0 passes without a gap, an error or a warning, and every check, build
+//! and version writer the plan starts is one the tool carries out, so that
+//! nothing fails for not being written yet.
 //!
 //! The repository is not trimmed until nothing is reported: it holds what a
 //! project of the preset holds, with the files every repository holds and the
@@ -9,25 +9,17 @@
 //! and the visibility a run hands it.
 //!
 //! A check the tool runs names its side in the register (a test of the
-//! register holds that). The blocks are read from `.github/actions/` beside
-//! the tool, where the workflow calls them; `cargo xtask check` holds that
-//! folder, the register and the list of written builds in `nebensound.yml` to
-//! each other. It reads files outside the package: in the crate `cargo
-//! package` builds, they are not there to be read, so the package leaves this
-//! file out (see its `Cargo.toml`).
+//! register holds that); a build the tool carries out is one `build` knows,
+//! and the version writer it carries out is `cargo`.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 mod support;
 
-use std::path::Path;
-
 use nebensound_repo::Register;
+use nebensound_repo::build::Build;
 use serde_json::Value;
 use support::{Git, call};
-
-/// Where the building blocks lie, from the repository root.
-const ACTIONS: &str = ".github/actions";
 
 /// The files every repository holds, as a project writes them.
 const MINIMUM: &[(&str, &str)] = &[
@@ -403,13 +395,14 @@ fn runs(name: &str) -> bool {
         .any(|(check, entry)| check.as_str() == name && entry.kind.is_some())
 }
 
-/// Whether the building block `name` exists, the folder the workflow calls.
-fn written(name: &str) -> bool {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(ACTIONS)
-        .join(name)
-        .join("action.yml")
-        .is_file()
+/// Whether the tool carries out the build `name`.
+fn builds(name: &str) -> bool {
+    Build::of(name).is_some()
+}
+
+/// Whether the tool carries out the version writer `name`.
+fn writes(name: &str) -> bool {
+    name == nebensound_repo::writer::CARGO
 }
 
 fn names(value: &Value) -> Vec<&str> {
@@ -455,32 +448,29 @@ fn a_python_service_passes_phase_0_without_a_gap() {
     assert!(version["version"].is_string(), "{plan}");
 
     // Nothing of it fails for not being written yet: the tool runs every
-    // check, and the build and the version writers have their blocks.
+    // check, and carries out the build and the version writers.
     let checks: Vec<&str> = names(&unit["checks"])
         .into_iter()
         .filter(|check| !runs(check))
         .collect();
     assert!(checks.is_empty(), "not written yet: {checks:?}");
-    let mut blocks = vec![format!(
-        "build-{}",
-        unit["build"].as_str().expect("a build")
-    )];
-    blocks.extend(
-        names(&version["writers"])
-            .into_iter()
-            .map(|writer| format!("version-{writer}")),
-    );
-    let unwritten: Vec<&String> = blocks.iter().filter(|block| !written(block)).collect();
-    assert!(unwritten.is_empty(), "not written yet: {unwritten:?}");
+    assert!(builds(unit["build"].as_str().expect("a build")), "{plan}");
+    let writers: Vec<&str> = names(&version["writers"])
+        .into_iter()
+        .filter(|writer| !writes(writer))
+        .collect();
+    assert!(writers.is_empty(), "not written yet: {writers:?}");
 }
 
 #[test]
-fn a_check_or_a_block_that_is_not_written_is_seen() {
-    // The check above would pass for a plan of checks and blocks that are
-    // all missing if it looked in the wrong place.
+fn a_check_a_build_or_a_version_writer_that_is_not_written_is_seen() {
+    // The check above would pass for a plan of checks, builds and writers
+    // that are all missing if it looked in the wrong place.
     assert!(runs("python"));
     assert!(!runs("cpp"));
     assert!(!runs("nothing-like-it"));
-    assert!(written("build-docker"));
-    assert!(!written("build-nothing-like-it"));
+    assert!(builds("docker"));
+    assert!(!builds("platformio"));
+    assert!(writes("cargo"));
+    assert!(!writes("asciidoc"));
 }

@@ -379,7 +379,7 @@ fn every_step_runs_in_its_order_and_names_the_artifact() {
     assert!(!text.contains("failed"), "{text}");
     assert_eq!(
         fixture.outputs(),
-        format!("artifact={artifact}\ncrate={}\n", crate_file.display())
+        format!("artifact={artifact}\npath={}\n", crate_file.display())
     );
     // The crate is unpacked into a folder of its own, which goes again.
     assert_eq!(fs::read_dir(fixture.base().join("tmp")).unwrap().count(), 0);

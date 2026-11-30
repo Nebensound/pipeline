@@ -2,16 +2,14 @@
 //!
 //! There are two, the standard tasks of a repository's xtask:
 //!
-//! - `check` holds the register, the building blocks, the test cases of the
-//!   checks and `nebensound.yml` to each other ([`layout`]), and runs every
-//!   check the tool runs and every building block against its test cases
+//! - `check` holds the register, the workflow's machinery, the test cases and
+//!   `nebensound.yml` to each other ([`layout`]), and runs every check the tool
+//!   runs, every version writer and every build against its test cases
 //!   ([`cases`]) through the tool of this commit, on every system, a check or a
 //!   build after `nebensound-repo setup --pinned <name>` has set up the
 //!   programs the register names for it, in a run on GitHub Actions with
-//!   `--with-runtimes` as well. A block whose work the tool does not carry out
-//!   is named as a problem: its cases cannot run. The central workflow runs
-//!   `cargo xtask check --all` in the job of the repository's own checks,
-//!   `Check xtask`.
+//!   `--with-runtimes` as well. The central workflow runs `cargo xtask check
+//!   --all` in the job of the repository's own checks, `Check xtask`.
 //! - `setup` calls `nebensound-repo setup` for this repository, with the tool
 //!   of this commit, to find or install the programs its checks call, and with
 //!   `--with-runtimes` a runtime one of them needs.
@@ -19,7 +17,6 @@
 //! The binary is a few lines. Everything else lives here, so that it can be
 //! checked without starting the process.
 
-pub mod action;
 pub mod cases;
 pub mod layout;
 pub mod process;
@@ -43,23 +40,18 @@ const USAGE: &str = "\
 Usage: cargo xtask check --all
        cargo xtask setup [<option> ...]
 
-check --all   Holds the register, the building blocks, the test cases of the
-              checks and nebensound.yml to each other, and runs every check
-              the tool runs against its test cases in cases/check/<name>/pass/
-              and cases/check/<name>/fail/, and every building block against
-              its test cases in tests/pass/ and tests/fail/ beside its
-              action.yml, through the tool of this commit, on every system.
-              Every block's work is carried out by the tool: the builds
-              cargo-package, cargo-release and docker and the version writer
-              cargo. A build with targets builds for the one of this machine.
-              For a check or a build,
+check --all   Holds the register, the workflow's machinery, the test cases
+              and nebensound.yml to each other, and runs every check the tool
+              runs, every version writer and every build against its test
+              cases in cases/<category>/<name>/pass/ and
+              cases/<category>/<name>/fail/, through the tool of this commit,
+              on every system. A build with targets builds for the one of this
+              machine. For a check or a build,
               `nebensound-repo setup --pinned <name>` first sets up the
               programs the register names for it, and a runtime one of them
               needs is taken from the computer. In a run on GitHub Actions the
               setup also gets --with-runtimes, so that a runtime that is
-              missing there or too old is installed in the pinned version. A
-              block whose work the tool does not carry out is named as a
-              problem, since its cases cannot run.
+              missing there or too old is installed in the pinned version.
 setup         Calls `nebensound-repo setup` for this repository, built from
               this commit, to find or install the programs its checks call.
               Every option goes to it unchanged: --pinned, --with-runtimes,
@@ -190,8 +182,8 @@ pub fn run(args: &[String], setup: &Setup, out: &mut dyn Write) -> u8 {
 fn check(setup: &Setup, out: &mut dyn Write) -> u8 {
     say(
         out,
-        "Holding the register, the building blocks, the test cases of the checks and \
-         nebensound.yml to each other\n",
+        "Holding the register, the workflow's machinery, the test cases and nebensound.yml \
+         to each other\n",
     );
     let layout = match layout::check(&setup.root) {
         Ok(layout) => layout,
@@ -206,39 +198,17 @@ fn check(setup: &Setup, out: &mut dyn Write) -> u8 {
     if layout.problems.is_empty() {
         say(out, "They agree.\n");
     }
-    let (direct, other): (Vec<String>, Vec<String>) = layout
-        .blocks
-        .iter()
-        .cloned()
-        .partition(|block| cases::FROM_THE_TOOL.contains(&block.as_str()));
-    for block in &other {
-        say(
-            out,
-            &format!(
-                "::error::{block}: the tool carries out none of its work, so its cases cannot \
-                 run: the xtask runs the cases of a block through the tool only\n"
-            ),
-        );
-    }
-    let owners: Vec<Owner> = layout
-        .checks
-        .iter()
-        .cloned()
-        .map(Owner::Check)
-        .chain(direct.into_iter().map(Owner::Block))
-        .collect();
-    let failures = match cases(&owners, setup, out) {
+    let failures = match cases(&layout.owners, setup, out) {
         Ok(failures) => failures,
         Err(error) => {
             say(out, &format!("::error::{error}\n"));
             1
         }
-    } + layout.problems.len()
-        + other.len();
+    } + layout.problems.len();
     if failures == 0 {
         say(
             out,
-            "Every check and every building block holds to its test cases.\n",
+            "Every check, version writer and build holds to its test cases.\n",
         );
         OK
     } else {
@@ -397,8 +367,7 @@ fn build(setup: &Setup, out: &mut dyn Write) -> Result<PathBuf, Error> {
     match built {
         Some(executable) if output.status.success() => Ok(executable),
         _ => Err(Error::new(
-            "Cargo built no tool `nebensound-repo`, so no case of a check or a block can run"
-                .to_owned(),
+            "Cargo built no tool `nebensound-repo`, so no case can run".to_owned(),
         )),
     }
 }

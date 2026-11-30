@@ -7,15 +7,12 @@ publishes what that declaration says.
 ## What it is
 
 - **One reusable workflow**, which a repository calls.
-- **The checks.** A check is an entry of the register, code of the tool and its
-  test cases. The workflow names none: its jobs of the checks each run one
-  entry the tool hands on.
-- **The building blocks of the builds.** Each block performs one step and is
-  named after its entry in the register, with the category in front:
-  `version-<writer>`, `build-<name>`, `publish-<target>`.
+- **The checks, the builds and the version writers.** Each is an entry of the
+  register, code of the tool and its test cases. The workflow names none: its
+  jobs of the checks and of the builds each run one entry the tool hands on.
 - **The tool `nebensound-repo`.** It reads a repository's declaration, checks
   it against the tree, tells the workflow which jobs to start for which part of
-  the repository, and runs the checks.
+  the repository, and runs the checks and the builds.
 
 The commands of `nebensound-repo` are limited to the tasks of a repository. The
 tool has no external subcommands and never starts a program because a
@@ -168,20 +165,18 @@ check by unit into the summary of the run; one job for each check that runs
 code of the repository, once per unit it runs in
 (`nebensound / Check rust (repository)`,
 `nebensound / Check python (component <name>)`); and `nebensound / Check xtask`
-where the repository has an xtask. `nebensound / Check` sums the jobs of the
-checks up. Then one job per unit that builds and has a version of the run, that
-is, one the commit touches (`nebensound / Build repository`,
-`nebensound / Build component <name>`), for a build with targets one per target
-with the target behind the name, and `nebensound / Build`, which sums the
-builds up. After a push to `main`, `nebensound / Publish` tags and releases
+where the repository has an xtask. When every job of the checks passed, one
+job per unit that builds and has a version of the run, that is, one the commit
+touches (`nebensound / Build repository`, `nebensound / Build component
+<name>`), for a build with targets one per target with the target behind the
+name. `nebensound / Check` sums up Declare, the jobs of the checks and the jobs
+of the builds. After a push to `main`, `nebensound / Publish` tags and releases
 every unit with a version of the run, and attaches the archives of its build to
 the release of a unit that publishes to `release-assets` before that release is
 published (see [the phases](docs/phases.md#publish)). A ruleset requires
-`nebensound / Check` and `nebensound / Build`. A check the register knows that
-the tool does not run yet, and a build, a version writer or a publish target the
-run asks for that nobody has written, fails by name in
-`nebensound / Check files`; a build without its block fails in the step
-`Not written yet` of its job as well.
+`nebensound / Check` alone. A check the register knows that the tool does not
+run yet, and a build, a version writer or a publish target the run asks for
+that nobody has written, fails by name in `nebensound / Check files`.
 
 This repository calls the workflow the same way, with one difference: its own
 [`gate.yml`](.github/workflows/gate.yml) calls the workflow at the commit that
@@ -200,7 +195,7 @@ instead.
 ## The checks
 
 A check is an entry of the register, code of the tool and its test cases; it
-has no building block and no step of its own. The preparing job hands on one
+has no step of its own. The preparing job hands on one
 entry per job of the checks, and every such job is the same call of the tool
 with its entry, `nebensound-repo job <entry>`, which works out everything else
 from the repository at the commit of the run (see
@@ -222,8 +217,8 @@ Every job of the checks gets the tool the same way `Declare` does
 ([`.github/actions/tool`](.github/actions/tool)): the verified binary of the
 release on the pinned commit, or, where there is none, a build from source that
 comes from the cache phase 0 fills and is built only when the cache misses. So
-do the build jobs and the closing jobs `Check` and `Build`, whose steps are
-calls of the tool as well. The list of files does not travel through a job
+do the jobs of the builds and the closing job `Check`, whose steps are calls of
+the tool as well. The list of files does not travel through a job
 output, which is limited in size. A job of the checks checks out the commit at
 hand, and the whole history only for an entry that resolves the versions from
 it: the Rust check, whose package test writes them.
@@ -513,7 +508,8 @@ can tell the check to look away:
   pinned nightly toolchain, where `#[coverage(off)]` takes effect).
 - Every published package builds and passes its tests from its own packaged
   contents, outside the source tree. The versions are written first, as
-  [`version-cargo`](#version-cargo) writes them, from the history of the run's
+  [the version writer `cargo`](#the-version-writer-cargo) writes them, from the
+  history of the run's
   checkout, which the job of the check holds whole, for the pull request the
   run names, and every manifest and lockfile is put back as it is committed when
   the step ends: a package without a version is not published, so only a unit with a
@@ -878,26 +874,32 @@ not files, so phase 0 does not judge it. dockerfmt and Hadolint have no setting
 that takes a file out: `# dockerfmt-ignore` leaves one instruction as written,
 and Hadolint's `ignored` and ignore pragmas switch rules off.
 
-## Building blocks
+## The builds and the version writer
 
-The version writers and the builds still run through building blocks, each
-called from a step of the job of the builds, until they are cut like the checks
-([#232](https://github.com/Nebensound/pipeline/issues/232)). A version writer
-writes the versions of the plan Declare hands on, and a build block builds one
-unit (see [`build-cargo-package`](#build-cargo-package),
-[`build-cargo-release`](#build-cargo-release) and
-[`build-docker`](#build-docker)).
+A build and a version writer are entries of the register, code of the tool and
+their test cases, as a check is; neither has a step of its own. The preparing
+job hands on one entry per job of the builds: one per unit that builds in the
+run, and for a build with targets one per target. Every such job is the same
+call of the tool with its entry, `nebensound-repo job <entry>`, which works out
+the unit's version of the run from the history of its checkout, on a pull
+request for its squash merge, as Declare does, sets up the programs the
+register names for the build, writes the version with the version writer
+`cargo` where the unit selects it, and builds (see
+[the tool](docs/tool.md#the-entries-of-the-checks)). The call names what it
+built as the outputs `artifact` and `path` of its step, and one generic step
+after it uploads that file with `actions/upload-artifact` under that name,
+whatever the build. A build added to the register and the tool changes no
+workflow file. The builds are [`cargo-package`](#cargo-package),
+[`cargo-release`](#cargo-release) and [`docker`](#docker).
 
-### `version-cargo`
+### The version writer `cargo`
 
-[`.github/actions/version-cargo`](.github/actions/version-cargo) is the version
-writer `cargo`. No manifest in the tree carries a version: the history is the
-truth, and Cargo cannot take a version from outside. So the version is written
-into the checkout of the run, immediately before something builds with it, and
-never committed. The block is one call: it hands the plan Declare printed to
-`nebensound-repo write-versions --plan` on its standard input, since its job
-checks out no history to resolve a version from, and an empty plan is refused
-by name. Every unit of the plan with the writer `cargo` that
+No manifest in the tree carries a version: the history is the truth, and Cargo
+cannot take a version from outside. So the version is written into the checkout
+of the run, immediately before something builds with it, and never committed,
+as `nebensound-repo write-versions` writes it: from the history of the
+checkout, for the pull request the run names. Every unit of the plan with the
+writer `cargo` that
 the commit at hand touches gets the version of the commit, on a pull request
 the one its merge would get with `-pr.<number>` behind it (such as
 `0.4.2-pr.17`). A unit the commit does not touch gets a version only where a
@@ -942,29 +944,27 @@ followed through, only units it touches or whose current version has a tag.
 Otherwise the preparing job `nebensound / Declare` fails with
 [`unreleased-requirement`](docs/declaration.md#unreleased-requirement), which
 names the way out: touch the required unit in the same pull request; no check
-or build starts, and `nebensound / Check` and `nebensound / Build` fail. Whether
-the registry itself holds the version is for the publish block of that
-registry to check before it publishes.
+or build starts, and `nebensound / Check` fails. Whether the registry itself
+holds the version is for the publish target of that registry to check before
+it publishes.
 Only `Cargo.toml` and `Cargo.lock` files change. The Rust check writes the
 versions the same way for its package test, starting from the units of its
-workspace (`--workspace`). The Build phase calls the block in the job of every
-unit that builds in the run and selects the writer, before it builds. A version
-writer without a building block (today `asciidoc`) fails by name in
-`nebensound / Check files`, and with it `nebensound / Check`.
+workspace (`--workspace`). The job of every unit that builds in the run and
+selects the writer writes them before it builds. A version writer the tool does
+not carry out (today `asciidoc`) fails by name in `nebensound / Check files`,
+and with it `nebensound / Check`, and no build starts.
 
-### `build-cargo-package`
+### `cargo-package`
 
-[`.github/actions/build-cargo-package`](.github/actions/build-cargo-package) is
-the build `cargo-package`. It builds one unit, the one Cargo package whose
+The build `cargo-package` builds one unit, the one Cargo package whose
 `Cargo.toml` stands at the unit's path, a member of a workspace or a workspace
-of its own, and runs in the unit's job of the Build phase after `version-cargo`
-has written the version of the run into the manifest: on a pull request the
-one its merge would get, with `-pr.<number>` behind it. The build is one call
-of the tool, `nebensound-repo build cargo-package <unit>`, which runs each of
-the steps below in a group of the log, up to the first that fails, and names
-the artifact and the file as outputs of its step; the block's second step hands
-the file on with `actions/upload-artifact`. The tool refuses a unit the plan
-starts no `cargo-package` build for.
+of its own, in the unit's job of the Build phase after the version writer
+`cargo` has written the version of the run into the manifest: on a pull request
+the one its merge would get, with `-pr.<number>` behind it. The tool runs each
+of the steps below in a group of the log, up to the first that fails, and names
+the artifact and the file as outputs of its step, as
+`nebensound-repo build cargo-package <unit>` does. The tool refuses a unit the
+plan starts no `cargo-package` build for.
 
 - The toolchain is the one the workspace pins in its `rust-toolchain.toml`.
 - A unit path without a `Cargo.toml`, or one whose `Cargo.toml` is a workspace
@@ -991,29 +991,26 @@ starts no `cargo-package` build for.
 Nothing is cached: the artifact is built from nothing in every run, so that
 nothing a pull request left in a cache reaches it.
 
-### `build-cargo-release`
+### `cargo-release`
 
-[`.github/actions/build-cargo-release`](.github/actions/build-cargo-release) is
-the build `cargo-release`. It builds the one binary of one unit for one target
-and runs in the job of that target, after `version-cargo` has written the
-version of the run into the manifest; it gets the plan to read the unit's
-version of the run from it. [The register](docs/register.md#builds) lists the
+The build `cargo-release` builds the one binary of one unit for one target, in
+the job of that target, after the version writer `cargo` has written the
+version of the run into the manifest; the same version, resolved from the
+history, is the one the binary has to print. [The register](docs/register.md#builds) lists the
 targets, each with the runner it is built on: `x86_64-unknown-linux-musl` on
 `ubuntu-latest`, `aarch64-apple-darwin` on `macos-latest` and
 `x86_64-apple-darwin` on `macos-26-intel`, GitHub's Intel image of macOS, which
 GitHub ends in 2027; what happens to that target then is ruled when it comes.
 Declare gives each target a job of its own on its runner, named after the unit
 with the target behind it, such as `nebensound / Build repository
-(x86_64-unknown-linux-musl)`, and `nebensound / Build` gathers them. The build
-is one call of the tool, `nebensound-repo build --plan <file> cargo-release
-<unit>`, which runs each of the steps below in a group of the log, up to the
-first that fails, and names the artifact and the file as outputs of its step;
-the block's second step hands the file on with `actions/upload-artifact` (see
+(x86_64-unknown-linux-musl)`. The tool runs each of the steps below in a group
+of the log, up to the first that fails, and names the artifact and the file as
+outputs of its step, as `nebensound-repo build cargo-release <unit>` does (see
 [the tool](docs/tool.md#running-a-build)). The tool refuses a unit the plan
 starts no `cargo-release` build for.
 
 - The target is the one of the register whose platform is the machine's: the
-  block takes no target, and a machine the register lists none for is refused
+  call builds for no other, and a machine the register lists none for is refused
   by name. Linux is linked statically against musl, so that the binary runs on
   every runner image whatever C library it carries.
 - The toolchain is the one the workspace pins in its `rust-toolchain.toml`,
@@ -1035,30 +1032,27 @@ starts no `cargo-release` build for.
   a crate. It holds exactly that file. A second attempt of the same job
   replaces it.
 
-Nothing is cached, for the same reason as for a crate. Attaching the archives
-to a release is not built yet.
+Nothing is cached, for the same reason as for a crate. Publish attaches the
+archives to the unit's release where the unit publishes to `release-assets`.
 
-### `build-docker`
+### `docker`
 
-[`.github/actions/build-docker`](.github/actions/build-docker) is the build
-`docker`. It builds the image of one unit and runs in the unit's job of the
-Build phase, after the version writers the unit selects; it gets the plan to
-read the unit's version of the run from it. The block sets up the programs the
-register pins for the build (`nebensound-repo setup --pinned docker`), and the
-build is one call of the tool, `nebensound-repo build --plan <file> docker
-<unit>`, which runs each of the steps below in a group of the log, up to the
-first that fails, names the artifact and the file as outputs of its step and
-removes what it started; the block's last step hands the file on with
-`actions/upload-artifact` (see
-[the tool](docs/tool.md#running-a-build)). The tool refuses
-a unit the plan starts no `docker` build for.
+The build `docker` builds the image of one unit, in the unit's job of the Build
+phase, after the version writers the unit selects, with the unit's version of
+the run resolved from the history. The call sets up the programs the register
+pins for the build first, as `nebensound-repo setup --pinned docker` does, then
+runs each of the steps below in a group of the log, up to the first that fails,
+names the artifact and the file as outputs of its step and removes what it
+started, as `nebensound-repo build docker <unit>` does (see
+[the tool](docs/tool.md#running-a-build)). The tool refuses a unit the plan
+starts no `docker` build for.
 
 - The Dockerfile is `deploy/Dockerfile` below the unit's path, and the build
   context is the repository root. Each unit has its own, so several services of
   one workspace each build their own image. Phase 0 refuses a unit without
   `deploy/Dockerfile`
   ([`build-without-file`](docs/declaration.md#build-without-file)). The
-  block's first step keeps a check of its own only as a safeguard: it fails by
+  build's first step keeps a check of its own only as a safeguard: it fails by
   name where the checkout cannot read a file phase 0 saw, such as a tracked
   symlink whose target is missing.
 - The image is built once, for `linux/amd64` only, on an `x86_64` Linux machine,
@@ -1075,7 +1069,7 @@ a unit the plan starts no `docker` build for.
 - Exactly that layout is loaded and started, as the image configures it: no
   `--user`, no environment, no secret, no published port, the default network,
   and a fresh named volume at every path the image declares with `VOLUME`. The
-  block waits until Docker reports it healthy, for at most five minutes; an
+  build waits until Docker reports it healthy, for at most five minutes; an
   image that becomes unhealthy, stops or is not healthy by then fails with the
   container's log and the output of its last health check.
 - Once it is healthy, the user ID of its first process is read from the host;
@@ -1125,18 +1119,18 @@ the checks of their own, without a workflow or a ruleset entry of their own:
 - The xtask is Rust code like any other: phase 0 demands a unit that runs the
   `rust` check over `xtask/`.
 
-## Test cases of the checks and the building blocks
+## Test cases of the checks, the builds and the version writers
 
-A wrong check or block is wrong in every repository at once, so every check
-the tool runs and every block is held to fixed test cases on every pull request
+A wrong check, build or version writer is wrong in every repository at once, so
+each one the tool carries out is held to fixed test cases on every pull request
 here, through this repository's own xtask in `xtask/` and its job above.
 
-The cases of a check lie in a folder of their own, `cases/check/<name>/`: at
-least one under `pass/` and one under `fail/`. A block brings its cases beside
-its `action.yml`, under `tests/pass/` and `tests/fail/`. A case is a folder
-that holds a small repository of its own, with its own `.nebensound/repo.toml`.
-A failing case also holds a file `expected-finding`, which names what the check
-or block must report: every line that is not empty and is no comment (it starts
+The cases of an entry of the register lie in a folder of their own, named after
+its category and its name: `cases/check/<name>/`, `cases/build/<name>/` and
+`cases/version/<name>/`, with at least one case under `pass/` and one under
+`fail/`. A case is a folder that holds a small repository of its own, with its
+own `.nebensound/repo.toml`. A failing case also holds a file
+`expected-finding`, which names what it must report: every line that is not empty and is no comment (it starts
 with `#`, but not with `##[`) must match a whole line the tool prints, with `*`
 standing for any text, for example
 `::error file=data.json::not formatted the way Prettier writes it`. That file is
@@ -1173,57 +1167,31 @@ line break never reaches a check: phase 0 refuses it
 ([`control-character`](docs/declaration.md#control-character)), and a case has
 to pass phase 0, so the tool's own tests show that refusal instead.
 
-`cargo xtask check --all` first holds the register, the blocks, the cases of
-the checks and `nebensound.yml` to each other:
+`cargo xtask check --all` first holds the register, the workflow's machinery,
+the cases and `nebensound.yml` to each other:
 
 - every check the tool runs, the ones whose register entry names their side,
   has a folder `cases/check/<name>/`, and every folder there belongs to such a
-  check. A check has no block: a directory `check-<name>` under
-  `.github/actions/` is named as a problem, and so is a step of
-  `nebensound.yml` that calls one, since it calls a block that does not exist;
-- every directory under `.github/actions/` is a block that belongs to a register
-  entry (`version-<writer>`, `build-<name>`, `publish-<target>`), or the
-  workflow's own machinery (`phase0`, `tool`);
-- every version writer's block is called from a step named after its entry
-  and switched on it with exactly `${{ contains(matrix.writers, '<writer>') }}`,
-  and every build block from a step named after its entry and switched on it
-  with exactly `${{ matrix.build == '<name>' }}`, both in the build job (the
-  job whose matrix is `${{ fromJSON(needs.declare.outputs.builds) }}`), every
-  version writer's step above every build step, so that the build packages the
-  version of the run. Neither
-  condition holds `!cancelled()`, so that nothing is built after a step that
-  failed. The step has no other key than `name`, `if`, `uses` and `with`; it
-  hands a version writer exactly `plan: ${{ needs.declare.outputs.plan }}` and
-  a build exactly `working-directory: ${{ matrix.path }}`, beside which it
-  hands the plan exactly when the build block's `action.yml` declares the
-  input `plan`, as `build-docker` does to label what it builds with the unit's
-  version;
-- the step `Not written yet` of the build job counts exactly the builds that
-  have a block as written (`WRITTEN_BUILDS`). The version writers and the
-  publish targets have no such list: `nebensound / Check files` fails by name
-  for every one the tool does not carry out;
-- every check and every block has a passing and a failing case. A `.DS_Store`
-  beside the cases is passed over: Git ignores it, so the gate never sees it;
-- every step of a block carries no other key than `name`, `id`, `shell`,
-  `env`, `run`, `uses` and `with`, what a thin block needs: the call of the
-  tool with its inputs handed in through `env`, the actions the block needs,
-  and the `id` by which a later step reads an output. The cases call the tool,
-  not the block's steps, so they would not notice a `continue-on-error` that
-  keeps every caller's job green whatever the tool finds, or an `if` or a
-  `working-directory` that puts a decision or a place into the block.
+  check;
+- every folder under `cases/build/` and `cases/version/` belongs to a build or
+  a version writer of the register. Which builds and version writers the tool
+  carries out only the tool knows, so the tool's own tests hold that each of
+  them has its folder;
+- nothing else stands under `cases/`, and every folder there has a passing and
+  a failing case. A `.DS_Store` beside the cases is passed over: Git ignores
+  it, so the gate never sees it;
+- under `.github/actions/` lies only the workflow's own machinery (`phase0`,
+  `tool`), each called from `nebensound.yml`, which calls nothing else there. A
+  check, a build, a version writer and a publish target have no building
+  block: a directory such as `build-<name>` there is named as a problem, and so
+  is a step of `nebensound.yml` that calls one, since it calls an action that
+  does not exist.
 
-For now the xtask knows only how a version writer and a build are called and
-tested, so a `publish-` block is reported until the xtask learns that kind. The
-first one teaches it, together with its cases.
-
-Then it runs every check and every block against its cases, each copied into
-a fresh Git repository. Every check runs from the tool, and so does the work of
-every block (`version-cargo`, `build-cargo-package`, `build-cargo-release`,
-`build-docker`), whose steps hold nothing of it, so the cases run through the
-tool itself: the xtask builds the tool of this commit with Cargo, runs phase 0
-on the case with `nebensound-repo check` and `plan`, as `Declare` does, and
-calls the tool as a job of the checks or the block's step does, in the
-environment of a workflow run, so that the findings are annotations; its
+Then it runs every check, version writer and build against its cases, each
+copied into a fresh Git repository, through the tool itself: the xtask builds
+the tool of this commit with Cargo, runs phase 0 on the case with
+`nebensound-repo check` and `plan`, as `Declare` does, and calls the tool as the
+call of a job does, in the environment of a workflow run, so that the findings are annotations; its
 temporary folder (`RUNNER_TEMP`) is the case's own, so that what a build leaves
 there goes with the case. A check calls `nebensound-repo run` once for every
 unit the plan starts the check for, the call the job of the check makes for
@@ -1232,24 +1200,24 @@ itself. The version writer calls `nebensound-repo write-versions` once,
 provided a unit of the plan selects it. A build calls `nebensound-repo build`
 once for every unit the plan starts the build for and gives a version of the
 run, after the version writers the unit selects, each through the tool, and
-only when they passed. A version writer gets the plan, and a build that takes
-it gets it as its step in `nebensound.yml` hands it: the xtask hands it to the
-tool with `--plan`, in a file beside the case. The cases of the Rust check, `build-cargo-package` and `build-cargo-release`
+only when they passed, as the job of a build does. None of them is handed the
+plan: each works out the versions from the history of the case. The cases of
+the Rust check, `cargo-package` and `cargo-release`
 install the toolchains a case needs through rustup, and those of the Python
 check the interpreter a case pins through uv, as the check and the build do in
-a run. The cases of `build-cargo-release` build for the one
+a run. The cases of `cargo-release` build for the one
 target of the register that is the machine's own, and add it to the toolchain:
 in the gate `x86_64-unknown-linux-musl`; a machine the register lists no target
 for refuses the build by name and the cases fail. The cases of
-`build-docker` build, start and scan their images with the machine's Docker
+`docker` build, start and scan their images with the machine's Docker
 and its Buildx, as the build does in a run: they need an `x86_64` Linux machine
 with a running Docker daemon, as the gate's runner is; elsewhere the tool
 refuses the build by name and the cases fail. Before the cases of each check and
 build it sets up the programs the register names for it with `nebensound-repo
-setup --pinned <name>`, the first call of a block that needs programs: it
-installs the pinned version of every program the check or build calls where it
-is missing (for `cargo-package`, none), so that the cases do not depend on which
-checks and blocks ran before the xtask. A runtime one of those programs needs, such as the
+setup --pinned <name>`, what the call of a job does first: it installs the
+pinned version of every program the check or build calls where it is missing
+(for `cargo-package`, none), so that the cases do not depend on which checks
+and builds ran before the xtask. A runtime one of those programs needs, such as the
 Node.js of Stylelint, Prettier and markdownlint, is the one
 `nebensound-repo` finds: a pinned one in the tool's folder first, else the
 computer's, when it is new enough for the programs. On a developer's computer
@@ -1266,11 +1234,10 @@ the programs that are there.
 
 A passing case needs every call to succeed. A failing case needs one to fail
 and the tool to print every finding the case names, so a call that fails for
-another reason does not count. The xtask runs no block's own steps: a block
-whose work the tool does not carry out is a problem of its own, named with the
-reason that its cases cannot run.
+another reason does not count.
 
-The action `tool` is no block, and its cases do not lie beside it: the one step
+The action `tool` is machinery of the workflow, and its cases do not lie under
+`cases/`: the one step
 that decides something before the tool exists, the one that fetches and
 verifies the release's binary, is run by a test of the xtask
 (`xtask/tests/tool_action.rs`) as a runner runs it, with stand-ins for Git, gh
@@ -1296,9 +1263,9 @@ itself finds is no annotation of the gate either, but a line of the log and the
 failure of the step.
 
 The cases run wherever the tool does, on Linux and macOS alike, except those of
-`build-docker`, which need an `x86_64` Linux machine with Docker, and those of
-`build-cargo-release`, which need a machine the register lists a target for
-(see above).
+`docker`, which need an `x86_64` Linux machine with Docker, and those of
+`cargo-release`, which need a machine the register lists a target for (see
+above).
 
 `cargo xtask setup` calls `nebensound-repo setup` for this repository with the
 tool of this commit, built from the package at the root of this repository
@@ -1308,15 +1275,13 @@ cases take the pinned programs `cargo xtask check --all` sets up itself, and a
 runtime from the computer or from `--with-runtimes`, which `cargo xtask check
 --all` passes itself only in a run on GitHub Actions.
 
-The cases are
-taken out of this repository's own checks with `[[exclude]]` and a reason in
-[`.nebensound/repo.toml`](.nebensound/repo.toml): everything below `cases`, and
-the `tests` folder of every block. A case of the Rust check is a whole Cargo
-package, the only way Rust code can be excluded, and so is a case of
-`build-cargo-package` or `build-cargo-release`. None of them belongs to the
-Cargo workspace at the root: its manifest excludes everything below `cases`
-and `.github/actions`, so Cargo run inside a case finds the case and not that
-workspace.
+The cases are taken out of this repository's own checks with `[[exclude]]` and
+a reason in [`.nebensound/repo.toml`](.nebensound/repo.toml): everything below
+`cases`. A case of the Rust check is a whole Cargo package, the only way Rust
+code can be excluded, and so is a case of `cargo-package` or `cargo-release`.
+None of them belongs to the Cargo workspace at the root: its manifest excludes
+everything below `cases`, so Cargo run inside a case finds the case and not
+that workspace.
 
 ## Licence
 

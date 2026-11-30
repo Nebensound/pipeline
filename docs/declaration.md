@@ -215,7 +215,7 @@ set.
 | `version`    | array of version writer names    | `[]`    | The version writers that receive the unit's version as a derived copy. Phase 0 demands that the unit, or the children it generates, carries a version. Only `cargo` is written so far.                                                                                                                                                      |
 | `check`      | array of check names             | `[]`    | Checks beyond the base set. Each is in force for every file of the unit and runs in the Check phase.                                                                                                                                                                                                                                        |
 | `build`      | build name                       | none    | The build that produces the unit's artifact. The plan names it for a unit that carries a version of its own and generates no children, and that unit gets a job in the Build phase of every run that gives it a version, the runs of a commit that touches it. Phase 0 demands that `version` selects every version writer the build needs. |
-| `publish`    | `false` or array of target names | `false` | Where the artifact goes: `false` for nowhere, said out loud, or a list of targets. `publish = true` is an error, since it names no target. A target without a building block fails `nebensound / Check` by name; `release-assets` needs none, the release stage carries it out.                                                             |
+| `publish`    | `false` or array of target names | `false` | Where the artifact goes: `false` for nowhere, said out loud, or a list of targets. `publish = true` is an error, since it names no target. A target the tool does not carry out fails `nebensound / Check` by name; the release stage carries out `release-assets`.                                                                         |
 | `dependabot` | array of ecosystem names         | `[]`    | The ecosystems Dependabot is to watch for this unit, beyond the base set. Phase 0 compares them with the manifests the unit holds. `nebensound-repo dependabot` prints the Dependabot configuration they give (see [`stale-dependabot`](#stale-dependabot)).                                                                                |
 
 ### `[[include]]`
@@ -696,9 +696,8 @@ one behind a link; the findings about it say why.
 Phase 0 reports what is wrong with a declaration as findings. Each carries a
 stable code; the wording of its message may improve, the code does not change.
 
-- An **error** fails `nebensound / Declare`, and with it `nebensound / Check`
-  and `nebensound / Build`. No plan is made, so no check runs and nothing is
-  built. That holds for
+- An **error** fails `nebensound / Declare`, and with it `nebensound / Check`.
+  No plan is made, so no check runs and nothing is built. That holds for
   [`unreleased-requirement`](#unreleased-requirement) too, which only the
   versions of a pull request report.
 - A **warning** stops nothing. It says that a statement in the declaration is
@@ -977,7 +976,7 @@ no tag `<prefix>X.Y.Z` of that version exists. The registry would be asked for
 a version that was never released. The path dependencies followed are those
 the version writer `cargo` gives a version requirement, the dependencies of
 the package's tests included (see
-[`version-cargo`](../README.md#version-cargo)).
+[the version writer `cargo`](../README.md#the-version-writer-cargo)).
 
 The message names the package, the required unit, the version without a
 record, and the way out: touch the required unit in the same pull request,
@@ -997,8 +996,8 @@ The finding comes from the versions of a pull request, as
 `nebensound-repo version` with `--pull-request` reads them (see
 [the phases](phases.md#the-versions)): it fails the preparing job
 `nebensound / Declare`, which then starts no check and no build, and with it
-`nebensound / Check` and `nebensound / Build`. On `main` the merge has happened
-already, so nothing there is held to it.
+`nebensound / Check`. On `main` the merge has happened already, so nothing
+there is held to it.
 
 ### `unexcused-ignore`
 

@@ -1,5 +1,5 @@
-//! `nebensound-repo job`: the entries of the check matrix, and one call that
-//! runs one of them.
+//! `nebensound-repo job`: the entries of the check matrix and of the build
+//! matrix, and one call that runs one of them.
 //!
 //! It reads this repository, whose own entries run through the call, so the
 //! crate `cargo package` builds leaves it out (see its `Cargo.toml`).
@@ -18,14 +18,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nebensound_repo::Register;
+use nebensound_repo::build::Build;
 use nebensound_repo::entry::{self, Entry, Work};
 use nebensound_repo::finding::UnitName;
-use nebensound_repo::names::ProgramName;
+use nebensound_repo::history::UnitVersion;
+use nebensound_repo::names::{BuildName, ProgramName};
 use nebensound_repo::output::Output;
 use nebensound_repo::path::RelativePath;
-use nebensound_repo::plan;
+use nebensound_repo::plan::{self, Versioned};
 use nebensound_repo::run;
 use nebensound_repo::setup::{Environment, find};
+use nebensound_repo::version::TagVersion;
 use serde_json::{Value, json};
 use support::{Git, call_with, program::executable};
 use tempfile::TempDir;
@@ -351,6 +354,107 @@ fn a_unit_below_the_root_builds_into_its_own_target() {
     assert_eq!(entries.len(), 2);
 }
 
+/// Units that build: one with targets, one without, one the commit does not
+/// touch and one whose build nobody has written yet.
+const BUILDING: &str = r#"[repo]
+audience = "public"
+pipeline = "none"
+
+[component.rel]
+path     = "rel"
+pipeline = { version = ["cargo"], build = "cargo-release" }
+
+[component.pkg]
+path     = "pkg"
+pipeline = { version = ["cargo"], build = "cargo-package" }
+
+[component.old]
+path     = "old"
+pipeline = { version = ["cargo"], build = "cargo-package" }
+
+[component.fw]
+path     = "fw"
+pipeline = { version = ["cargo"], build = "cargo-package" }
+"#;
+
+#[test]
+fn a_plan_gives_one_build_entry_per_unit_that_builds_and_per_target() {
+    let files = [
+        ".nebensound/repo.toml",
+        "rel/Cargo.toml",
+        "rel/src/main.rs",
+        "pkg/Cargo.toml",
+        "pkg/src/lib.rs",
+        "old/Cargo.toml",
+        "old/src/lib.rs",
+        "fw/Cargo.toml",
+        "fw/src/lib.rs",
+    ];
+    let analysis = support::analysis(BUILDING, &files);
+    let mut plan = plan::plan(&analysis, &support::central());
+    // The version of each unit as the history would give it: none for `old`,
+    // which the commit does not touch.
+    plan.versions = plan
+        .units
+        .iter()
+        .filter(|unit| unit.build.is_some())
+        .map(|unit| Versioned {
+            unit: UnitVersion {
+                name: unit.name.clone(),
+                path: unit.path.clone(),
+                prefix: format!("{}-v", unit.path),
+                current: None,
+                version: (unit.path.to_string() != "old")
+                    .then(|| TagVersion::parse("1.0.0").unwrap()),
+                recorded: false,
+            },
+            writers: Vec::new(),
+            targets: Vec::new(),
+        })
+        .collect();
+    let fw = plan
+        .units
+        .iter_mut()
+        .find(|unit| unit.path.to_string() == "fw")
+        .unwrap();
+    fw.build = Some(BuildName::new("platformio").unwrap());
+    let register = Register::builtin().unwrap();
+    let entries = entry::builds(&plan, &register, false);
+    let shown: Vec<Value> = entries.iter().map(Entry::to_json).collect();
+    let release = |target: &str, runner: &str| {
+        json!({"entry": "build", "build": "cargo-release", "unit": "rel", "target": target,
+               "job": format!("Build component rel ({target})"), "runs-on": runner,
+               "fetch-depth": 0})
+    };
+    assert_eq!(
+        shown,
+        [
+            json!({"entry": "build", "build": "cargo-package", "unit": "pkg",
+                   "job": "Build component pkg", "runs-on": "ubuntu-latest", "fetch-depth": 0}),
+            release("aarch64-apple-darwin", "macos-latest"),
+            release("x86_64-apple-darwin", "macos-26-intel"),
+            release("x86_64-unknown-linux-musl", "ubuntu-latest"),
+        ]
+    );
+    assert_eq!(
+        entries[0].work,
+        Work::Build {
+            build: Build::CargoPackage,
+            unit: path("pkg"),
+            target: None
+        }
+    );
+    assert!(entries.iter().all(|entry| entry.cache.is_none()));
+    // A push to a pre-branch builds nothing.
+    assert!(entry::builds(&plan, &register, true).is_empty());
+    // A build reads the history; a check entry only when its check writes
+    // versions.
+    assert!(entry::writes_versions(&shown[0]));
+    assert!(entry::is_build(&shown[0]));
+    assert!(!entry::is_build(&reading()));
+    assert!(!entry::writes_versions(&reading()));
+}
+
 #[test]
 fn every_check_is_placed_by_its_side() {
     let register = Register::builtin().unwrap();
@@ -458,6 +562,28 @@ fn the_call_refuses_what_is_no_entry_of_the_plan() {
         text,
         "nothing is checked: phase 0 found errors, and `check` says which\n"
     );
+    let (text, code) = computer.job(broken.path(), &package_entry(), &[]);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        text,
+        "nothing is built: phase 0 found errors, and `check` says which\n"
+    );
+    // A build is held against the builds of the run, which hold none here.
+    let (text, code) = computer.job(repo.path(), &package_entry(), &[]);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        text,
+        format!(
+            "the plan holds no such entry: {}\nIt holds these:\n[]\n",
+            package_entry()
+        )
+    );
+}
+
+/// The build entry of a package at the root.
+fn package_entry() -> Value {
+    json!({"entry": "build", "build": "cargo-package", "unit": ".", "job": "Build repository",
+           "runs-on": "ubuntu-latest", "fetch-depth": 0})
 }
 
 /// A repository whose reading checks find a file unformatted, with a
@@ -677,6 +803,121 @@ fn an_executing_entry_sets_up_its_check_and_runs_it() {
     assert!(!deps.join("demo-2b").exists());
 }
 
+/// A repository whose package at the root builds cargo-package, with a pull
+/// request, checked out as GitHub checks one out: the merge commit, detached.
+fn package_pull_request(manifest: &str) -> Git {
+    let git = Git::new();
+    git.write(&[
+        (
+            ".nebensound/repo.toml",
+            "[repo]\naudience = \"public\"\npipeline = { version = [\"cargo\"], check = \
+             [\"rust\"], build = \"cargo-package\" }\n",
+        ),
+        ("Cargo.toml", manifest),
+        ("src/lib.rs", "//! A library.\n"),
+    ]);
+    git.commit("feat: start");
+    git.run(&["checkout", "--quiet", "-b", "topic"]);
+    git.write(&[("src/lib.rs", "//! A library, changed.\n")]);
+    git.commit("wip");
+    git.run(&["checkout", "--quiet", "--detach", "main"]);
+    git.run(&[
+        "merge",
+        "--quiet",
+        "--no-ff",
+        "--message",
+        "Merge topic",
+        "topic",
+    ]);
+    git
+}
+
+#[test]
+fn a_build_entry_writes_the_version_of_the_run_and_then_builds() {
+    let git = package_pull_request("[package]\nname = \"demo\"\nedition = \"2024\"\n");
+    let root = fs::canonicalize(git.path()).unwrap();
+    let computer = Computer::new();
+    let pull_request = [
+        ("NEBENSOUND_PULL_REQUEST", "4"),
+        ("NEBENSOUND_TITLE", "fix: change the library"),
+    ];
+    let (text, code) = computer.job(&root, &package_entry(), &pull_request);
+    // The build has nothing to set up, writes the version the pull request's
+    // merge would get, and builds; here it fails, since this computer has no
+    // rustc.
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("These builds call no program the register pins."),
+        "{text}"
+    );
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("-pr.4\"\n"), "{manifest}\n{text}");
+    let written = text.find("::group::Write the versions").unwrap();
+    let built = text
+        .find("::group::Install the toolchain the workspace pins")
+        .unwrap();
+    assert!(written < built, "{text}");
+
+    // After a push to a pre-branch the run builds nothing.
+    let (text, code) = computer.job(
+        &root,
+        &package_entry(),
+        &[("NEBENSOUND_PRE_BRANCH", "true")],
+    );
+    assert_eq!(code, 1, "{text}");
+    assert!(text.starts_with("the plan holds no such entry: "), "{text}");
+}
+
+#[test]
+fn a_build_entry_whose_versions_cannot_be_written_builds_nothing() {
+    let git = package_pull_request("[package]\nname = \"demo\"\nedition = \"2024\"\n");
+    git.write(&[("Cargo.toml", "[workspace]\n")]);
+    git.commit("fix: lose the package");
+    let root = fs::canonicalize(git.path()).unwrap();
+    let computer = Computer::new();
+    let (text, code) = computer.job(&root, &package_entry(), &[]);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::The versions could not be written: "),
+        "{text}"
+    );
+    assert!(!text.contains("::group::Install the toolchain"), "{text}");
+}
+
+#[test]
+fn a_build_entry_sets_up_its_programs_before_it_builds() {
+    let git = Git::new();
+    git.write(&[
+        (
+            ".nebensound/repo.toml",
+            "[repo]\naudience = \"public\"\npipeline = { check = [\"dockerfile\"], build = \
+             \"docker\" }\n",
+        ),
+        ("deploy/Dockerfile", "FROM scratch\n"),
+    ]);
+    git.commit("feat: start");
+    let root = fs::canonicalize(git.path()).unwrap();
+    let docker = json!({"entry": "build", "build": "docker", "unit": ".",
+                        "job": "Build repository", "runs-on": "ubuntu-latest",
+                        "fetch-depth": 0});
+    let (text, code) = Computer::bare().job(&root, &docker, &[]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("trivy"), "{text}");
+    assert!(!text.contains("::group::Write the versions"), "{text}");
+
+    // With Trivy pinned, a unit that selects no version writer builds at
+    // once, with nothing written; the build fails here, without Docker.
+    let computer = Computer::new();
+    computer.pin("trivy", "#!/bin/sh\nexit 0\n");
+    let (text, code) = computer.job(&root, &docker, &[]);
+    assert_eq!(code, 1, "{text}");
+    assert!(!text.contains("::group::Write the versions"), "{text}");
+    assert!(
+        text.contains("::group::Find the image of the unit"),
+        "{text}"
+    );
+}
+
 /// This repository, as the tool's tests find it.
 fn here() -> PathBuf {
     fs::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap()
@@ -700,6 +941,32 @@ fn entries_here() -> Vec<Value> {
         .iter()
         .map(Entry::to_json)
         .collect()
+}
+
+#[test]
+fn every_build_and_version_writer_the_tool_carries_out_brings_its_cases() {
+    // The xtask holds every folder of cases to the register and runs them;
+    // which builds and version writers the tool carries out only the tool
+    // knows.
+    let register = Register::builtin().unwrap();
+    let builds: Vec<&str> = register
+        .build
+        .keys()
+        .map(BuildName::as_str)
+        .filter(|name| Build::of(name).is_some())
+        .collect();
+    assert_eq!(builds, ["cargo-package", "cargo-release", "docker"]);
+    let owners = builds
+        .iter()
+        .map(|name| ("build", *name))
+        .chain([("version", nebensound_repo::writer::CARGO)]);
+    for (category, name) in owners {
+        for kind in ["pass", "fail"] {
+            let folder = here().join("cases").join(category).join(name).join(kind);
+            let cases = fs::read_dir(&folder).map_or(0, Iterator::count);
+            assert!(cases > 0, "no case under {}", folder.display());
+        }
+    }
 }
 
 #[test]

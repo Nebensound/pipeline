@@ -1,11 +1,12 @@
-//! The entries of the check matrix of a run, and what `nebensound-repo job`
-//! runs for one of them.
+//! The entries of the check matrix and of the build matrix of a run, and what
+//! `nebensound-repo job` runs for one of them.
 //!
-//! The preparing job hands the jobs of the checks one matrix. Each entry is
-//! one job, and each job is the same call of the tool with its entry
-//! ([`Entry::to_json`]): the tool works out everything else from the
-//! repository at the commit of the run, and nothing but passed or failed
-//! crosses from one job to another. The entries are:
+//! The preparing job hands the jobs of the checks one matrix and the jobs of
+//! the builds another. Each entry is one job, and each job is the same call of
+//! the tool with its entry ([`Entry::to_json`]): the tool works out everything
+//! else from the repository at the commit of the run, and nothing but passed
+//! or failed crosses from one job to another. The entries of the checks
+//! ([`entries`]) are:
 //!
 //! - **One for all reading checks** of all units ([`Work::Reading`]): the
 //!   checks whose register entry names the side `reading`, which run only
@@ -20,12 +21,20 @@
 //!   `xtask/Cargo.toml` exists: `cargo xtask check --all` is code of the
 //!   repository.
 //!
+//! The entries of the builds ([`builds`]) are one per unit that builds in this
+//! run ([`Work::Build`]), and for a build whose register entry lists targets
+//! one per target, on the runner the register names beside it. The call writes
+//! the unit's version with the version writers it selects, then builds, and
+//! names what it built as outputs of the step, for the step that uploads it.
+//!
 //! Each entry carries, as data, the name of its job, its runner, how much of
 //! the history its checkout needs (`fetch-depth`: the whole for a check that
-//! writes the versions before it tests a package, the commit at hand for every
-//! other) and, for an entry that starts Cargo, its cache ([`Cache`]), which the
-//! call prunes after the entry ran, before the cache step saves it
-//! ([`prune`]).
+//! writes the versions before it tests a package and for a build, the commit
+//! at hand for every other) and, for an entry that starts Cargo to check, its
+//! cache ([`Cache`]), which the call prunes after the entry ran, before the
+//! cache step saves it ([`prune`]). A build has no cache: what it builds is the
+//! artifact a release hands on, and a cache that a pull request can write has
+//! no business in it.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -44,9 +53,9 @@ use crate::resolve::Unit;
 use crate::workflow::{Log, Variables};
 use crate::{build, release, run, writer};
 
-/// The runner every entry runs on: the one every other job of the workflow
-/// runs on.
-pub const RUNNER: &str = crate::declare::RUNNER;
+/// The runner every entry of the checks runs on, and a build whose register
+/// entry lists no targets: the one every other job of the workflow runs on.
+pub const RUNNER: &str = "ubuntu-latest";
 
 /// The name of the job of the reading entry, as it shows in a run.
 pub const READING_JOB: &str = "Check files";
@@ -73,15 +82,28 @@ pub enum Work {
     },
     /// The repository's own check, `cargo xtask check --all`.
     Xtask,
+    /// One build of one unit, after the version writers the unit selects.
+    Build {
+        /// The build, as the tool carries it out.
+        build: build::Build,
+        /// The unit, by its path.
+        unit: RelativePath,
+        /// The target, for a build whose register entry lists targets: the
+        /// tool builds for the one of the machine it runs on, which is the
+        /// runner the register names beside it.
+        target: Option<String>,
+    },
 }
 
-/// One entry of the check matrix.
+/// One entry of the check matrix or of the build matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     /// What it runs.
     pub work: Work,
     /// The name of its job.
     pub job: String,
+    /// The runner it runs on.
+    pub runs_on: String,
     /// How many commits its checkout holds: `0` for the whole history, which
     /// a check that writes the versions resolves them from, `1` for the
     /// commit at hand.
@@ -220,6 +242,7 @@ pub fn entries(
     let mut entries = vec![Entry {
         work: Work::Reading,
         job: READING_JOB.to_owned(),
+        runs_on: RUNNER.to_owned(),
         fetch_depth: 1,
         cache: None,
     }];
@@ -249,6 +272,7 @@ pub fn entries(
                     unit: unit.path.clone(),
                 },
                 job: format!("Check {} ({})", check.name(), label(&unit.name)),
+                runs_on: RUNNER.to_owned(),
                 fetch_depth: u8::from(!check.writes_versions()),
                 cache,
             });
@@ -260,9 +284,73 @@ pub fn entries(
         entries.push(Entry {
             work: Work::Xtask,
             job: XTASK_JOB.to_owned(),
+            runs_on: RUNNER.to_owned(),
             fetch_depth: 1,
             cache: Some(cache("xtask", "", tracked, root, paths)),
         });
+    }
+    entries
+}
+
+/// The entries of the builds of this run, in the order of the plan: one per
+/// unit that starts a build the tool carries out and that the plan gives a
+/// version of this run. A unit the commit does not touch has no new artifact
+/// to hand on. A build nobody has written yet has no entry: the reading entry
+/// fails by name for it, and no build starts after a check that failed. A
+/// build whose register entry lists targets stands once per target, on the
+/// runner the register names beside it, with the target in the name of its
+/// job; any other once, on [`RUNNER`]. None after a push to a pre-branch
+/// (`pre_branch`): such a run resolves no version of its own.
+///
+/// Each reads the whole history, from which the call resolves the unit's
+/// version of the run, as the preparing job does.
+#[must_use]
+pub fn builds(plan: &Plan, register: &Register, pre_branch: bool) -> Vec<Entry> {
+    if pre_branch {
+        return Vec::new();
+    }
+    let mut entries = Vec::new();
+    for unit in &plan.units {
+        let Some((name, which)) = unit
+            .build
+            .as_ref()
+            .and_then(|name| build::Build::of(name.as_str()).map(|which| (name, which)))
+        else {
+            continue;
+        };
+        let versioned = plan
+            .versions
+            .iter()
+            .any(|versioned| versioned.unit.name == unit.name && versioned.unit.version.is_some());
+        if !versioned {
+            continue;
+        }
+        let job = format!("Build {}", label(&unit.name));
+        let targets = register
+            .build
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|(_, build)| build.targets.clone())
+            .unwrap_or_default();
+        let entry = |target: Option<String>, job: String, runs_on: &str| Entry {
+            work: Work::Build {
+                build: which,
+                unit: unit.path.clone(),
+                target,
+            },
+            job,
+            runs_on: runs_on.to_owned(),
+            fetch_depth: 0,
+            cache: None,
+        };
+        if targets.is_empty() {
+            entries.push(entry(None, job, RUNNER));
+        } else {
+            entries.extend(targets.into_iter().map(|(target, runner)| {
+                let named = format!("{job} ({target})");
+                entry(Some(target), named, &runner)
+            }));
+        }
     }
     entries
 }
@@ -519,13 +607,14 @@ fn remove(path: &Path) -> usize {
 }
 
 impl Entry {
-    /// The entry as one object of the matrix: what it runs (`entry`, and for
-    /// a check `check` and `unit`), the name of its job (`job`), its runner
-    /// (`runs-on`), how many commits its checkout holds (`fetch-depth`) and,
-    /// where it has one, its cache (`cache`, with the inputs of GitHub's
-    /// cache action: `key`, `restore-keys` and `path`, one path per line).
-    /// An entry without a cache has no key `cache`, so that the matrix holds
-    /// no null.
+    /// The entry as one object of the matrix: what it runs (`entry`, for a
+    /// check `check` and `unit`, for a build `build`, `unit` and, where it has
+    /// one, `target`), the name of its job (`job`), its runner (`runs-on`),
+    /// how many commits its checkout holds (`fetch-depth`) and, where it has
+    /// one, its cache (`cache`, with the inputs of GitHub's cache action:
+    /// `key`, `restore-keys` and `path`, one path per line). An entry without
+    /// a target or a cache has no key for it, so that the matrix holds no
+    /// null.
     #[must_use]
     pub fn to_json(&self) -> Value {
         let mut entry = match &self.work {
@@ -534,9 +623,21 @@ impl Entry {
                 json!({ "entry": "check", "check": check.name(), "unit": unit.to_string() })
             }
             Work::Xtask => json!({ "entry": "xtask" }),
+            Work::Build {
+                build,
+                unit,
+                target,
+            } => {
+                let mut entry =
+                    json!({ "entry": "build", "build": build.name(), "unit": unit.to_string() });
+                if let Some(target) = target {
+                    entry["target"] = json!(target);
+                }
+                entry
+            }
         };
         entry["job"] = json!(self.job);
-        entry["runs-on"] = json!(RUNNER);
+        entry["runs-on"] = json!(self.runs_on);
         entry["fetch-depth"] = json!(self.fetch_depth);
         if let Some(cache) = &self.cache {
             entry["cache"] = json!({
@@ -555,17 +656,26 @@ pub fn matrix(entries: &[Entry]) -> Value {
     entries.iter().map(Entry::to_json).collect()
 }
 
-/// Whether the entry a call is handed claims a check that writes the
-/// versions: then the call reads the whole history, for the pull request of
-/// the run if there is one. Whether the plan holds the entry is decided
-/// after.
+/// Whether the entry a call is handed claims a build or a check that writes
+/// the versions: then the call reads the whole history, for the pull request
+/// of the run if there is one, and resolves the versions from it. Whether the
+/// plan holds the entry is decided after.
 #[must_use]
 pub fn writes_versions(given: &Value) -> bool {
-    given["entry"] == "check"
-        && given["check"]
-            .as_str()
-            .and_then(run::Check::of)
-            .is_some_and(run::Check::writes_versions)
+    is_build(given)
+        || given["entry"] == "check"
+            && given["check"]
+                .as_str()
+                .and_then(run::Check::of)
+                .is_some_and(run::Check::writes_versions)
+}
+
+/// Whether the entry a call is handed claims a build: then it is held
+/// against the entries of the builds ([`builds`]), else against those of the
+/// checks ([`entries`]).
+#[must_use]
+pub fn is_build(given: &Value) -> bool {
+    given["entry"] == "build"
 }
 
 /// What the reading entry finds that the run asks for and nobody has

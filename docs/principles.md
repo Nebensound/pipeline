@@ -27,13 +27,11 @@ is one more case to think through in each later change, and one more place
 where a change can go wrong in every repository at once.
 
 **Today.** `Declare` is the preparing job: it runs phase 0, reports the versions
-and hands on the entries of the jobs of the checks. Each of those jobs is the
-same call of the tool with its entry and works out what it needs itself, its
-versions included; `nebensound.yml` names no check. The builds are cut
-differently still: the version writers and the build blocks take the plan
-`Declare` hands on, and every build adds a step of its own to the job of the
-builds and its name to a list there (#232). `Publish` works out the versions
-itself.
+and hands on the entries of the jobs of the checks and of the builds. Each of
+those jobs is the same call of the tool with its entry and works out what it
+needs itself, its versions included; `nebensound.yml` names no check and no
+build. The builds start only when every job of the checks passed, and one
+closing job, `Check`, gathers the run. `Publish` works out the versions itself.
 
 ## 2. Reading and executing are kept apart
 
@@ -84,13 +82,14 @@ settings that come as files, such as a rustup override on the checkout or
 Cargo's configuration files, which the tool does not neutralise.
 
 **Today.** The checks for CSS, Dockerfiles, HTML, JSON, Markdown, Python,
-Rust, TOML and YAML run from the tool, each job of the checks as one call. The
-builds `cargo-package`, `cargo-release` and `docker` and the version writer
-`cargo` are thin blocks that call the tool. Phase 0, the release stage in
-`Publish` and every other step of `nebensound.yml` are one call of the tool
+Rust, TOML and YAML run from the tool, each job of the checks as one call, and
+so do the builds `cargo-package`, `cargo-release` and `docker` with the version
+writer `cargo`, each job of the builds as one call. Phase 0, the release stage
+in `Publish` and every other step of `nebensound.yml` are one call of the tool
 each, beside the steps of GitHub's own actions that check out the repository,
-keep the Cargo cache under the key and the paths the tool computed, and hand
-the archives of the builds on; a test of the xtask holds every step to that. The Python
+keep the Cargo cache under the key and the paths the tool computed, and upload
+and fetch the products of the builds; a test of the xtask holds every step to
+that. The Python
 check runs Python in three places, each because only the interpreter can
 answer: whether pytest imports, whether a file holds a statement, and whether a
 package of the wheel imports. The action `tool`, which every job runs, is the
@@ -180,9 +179,8 @@ its jobs `contents: read`, and one job asks for more:
 | `Declare`                                                      | read                                           | No. The tool reads the files and the history; when the event does not name the visibility, phase 0 asks for it with the read token.                                                             |
 | `Check files`                                                  | `contents: read`, set on the job               | No. It runs only programs of the pipeline on the repository's files, and starts no toolchain of a language.                                                                                     |
 | `Check <check> (<unit>)` for an executing check, `Check xtask` | `contents: read`, set on the job               | Yes: the Rust check, the Python check and `cargo xtask check --all`. The jobs of the Rust check and `Check xtask` save the Cargo cache they restored, which only the same entry restores again. |
+| `Build repository`, `Build component`                          | `contents: read`, set on the job               | Yes: the builds compile the code, start what they built and build images, a build with targets in one job per target. They start only when every job of the checks passed.                      |
 | `Check`                                                        | read                                           | No. It gets the tool and gathers results.                                                                                                                                                       |
-| `Build repository`, `Build component`                          | read                                           | Yes: the builds compile the code, start what they built and build images, a build with targets in one job per target.                                                                           |
-| `Build`                                                        | read                                           | No. It gets the tool and gathers results.                                                                                                                                                       |
 | `Publish`                                                      | `contents: write`, after a push to `main` only | No. It runs the tool, fetched or built without the cache, with Git and curl, and gh, which only reads, to verify a fetched tool; it uploads the builds' archives and starts none.               |
 
 The table holds for a caller, which pins the workflow. In this repository the
@@ -196,7 +194,7 @@ system, verified with `gh release verify-asset` against the attestation GitHub
 signs for the immutable release, and never taken from a cache. That proves that
 the file is an asset of exactly that release and that its tag stood on that
 commit; it does not prove what the binary was built from, which rests on the
-pipeline's own Build and Publish. gh gets the job's token for it, in `Publish`
+pipeline's own builds and Publish. gh gets the job's token for it, in `Publish`
 the one that can write, and only reads with it. Where no release carries a
 binary for the job, the tool is built from the pipeline's source as in this
 repository, with a warning that names why, and a binary that does not verify
@@ -225,21 +223,6 @@ by the runs of that pull request.
 What differs today, and the open issue that changes it. Where no issue exists
 yet, it says so.
 
-- **The cut of the jobs of the builds** (rules 1 and 3). The checks run as the
-  entries of one matrix, each job one call of the tool. The version writers and
-  the builds still run through building blocks in the job of the builds, which
-  take the plan `Declare` hands on, and each build adds a step to
-  `nebensound.yml` and its name to the list in `Not written yet`; a run still
-  ends in two closing jobs, `Check` and `Build`. They follow with #232.
-- **Every job works out what it starts from** (rule 1). `Publish` and the jobs
-  of the checks do so; the version writers and the builds still take the plan
-  `Declare` hands on, until #232. The calls no longer need it: without a plan,
-  `build` and `write-versions` resolve the versions from the history and read
-  the pull request from the variables of the run, as `declare` does.
-- **The rule on building blocks** in `AGENTS.md` and the README: a block
-  performs one step and is named after its register entry with the category in
-  front. It holds for the version writers and the builds until #232; the checks
-  have no blocks.
 - **The action `tool`** holds logic in shell (rule 3): the step that fetches
   the release's binary, which cannot be anything else, and the fingerprint and
   the build of the tool from source, for a commit that carries no release. No
@@ -260,7 +243,7 @@ yet, it says so.
   [`AGENTS.md`](../AGENTS.md#the-tool) and the README names each program and
   who may start it, and uv, which provides the Python of the Python check, is
   pinned in the register. Git, curl, Cargo, rustup and Docker, and further
-  programs the workflow and the blocks call, come from the runner image without
+  programs the workflow and its actions call, come from the runner image without
   a pinned version or digest (rule 4). No issue exists yet.
 - **The database the image build's scan uses** (rule 4). Trivy fetches its
   database of vulnerabilities fresh in every run, verified only by the digests

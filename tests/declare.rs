@@ -9,12 +9,12 @@ mod support;
 use std::fs;
 use std::path::PathBuf;
 
+use nebensound_repo::Audience;
 use nebensound_repo::audience::Visibility;
 use nebensound_repo::declare::{self, Run};
 use nebensound_repo::output::Output;
 use nebensound_repo::plan::Plan;
 use nebensound_repo::workflow::Log;
-use nebensound_repo::{Audience, Register};
 use serde_json::{Value, json};
 use support::{Git, call_with, program::executable};
 use tempfile::TempDir;
@@ -119,43 +119,47 @@ fn version(git: &Git, args: &[&str]) -> String {
 }
 
 #[test]
-fn phase_0_passes_and_hands_on_the_plan_the_entries_and_the_builds() {
+fn phase_0_passes_and_hands_on_the_entries_of_the_checks_and_of_the_builds() {
     let git = repository();
     let files = Files::new();
     let (text, code) = declare(&git, &files, &[("NEBENSOUND_VISIBILITY", "public")]);
     assert_eq!(code, 0, "{text}");
     let outputs = files.outputs();
     let names: Vec<&str> = outputs.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["plan", "entries", "builds"]);
-    let plan: Value = serde_json::from_str(&outputs[0].1).unwrap();
-    assert_eq!(plan["audience"], "public");
-    let builds: Value = serde_json::from_str(&outputs[2].1).unwrap();
+    assert_eq!(names, ["entries", "builds"]);
+    let builds: Value = serde_json::from_str(&outputs[1].1).unwrap();
     assert_eq!(
         builds,
-        json!([{"build": "cargo-package", "checks": [], "kind": "component", "name": "app",
-                "path": "app", "writers": ["cargo"], "job": "Build component app",
-                "runs-on": "ubuntu-latest"}])
+        json!([{"entry": "build", "build": "cargo-package", "unit": "app",
+                "job": "Build component app", "runs-on": "ubuntu-latest", "fetch-depth": 0}])
     );
+    // The plan stands in the log, for a reader of the run.
+    let plan = text
+        .lines()
+        .skip_while(|line| *line != "::group::The plan")
+        .nth(1)
+        .unwrap();
+    let plan: Value = serde_json::from_str(plan).unwrap();
+    assert_eq!(plan["audience"], "public");
     for line in [
         "::group::The plan",
-        &outputs[0].1,
         "::group::The excluded packages",
         r#"[{"path":"vendor/x","reason":"code of others, 100% as it came"}]"#,
         "::notice title=Excluded package::The Rust package at vendor/x is excluded from every \
          step of the Rust check: code of others, 100%25 as it came",
         "::group::The entries of the checks",
-        "::group::The units that build",
+        "::group::The entries of the builds",
     ] {
         assert!(text.lines().any(|found| found == line), "{line}\n{text}");
     }
     assert!(
         text.find("::group::The entries of the checks").unwrap()
-            < text.find("::group::The units that build").unwrap(),
+            < text.find("::group::The entries of the builds").unwrap(),
         "{text}"
     );
     // The entries of the checks: no unit runs an executing check, so the
     // reading checks of every unit in one entry, and nothing else.
-    let entries: Value = serde_json::from_str(&outputs[1].1).unwrap();
+    let entries: Value = serde_json::from_str(&outputs[0].1).unwrap();
     assert_eq!(
         entries,
         json!([{"entry": "reading", "job": "Check files", "runs-on": "ubuntu-latest",
@@ -197,7 +201,7 @@ fn after_a_push_to_a_pre_branch_no_version_is_resolved_and_no_unit_builds() {
     ];
     let (text, code) = declare(&git, &files, &pre_branch);
     assert_eq!(code, 0, "{text}");
-    assert_eq!(files.outputs()[2], ("builds".to_owned(), "[]".to_owned()));
+    assert_eq!(files.outputs()[1], ("builds".to_owned(), "[]".to_owned()));
     assert!(
         text.contains("A push to a pre-branch resolves no version, so no unit builds."),
         "{text}"
@@ -280,7 +284,12 @@ fn a_pull_request_that_changes_the_audience_names_it() {
         Files::read(&files.summary()),
         format!("{}\n{line}\n", version(&git, &markdown))
     );
-    let plan: Value = serde_json::from_str(&files.outputs()[0].1).unwrap();
+    let plan = text
+        .lines()
+        .skip_while(|line| *line != "::group::The plan")
+        .nth(1)
+        .unwrap();
+    let plan: Value = serde_json::from_str(plan).unwrap();
     let version = plan["versions"][0]["version"].as_str().unwrap();
     assert!(version.ends_with("-pr.7"), "{plan}");
 
@@ -343,9 +352,9 @@ fn a_change_of_the_audience_that_cannot_be_named_in_the_summary_fails() {
         &declare::Handed {
             plan: &plan(Some(Audience::Public), None),
             entries: &json!([]),
+            builds: &json!([]),
             excluded: &[],
         },
-        &Register::builtin().unwrap(),
         &run,
         &variables,
         &mut log,
@@ -755,63 +764,6 @@ fn a_change_of_the_audience_is_named_with_both_values() {
         None
     );
     assert_eq!(declare::audience_change(&plan(None, None)), None);
-}
-
-#[test]
-fn the_matrix_of_the_builds_takes_what_the_plan_starts() {
-    let plan = json!({
-        "units": [
-            {"kind": "repository", "name": null, "path": ".", "checks": ["json"], "build": null},
-            {"kind": "component", "name": "a", "path": "a", "checks": [], "build": "docker"},
-            {"kind": "component", "name": "b", "path": "b", "checks": [], "build": "docker"},
-            {"kind": "component", "name": "c", "path": "c", "checks": [], "build": "docker"}
-        ],
-        "versions": [
-            {"kind": "component", "name": "a", "version": "1.0.0", "writers": ["cargo"]},
-            {"kind": "component", "name": "b", "version": null, "writers": []}
-        ]
-    });
-    let register = Register::builtin().unwrap();
-    assert_eq!(
-        declare::builds(&plan, false, &register),
-        json!([{"kind": "component", "name": "a", "path": "a", "checks": [], "build": "docker",
-                "writers": ["cargo"], "job": "Build component a", "runs-on": "ubuntu-latest"}])
-    );
-    assert_eq!(declare::builds(&plan, true, &register), json!([]));
-    assert_eq!(declare::builds(&json!({}), false, &register), json!([]));
-}
-
-#[test]
-fn a_build_with_targets_builds_once_per_target_on_its_runner() {
-    let plan = json!({
-        "units": [
-            {"kind": "repository", "name": null, "path": ".", "checks": [],
-             "build": "cargo-release"},
-            {"kind": "component", "name": "a", "path": "a", "checks": [], "build": "unknown"}
-        ],
-        "versions": [
-            {"kind": "repository", "name": null, "version": "1.0.0-pr.3", "writers": ["cargo"]},
-            {"kind": "component", "name": "a", "version": "2.0.0", "writers": []}
-        ]
-    });
-    let register = Register::builtin().unwrap();
-    let entry = |target: &str, runner: &str| {
-        json!({"kind": "repository", "name": null, "path": ".", "checks": [],
-               "build": "cargo-release", "writers": ["cargo"],
-               "job": format!("Build repository ({target})"), "runs-on": runner,
-               "target": target})
-    };
-    assert_eq!(
-        declare::builds(&plan, false, &register),
-        json!([
-            entry("aarch64-apple-darwin", "macos-latest"),
-            entry("x86_64-apple-darwin", "macos-26-intel"),
-            entry("x86_64-unknown-linux-musl", "ubuntu-latest"),
-            // A build the register does not know lists no targets either.
-            {"kind": "component", "name": "a", "path": "a", "checks": [], "build": "unknown",
-             "writers": [], "job": "Build component a", "runs-on": "ubuntu-latest"}
-        ])
-    );
 }
 
 #[test]

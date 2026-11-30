@@ -40,7 +40,7 @@
 //! units cannot share a name, whoever takes the crate on finds a unit's
 //! artifact with the pattern `crate-<path>@*`, and every character an artifact
 //! name forbids stays out. It holds exactly one file,
-//! `<package>-<version>.crate`. The step's outputs `artifact` and `crate` give
+//! `<package>-<version>.crate`. The step's outputs `artifact` and `path` give
 //! the name and the file.
 //!
 //! Every program runs in the unit's folder, or in the unpacked crate's for the
@@ -141,7 +141,7 @@ fn steps(context: &Context<'_>, unit: &RelativePath, dir: &Path, log: &mut Log<'
         context.variables,
         &[
             ("artifact", &found.artifact),
-            ("crate", &found.crate_file.to_string_lossy()),
+            ("path", &found.crate_file.to_string_lossy()),
         ],
     ) {
         Ok(()) => Some(()),

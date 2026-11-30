@@ -12,14 +12,14 @@
 
 # One workspace, one lockfile: the tool and the xtask of this repository. A
 # Cargo command at the root without `--package` or `--workspace` builds the
-# tool alone. The test cases of the checks and of the building blocks are Cargo
-# projects of their own, each judged as a repository of its own; everything
-# below `cases` and `.github/actions` stays out of this workspace, so that
-# Cargo, run inside a case, finds the case and not this workspace.
+# tool alone. The test cases of the checks, the builds and the version writers
+# are Cargo projects of their own, each judged as a repository of its own;
+# everything below `cases` stays out of this workspace, so that Cargo, run
+# inside a case, finds the case and not this workspace.
 [workspace]
 members         = ["xtask"]
 default-members = ["."]
-exclude         = [".github/actions", "cases"]
+exclude         = ["cases"]
 
 [package]
 name         = "nebensound-repo"
@@ -38,7 +38,7 @@ publish = false
 # The crate `cargo package` builds holds the tool and nothing else of the
 # repository: the files the program is built from and its tests. It leaves out
 # the tests that hold this repository's documents in line with the tool: they
-# read files outside the package (docs/, the building blocks), so they are
+# read files outside the package (docs/, the test cases), so they are
 # tests of the source.
 include = [
   "/defaults.toml",
@@ -51,7 +51,6 @@ include = [
   "!/tests/caller_template.rs",
   "!/tests/declaration.rs",
   "!/tests/job.rs",
-  "!/tests/presets.rs",
   "!/tests/register_page.rs",
 ]
 
@@ -227,7 +226,7 @@ name              = "job"
 required-features = ["program"]
 
 [[test]]
-name              = "unwritten"
+name              = "presets"
 required-features = ["program"]
 
 [[test]]

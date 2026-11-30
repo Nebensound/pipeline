@@ -1,5 +1,5 @@
-//! The cases of the checks and of the blocks whose work the tool carries out:
-//! run through the tool, built with Cargo, on every system.
+//! The cases of the checks, the version writers and the builds: run through
+//! the tool, built with Cargo, on every system.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -12,10 +12,10 @@ use support::{Scene, program::executable, write};
 use xtask::Setup;
 use xtask::cases::{self, Case, Direct, Expect, Owner};
 
-/// The check `json`, which the tool runs, and the build `demo`, whose work
-/// the tool does not carry out.
-const REGISTER: &str =
-    "[check.json]\nextensions = [\".json\"]\nkind = \"reading\"\n[build.demo]\nproduces = \"x\"\n";
+/// The check `json`, which the tool runs, the version writer `cargo` and the
+/// build `cargo-package`.
+const REGISTER: &str = "[check.json]\nextensions = [\".json\"]\nkind = \"reading\"\n[version.cargo]\ncopy \
+                        = \"x\"\n[build.cargo-package]\nproduces = \"crate\"\n";
 
 const WORKFLOW: &str = r#"
 jobs:
@@ -35,14 +35,8 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.declare.outputs.builds) }}
     steps:
-      - name: Not written yet
-        env:
-          WRITTEN_BUILDS: '["demo"]'
-      - name: demo
-        if: ${{ matrix.build == 'demo' }}
-        uses: $/.github/actions/build-demo
-        with:
-          working-directory: ${{ matrix.path }}
+      - name: Run the entry
+        run: nebensound-repo job "$ENTRY"
 "#;
 
 const TOOL: &str =
@@ -60,42 +54,13 @@ runs:
       run: echo 'plan={"units":[{"path":".","checks":["json"]}]}' >> "$GITHUB_OUTPUT"
 "#;
 
-/// A block whose steps are never run: its work runs from the tool.
-const BLOCK: &str = r"
-inputs:
-  working-directory: {}
-runs:
-  using: composite
-  steps:
-    - shell: bash
-      run: exit 1
-";
+/// A building block of a check, which a check never has.
+const BLOCK: &str = "runs:\n  using: composite\n  steps: []\n";
 
-/// The same, for a block that takes the plan of phase 0 as well.
-const PLANNED: &str = r"
-inputs:
-  working-directory: {}
-  plan: {}
-runs:
-  using: composite
-  steps:
-    - shell: bash
-      run: exit 1
-";
-
-const DEMO: &str = r"
-inputs:
-  working-directory: {}
-runs:
-  using: composite
-  steps:
-    - shell: bash
-      run: echo demo
-";
-
-/// The tool as far as the xtask calls it: `setup` on the repository of the
-/// blocks, phase 0, the plan and `run` on the repository of a case, each on
-/// the repository in the working directory, as the files there decide.
+/// The tool as far as the xtask calls it: `setup` on this repository, phase 0,
+/// the plan, `run`, `write-versions` and `build` on the repository of a case,
+/// each on the repository in the working directory, as the files there
+/// decide. None of them is handed a plan.
 const NEBENSOUND_REPO: &str = r#"#!/bin/sh
 [ "$1" = "-C" ] && [ "$(cd "$2" && pwd -P)" = "$(pwd -P)" ] || { echo "not on the case: $*"; exit 2; }
 shift 2
@@ -112,12 +77,11 @@ case "$1" in
     exit 0 ;;
   plan)
     [ -f garbage-plan ] && { echo garbage; exit 0; }
-    [ -f plan-unwritable ] && mkdir ../plan.json
     if [ -f no-unit ]; then echo '{"units":[]}'
     elif [ -f versioned ]; then echo '{"units":[{"kind":"component","name":"a","path":"a","checks":[],"build":"cargo-package"},{"kind":"component","name":"b","path":"b","checks":[],"build":"cargo-package"}],"versions":[{"kind":"component","name":"a","path":"a","version":"1.0.0","writers":["cargo"]},{"kind":"component","name":"b","path":"b","version":"1.0.0","writers":[]}]}'
     elif [ -f other-writer ]; then echo '{"units":[{"kind":"component","name":"a","path":"a","checks":[],"build":"cargo-package"}],"versions":[{"kind":"component","name":"a","path":"a","version":"1.0.0","writers":["other"]}]}'
     elif [ -f unversioned ]; then echo '{"units":[{"kind":"component","name":"a","path":"a","checks":[],"build":"cargo-package"}],"versions":[{"kind":"component","name":"a","path":"a","version":null,"writers":[]}]}'
-    elif [ -f planned ] || [ -f plan-unwritable ]; then echo '{"units":[{"path":".","checks":["planned"]}]}'
+    elif [ -f planned ]; then echo '{"units":[{"path":".","checks":["planned"]}]}'
     else echo '::stop-commands::t'; echo '{"units":[{"path":".","checks":["json"]}]}'; echo '::t::'; fi
     [ -f vanish-at-run ] && rm -f "$0"
     exit 0 ;;
@@ -129,7 +93,7 @@ case "$1" in
     [ -f bad ] && { echo "::error file=bad::wrong"; exit 1; }
     exit 0 ;;
   write-versions)
-    [ "$2" = "--plan" ] && [ -f "$3" ] || { echo "no plan: $*"; exit 2; }
+    [ -z "$2" ] || { echo "handed: $*"; exit 2; }
     echo "write-versions"
     [ -f write-fails ] && { echo "cannot write"; exit 1; }
     exit 0 ;;
@@ -162,9 +126,9 @@ fn cargo(scene: &Scene, tool: &Path, code: u8) -> PathBuf {
     path
 }
 
-/// A repository with the check `json`, which the tool runs, and the block
-/// `build-demo`, whose work the tool does not carry out; each case of `json`
-/// names what it expects.
+/// A repository with the check `json`, which the tool runs, and the cases of
+/// `json`, each naming what it expects. The version writer and the build of
+/// its register bring no cases here.
 fn repository(scene: &Scene) -> PathBuf {
     let root = scene.path().join("root");
     write(
@@ -174,13 +138,6 @@ fn repository(scene: &Scene) -> PathBuf {
             (".github/workflows/nebensound.yml", WORKFLOW),
             (".github/actions/tool/action.yml", TOOL),
             (".github/actions/phase0/action.yml", PHASE0),
-            (".github/actions/build-demo/action.yml", DEMO),
-            (".github/actions/build-demo/tests/pass/good/file", ""),
-            (".github/actions/build-demo/tests/fail/never/file", ""),
-            (
-                ".github/actions/build-demo/tests/fail/never/expected-finding",
-                "x\n",
-            ),
             ("cases/check/json/pass/good/file", ""),
             ("cases/check/json/fail/bad/bad", ""),
             (
@@ -222,7 +179,7 @@ fn the_cases_of_a_check_run_through_the_tool() {
     let setup = setup(&root, scene.path(), cargo(&scene, &tool, 0));
 
     let (code, out) = call(&["check", "--all"], &setup);
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 0, "{out}");
     for line in [
         "::group::The tool, built with Cargo\n",
         "    | warning: from cargo\n",
@@ -235,9 +192,7 @@ fn the_cases_of_a_check_run_through_the_tool() {
         "    | check --name=case --default-branch=main --visibility=public GITHUB_ACTIONS=true\n",
         "  > nebensound-repo run json -- .\n",
         "    | run json -- .\n",
-        "::error::build-demo: the tool carries out none of its work, so its cases cannot run: \
-         the xtask runs the cases of a block through the tool only\n",
-        "1 problem(s), each named above.\n",
+        "Every check, version writer and build holds to its test cases.\n",
     ] {
         assert!(out.contains(line), "{line}\n{out}");
     }
@@ -247,9 +202,7 @@ fn the_cases_of_a_check_run_through_the_tool() {
             .starts_with("build --release --locked --quiet --message-format=json --manifest-path "),
         "{built}"
     );
-    // The cases of a block the tool does not carry out do not run, and a
-    // check is handed no plan: it works out its versions itself.
-    assert!(!out.contains("build-demo, passing case"), "{out}");
+    // A check is handed no plan: it works out its versions itself.
     assert!(!out.contains("run --plan"), "{out}");
 
     // A case phase 0 refuses, and one whose plan starts the check nowhere.
@@ -265,11 +218,11 @@ fn the_cases_of_a_check_run_through_the_tool() {
     let (code, out) = call(&["check", "--all"], &setup);
     assert_eq!(code, 1, "{out}");
     for line in [
-        "::error::check json, failing case `phase0`: phase 0 fails on the case, so its check or \
-         block never runs; a case has to pass phase 0\n",
+        "::error::check json, failing case `phase0`: phase 0 fails on the case, so what it is a \
+         case of never runs; a case has to pass phase 0\n",
         "::error::check json, passing case `nowhere`: no unit of the case starts the check \
          `json`, so the check never runs\n",
-        "3 problem(s), each named above.\n",
+        "2 problem(s), each named above.\n",
     ] {
         assert!(out.contains(line), "{line}\n{out}");
     }
@@ -289,7 +242,7 @@ fn the_cases_of_a_check_run_through_the_tool() {
         "::error::check json: `nebensound-repo setup --pinned json` failed, so its cases run \
          with the programs that are there\n",
         "check json, failing case `bad`: as expected\n",
-        "4 problem(s), each named above.\n",
+        "3 problem(s), each named above.\n",
     ] {
         assert!(out.contains(line), "{line}\n{out}");
     }
@@ -305,7 +258,7 @@ fn on_github_actions_the_setup_may_install_a_runtime() {
     setup.env.push(("GITHUB_ACTIONS".into(), "true".into()));
 
     let (code, out) = call(&["check", "--all"], &setup);
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 0, "{out}");
     for line in [
         "  > nebensound-repo setup --pinned --with-runtimes json\n",
         "    | setup --pinned --with-runtimes json GITHUB_ACTIONS=true\n",
@@ -338,23 +291,6 @@ fn only_github_actions_set_to_true_is_a_run_on_github() {
     assert!(!cases::on_github(&[]));
 }
 
-/// Takes the block `build-demo` out of the repository at `root`, with its
-/// register entry and its step.
-fn without_demo(root: &Path) {
-    fs::remove_dir_all(root.join(".github/actions/build-demo")).unwrap();
-    let register = REGISTER.replace("[build.demo]\nproduces = \"x\"\n", "");
-    let workflow = fs::read_to_string(root.join(".github/workflows/nebensound.yml")).unwrap();
-    let start = workflow.find("      - name: demo\n").unwrap();
-    let workflow = workflow[..start].replace(r#"'["demo"]'"#, "'[]'");
-    write(
-        root,
-        &[
-            ("register.toml", &register),
-            (".github/workflows/nebensound.yml", &workflow),
-        ],
-    );
-}
-
 /// Takes the check `json` out of the repository at `root`, with its register
 /// entry.
 fn without_json(root: &Path) {
@@ -370,7 +306,6 @@ fn without_json(root: &Path) {
 fn when_every_case_holds_nothing_is_reported() {
     let scene = Scene::new();
     let root = repository(&scene);
-    without_demo(&root);
     let tool = scene.path().join("nebensound-repo");
     executable(&tool, NEBENSOUND_REPO);
 
@@ -385,7 +320,7 @@ fn when_every_case_holds_nothing_is_reported() {
         "{out}"
     );
     assert!(
-        out.ends_with("Every check and every building block holds to its test cases.\n"),
+        out.ends_with("Every check, version writer and build holds to its test cases.\n"),
         "{out}"
     );
 
@@ -409,7 +344,6 @@ fn when_every_case_holds_nothing_is_reported() {
 fn a_disagreement_of_the_layout_alone_fails_the_run() {
     let scene = Scene::new();
     let root = repository(&scene);
-    without_demo(&root);
     let tool = scene.path().join("nebensound-repo");
     executable(&tool, NEBENSOUND_REPO);
     // Every case holds; only the check has a block, which a check never has.
@@ -422,7 +356,8 @@ fn a_disagreement_of_the_layout_alone_fails_the_run() {
     assert_eq!(code, 1, "{out}");
     assert!(
         out.contains(
-            "::error::`check-json` is a building block of a check, and a check has none: "
+            "::error::`check-json` is a building block of the check `json`, and a check has \
+             none: "
         ),
         "{out}"
     );
@@ -437,7 +372,7 @@ fn a_disagreement_of_the_layout_alone_fails_the_run() {
 }
 
 #[test]
-fn without_a_check_or_a_block_from_the_tool_no_tool_is_built() {
+fn without_any_case_no_tool_is_built() {
     let scene = Scene::new();
     let root = repository(&scene);
     without_json(&root);
@@ -447,14 +382,9 @@ fn without_a_check_or_a_block_from_the_tool_no_tool_is_built() {
         &["check", "--all"],
         &setup(&root, scene.path(), scene.path().join("no-cargo")),
     );
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 0, "{out}");
     assert!(out.contains("They agree.\n"), "{out}");
     assert!(!out.contains("::group::"), "{out}");
-    assert!(
-        out.contains("::error::build-demo: the tool carries out none of its work"),
-        "{out}"
-    );
-    assert!(out.ends_with("1 problem(s), each named above.\n"), "{out}");
 }
 
 #[test]
@@ -471,10 +401,7 @@ fn without_a_tool_no_case_runs() {
     );
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains(
-            "::error::Cargo built no tool `nebensound-repo`, so no case of a check or a block can \
-             run\n"
-        ),
+        out.contains("::error::Cargo built no tool `nebensound-repo`, so no case can run\n"),
         "{out}"
     );
 
@@ -567,16 +494,6 @@ fn a_case_that_breaks_off_cannot_be_run() {
             "the plan of phase 0 is no JSON",
         ),
         ("vanish-at-run", check("json"), "cannot start"),
-        (
-            "plan-unwritable",
-            check("planned"),
-            "cannot write the plan to ",
-        ),
-        (
-            "anything",
-            Owner::Block("build-missing".to_owned()),
-            "cannot read",
-        ),
     ] {
         let (verdict, out) = run(marker, &scratch, &owner);
         let error = verdict.unwrap_err().to_string();
@@ -612,29 +529,18 @@ fn a_case_that_breaks_off_cannot_be_run() {
     assert!(!out.contains("run --plan"), "{out}");
 }
 
-/// The repository of the blocks with a version writer and builds that run
-/// from the tool, and a way to run one of them against a case of these
-/// markers.
-struct Blocks {
+/// A repository of version writers and builds, and a way to run one of them
+/// against a case of these markers.
+struct Owners {
     scene: Scene,
     root: PathBuf,
     scratch: PathBuf,
 }
 
-impl Blocks {
+impl Owners {
     fn new() -> Self {
         let scene = Scene::new();
         let root = repository(&scene);
-        write(
-            &root,
-            &[
-                (".github/actions/version-cargo/action.yml", PLANNED),
-                (".github/actions/version-other/action.yml", PLANNED),
-                (".github/actions/build-cargo-package/action.yml", BLOCK),
-                (".github/actions/build-planned/action.yml", PLANNED),
-                (".github/actions/other-thing/action.yml", BLOCK),
-            ],
-        );
         let scratch = scene.path().join("scratch");
         fs::create_dir_all(&scratch).unwrap();
         Self {
@@ -647,13 +553,14 @@ impl Blocks {
     fn run(
         &self,
         markers: &[&str],
-        block: &str,
+        owner: &Owner,
         expect: Expect,
     ) -> (Result<Option<String>, xtask::Error>, String) {
-        let dir = self
-            .scene
-            .path()
-            .join(format!("case-{}-{block}", markers.join("-")));
+        let dir = self.scene.path().join(format!(
+            "case-{}-{}",
+            markers.join("-"),
+            owner.label().replace(' ', "-")
+        ));
         let files: Vec<(&str, &str)> = markers.iter().map(|marker| (*marker, "")).collect();
         write(&dir, &files);
         let tool = self.scene.path().join("tool");
@@ -674,163 +581,118 @@ impl Blocks {
             with_runtimes: false,
         };
         let mut out = Vec::new();
-        let verdict = cases::direct(bench, &Owner::Block(block.to_owned()), &case, &mut out);
+        let verdict = cases::direct(bench, owner, &case, &mut out);
         (verdict, String::from_utf8(out).unwrap())
     }
 }
 
+fn writer(name: &str) -> Owner {
+    Owner::Version(name.to_owned())
+}
+
+fn build(name: &str) -> Owner {
+    Owner::Build(name.to_owned())
+}
+
 #[test]
-fn a_version_writer_from_the_tool_writes_once_with_the_plan() {
-    let blocks = Blocks::new();
-    // The version writer writes once, with the plan.
-    let (verdict, out) = blocks.run(&["versioned"], "version-cargo", Expect::Pass);
+fn a_version_writer_writes_once_without_a_plan() {
+    let owners = Owners::new();
+    let (verdict, out) = owners.run(&["versioned"], &writer("cargo"), Expect::Pass);
     assert_eq!(verdict.unwrap(), None, "{out}");
     assert!(
-        out.contains("  > nebensound-repo write-versions --plan "),
+        out.contains("  > nebensound-repo write-versions\n"),
         "{out}"
     );
-    assert!(
-        out.contains(
-            "    | write-versions
-"
-        ),
-        "{out}"
-    );
-    let (verdict, out) = blocks.run(
+    assert!(out.contains("    | write-versions\n"), "{out}");
+    let (verdict, out) = owners.run(
         &["versioned", "write-fails"],
-        "version-cargo",
+        &writer("cargo"),
         Expect::Fail(vec!["cannot write".to_owned()]),
     );
     assert_eq!(verdict.unwrap(), None, "{out}");
-    let (verdict, out) = blocks.run(&["unversioned"], "version-cargo", Expect::Pass);
+    let (verdict, out) = owners.run(&["unversioned"], &writer("cargo"), Expect::Pass);
     assert_eq!(
         verdict.unwrap().as_deref(),
-        Some("no unit of the case selects the version writer `cargo`, so the block never runs"),
+        Some("no unit of the case selects the version writer `cargo`, so it never writes"),
         "{out}"
     );
 }
 
 #[test]
-fn a_build_from_the_tool_runs_after_the_writers_of_its_unit() {
-    let blocks = Blocks::new();
+fn a_build_runs_after_the_writers_of_its_unit() {
+    let owners = Owners::new();
     // A build runs once per unit with a version of the run, after the
-    // writers that unit selects, and only when they passed.
-    let (verdict, out) = blocks.run(&["versioned"], "build-cargo-package", Expect::Pass);
+    // writers that unit selects, and only when they passed; none of them is
+    // handed the plan.
+    let (verdict, out) = owners.run(&["versioned"], &build("cargo-package"), Expect::Pass);
     assert_eq!(verdict.unwrap(), None, "{out}");
-    let writes = out
-        .matches(
-            "    | write-versions
-",
-        )
-        .count();
-    assert_eq!(writes, 1, "{out}");
-    let written = out
-        .find(
-            "    | write-versions
-",
-        )
-        .unwrap();
-    let built = out
-        .find(
-            "    | build cargo-package -- a
-",
-        )
-        .unwrap();
+    assert_eq!(out.matches("    | write-versions\n").count(), 1, "{out}");
+    let written = out.find("    | write-versions\n").unwrap();
+    let built = out.find("    | build cargo-package -- a\n").unwrap();
     assert!(written < built, "{out}");
-    assert!(
-        out.contains(
-            "    | build cargo-package -- b
-"
-        ),
-        "{out}"
-    );
+    assert!(out.contains("    | build cargo-package -- b\n"), "{out}");
     assert!(!out.contains("plan given"), "{out}");
     // What a build leaves for the step after it lies in the case's folder.
     assert!(out.contains("    | in the case's temp\n"), "{out}");
-    let (verdict, out) = blocks.run(
+    let (verdict, out) = owners.run(
         &["versioned", "write-fails"],
-        "build-cargo-package",
+        &build("cargo-package"),
         Expect::Fail(vec!["cannot write".to_owned()]),
     );
     assert_eq!(verdict.unwrap(), None, "{out}");
     assert!(!out.contains("build cargo-package -- a"), "{out}");
-    let (verdict, out) = blocks.run(
+    let (verdict, out) = owners.run(
         &["versioned", "build-fails"],
-        "build-cargo-package",
+        &build("cargo-package"),
         Expect::Fail(vec!["::error::it fails".to_owned()]),
     );
     assert_eq!(verdict.unwrap(), None, "{out}");
-    let (verdict, out) = blocks.run(&["versioned"], "build-planned", Expect::Pass);
+    let (verdict, out) = owners.run(&["versioned"], &build("other"), Expect::Pass);
     assert_eq!(
         verdict.unwrap().as_deref(),
         Some(
-            "no unit of the case starts the build `planned` with a version of the run, so the \
-             block never runs"
+            "no unit of the case starts the build `other` with a version of the run, so the \
+             build never runs"
         ),
         "{out}"
     );
-    let (verdict, out) = blocks.run(&["unversioned"], "build-cargo-package", Expect::Pass);
+    let (verdict, out) = owners.run(&["unversioned"], &build("cargo-package"), Expect::Pass);
     assert!(verdict.unwrap().is_some(), "{out}");
-
-    // A build block that takes the plan gets it with `--plan`.
-    let dir = blocks
-        .root
-        .join(".github/actions/build-cargo-package/action.yml");
-    fs::write(&dir, PLANNED).unwrap();
-    let (verdict, out) = blocks.run(&["versioned"], "build-cargo-package", Expect::Pass);
-    assert_eq!(verdict.unwrap(), None, "{out}");
-    assert!(
-        out.contains(
-            "    | plan given
-"
-        ),
-        "{out}"
-    );
 }
 
 #[test]
-fn a_writer_or_a_block_the_tool_does_not_know_cannot_be_run() {
-    let blocks = Blocks::new();
-    // A writer the tool does not write for, and a block of no known kind,
-    // cannot be run.
-    let (verdict, out) = blocks.run(&["other-writer"], "version-other", Expect::Pass);
-    let error = verdict.unwrap_err().to_string();
-    assert!(
-        error.contains("the version writer `other`"),
-        "{error}\n{out}"
-    );
-    let (verdict, out) = blocks.run(&["other-writer"], "build-cargo-package", Expect::Pass);
-    let error = verdict.unwrap_err().to_string();
-    assert!(
-        error.contains("the version writer `other`"),
-        "{error}\n{out}"
-    );
-    let (verdict, out) = blocks.run(&["versioned"], "other-thing", Expect::Pass);
-    let error = verdict.unwrap_err().to_string();
-    assert!(
-        error.contains("is no version writer or build"),
-        "{error}\n{out}"
-    );
+fn a_writer_the_tool_does_not_know_cannot_be_run() {
+    let owners = Owners::new();
+    // A writer the tool does not write for cannot be run, on its own or
+    // before a build.
+    for owner in [writer("other"), build("cargo-package")] {
+        let (verdict, out) = owners.run(&["other-writer"], &owner, Expect::Pass);
+        let error = verdict.unwrap_err().to_string();
+        assert!(
+            error.contains("the version writer `other`"),
+            "{error}\n{out}"
+        );
+    }
 
     // A plan that is none, and a tool that is gone before the writers run.
-    for (markers, block, message) in [
+    for (markers, owner, message) in [
         (
             &["no-unit"][..],
-            "version-cargo",
+            writer("cargo"),
             "the plan of phase 0 names no versions",
         ),
         (
             &["garbage-plan"][..],
-            "build-cargo-package",
+            build("cargo-package"),
             "the plan of phase 0 is no JSON",
         ),
         (
             &["versioned", "vanish-at-run"][..],
-            "build-cargo-package",
+            build("cargo-package"),
             "cannot start",
         ),
     ] {
-        let (verdict, out) = blocks.run(markers, block, Expect::Pass);
+        let (verdict, out) = owners.run(markers, &owner, Expect::Pass);
         let error = verdict.unwrap_err().to_string();
         assert!(error.contains(message), "{markers:?}: {error}\n{out}");
     }
@@ -849,9 +711,9 @@ fn a_check_with_a_stray_case_stops_the_run() {
     );
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("stray is no case"), "{out}");
-    // The layout names the stray entry, the run stops at it, and the cases of
-    // `build-demo` cannot run: each is counted.
-    assert!(out.ends_with("3 problem(s), each named above.\n"), "{out}");
+    // The layout names the stray entry and the run stops at it: each is
+    // counted.
+    assert!(out.ends_with("2 problem(s), each named above.\n"), "{out}");
 }
 
 #[test]
@@ -871,16 +733,15 @@ fn a_version_writer_needs_no_programs_set_up_and_a_check_or_a_build_gets_its_own
         with_runtimes: false,
     };
     let mut out = Vec::new();
-    let writer = Owner::Block("version-cargo".to_owned());
-    assert_eq!(cases::set_up(bench, &root, &writer, &mut out), None);
+    assert_eq!(
+        cases::set_up(bench, &root, &writer("cargo"), &mut out),
+        None
+    );
     assert!(out.is_empty());
     for (owner, name) in [
         (Owner::Check("json".to_owned()), "json"),
-        (
-            Owner::Block("build-cargo-package".to_owned()),
-            "cargo-package",
-        ),
-        (Owner::Block("build-docker".to_owned()), "docker"),
+        (build("cargo-package"), "cargo-package"),
+        (build("docker"), "docker"),
     ] {
         let mut out = Vec::new();
         assert_eq!(cases::set_up(bench, &root, &owner, &mut out), None);

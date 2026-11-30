@@ -1,28 +1,29 @@
-//! The test cases of the checks and of the building blocks, and running a
-//! check or a block against one.
+//! The test cases of the checks, the version writers and the builds, and
+//! running one of them against a case.
 //!
-//! The cases of a check lie in a folder of their own, `cases/check/<name>/`;
-//! those of a block lie beside its `action.yml`, under `tests/`. Either way
-//! the folder holds `pass/<case>/` and `fail/<case>/`. Each case is a small
-//! repository of its own, with its own `.nebensound/repo.toml`. To run one,
-//! the xtask copies it into a fresh Git repository.
+//! The cases of an entry of the register lie in a folder of their own, named
+//! after its category and its name: `cases/check/<name>/`,
+//! `cases/version/<name>/` and `cases/build/<name>/`. The folder holds
+//! `pass/<case>/` and `fail/<case>/`. Each case is a small repository of its
+//! own, with its own `.nebensound/repo.toml`. To run one, the xtask copies it
+//! into a fresh Git repository.
 //!
-//! Every check the tool runs and every block whose work the tool carries out
-//! ([`FROM_THE_TOOL`]) runs its cases through the tool itself ([`direct`]), on
-//! every system: before the cases of a check or a build the programs the
-//! register names for it are set up ([`set_up`]), and for each case phase 0
-//! runs with `nebensound-repo check` and `plan`, the way `Declare` does. Then a
-//! check runs `nebensound-repo run` once for every unit the plan starts the
-//! check for, the call a job of the checks makes for each check and unit, and
-//! works out its versions itself, as that job does. A version writer runs
-//! `nebensound-repo write-versions` once with the plan, provided a unit of the
-//! plan selects the writer. A build runs `nebensound-repo build` once for every
-//! unit the plan starts the build for and gives a version of the run, after the
-//! version writers the unit selects, each through the tool with the plan, and
-//! only when they passed. A passing case passes when every call succeeds. A
-//! failing case passes when one fails and every line of its [`FINDING`] file
-//! matches a line the tool printed. Either kind fails when a line the tool
-//! printed starts a command its [`FORBIDDEN`] file names.
+//! Every case runs through the tool itself ([`direct`]), on every system:
+//! before the cases of a check or a build the programs the register names for
+//! it are set up ([`set_up`]), and for each case phase 0 runs with
+//! `nebensound-repo check` and `plan`, the way `Declare` does. Then a check
+//! runs `nebensound-repo run` once for every unit the plan starts the check
+//! for, the call a job of the checks makes for each check and unit. A version
+//! writer runs `nebensound-repo write-versions` once, provided a unit of the
+//! plan selects the writer. A build runs `nebensound-repo build` once for
+//! every unit the plan starts the build for and gives a version of the run,
+//! after the version writers the unit selects, and only when they passed, as
+//! the job of a build entry does. Every call works out its versions itself
+//! from the history of the case, as the jobs do; none is handed the plan. A
+//! passing case passes when every call succeeds. A failing case passes when
+//! one fails and every line of its [`FINDING`] file matches a line the tool
+//! printed. Either kind fails when a line the tool printed starts a command
+//! its [`FORBIDDEN`] file names.
 //!
 //! The lines are read the way the runner of GitHub Actions reads them
 //! ([`read`]): a line inside a stretch in which the tool stopped the
@@ -38,73 +39,75 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
-use crate::action::Action;
 use crate::{Error, process, say};
 
-/// The blocks whose work the tool carries out: the builds `nebensound-repo
-/// build` carries out and the version writer `nebensound-repo write-versions`
-/// is. Their steps set up the programs and call the tool, so nothing of their
-/// work is left in them: their cases run through the tool itself, on every
-/// system ([`direct`]). Today that is every block; the cases of a block not
-/// named here cannot run.
-pub const FROM_THE_TOOL: &[&str] = &[
-    "build-cargo-package",
-    "build-cargo-release",
-    "build-docker",
-    "version-cargo",
-];
-
-/// Whose test cases they are.
+/// Whose test cases they are: an entry of the register, by its name there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Owner {
-    /// A check the tool runs, by its name in the register. Its cases lie in a
-    /// folder of their own under [`CHECKS`].
+    /// A check the tool runs.
     Check(String),
-    /// A building block, by the name of its directory under [`ACTIONS`]. Its
-    /// cases lie beside its `action.yml`, under `tests/`.
-    Block(String),
+    /// A version writer.
+    Version(String),
+    /// A build.
+    Build(String),
 }
 
 impl Owner {
-    /// How the owner is named in a message: `check <name>`, or the block's
-    /// directory.
+    /// The category of the register it is an entry of, which names the
+    /// folder its cases lie under.
+    #[must_use]
+    pub fn category(&self) -> &'static str {
+        match self {
+            Self::Check(_) => "check",
+            Self::Version(_) => "version",
+            Self::Build(_) => "build",
+        }
+    }
+
+    /// Its name in the register.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Check(name) | Self::Version(name) | Self::Build(name) => name,
+        }
+    }
+
+    /// How the owner is named in a message: `check <name>`, `version writer
+    /// <name>` or `build <name>`.
     #[must_use]
     pub fn label(&self) -> String {
-        match self {
-            Self::Check(name) => format!("check {name}"),
-            Self::Block(block) => block.clone(),
-        }
+        let what = match self {
+            Self::Version(_) => "version writer",
+            other => other.category(),
+        };
+        format!("{what} {}", self.name())
     }
 
     /// The folder that holds its `pass/` and `fail/`, in the repository at
-    /// `root`.
+    /// `root`: `cases/<category>/<name>/`.
     #[must_use]
     pub fn cases(&self, root: &Path) -> PathBuf {
-        match self {
-            Self::Check(name) => root.join(CHECKS).join(name),
-            Self::Block(block) => root.join(ACTIONS).join(block).join("tests"),
-        }
+        root.join(CASES).join(self.category()).join(self.name())
     }
 }
 
-/// The call of the tool that writes the versions of a version writer whose
-/// block runs from the tool, without the plan it is handed.
+/// The call of the tool that writes the versions of a version writer.
 fn writer_call(writer: &str) -> Result<&'static [&'static str], Error> {
     match writer {
         "cargo" => Ok(&["write-versions"]),
         other => Err(Error::new(format!(
-            "the tool writes no versions for the version writer `{other}`, so a build that selects \
-             it cannot run from the tool"
+            "the tool writes no versions for the version writer `{other}`, so its cases and a \
+             build that selects it cannot run"
         ))),
     }
 }
 
 /// What a case is told when phase 0 fails on it.
-const PHASE0_FAILS: &str =
-    "phase 0 fails on the case, so its check or block never runs; a case has to pass phase 0";
+const PHASE0_FAILS: &str = "phase 0 fails on the case, so what it is a case of never runs; a \
+                            case has to pass phase 0";
 
-/// The file in a failing case that names the findings its check or block must
-/// report. It is not copied into the case's repository.
+/// The file in a failing case that names the findings its check, version
+/// writer or build must report. It is not copied into the case's repository.
 ///
 /// Each line that is not empty and is no comment (it starts with `#`, but not
 /// with `##[`) must match a whole line the tool printed, where `*` stands for
@@ -122,19 +125,16 @@ pub const FINDING: &str = "expected-finding";
 /// newer form, `##[warning]x*` for the older one.
 pub const FORBIDDEN: &str = "forbidden-line";
 
-/// Where the building blocks lie, from the repository root.
-pub const ACTIONS: &str = ".github/actions";
-
-/// Where the test cases of the checks lie, from the repository root, one
-/// folder per check.
-pub const CHECKS: &str = "cases/check";
+/// Where the test cases lie, from the repository root: one folder per
+/// category of the register, and in it one per entry.
+pub const CASES: &str = "cases";
 
 /// Entries under `pass/` and `fail/` that are no case and are passed over:
 /// files a desktop leaves behind and Git ignores, so that the gate never sees
 /// them. Counting them would fail the layout locally where the gate passes.
 pub const LEFT_BEHIND: &[&str] = &[".DS_Store"];
 
-/// What a case expects of its check or block.
+/// What a case expects of what it is a case of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expect {
     /// It succeeds.
@@ -590,42 +590,12 @@ pub fn builds(plan: &str, build: &str) -> Result<Vec<Built>, Error> {
         .collect())
 }
 
-/// What the owner of a case is.
-enum Kind<'a> {
-    /// A check.
-    Check(&'a str),
-    /// A block `version-<writer>`.
-    Version(&'a str),
-    /// A block `build-<name>`.
-    Build(&'a str),
-}
-
-/// What the owner of a case is: a check, or a block by the category in front
-/// of its name.
-fn kind(owner: &Owner) -> Result<Kind<'_>, Error> {
-    let block = match owner {
-        Owner::Check(name) => return Ok(Kind::Check(name)),
-        Owner::Block(block) => block,
-    };
-    if let Some(writer) = block.strip_prefix("version-") {
-        Ok(Kind::Version(writer))
-    } else if let Some(build) = block.strip_prefix("build-") {
-        Ok(Kind::Build(build))
-    } else {
-        Err(Error::new(format!(
-            "`{block}` is no version writer or build, and the xtask runs the cases of a block of \
-             those only"
-        )))
-    }
-}
-
-/// Where the cases that run from the tool run.
+/// Where the cases run.
 #[derive(Clone, Copy, Debug)]
 pub struct Direct<'a> {
     /// The tool of this commit.
     pub tool: &'a Path,
-    /// The root of this repository, where the checks' cases and the blocks
-    /// lie.
+    /// The root of this repository, where the cases lie.
     pub root: &'a Path,
     /// The environment every call of the tool starts from (see
     /// [`process::environment`]).
@@ -648,10 +618,10 @@ pub fn on_github(env: &[(OsString, OsString)]) -> bool {
         .any(|(name, value)| name == "GITHUB_ACTIONS" && value == "true")
 }
 
-/// Sets up the programs of the check, or of the build of the block, `owner`
-/// before its cases run: `nebensound-repo setup --pinned <name>` on the
-/// repository at `root`, the call a job of the checks and a build block make
-/// first. It installs the pinned version of every program the register names
+/// Sets up the programs of the check or the build `owner` before its cases
+/// run: `nebensound-repo setup --pinned <name>` on the repository at `root`,
+/// what the call of a job of the checks or of the builds does first. It
+/// installs the pinned version of every program the register names
 /// for the check or build where it is missing; for a build that calls none,
 /// such as `cargo-package`, it installs nothing. So the cases do not depend
 /// on which ran before them.
@@ -660,7 +630,7 @@ pub fn on_github(env: &[(OsString, OsString)]) -> bool {
 /// enough. On a developer's computer the call goes without `--with-runtimes`,
 /// so no runtime is installed unless someone agrees. In a run on GitHub
 /// Actions ([`Direct::with_runtimes`]) it goes with `--with-runtimes`, as the
-/// job's and the block's call does, so that a runtime the runner image lacks
+/// call of a job does, so that a runtime the runner image lacks
 /// or carries too old is installed in the version the register pins, and the
 /// cases do not depend on the image. Nothing when it went well, else what went
 /// wrong. What the tool prints is folded into a group.
@@ -673,8 +643,8 @@ pub fn set_up(
     // A version writer calls no program of the register: what it runs is the
     // tool alone.
     let name = match owner {
-        Owner::Check(name) => name.as_str(),
-        Owner::Block(block) => block.strip_prefix("build-")?,
+        Owner::Check(name) | Owner::Build(name) => name.as_str(),
+        Owner::Version(_) => return None,
     };
     let label = owner.label();
     say(out, &format!("::group::{label}, the programs it calls\n"));
@@ -695,21 +665,19 @@ pub fn set_up(
     }
 }
 
-/// Runs the case of `owner`, a check or a block whose work the tool carries
-/// out, through the tool: nothing when it went as expected, else what went
-/// wrong. Everything the run prints is folded into a group.
+/// Runs the case of `owner` through the tool: nothing when it went as
+/// expected, else what went wrong. Everything the run prints is folded into a
+/// group.
 ///
 /// Phase 0 runs as `Declare` runs it on GitHub, with the name, default branch
 /// and visibility a case declares for: `check`, and `plan` for the units.
-/// Then the tool does what a job of the checks or the block's step calls it
-/// for, as a workflow run calls it, so that the findings are annotations:
-/// `run` checks every unit the plan starts the check for, and works out the
-/// versions it writes itself; `write-versions` writes the versions of the
-/// plan; `build` builds every unit the plan starts the build for, after the
-/// version writers it selects. A build block that takes the plan gets it with
-/// `--plan`, as its step in `nebensound.yml` hands it to the block; a version
-/// writer always does. The tool gets it in a file beside the case. What the
-/// tool prints is shown with `    | ` in front, as a step's output is.
+/// Then the tool does what the call of a job does, as a workflow run calls
+/// it, so that the findings are annotations: `run` checks every unit the plan
+/// starts the check for; `write-versions` writes the versions; `build` builds
+/// every unit the plan starts the build for, after the version writers it
+/// selects. Each works out the versions itself from the history of the case.
+/// What the tool prints is shown with `    | ` in front, as a step's output
+/// is.
 ///
 /// # Errors
 ///
@@ -735,13 +703,6 @@ fn through_the_tool(
     case: &Case,
     out: &mut dyn Write,
 ) -> Result<Option<String>, Error> {
-    let kind = kind(owner)?;
-    // A block gets the plan when its action.yml takes it; a check never does
-    // (see `tool_runs`).
-    let planned = match owner {
-        Owner::Check(_) => false,
-        Owner::Block(block) => Action::load(&bench.root.join(ACTIONS).join(block))?.takes("plan"),
-    };
     let (temp, workspace) = fresh(bench.scratch, bench.git, case)?;
     let runner = temp.path().join("runner");
     let phase0 = [
@@ -757,29 +718,20 @@ fn through_the_tool(
     // stopped stretch: the plan is what it printed, without the lines that
     // stop and resume the processing.
     let plan = printed(&tool(bench, (&workspace, &runner), &["plan"], out)?.1).join("\n");
-    let file = temp.path().join("plan.json");
-    fs::write(&file, &plan).map_err(|error| {
-        Error::new(format!(
-            "cannot write the plan to {}: {error}",
-            file.display()
-        ))
-    })?;
-    let with_plan = ["--plan".to_owned(), file.to_string_lossy().into_owned()];
-    let runs = match tool_runs(&kind, &plan, planned, &with_plan)? {
+    let runs = match tool_runs(owner, &plan)? {
         Ok(runs) => runs,
         Err(never) => return Ok(Some(never)),
     };
     let mut success = true;
     let mut log = Vec::new();
     for (writers, call) in runs {
-        // The writers first, each with the plan; the call only when every
-        // one of them passed, as a build step after a step that failed is
-        // skipped.
+        // The writers first; the call only when every one of them passed, as
+        // the job of a build entry builds only after its versions were
+        // written.
         let mut written = true;
         for writer in &writers {
-            let mut args: Vec<&str> = writer_call(writer)?.to_vec();
-            args.extend(with_plan.iter().map(String::as_str));
-            let (passed, lines) = tool(bench, (&workspace, &runner), &args, out)?;
+            let args = writer_call(writer)?;
+            let (passed, lines) = tool(bench, (&workspace, &runner), args, out)?;
             written &= passed;
             log.extend(lines);
         }
@@ -799,66 +751,55 @@ fn through_the_tool(
 /// arguments of the call itself.
 type ToolRun = (Vec<String>, Vec<String>);
 
-/// The runs of the tool an owner of `kind` asks for on the plan of phase 0,
-/// each with the version writers before it and the call itself, or why it
-/// never runs. `with_plan` hands the tool the plan.
-fn tool_runs(
-    kind: &Kind<'_>,
-    plan: &str,
-    planned: bool,
-    with_plan: &[String],
-) -> Result<Result<Vec<ToolRun>, String>, Error> {
-    Ok(Ok(match *kind {
-        Kind::Check(check) => {
+/// The runs of the tool `owner` asks for on the plan of phase 0, each with the
+/// version writers before it and the call itself, or why it never runs.
+fn tool_runs(owner: &Owner, plan: &str) -> Result<Result<Vec<ToolRun>, String>, Error> {
+    Ok(Ok(match owner {
+        Owner::Check(check) => {
             let units = units(plan, check)?;
             if units.is_empty() {
                 return Ok(Err(format!(
                     "no unit of the case starts the check `{check}`, so the check never runs"
                 )));
             }
-            // A check gets no plan: it works out its versions itself.
-            let call = ["run".to_owned(), check.to_owned(), "--".to_owned()];
             units
                 .into_iter()
                 .map(|unit| {
-                    let mut args = call.to_vec();
-                    args.push(unit);
+                    let args = vec!["run".to_owned(), check.clone(), "--".to_owned(), unit];
                     (Vec::new(), args)
                 })
                 .collect()
         }
-        Kind::Version(writer) => {
+        Owner::Version(writer) => {
             if writers(plan, writer)?.is_empty() {
                 return Ok(Err(format!(
-                    "no unit of the case selects the version writer `{writer}`, so the block \
-                     never runs"
+                    "no unit of the case selects the version writer `{writer}`, so it never \
+                     writes"
                 )));
             }
-            let mut args: Vec<String> = writer_call(writer)?
+            let args = writer_call(writer)?
                 .iter()
                 .map(|arg| (*arg).to_owned())
                 .collect();
-            args.extend(with_plan.iter().cloned());
             vec![(Vec::new(), args)]
         }
-        Kind::Build(build) => {
+        Owner::Build(build) => {
             let units = builds(plan, build)?;
             if units.is_empty() {
                 return Ok(Err(format!(
                     "no unit of the case starts the build `{build}` with a version of the run, so \
-                     the block never runs"
+                     the build never runs"
                 )));
             }
-            let mut call = vec!["build".to_owned()];
-            if planned {
-                call.extend(with_plan.iter().cloned());
-            }
-            call.extend([build.to_owned(), "--".to_owned()]);
             units
                 .into_iter()
                 .map(|built| {
-                    let mut args = call.clone();
-                    args.push(built.path);
+                    let args = vec![
+                        "build".to_owned(),
+                        build.clone(),
+                        "--".to_owned(),
+                        built.path,
+                    ];
                     (built.writers, args)
                 })
                 .collect()

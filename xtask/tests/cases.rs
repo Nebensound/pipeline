@@ -1,4 +1,5 @@
-//! The test cases of the checks and of the building blocks, and running one.
+//! The test cases of the checks, the version writers and the builds, and
+//! running one.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -12,35 +13,46 @@ use xtask::cases::{self, Expect, Owner, Read};
 #[test]
 fn an_owner_names_itself_and_the_folder_of_its_cases() {
     let root = Path::new("/repository");
-    let check = Owner::Check("json".to_owned());
-    assert_eq!(check.label(), "check json");
-    assert_eq!(check.cases(root), root.join("cases/check/json"));
-    let block = Owner::Block("build-docker".to_owned());
-    assert_eq!(block.label(), "build-docker");
-    assert_eq!(
-        block.cases(root),
-        root.join(".github/actions/build-docker/tests")
-    );
+    for (owner, label, folder) in [
+        (
+            Owner::Check("json".to_owned()),
+            "check json",
+            "cases/check/json",
+        ),
+        (
+            Owner::Version("cargo".to_owned()),
+            "version writer cargo",
+            "cases/version/cargo",
+        ),
+        (
+            Owner::Build("docker".to_owned()),
+            "build docker",
+            "cases/build/docker",
+        ),
+    ] {
+        assert_eq!(owner.label(), label);
+        assert_eq!(owner.cases(root), root.join(folder));
+    }
 }
 
 #[test]
 fn cases_are_found_passing_first_each_kind_by_name() {
     let scene = Scene::new();
-    let block = scene.path().join("check-demo");
+    let folder = scene.path().join("demo");
     write(
-        &block,
+        &folder,
         &[
-            ("tests/pass/b/file", ""),
-            ("tests/pass/a/file", ""),
-            ("tests/pass/.DS_Store", ""),
-            ("tests/fail/.DS_Store", ""),
+            ("pass/b/file", ""),
+            ("pass/a/file", ""),
+            ("pass/.DS_Store", ""),
+            ("fail/.DS_Store", ""),
             (
-                "tests/fail/z/expected-finding",
+                "fail/z/expected-finding",
                 "# A comment.\n\n  first *\nsecond\n",
             ),
         ],
     );
-    let found = cases::discover(&block.join("tests")).unwrap();
+    let found = cases::discover(&folder).unwrap();
     let names: Vec<(&str, &Expect)> = found
         .iter()
         .map(|case| (case.name.as_str(), &case.expect))
@@ -53,7 +65,7 @@ fn cases_are_found_passing_first_each_kind_by_name() {
     assert_eq!(found[0].label(), "passing case `a`");
     assert_eq!(found[2].label(), "failing case `z`");
     assert!(
-        cases::discover(&scene.path().join("no block"))
+        cases::discover(&scene.path().join("no folder"))
             .unwrap()
             .is_empty()
     );
@@ -144,20 +156,17 @@ fn a_run_is_judged_against_what_the_case_expects() {
 #[test]
 fn a_case_may_forbid_commands() {
     let scene = Scene::new();
-    let block = scene.path().join("check-demo");
+    let folder = scene.path().join("demo");
     write(
-        &block,
+        &folder,
         &[
-            (
-                "tests/pass/a/forbidden-line",
-                "# A comment.\n\n  ::warning::x*\n",
-            ),
-            ("tests/fail/b/expected-finding", "x"),
-            ("tests/fail/b/forbidden-line", "# A comment.\n##[warning]x*"),
-            ("tests/fail/c/expected-finding", "x"),
+            ("pass/a/forbidden-line", "# A comment.\n\n  ::warning::x*\n"),
+            ("fail/b/expected-finding", "x"),
+            ("fail/b/forbidden-line", "# A comment.\n##[warning]x*"),
+            ("fail/c/expected-finding", "x"),
         ],
     );
-    let found = cases::discover(&block.join("tests")).unwrap();
+    let found = cases::discover(&folder).unwrap();
     let forbidden: Vec<(&str, &[String])> = found
         .iter()
         .map(|case| (case.name.as_str(), case.forbidden.as_slice()))

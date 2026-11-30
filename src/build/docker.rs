@@ -66,7 +66,7 @@
 //! The artifact is named after the unit's path, its version and the commit:
 //! `container-<path>@<version>@<sha>`, the path percent-encoded as for a crate
 //! ([`encoded`]). It holds exactly one file, `image.tar`, the OCI layout. The
-//! step's outputs `artifact` and `image` give the name and the file, which
+//! step's outputs `artifact` and `path` give the name and the file, which
 //! stays in the build's folder in the temporary directory once the build
 //! passed; everything else the build made or started goes. Nothing is pushed.
 //!
@@ -231,7 +231,7 @@ fn steps(
         context.variables,
         &[
             ("artifact", &found.artifact),
-            ("image", &found.image.to_string_lossy()),
+            ("path", &found.image.to_string_lossy()),
         ],
     ) {
         Ok(()) => Some(()),
@@ -352,8 +352,8 @@ fn find(
             format!("{} on {}", machine.os, machine.arch)
         };
         log.error(&format!(
-            "build-docker builds and starts images for linux/amd64 only, on the machine itself, \
-             and this one is {this}."
+            "the build docker builds and starts images for linux/amd64 only, on the machine \
+             itself, and this one is {this}."
         ));
         return None;
     }

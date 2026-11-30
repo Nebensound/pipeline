@@ -23,31 +23,12 @@
 audience = "public"
 pipeline = "rust-binary"
 
-# The test cases of the checks, one folder per check. Each is a small
-# repository of its own that `cargo xtask check` hands to its check; a failing
-# case is wrong on purpose, and a passing one is judged by its check alone. Each
-# case of the Rust check is a whole Cargo package, the only way Rust code can be
-# excluded.
+# The test cases of the checks, the builds and the version writer, one folder
+# per entry of the register under cases/<category>/. Each is a small repository
+# of its own that `cargo xtask check` hands to the tool; a failing case is wrong
+# on purpose, and a passing one is judged by what it is a case of alone. Each
+# case of the Rust check, of cargo-package and of cargo-release is a whole Cargo
+# package, the only way Rust code can be excluded.
 [[exclude]]
 path   = "cases"
-reason = "test cases of the checks, each judged by its check through the xtask, those of the Rust check as whole Cargo packages; the failing ones are wrong on purpose"
-
-# The test cases of the building blocks. Each is a small repository of its own
-# that `cargo xtask check` hands to its block; a failing case is wrong on
-# purpose, and a passing one is judged by its block alone. Each
-# build-cargo-package and build-cargo-release case is a whole Cargo package.
-[[exclude]]
-path   = ".github/actions/build-cargo-package/tests"
-reason = "test cases of build-cargo-package, whole Cargo packages judged by that block through the xtask; the failing ones are wrong on purpose"
-
-[[exclude]]
-path   = ".github/actions/build-cargo-release/tests"
-reason = "test cases of build-cargo-release, whole Cargo packages judged by that block through the xtask; the failing ones are wrong on purpose"
-
-[[exclude]]
-path   = ".github/actions/build-docker/tests"
-reason = "test cases of build-docker, judged by that block through the xtask; the failing ones are wrong on purpose"
-
-[[exclude]]
-path   = ".github/actions/version-cargo/tests"
-reason = "test cases of version-cargo, judged by that block through the xtask; the failing ones are wrong on purpose"
+reason = "test cases of the checks, the builds and the version writer, each judged through the xtask, those of Rust as whole Cargo packages; the failing ones are wrong on purpose"

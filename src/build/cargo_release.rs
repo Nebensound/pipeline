@@ -38,7 +38,7 @@
 //! The artifact is named after the unit's path, its version, the commit it
 //! was built from and the target: `executable-<path>@<version>@<sha>@<target>`,
 //! the path percent-encoded as for a crate ([`encoded`]). It holds exactly one
-//! file, the archive. The step's outputs `artifact` and `archive` give the name
+//! file, the archive. The step's outputs `artifact` and `path` give the name
 //! and the file.
 //!
 //! Every program runs in the unit's folder, under the rule of
@@ -253,7 +253,7 @@ fn steps(context: &Context<'_>, unit: &RelativePath, dir: &Path, log: &mut Log<'
         context.variables,
         &[
             ("artifact", &found.artifact),
-            ("archive", &found.archive.to_string_lossy()),
+            ("path", &found.archive.to_string_lossy()),
         ],
     ) {
         Ok(()) => Some(()),
