@@ -170,9 +170,16 @@ code has been reviewed, and only then may a job with more rights act on it.
 
 ### The trust model today
 
-`nebensound.yml` reads no secret, and the caller file in
-[the README](../README.md#calling-the-pipeline) passes none. The workflow grants
-its jobs `contents: read`, and one job asks for more:
+The caller file in [the README](../README.md#calling-the-pipeline) hands the
+workflow the repository's secrets (`secrets: inherit`): every secret of the
+repository and every secret of its organization the repository may use, so
+that a later part that needs a credential needs no change to the caller. A secret reaches a job only where the workflow names it, and
+`nebensound.yml` names none, in no job and in no action it calls: no job reads
+a secret, and no job that runs code of the repository ever does. A run of a
+pull request from a fork gets none of them: GitHub hands the secrets only to
+runs of the repository's own branches, and Dependabot's runs get only the
+secrets kept for Dependabot. The workflow grants its jobs `contents: read`, and
+one job asks for more:
 
 | Job                                                            | Token                                          | Runs code of the repository                                                                                                                                                                     |
 | -------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

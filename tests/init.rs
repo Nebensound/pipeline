@@ -134,7 +134,7 @@ fn a_single_crate_gets_the_three_files_and_passes_phase_0_once_its_markers_are_r
         "preset rust-binary: Cargo.toml at the root holds a package with a binary",
         "publication: none. The preset rust-binary publishes to release-assets",
         "pin left open: this tool prints the version 0.0.0",
-        ".github/workflows/nebensound.yml:21:77: pin the tag of a release of the pipeline",
+        ".github/workflows/nebensound.yml:24:77: pin the tag of a release of the pipeline",
         "git add .nebensound/repo.toml .github/workflows/nebensound.yml .github/dependabot.yml",
         "Run nebensound-repo check --visibility public and fix what it finds.",
         "docs/organization/README.md#the-day-a-repository-switches",
@@ -167,7 +167,7 @@ fn a_single_crate_gets_the_three_files_and_passes_phase_0_once_its_markers_are_r
     assert_eq!(code, 1, "{output}");
     assert!(
         output.contains(
-            "error[unresolved-init-marker] at .github/workflows/nebensound.yml:21:77: init left \
+            "error[unresolved-init-marker] at .github/workflows/nebensound.yml:24:77: init left \
              a decision open here, and nobody has taken it yet: pin the tag of a release of the \
              pipeline, vX.Y.Z; this nebensound-repo belongs to no release."
         ),

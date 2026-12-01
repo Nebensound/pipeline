@@ -64,5 +64,14 @@ fn the_template_is_the_readme_caller_but_for_its_name_and_its_pin() {
             "    uses: Nebensound/pipeline/.github/workflows/nebensound.yml@{pin}",
         ]
     );
-    assert!(TEMPLATE.ends_with("deployments: write\n"));
+    for line in [
+        "  schedule:",
+        "    - cron: \"23 4 * * 1\"",
+        "  workflow_dispatch:",
+        "      pages: write",
+        "      actions: read",
+    ] {
+        assert!(TEMPLATE.lines().any(|written| written == line), "{line}");
+    }
+    assert!(TEMPLATE.ends_with("    secrets: inherit\n"));
 }

@@ -9,13 +9,18 @@ name: nebensound
 # when it fails, nothing starts, and Check fails.
 #
 # The caller starts it on a pull request (opened, synchronize, reopened and
-# edited) and on a push to main, pre or pre-*. A run of `edited` is a run like
-# any other: every job runs, since a ruleset counts a skipped required check as
-# passed.
+# edited), on a push to main, pre or pre-*, once a week on the schedule and by
+# hand. A run of `edited` is a run like any other: every job runs, since a
+# ruleset counts a skipped required check as passed. A scheduled run checks the
+# head of main as a push to main does and builds what gets a version, and
+# Publish does not run; a run started by hand is a scheduled run of the branch
+# it is started on.
 #
 # The caller's job grants contents: write, pull-requests: read,
-# id-token: write, packages: write, attestations: write and
-# deployments: write; the caller itself keeps contents: read. Every job here
+# id-token: write, packages: write, attestations: write, deployments: write,
+# pages: write and actions: read, and hands on the repository's secrets
+# (`secrets: inherit`); the caller itself keeps contents: read. No job here
+# reads a secret, so none reaches a step. Every job here
 # asks only for what it needs, and a permission no built job needs is asked
 # for by none. The list is wider than today's jobs because a called workflow
 # never gets more than its caller grants, and a job that asks for more keeps
@@ -26,34 +31,36 @@ name: nebensound
 on:
   workflow_call:
 
-# A push to a pre-branch, `pre` or `pre-*`. Versions and pre-releases of
-# pre-branches are not built yet, so such a run checks the commit as a run on
-# main does, resolves no version, builds nothing and publishes nothing, and
-# says so. The tool knows no branch: it reads the first-parent line of HEAD as
-# the line of main. The workflow therefore leaves out what would read the
-# versions of that line as main's: the table of the versions and the builds.
+# The event that started the run and the ref it runs on, for every call of the
+# tool. The tool decides from them which run resolves versions of its own: a
+# pull request's, and every run on main. A run on any other ref, after a push
+# to a pre-branch or started by hand there, checks the commit as a run on main
+# does, resolves no version, builds nothing and publishes nothing, and says so.
 env:
-  NEBENSOUND_PRE_BRANCH: >-
-    ${{ github.event_name == 'push'
-    && (github.ref == 'refs/heads/pre' || startsWith(github.ref, 'refs/heads/pre-')) }}
+  NEBENSOUND_EVENT: ${{ github.event_name }}
+  NEBENSOUND_REF: ${{ github.ref }}
 
 # Here and not at the caller, so that it reads the same in every repository.
 #
 # The event decides. A run of a pull request has the group of its pull request,
 # and a newer run of it, after a push or an edit of its title or description,
-# cancels the run in progress: only its newest state counts. Every other run, a
-# run after a push to main or to a pre-branch, joins the one group of the
-# repository: nothing in it is cancelled, and every waiting run keeps its place
-# (`queue: max`) instead of being replaced by the next one, so that the
+# cancels the run in progress: only its newest state counts. A run after a
+# push, to main or to a pre-branch, joins the one group of the repository, the
+# release queue: nothing in it is cancelled, and every waiting run keeps its
+# place (`queue: max`) instead of being replaced by the next one, so that the
 # releases of two merges are published in the order of their pushes and no
-# release stops halfway. GitHub refuses `queue: max`
-# together with `cancel-in-progress: true`, so the queue follows the event as
-# well.
+# release stops halfway. Every other run, on the schedule or started by hand,
+# joins a group of its own per repository, outside the release queue, so that
+# it never holds up a release, and is never cancelled either. GitHub refuses
+# `queue: max` together with `cancel-in-progress: true`, so the queue follows
+# the event as well.
 concurrency:
   group: >-
     ${{ github.event_name == 'pull_request'
     && format('nebensound-{0}-{1}', github.repository, github.ref)
-    || format('nebensound-{0}', github.repository) }}
+    || github.event_name == 'push'
+    && format('nebensound-{0}', github.repository)
+    || format('nebensound-{0}-scheduled', github.repository) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
   queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
 
