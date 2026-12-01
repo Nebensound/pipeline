@@ -129,8 +129,8 @@ raised.
 
 ## Merging
 
-While the repository is on `0.0.x`, a pull request may be merged into `main`
-once all four hold:
+While the repository is below `1.0.0`, a pull request may be merged into
+`main` once all four hold:
 
 1. The gate is green. Until every check of the base set is written, the gate
    cannot be green, and the rule reads instead: the only failures are the

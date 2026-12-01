@@ -34,8 +34,11 @@ machine, on GitHub Actions from the runner image.
 
 ## Status
 
-This is a prototype. Releases are on `0.0.x`. The code arrives piece by piece;
-the open issues and milestones show what comes next.
+`v0.1.0` is the first version meant for callers. From `v0.1.0` until `1.0.0` a
+breaking change raises the minor version and every other change the patch (see
+[How a version is resolved](docs/declaration.md#how-a-version-is-resolved)).
+The code arrives piece by piece; the open issues and milestones show what comes
+next.
 
 ## The tool on a computer
 
@@ -53,7 +56,7 @@ To verify a download against the attestation of its release, name the release
 it came from and check it with gh 2.93.0 or later, logged in:
 
 ```sh
-tag=v0.0.79
+tag=v0.1.0
 target=aarch64-apple-darwin
 curl -fsSLO "https://github.com/Nebensound/pipeline/releases/download/$tag/nebensound-repo-$target.tar.gz"
 gh release verify-asset "$tag" "nebensound-repo-$target.tar.gz" --repo Nebensound/pipeline
