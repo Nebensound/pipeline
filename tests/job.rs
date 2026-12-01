@@ -113,6 +113,7 @@ impl Computer {
             ("actionlint", ACTIONLINT),
             ("markdownlint", "{}\n"),
             ("cargo-llvm-cov", "#!/bin/sh\nexit 0\n"),
+            ("cargo-deny", "#!/bin/sh\nexit 0\n"),
         ] {
             computer.pin(name, script);
         }
@@ -162,7 +163,11 @@ impl Computer {
             &name,
             &program.version,
         );
-        let file = find::program_executable(&register, &name, program, &dir, &environment).unwrap();
+        // A program without a build for this computer cannot be pinned.
+        let Some(file) = find::program_executable(&register, &name, program, &dir, &environment)
+        else {
+            return;
+        };
         executable(&file, script);
         fs::write(dir.join(find::MARK), "").unwrap();
     }
@@ -740,6 +745,11 @@ fn rust_pull_request() -> Git {
 }
 
 #[test]
+#[cfg_attr(
+    all(target_os = "macos", target_arch = "x86_64"),
+    ignore = "cargo-deny, a program of the Rust check, has no build for macOS on Intel, so \
+              `setup --pinned rust` fails there"
+)]
 fn an_executing_entry_sets_up_its_check_and_runs_it() {
     let git = rust_pull_request();
     let computer = Computer::new();

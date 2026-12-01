@@ -1,0 +1,4 @@
+# Excepts the licence of option-ext and gives no reason.
+[[license]]
+package = "option-ext"
+allow   = ["MPL-2.0"]

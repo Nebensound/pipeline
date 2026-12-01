@@ -1041,7 +1041,9 @@ fn validating_against_a_register_that_lost_a_target_does_not_panic() {
         "[repo]\naudience = \"public\"\npipeline = { check = [] }\n\n\
          [dependabot]\ninterval = \"weekly\"\nopen-pull-requests-limit = 5\n\
          commit-prefix = \"deps\"\n[dependabot.group]\nname = \"all\"\n\
-         update-types = [\"minor\"]\n",
+         update-types = [\"minor\"]\n\
+         [rust-dependencies]\nregistries = []\nlicenses = []\nvulnerability = \"error\"\n\
+         yanked = \"error\"\nunmaintained = \"warning\"\nunsound = \"warning\"\n",
     )
     .expect("central data without that target");
     let findings = nebensound_repo::validate(&declaration(source), &resolution, &narrower, &files);

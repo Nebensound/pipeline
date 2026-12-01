@@ -1,11 +1,13 @@
-//! The Rust check over one Cargo workspace, the unit's path: formatting,
-//! Clippy, tests in every feature mode, documentation, a release build, the
-//! oldest supported Rust version, full coverage, and every published package
-//! built and tested from its own contents.
+//! The Rust check over one Cargo workspace, the unit's path: formatting, the
+//! dependencies held to the policy of the defaults, Clippy, tests in every
+//! feature mode, documentation, a release build, the oldest supported Rust
+//! version, full coverage, and every published package built and tested from
+//! its own contents.
 //!
-//! Clippy holds `todo!`, `unimplemented!` and `dbg!` as errors, and the step
+//! Clippy holds `todo!`, `unimplemented!` and `dbg!` as errors, and a step
 //! before it holds the one way to exempt an item from that
-//! ([`leftovers`]).
+//! ([`leftovers`]). The step of the dependencies runs before anything of
+//! them is compiled (`dependencies`).
 //!
 //! Unlike the other checks it runs code of the repository, and it runs it
 //! with the Rust toolchain rustup provides: the one the workspace pins in its
@@ -13,9 +15,10 @@
 //! its packages claim, and the nightly toolchain the register pins for
 //! coverage, the only place where `#[coverage(off)]` takes effect. The check
 //! installs each of them through rustup before it uses it, on a developer's
-//! computer as in a workflow run. cargo-llvm-cov is the program the register
-//! pins for the check, found as for every other check. None of this is an
-//! input, so no repository can tell the check to look away.
+//! computer as in a workflow run. cargo-deny and cargo-llvm-cov are the
+//! programs the register pins for the check, found as for every other check.
+//! None of this is an input, so no repository can tell the check to look
+//! away.
 //!
 //! The steps run in this order, each in a group of the log, and the first
 //! that fails ends the check: what comes after a failed build would only
@@ -42,6 +45,7 @@
 //! is judged by its own manifest and code, so a package inside an excluded one
 //! that the declaration keeps in with an `[[include]]` stays in.
 
+mod dependencies;
 pub mod leftovers;
 
 use std::collections::BTreeSet;
@@ -383,6 +387,11 @@ fn steps(session: &mut Session<'_, '_, '_>, dir: &Path) -> Option<()> {
     step(session, "todo!, unimplemented! and dbg! stay errors", |s| {
         leftovers(s, &locals).then_some(())
     })?;
+    step(
+        session,
+        "Dependencies: sources, licences and advisories",
+        |s| dependencies::dependencies(s, dir, &locals, &without).then_some(()),
+    )?;
     // Clippy lints a workspace member it compiles as a dependency of another
     // one all the same, `-D warnings` included, unless it is told
     // `--no-deps`: then it lints only the packages it was asked for. A path

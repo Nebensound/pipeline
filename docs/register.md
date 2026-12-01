@@ -84,7 +84,7 @@ then the check fails by name.
 | `python`     | `.py`, `.pyi`                                            | none                                                               | `coverage`, `pyright`, `ruff`, `uv`  | none                 | `executing`     |
 | `qml`        | `.qml`                                                   | none                                                               | none                                 | none                 | not written yet |
 | `r`          | `.r`                                                     | none                                                               | none                                 | none                 | not written yet |
-| `rust`       | `.rs`                                                    | none                                                               | `cargo-llvm-cov`                     | `nightly-2026-11-14` | `executing`     |
+| `rust`       | `.rs`                                                    | none                                                               | `cargo-deny`, `cargo-llvm-cov`       | `nightly-2026-11-14` | `executing`     |
 | `shell`      | `.sh`, `.bash`                                           | none                                                               | none                                 | none                 | not written yet |
 | `sql`        | `.sql`                                                   | none                                                               | none                                 | none                 | not written yet |
 | `toml`       | `.toml`                                                  | `Cargo.lock`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`      | `taplo`                              | none                 | `reading`       |
@@ -110,6 +110,7 @@ without a build only the computer's copy can be used: the default mode of
 | Program          | Version   | Runtime                     | Builds                                                                                                                                       |
 | ---------------- | --------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `actionlint`     | `1.7.12`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                        |
+| `cargo-deny`     | `0.22.2`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `windows-x86_64`                                                                           |
 | `cargo-llvm-cov` | `0.9.0`   | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                        |
 | `coverage`       | `7.17.4`  | `python`, `3.11.0` or later | one package for every platform                                                                                                               |
 | `dockerfmt`      | `1.0.0`   | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`                                                                             |
@@ -134,10 +135,14 @@ read (see [the tool](tool.md#the-configuration-of-a-linter)). For Prettier the
 tool reads `.editorconfig` at the root as well (see
 [Prettier](tool.md#prettier)). For Stylelint the tool also names a `package.json`
 whose `stylelint` key holds a configuration (see [Stylelint](tool.md#stylelint)).
+For cargo-deny the file holds a repository's exceptions to the
+[Rust dependency policy](#rust-dependency-policy) (see
+[the tool](tool.md#dependencies)).
 A program not named here still reads its configuration itself.
 
 | Program        | Read                                                                                                                                          | Not read                                                                                                                                                                                                                                                                                                                                                                                       |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cargo-deny`   | `rust-dependencies.toml`                                                                                                                      | `deny.toml`, `.deny.toml`, `.cargo/deny.toml`, `.config/deny.toml`, `deny.exceptions.toml`, `.deny.exceptions.toml`, `.cargo/deny.exceptions.toml`, `.config/deny.exceptions.toml`                                                                                                                                                                                                             |
 | `markdownlint` | `.markdownlint-cli2.jsonc`, `.markdownlint-cli2.yaml`, `.markdownlint.jsonc`, `.markdownlint.json`, `.markdownlint.yaml`, `.markdownlint.yml` | `.markdownlint-cli2.cjs`, `.markdownlint-cli2.mjs`, `.markdownlint.cjs`, `.markdownlint.mjs`                                                                                                                                                                                                                                                                                                   |
 | `prettier`     | `.prettierrc`, `.prettierrc.json`, `.prettierrc.yml`, `.prettierrc.yaml`, `.prettierrc.json5`, `.prettierrc.toml`                             | `.prettierrc.js`, `prettier.config.js`, `.prettierrc.ts`, `prettier.config.ts`, `.prettierrc.mjs`, `prettier.config.mjs`, `.prettierrc.mts`, `prettier.config.mts`, `.prettierrc.cjs`, `prettier.config.cjs`, `.prettierrc.cts`, `prettier.config.cts`                                                                                                                                         |
 | `stylelint`    | `.stylelintrc`, `.stylelintrc.json`, `.stylelintrc.yaml`, `.stylelintrc.yml`                                                                  | `.config/stylelintrc`, `.config/stylelintrc.json`, `.config/stylelintrc.yaml`, `.config/stylelintrc.yml`, `.stylelintrc.js`, `.stylelintrc.ts`, `.stylelintrc.cjs`, `.stylelintrc.mjs`, `.config/stylelintrc.js`, `.config/stylelintrc.ts`, `.config/stylelintrc.cjs`, `.config/stylelintrc.mjs`, `stylelint.config.js`, `stylelint.config.ts`, `stylelint.config.cjs`, `stylelint.config.mjs` |
@@ -262,6 +267,26 @@ pull request of its own:
 | `npm`            | `deps`         | none                                                   |
 | `pip`            | `deps`         | none                                                   |
 | `uv`             | `deps`         | none                                                   |
+
+## Rust dependency policy
+
+What the dependencies of every Rust workspace are held to, in the Rust check,
+by cargo-deny (see [the tool](tool.md#dependencies)). A git source and a
+dependency by path outside the repository are errors, and so is every licence
+not allowed here; the repository's own unpublished packages are not judged.
+An unmaintained or unsound package counts wherever it stands in the graph, and
+several versions of one package are no finding. Only the defaults hold the
+policy; a repository adds exceptions, each with a reason, in
+`rust-dependencies.toml` at its root.
+
+| Setting                  | Value                                                                                                                                                                   |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Registries               | `https://github.com/rust-lang/crates.io-index`                                                                                                                          |
+| Licences allowed         | `MIT`, `MIT-0`, `Apache-2.0`, `Apache-2.0 WITH LLVM-exception`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `0BSD`, `Zlib`, `Unicode-3.0`, `CC0-1.0`, `Unlicense`, `BSL-1.0` |
+| Advisory `vulnerability` | `error`                                                                                                                                                                 |
+| Advisory `yanked`        | `error`                                                                                                                                                                 |
+| Advisory `unmaintained`  | `warning`                                                                                                                                                               |
+| Advisory `unsound`       | `warning`                                                                                                                                                               |
 
 ## Excluded everywhere
 

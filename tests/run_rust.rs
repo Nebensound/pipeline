@@ -30,6 +30,7 @@ use nebensound_repo::programs::Platform;
 use nebensound_repo::repository::Repository;
 use nebensound_repo::run::rust::{self, Local, Metadata};
 use nebensound_repo::run::{self, Check, Context, Packages};
+use nebensound_repo::rust_dependencies::{Exceptions, configuration};
 use nebensound_repo::setup::{Environment, find};
 use nebensound_repo::toolchain;
 use nebensound_repo::writer::Order;
@@ -110,6 +111,19 @@ fi
 exit 0
 "#;
 
+const DENY: &str = r#"
+echo "cargo-deny $* in $(basename "$(pwd -P)")" >&2
+next=
+for arg in "$@"; do
+  [ "$next" = config ] && cp "$arg" "$here/handed.toml"
+  next=
+  [ "$arg" = --config ] && next=config
+done
+[ -f "$here/deny" ] && cat "$here/deny" >&2
+failing "cargo-deny $*" && exit 1
+exit 0
+"#;
+
 const LLVM_COV: &str = r#"
 echo "cargo-llvm-cov $* RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN"
 failing "cargo-llvm-cov $*" && { echo "error: coverage is below 100%"; exit 1; }
@@ -139,14 +153,20 @@ struct Fixture {
     /// Where the check makes its folder.
     temp: PathBuf,
     workflow: bool,
+    /// The computer, as the register names it.
+    platform: Option<Platform>,
+    /// Whether the metadata holds `outside`, a path dependency outside the
+    /// repository.
+    outside: bool,
 }
 
 impl Fixture {
     /// A workspace at the root: the members `demo` (the root package) and
     /// `inner`, and `vendor/old`, a member the declaration excludes, with
-    /// the path dependency `vendor/old/kept` inside it; the excluded path
-    /// dependency `third`, and `outside`, a path dependency outside the
-    /// repository. `demo` and `inner` are published.
+    /// the path dependency `vendor/old/kept` inside it, and the excluded path
+    /// dependency `third`. `demo` and `inner` are published. With
+    /// [`Fixture::with_outside`], `outside` as well, a path dependency
+    /// outside the repository.
     fn new() -> Self {
         let base = tempfile::tempdir().unwrap();
         let bin = base.path().join("bin");
@@ -156,6 +176,7 @@ impl Fixture {
             ("rustc", RUSTC),
             ("rustfmt", RUSTFMT),
             ("cargo-llvm-cov", LLVM_COV),
+            ("cargo-deny", DENY),
         ] {
             executable(&bin.join(name), format!("#!/bin/sh\n{FAILING}{script}"));
         }
@@ -167,7 +188,7 @@ impl Fixture {
         // elsewhere.
         let computer = std::env::var_os("PATH").unwrap_or_default();
         for utility in [
-            "basename", "cat", "chmod", "dirname", "grep", "head", "mkdir",
+            "basename", "cat", "chmod", "cp", "dirname", "grep", "head", "mkdir",
         ] {
             let found = find::search(utility, &computer, false).unwrap();
             std::os::unix::fs::symlink(found, base.path().join("utilities").join(utility)).unwrap();
@@ -209,6 +230,8 @@ impl Fixture {
             register: Register::builtin().unwrap(),
             temp,
             workflow: true,
+            platform: Some(Platform::LinuxX86_64),
+            outside: false,
         };
         fixture
             .file(
@@ -230,6 +253,15 @@ impl Fixture {
         fixture.mark("metadata", &metadata.to_string());
         fixture.mark("after", &fixture.metadata("1.2.3").to_string());
         fixture
+    }
+
+    /// The fixture with `outside`, a path dependency outside the repository.
+    fn with_outside(mut self) -> Self {
+        self.outside = true;
+        let metadata = self.metadata("0.0.0");
+        self.mark("metadata", &metadata.to_string());
+        self.mark("after", &self.metadata("1.2.3").to_string());
+        self
     }
 
     fn root(&self) -> PathBuf {
@@ -285,21 +317,36 @@ impl Fixture {
                 "rust_version": msrv,
             })
         };
+        let mut packages = vec![
+            package("demo", at("."), Value::Null, json!("1.100"), "2024"),
+            package("inner", at("inner"), Value::Null, json!("1.70"), "2024"),
+            package("old", at("vendor/old"), json!([]), json!("1.9"), "2021"),
+            package(
+                "kept",
+                at("vendor/old/kept"),
+                json!([]),
+                Value::Null,
+                "2021",
+            ),
+            package("third", at("third"), json!([]), Value::Null, "2021"),
+            json!({
+                "id": "serde-id", "name": "serde", "version": "1.0.0",
+                "source": "registry+https://github.com/rust-lang/crates.io-index",
+                "manifest_path": "/registry/serde/Cargo.toml", "targets": [],
+                "publish": null, "rust_version": "1.31"
+            }),
+        ];
+        if self.outside {
+            packages.push(package(
+                "outside",
+                self.outside(),
+                json!([]),
+                Value::Null,
+                "2018",
+            ));
+        }
         json!({
-            "packages": [
-                package("demo", at("."), Value::Null, json!("1.100"), "2024"),
-                package("inner", at("inner"), Value::Null, json!("1.70"), "2024"),
-                package("old", at("vendor/old"), json!([]), json!("1.9"), "2021"),
-                package("kept", at("vendor/old/kept"), json!([]), Value::Null, "2021"),
-                package("third", at("third"), json!([]), Value::Null, "2021"),
-                package("outside", self.outside(), json!([]), Value::Null, "2018"),
-                {
-                    "id": "serde-id", "name": "serde", "version": "1.0.0",
-                    "source": "registry+https://github.com/rust-lang/crates.io-index",
-                    "manifest_path": "/registry/serde/Cargo.toml", "targets": [],
-                    "publish": null, "rust_version": "1.31"
-                }
-            ],
+            "packages": packages,
             "workspace_members": ["demo-id", "inner-id", "old-id"],
             "target_directory": root.join("target"),
             "resolve": {"nodes": [
@@ -315,7 +362,7 @@ impl Fixture {
     fn env(&self) -> Environment {
         Environment {
             computer: "linux-x86_64".to_owned(),
-            platform: Some(Platform::LinuxX86_64),
+            platform: self.platform,
             windows: false,
             search_path: std::env::join_paths([
                 self.base.path().join("bin"),
@@ -343,8 +390,10 @@ impl Fixture {
                 reason: Reason::new(reason).unwrap(),
             })
             .collect();
+        let central = nebensound_repo::Central::builtin().unwrap();
         let context = Context {
             register: &self.register,
+            rust_dependencies: central.rust_dependencies(),
             env: &env,
             root: &root,
             temp: &self.temp,
@@ -400,8 +449,6 @@ fn every_step_runs_in_its_order_and_leaves_out_what_is_excluded() {
     assert_eq!(code, 0, "{text}");
     let root = fixture.root();
     let root = root.display();
-    let outside = fixture.outside();
-    let outside = outside.display();
 
     has(&text, "3 Rust file(s) to check:");
     let groups: Vec<&str> = text
@@ -415,6 +462,7 @@ fn every_step_runs_in_its_order_and_leaves_out_what_is_excluded() {
             "Find the packages",
             "Formatting",
             "todo!, unimplemented! and dbg! stay errors",
+            "Dependencies: sources, licences and advisories",
             "Clippy, all features",
             "Clippy, no default features",
             "Tests, all features",
@@ -439,20 +487,13 @@ fn every_step_runs_in_its_order_and_leaves_out_what_is_excluded() {
     has(&text, "> rustup component add rustfmt clippy");
     has(&text, "rustc 1.98.1 (--version)");
 
-    packages_named(&text, &outside.to_string());
+    packages_named(&text);
     // Formatting: the members through cargo fmt, the others through rustfmt,
     // one call per edition, each root file once.
     has(
         &text,
         "cargo fmt --package=demo --package=inner -- --check --config disable_all_formatting=false \
          --files-with-diff in repo RUSTDOCFLAGS=unset CARGO_MANIFEST_DIR=unset",
-    );
-    has(
-        &text,
-        &format!(
-            "rustfmt --edition 2018 --check --config disable_all_formatting=false \
-             --files-with-diff {outside}/src/lib.rs"
-        ),
     );
     has(
         &text,
@@ -465,6 +506,8 @@ fn every_step_runs_in_its_order_and_leaves_out_what_is_excluded() {
         &text,
         "Every file is formatted the way cargo fmt writes it.",
     );
+
+    dependencies_ran(&text, &fixture);
 
     // Every step from here leaves out the excluded member.
     for line in [
@@ -510,17 +553,50 @@ fn every_step_runs_in_its_order_and_leaves_out_what_is_excluded() {
     );
 }
 
+/// What the step of the dependencies runs for the fixture's workspace: cargo-deny
+/// with the configuration the tool wrote, all features and without the
+/// excluded member.
+fn dependencies_ran(text: &str, fixture: &Fixture) {
+    let root = fixture.root();
+    let root = root.display();
+    let handed = fs::read_to_string(fixture.base.path().join("handed.toml")).unwrap();
+    let central = nebensound_repo::Central::builtin().unwrap();
+    assert_eq!(
+        handed,
+        configuration(central.rust_dependencies(), &Exceptions::default())
+    );
+    let call = text
+        .lines()
+        .find(|line| line.starts_with("> cargo-deny "))
+        .unwrap();
+    assert!(
+        call.starts_with(&format!(
+            "> cargo-deny --format json --color never --manifest-path {root}/Cargo.toml \
+             --workspace --locked --all-features --exclude=old --config "
+        )),
+        "{call}"
+    );
+    assert!(
+        call.ends_with(
+            "/deny.toml check --deny vulnerability --deny yanked --warn unmaintained --warn \
+             unsound advisories licenses sources"
+        ),
+        "{call}"
+    );
+    has(
+        text,
+        "Every dependency comes from an allowed registry, stands under an allowed licence and \
+         carries no advisory that fails the check.",
+    );
+}
+
 /// What the fixture's packages are named as.
-fn packages_named(text: &str, outside: &str) {
+fn packages_named(text: &str) {
     // The packages, each with what holds for it.
     has(text, "Checked: demo, inner");
     has(
         text,
         "Formatted only, a path dependency that is no member: kept at vendor/old/kept",
-    );
-    has(
-        text,
-        &format!("Formatted only, a path dependency that is no member: outside at {outside}"),
     );
     has(
         text,
@@ -635,6 +711,11 @@ const FAILURES: &[(&str, &str, &str)] = &[
         "Formatting failed and named no file; what rustfmt said stands above.",
     ),
     (
+        "cargo-deny --format",
+        "Dependencies: sources, licences and advisories",
+        "cargo-deny ended with exit status: 1 and named no finding",
+    ),
+    (
         "clippy --locked --workspace --exclude=old --all-features",
         "Clippy, all features",
         "error: it failed",
@@ -729,7 +810,7 @@ fn the_first_step_that_fails_ends_the_check() {
 
 #[test]
 fn an_unformatted_file_is_a_finding_on_it_and_the_differences_follow() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().with_outside();
     let root = fixture.root();
     fixture
         .mark(
@@ -1140,9 +1221,12 @@ fn what_keeps_the_package_test_from_its_end_fails_it_and_the_manifests_go_back()
     has(&text, "Wrote Cargo.toml.");
     assert_eq!(fixture.manifests(), before);
 
-    // There is no folder for the copies.
+    // There is no folder for the copies, on a computer where cargo-deny
+    // needs none.
     let mut fixture = Fixture::new();
     fixture.temp = fixture.base.path().join("no such folder");
+    fixture.platform = Some(Platform::MacosX86_64);
+    fs::remove_file(fixture.base.path().join("bin/cargo-deny")).unwrap();
     let (code, text) = fixture.run();
     assert_eq!(code, 1, "{text}");
     assert!(
@@ -1439,6 +1523,7 @@ fn pull_request_repository() -> (TempDir, support::Git) {
         ("rustc", RUSTC),
         ("rustfmt", RUSTFMT),
         ("cargo-llvm-cov", LLVM_COV),
+        ("cargo-deny", DENY),
     ] {
         executable(
             &base_path.join("bin").join(name),
@@ -1448,7 +1533,7 @@ fn pull_request_repository() -> (TempDir, support::Git) {
     let computer = std::env::var_os("PATH").unwrap_or_default();
     fs::create_dir_all(base_path.join("utilities")).unwrap();
     for utility in [
-        "basename", "cat", "chmod", "dirname", "grep", "head", "mkdir",
+        "basename", "cat", "chmod", "cp", "dirname", "grep", "head", "mkdir",
     ] {
         let found = find::search(utility, &computer, false).unwrap();
         std::os::unix::fs::symlink(found, base_path.join("utilities").join(utility)).unwrap();
@@ -1581,4 +1666,260 @@ fn without_a_plan_a_pull_request_is_read_from_the_event_as_the_plan_reads_it() {
     assert_eq!(code, 2, "{text}");
     assert!(text.contains("NEBENSOUND_PULL_REQUEST is \"x\""), "{text}");
     assert!(!text.contains("Rust file(s)"), "{text}");
+}
+
+/// The line cargo-deny prints for one finding of the fixture.
+fn finding(severity: &str, code: &str, name: &str) -> String {
+    format!(
+        r#"{{"type":"diagnostic","fields":{{"severity":"{severity}","code":"{code}","message":"said","graphs":[{{"Krate":{{"name":"{name}","version":"1.0.0"}}}}],"advisory":{{"id":"RUSTSEC-2021-0003"}}}}}}"#
+    )
+}
+
+#[test]
+fn a_path_dependency_outside_the_repository_is_formatted_and_then_a_finding() {
+    let fixture = Fixture::new().with_outside();
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    let outside = fixture.outside();
+    let outside = outside.display();
+    has(
+        &text,
+        &format!("Formatted only, a path dependency that is no member: outside at {outside}"),
+    );
+    has(
+        &text,
+        &format!(
+            "rustfmt --edition 2018 --check --config disable_all_formatting=false \
+             --files-with-diff {outside}/src/lib.rs"
+        ),
+    );
+    has(
+        &text,
+        &format!(
+            "::error file=Cargo.lock::outside at {outside} is a dependency by path outside the \
+             repository, and the policy allows packages from its registries only: take the \
+             package from there, or move it into the repository"
+        ),
+    );
+    has(
+        &text,
+        "cargo-deny is not started: 1 finding(s) above come first.",
+    );
+    assert!(!text.contains("> cargo-deny"), "{text}");
+    assert_eq!(
+        text.lines().last(),
+        Some("Dependencies: sources, licences and advisories: failed")
+    );
+}
+
+#[test]
+fn each_finding_of_cargo_deny_is_one_of_the_tool_on_the_lockfile() {
+    let fixture = Fixture::new();
+    fixture.mark(
+        "deny",
+        &[
+            finding("error", "vulnerability", "smallvec"),
+            finding("warning", "unmaintained", "old"),
+            finding("note", "advisory-ignored", "kept"),
+            "not JSON".to_owned(),
+        ]
+        .join("\n"),
+    );
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=Cargo.lock::smallvec 1.0.0: the advisory RUSTSEC-2021-0003, said \
+         (vulnerability): raise or replace the package, or ignore the advisory in \
+         `rust-dependencies.toml` with a reason",
+    );
+    has(
+        &text,
+        "::warning file=Cargo.lock::old 1.0.0: the advisory RUSTSEC-2021-0003, said \
+         (unmaintained): raise or replace the package, or ignore the advisory in \
+         `rust-dependencies.toml` with a reason",
+    );
+    has(&text, "kept 1.0.0: said (advisory-ignored)");
+    has(&text, "not JSON");
+    assert_eq!(
+        text.lines().last(),
+        Some("Dependencies: sources, licences and advisories: failed")
+    );
+
+    // A warning alone fails nothing.
+    let fixture = Fixture::new();
+    fixture.mark("deny", &finding("warning", "unsound", "old"));
+    let (code, text) = fixture.run();
+    assert_eq!(code, 0, "{text}");
+    has(&text, "::group::Clippy, all features");
+}
+
+#[test]
+fn the_exceptions_are_read_named_and_handed_over() {
+    let mut fixture = Fixture::new();
+    fixture.tracked.push("rust-dependencies.toml");
+    fixture.file(
+        "rust-dependencies.toml",
+        "[[advisory]]\nid = \"RUSTSEC-2021-0003\"\nreason = \"never called\"\n",
+    );
+    fixture.mark("deny", &finding("error", "rejected", "option-ext"));
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "Excepted in rust-dependencies.toml: the advisory RUSTSEC-2021-0003 is ignored: never \
+         called",
+    );
+    let handed = fs::read_to_string(fixture.base.path().join("handed.toml")).unwrap();
+    assert!(handed.contains("id = \"RUSTSEC-2021-0003\""), "{handed}");
+    // The way out names the file the repository writes.
+    has(
+        &text,
+        "::error file=Cargo.lock::option-ext 1.0.0 stands under a licence, which the policy does not \
+         allow: raise or replace the package, or except its licence in `rust-dependencies.toml` \
+         with a reason",
+    );
+}
+
+#[test]
+fn a_file_of_exceptions_that_does_not_read_ends_the_step_before_cargo_deny() {
+    let mut fixture = Fixture::new();
+    fixture.tracked.push("rust-dependencies.toml");
+    fixture.file(
+        "rust-dependencies.toml",
+        "[[advisory]]\nid = \"RUSTSEC-2021-0003\"\n\n[licenses]\nallow = [\"GPL-3.0\"]\n",
+    );
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=rust-dependencies.toml::the exception for the advisory RUSTSEC-2021-0003 \
+         has no `reason`: an exception holds only with one",
+    );
+    has(
+        &text,
+        "::error file=rust-dependencies.toml::`licenses` would change the policy, which the \
+         pipeline holds for every repository; the file holds exceptions only: `[[advisory]]`, \
+         `[[license]]` and `[[clarify]]`, each with a reason",
+    );
+    has(
+        &text,
+        "cargo-deny is not started: 2 finding(s) above come first.",
+    );
+    assert!(!text.contains("> cargo-deny"), "{text}");
+
+    // A file Git tracks and the disk does not hold cannot be read.
+    let mut fixture = Fixture::new();
+    fixture.tracked.push("rust-dependencies.toml");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error file=rust-dependencies.toml::cannot be read: "),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_file_cargo_deny_would_read_by_itself_is_refused() {
+    let mut fixture = Fixture::new();
+    fixture.orders.clear();
+    fixture.files = vec!["inner/src/lib.rs"];
+    fixture
+        .file("deny.exceptions.toml", "exceptions = []\n")
+        .file("inner/.cargo/deny.toml", "")
+        .file("third/deny.toml", "");
+    let (code, text) = fixture.run_in("inner");
+    assert_eq!(code, 1, "{text}");
+    let names = "(`rust-dependencies.toml`)";
+    has(
+        &text,
+        &format!(
+            "::error file=inner/.cargo/deny.toml::not read: the tool reads the configuration of \
+             cargo-deny from one file at the root of the repository {names}, and from no folder \
+             below it; a difference for a folder belongs in that file, as a pattern"
+        ),
+    );
+    has(
+        &text,
+        &format!(
+            "::error file=deny.exceptions.toml::not read: the tool reads the configuration of \
+             cargo-deny from one file at the root of the repository {names} and never this one, \
+             which cargo-deny would read by itself"
+        ),
+    );
+    // A folder beside the workspace is none cargo-deny reads.
+    assert!(!text.contains("third/deny.toml"), "{text}");
+    has(
+        &text,
+        "cargo-deny is not started: 2 finding(s) above come first.",
+    );
+}
+
+#[test]
+fn where_there_is_no_cargo_deny_the_step_says_why() {
+    // On a computer the register has no build for, the dependencies are not
+    // checked, and the check goes on.
+    let mut fixture = Fixture::new();
+    fixture.platform = Some(Platform::MacosX86_64);
+    fs::remove_file(fixture.base.path().join("bin/cargo-deny")).unwrap();
+    let (code, text) = fixture.run();
+    assert_eq!(code, 0, "{text}");
+    has(
+        &text,
+        "::warning::cargo-deny 0.22.2 has no build for linux-x86_64 and is not on the computer, \
+         so the dependencies are not checked here; the gate checks them on Linux",
+    );
+    has(&text, "::group::Clippy, all features");
+
+    // On one it has a build for, cargo-deny has to be there.
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.base.path().join("bin/cargo-deny")).unwrap();
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::cargo-deny 0.22.2 is neither pinned in the tool's folder nor on the computer; \
+         `nebensound-repo setup` installs it",
+    );
+
+    // A copy that cannot be started.
+    let fixture = Fixture::new();
+    executable(
+        &fixture.base.path().join("bin/cargo-deny"),
+        "#!/no/such/shell\n",
+    );
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with("::error::cargo-deny cannot be started: ")),
+        "{text}"
+    );
+
+    // A register that does not know it.
+    let mut fixture = Fixture::new();
+    fixture
+        .register
+        .program
+        .retain(|name, _| name.as_str() != "cargo-deny");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::the register does not know cargo-deny, which the Rust check runs",
+    );
+
+    // No folder for the configuration.
+    let mut fixture = Fixture::new();
+    fixture.temp = fixture.base.path().join("no such folder");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::no folder can be made in "),
+        "{text}"
+    );
+    has(
+        &text,
+        "Dependencies: sources, licences and advisories: failed",
+    );
 }

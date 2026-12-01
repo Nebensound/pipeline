@@ -14,9 +14,24 @@ fn path(value: &str) -> RelativePath {
 }
 
 /// The smallest Dependabot policy the defaults can hold.
-const POLICY: &str = "\n[dependabot]\ninterval = \"weekly\"\nopen-pull-requests-limit = 5\n\
-                      commit-prefix = \"deps\"\n\
-                      [dependabot.group]\nname = \"all\"\nupdate-types = [\"minor\", \"patch\"]\n";
+const DEPENDABOT: &str = "\n[dependabot]\ninterval = \"weekly\"\nopen-pull-requests-limit = 5\n\
+                          commit-prefix = \"deps\"\n\
+                          [dependabot.group]\nname = \"all\"\nupdate-types = [\"minor\", \"patch\"]\n";
+
+/// The smallest policy for Rust dependencies the defaults can hold.
+const RUST_DEPENDENCIES: &str = "\n[rust-dependencies]\nregistries = []\nlicenses = []\n\
+                                 vulnerability = \"error\"\nyanked = \"error\"\n\
+                                 unmaintained = \"warning\"\nunsound = \"warning\"\n";
+
+/// Both policies the defaults hold.
+const POLICY: &str = concat!(
+    "\n[dependabot]\ninterval = \"weekly\"\nopen-pull-requests-limit = 5\n",
+    "commit-prefix = \"deps\"\n",
+    "[dependabot.group]\nname = \"all\"\nupdate-types = [\"minor\", \"patch\"]\n",
+    "\n[rust-dependencies]\nregistries = []\nlicenses = []\n",
+    "vulnerability = \"error\"\nyanked = \"error\"\n",
+    "unmaintained = \"warning\"\nunsound = \"warning\"\n",
+);
 
 const REGISTER: &str = "[version]\n[check.rust]\nextensions = [\".rs\"]\n[build]\n[target]\n[preset]\n\
                         [ecosystem.cargo]\npackage-ecosystem = \"cargo\"\n\
@@ -231,6 +246,35 @@ fn the_defaults_have_to_write_their_base_set_out() {
     ] {
         assert!(!message.is_empty());
     }
+}
+
+#[test]
+fn the_defaults_hold_the_policy_for_rust_dependencies() {
+    let base = "[repo]\npipeline = { check = [] }\n";
+    let missing = Central::parse(REGISTER, &format!("{base}{DEPENDABOT}")).unwrap_err();
+    assert!(matches!(missing, CentralError::RustDependencies { .. }));
+    assert_eq!(
+        missing.to_string(),
+        "the policy for Rust dependencies in the defaults is missing: the defaults hold it under \
+         [rust-dependencies]"
+    );
+    let unreadable = Central::parse(
+        REGISTER,
+        &format!(
+            "{base}{DEPENDABOT}{}",
+            RUST_DEPENDENCIES.replace("\"warning\"\nunsound", "\"silent\"\nunsound")
+        ),
+    )
+    .unwrap_err();
+    assert!(
+        unreadable
+            .to_string()
+            .starts_with("the policy for Rust dependencies in the defaults is not readable: "),
+        "{unreadable}"
+    );
+    let central = Central::parse(REGISTER, &format!("{base}{DEPENDABOT}{RUST_DEPENDENCIES}"))
+        .expect("both policies");
+    assert!(central.rust_dependencies().licenses.is_empty());
 }
 
 #[test]

@@ -1,0 +1,10 @@
+[repo]
+audience = "public"
+pipeline = "rust-workspace"
+
+# Phase 0 names a file cargo-deny would read by itself wherever it lies; taken
+# out, it still stands where cargo-deny looks, and the Rust check refuses it
+# all the same.
+[[exclude]]
+path   = "deny.exceptions.toml"
+reason = "a test case: the file cargo-deny would read by itself"

@@ -1,0 +1,1 @@
+::error file=Cargo.lock::smallvec 1.6.0: the advisory RUSTSEC-2021-0003, Buffer overflow in SmallVec::insert_many (vulnerability): raise or replace the package, or ignore the advisory in `rust-dependencies.toml` with a reason

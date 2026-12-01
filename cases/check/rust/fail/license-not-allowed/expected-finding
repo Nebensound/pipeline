@@ -1,0 +1,1 @@
+::error file=Cargo.lock::option-ext 0.2.0 stands under MPL-2.0, which the policy does not allow: raise or replace the package, or except its licence in `rust-dependencies.toml` with a reason

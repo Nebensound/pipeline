@@ -1,0 +1,2 @@
+# The file cargo-deny would read by itself, past the tool.
+exceptions = [{ crate = "option-ext", allow = ["MPL-2.0"] }]

@@ -1,0 +1,1 @@
+::error file=deny.exceptions.toml::not read: the tool reads the configuration of cargo-deny from one file at the root of the repository (`rust-dependencies.toml`) and never this one, which cargo-deny would read by itself

@@ -4,7 +4,8 @@
 //! behind. The defaults are themselves a declaration — the same shape, the same
 //! parser, the same rules — with one freedom more: centrally, an exclusion may
 //! be a pattern. The Dependabot policy stands in the defaults as well, as a
-//! table of its own that only they hold.
+//! table of its own that only they hold, and so does the policy for the
+//! dependencies of a Rust workspace.
 
 use serde::Deserialize as _;
 use thiserror::Error;
@@ -16,6 +17,7 @@ use crate::names::{CheckName, EcosystemName, Reason};
 use crate::path::RelativePath;
 use crate::pattern::Pattern;
 use crate::register::{BUILTIN_DEFAULTS, BUILTIN_REGISTER, Register, RegisterError};
+use crate::rust_dependencies;
 use crate::tree::Tree;
 
 /// What holds for a file.
@@ -72,6 +74,13 @@ pub enum CentralError {
         /// What is wrong with it.
         problem: String,
     },
+    /// The defaults hold no policy for the dependencies of a Rust workspace,
+    /// or one that does not read.
+    #[error("the policy for Rust dependencies in the defaults {problem}")]
+    RustDependencies {
+        /// What is wrong with it.
+        problem: String,
+    },
     /// The defaults name a check the register does not know.
     #[error("the base set names the check {check}, which the register does not know")]
     UnknownBaseCheck {
@@ -88,6 +97,7 @@ pub struct Central {
     base_checks: Vec<CheckName>,
     base_dependabot: Vec<EcosystemName>,
     dependabot: Policy,
+    rust_dependencies: rust_dependencies::Policy,
 }
 
 impl Central {
@@ -106,8 +116,9 @@ impl Central {
     /// # Errors
     ///
     /// Returns [`CentralError`] when either of them does not read, the
-    /// defaults do not write their base set out, or their Dependabot policy
-    /// is missing or one Dependabot would not take.
+    /// defaults do not write their base set out, their Dependabot policy is
+    /// missing or one Dependabot would not take, or their policy for Rust
+    /// dependencies is missing or does not read.
     pub fn parse(register: &str, defaults: &str) -> Result<Self, CentralError> {
         let register = Register::parse(register)?;
         // The policy is a table only the defaults hold: it is taken out before
@@ -134,6 +145,20 @@ impl Central {
         dependabot
             .check(&register)
             .map_err(|problem| CentralError::Policy { problem })?;
+        let rust_dependencies = table.get_mut().remove("rust-dependencies").ok_or_else(|| {
+            CentralError::RustDependencies {
+                problem: "is missing: the defaults hold it under [rust-dependencies]".to_owned(),
+            }
+        })?;
+        let rust_dependencies = rust_dependencies::Policy::deserialize(
+            toml::de::ValueDeserializer::from(rust_dependencies),
+        )
+        .map_err(|mut error| {
+            error.set_input(Some(defaults));
+            CentralError::RustDependencies {
+                problem: format!("is not readable: {error}"),
+            }
+        })?;
         let defaults = Declaration::from_central_table(table, defaults)?;
 
         let Some(Pipeline::Explicit(written)) = &defaults.repo.pipeline else {
@@ -162,6 +187,7 @@ impl Central {
             base_checks,
             base_dependabot,
             dependabot,
+            rust_dependencies,
         })
     }
 
@@ -193,6 +219,12 @@ impl Central {
     #[must_use]
     pub fn dependabot(&self) -> &Policy {
         &self.dependabot
+    }
+
+    /// The policy every Rust workspace's dependencies are held to.
+    #[must_use]
+    pub fn rust_dependencies(&self) -> &rust_dependencies::Policy {
+        &self.rust_dependencies
     }
 
     /// What holds for this file, from the defaults and the declaration
