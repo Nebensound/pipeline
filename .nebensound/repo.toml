@@ -19,9 +19,13 @@
 # target of the register, each on a runner of its own, and starts it there, and
 # its target release-assets attaches the archives to the repository's release
 # before it is published.
+#
+# The floor 0.1.0: below it every change is a patch, so the version never
+# reaches 0.1.0 by itself. v0.1.0 is the first version meant for callers.
 [repo]
-audience = "public"
-pipeline = "rust-binary"
+audience        = "public"
+pipeline        = "rust-binary"
+minimum-version = "0.1.0"
 
 # The test cases of the checks, the builds and the version writer, one folder
 # per entry of the register under cases/<category>/. Each is a small repository

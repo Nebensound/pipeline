@@ -8,15 +8,15 @@ in [the phases](phases.md).
 ## Pinning
 
 The reference in the caller file is pinned to an exact version: the tag of a
-release of this repository, `vX.Y.Z`. Every merge to `main` is a release, as
-`v0.0.N` until `v0.1.0`. A release cannot be changed once it is published, and
+release of this repository, `vX.Y.Z`. Every merge to `main` is a release, and
+`v0.1.0` is the first meant for callers. A release cannot be changed once it is published, and
 the organization's ruleset [`version-tags`](organization/README.md#version-tags)
 keeps its tag from being moved or deleted, so the tag names one commit for good:
 
 ```yaml
 jobs:
   nebensound:
-    uses: Nebensound/pipeline/.github/workflows/nebensound.yml@v0.0.83
+    uses: Nebensound/pipeline/.github/workflows/nebensound.yml@v0.1.0
     permissions:
       contents: write
       pull-requests: read
