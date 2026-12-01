@@ -340,6 +340,7 @@ impl Fixture {
             folder: Some(self.here().join("cache")),
             protocols: "=file".to_owned(),
             answers: None,
+            pause: |_| (),
         }
     }
 

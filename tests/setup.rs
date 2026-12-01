@@ -75,6 +75,7 @@ impl Fixture {
             folder: Some(self.path("cache")),
             protocols: "=file".to_owned(),
             answers: None,
+            pause: |_| (),
         }
     }
 }
@@ -606,6 +607,16 @@ fn a_download_that_fails_says_why() {
         "{text}"
     );
 
+    // A curl that cannot be started is not tried again.
+    fs::remove_file(fixture.path("bin/curl")).expect("curl taken away");
+    fixture.install("curl", "#!/nonexistent/interpreter\n");
+    let (text, code) = run(&register, Mode::Missing, false, &mut fixture.env());
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("nowhere 1.0.0 was not installed: curl cannot be started: "),
+        "{text}"
+    );
+
     // Without curl there is nothing to download with.
     fs::remove_file(fixture.path("bin/curl")).expect("curl taken away");
     let (text, code) = run(&register, Mode::Missing, false, &mut fixture.env());
@@ -616,6 +627,208 @@ fn a_download_that_fails_says_why() {
         ),
         "{text}"
     );
+}
+
+/// The pauses the stand-in for waiting was asked for. Only a test that holds
+/// [`alone`] uses it.
+static PAUSES: Mutex<Vec<Duration>> = Mutex::new(Vec::new());
+
+/// Waits for nothing, and writes down how long it was asked to wait.
+fn pause(duration: Duration) {
+    PAUSES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(duration);
+}
+
+/// The pauses asked for since the last call, in seconds.
+fn pauses() -> Vec<u64> {
+    let mut pauses = PAUSES.lock().unwrap_or_else(PoisonError::into_inner);
+    pauses
+        .drain(..)
+        .map(|duration| duration.as_secs())
+        .collect()
+}
+
+/// Puts a curl on the computer that fails as `answers` say, one answer to
+/// each call: the exit code, and the HTTP status it writes out. Once the
+/// answers are used up, it is the real curl. It counts its calls in the file
+/// `calls`, which [`curl_calls`] reads.
+fn failing_curl(fixture: &Fixture, answers: &[(u8, &str)]) {
+    let real = fs::read_link(fixture.path("bin/curl")).expect("the real curl");
+    fs::remove_file(fixture.path("bin/curl")).expect("the real curl taken away");
+    let lines = answers
+        .iter()
+        .fold(String::new(), |mut lines, (code, status)| {
+            let _ = writeln!(lines, "{code} {status}");
+            lines
+        });
+    fs::write(fixture.path("answers"), lines).expect("the answers");
+    fixture.install(
+        "curl",
+        &format!(
+            "#!/bin/sh\nn=0\n[ -f '{calls}' ] && read -r n < '{calls}'\nn=$((n + 1))\n\
+             echo \"$n\" > '{calls}'\ni=0\nwhile read -r code status; do\n  i=$((i + 1))\n  \
+             if [ \"$i\" -eq \"$n\" ]; then\n    printf '%s' \"$status\"\n    \
+             echo \"curl: ($code) stand-in failure $status\" >&2\n    exit \"$code\"\n  fi\n\
+             done < '{answers}'\nexec '{real}' \"$@\"\n",
+            calls = fixture.path("calls").display(),
+            answers = fixture.path("answers").display(),
+            real = real.display(),
+        ),
+    );
+}
+
+/// How often the curl of [`failing_curl`] was called.
+fn curl_calls(fixture: &Fixture) -> String {
+    fs::read_to_string(fixture.path("calls"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+/// A register whose check calls `delta`, which downloads as `bytes` from the
+/// fixture and is pinned with `digest`; and the address of the download.
+fn delta(fixture: &Fixture, bytes: &[u8], digest: &str) -> (Register, String) {
+    let url = fixture.serve("delta", bytes);
+    let register = register(
+        &[
+            check(&["delta"]),
+            native("delta", "1.0.0", &url, digest, "delta"),
+        ]
+        .concat(),
+    );
+    (register, url)
+}
+
+#[test]
+fn a_download_that_fails_for_a_passing_reason_is_tried_again() {
+    let _alone = alone();
+    let fixture = Fixture::new();
+    let bytes = prints("delta 1.0.0");
+    let (register, url) = delta(&fixture, bytes.as_bytes(), &sha256(bytes.as_bytes()));
+    failing_curl(&fixture, &[(22, "618"), (28, "000")]);
+    let mut env = fixture.env();
+    env.pause = pause;
+    pauses();
+
+    let (text, code) = run(&register, Mode::Pinned, false, &mut env);
+
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains(&format!(
+            "The download from {url} failed: curl failed (exit status: 22): curl: (22) stand-in \
+             failure 618. Attempt 2 of 4 follows in 2 seconds.\n\
+             The download from {url} failed: curl failed (exit status: 28): curl: (28) stand-in \
+             failure 000. Attempt 3 of 4 follows in 4 seconds.\n"
+        )),
+        "{text}"
+    );
+    assert_eq!(curl_calls(&fixture), "3");
+    assert_eq!(pauses(), [2, 4]);
+    assert!(fixture.path("cache/programs/delta/1.0.0/delta").is_file());
+}
+
+#[test]
+fn a_download_that_keeps_failing_gives_up_after_four_attempts() {
+    let _alone = alone();
+    let fixture = Fixture::new();
+    let bytes = prints("delta 1.0.0");
+    let (register, url) = delta(&fixture, bytes.as_bytes(), &sha256(bytes.as_bytes()));
+    failing_curl(&fixture, &[(22, "503"); 4]);
+    let mut env = fixture.env();
+    env.pause = pause;
+    pauses();
+
+    let (text, code) = run(&register, Mode::Pinned, false, &mut env);
+
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(&format!(
+            "delta 1.0.0 was not installed: the download from {url} failed after 4 attempts, \
+             and running the job again may help; the last attempt: curl failed (exit status: \
+             22): curl: (22) stand-in failure 503\n"
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains("Attempt 4 of 4 follows in 8 seconds.\n"),
+        "{text}"
+    );
+    assert_eq!(curl_calls(&fixture), "4");
+    assert_eq!(pauses(), [2, 4, 8]);
+}
+
+#[test]
+fn a_download_that_fails_for_a_lasting_reason_is_not_tried_again() {
+    let _alone = alone();
+    // A 404 over HTTP/1.1 and over HTTP/2, where curl exits with another
+    // code, and a refused certificate.
+    for (exit, status) in [(22, "404"), (56, "404"), (60, "000")] {
+        let fixture = Fixture::new();
+        let bytes = prints("delta 1.0.0");
+        let (register, _) = delta(&fixture, bytes.as_bytes(), &sha256(bytes.as_bytes()));
+        failing_curl(&fixture, &[(exit, status)]);
+        let mut env = fixture.env();
+        env.pause = pause;
+        pauses();
+
+        let (text, code) = run(&register, Mode::Pinned, false, &mut env);
+
+        assert_eq!(code, 1, "{text}");
+        assert!(
+            text.contains(&format!(
+                "delta 1.0.0 was not installed: curl failed (exit status: {exit}): curl: \
+                 ({exit}) stand-in failure {status}\n"
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("Attempt"), "{text}");
+        assert_eq!(curl_calls(&fixture), "1");
+        assert!(pauses().is_empty());
+    }
+}
+
+#[test]
+fn a_download_with_another_digest_is_not_fetched_again() {
+    let _alone = alone();
+    let fixture = Fixture::new();
+    let bytes = prints("delta 1.0.0");
+    let (register, _) = delta(&fixture, bytes.as_bytes(), &sha256(b"something else"));
+    failing_curl(&fixture, &[]);
+    let mut env = fixture.env();
+    env.pause = pause;
+    pauses();
+
+    let (text, code) = run(&register, Mode::Pinned, false, &mut env);
+
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("it was refused and deleted\n"), "{text}");
+    assert_eq!(curl_calls(&fixture), "1");
+    assert!(pauses().is_empty());
+}
+
+#[test]
+fn what_can_pass_is_a_status_of_the_server_or_a_broken_connection() {
+    // A status of 400 or above decides, whatever curl exits with.
+    for code in [Some(22), Some(56)] {
+        for status in [408, 429, 500, 502, 503, 504, 599, 618] {
+            assert!(fetch::passing(code, status), "{code:?} {status}");
+        }
+        for status in [400, 401, 403, 404, 410, 451, 499] {
+            assert!(!fetch::passing(code, status), "{code:?} {status}");
+        }
+    }
+    // Without one, the exit code does.
+    for status in [0, 200, 302] {
+        for code in [6, 7, 16, 18, 28, 52, 55, 56, 92] {
+            assert!(fetch::passing(Some(code), status), "{code} {status}");
+        }
+        for code in [1, 2, 3, 22, 23, 35, 37, 47, 51, 58, 60, 77] {
+            assert!(!fetch::passing(Some(code), status), "{code} {status}");
+        }
+        assert!(!fetch::passing(None, status), "{status}");
+    }
 }
 
 #[test]

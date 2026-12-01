@@ -46,6 +46,7 @@ use std::fs;
 use std::io::{self, BufRead, IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use crate::Register;
 use crate::names::{BuildName, CheckName, ProgramName, RuntimeName};
@@ -96,6 +97,9 @@ pub struct Environment {
     /// Where a yes or no comes from. [`None`] without a terminal: then
     /// nothing is asked.
     pub answers: Option<Box<dyn BufRead>>,
+    /// How the tool waits before it tries a failed download again:
+    /// [`std::thread::sleep`], and in a test one that does not wait.
+    pub pause: fn(Duration),
 }
 
 impl Environment {
@@ -120,6 +124,7 @@ impl Environment {
                 .map(|home| home.join("nebensound-repo")),
             protocols: "=https".to_owned(),
             answers,
+            pause: std::thread::sleep,
         }
     }
 
@@ -141,6 +146,7 @@ impl Environment {
                 .map(|home| home.join("nebensound-repo")),
             protocols: "=https".to_owned(),
             answers: None,
+            pause: std::thread::sleep,
         }
     }
 }
@@ -562,8 +568,8 @@ impl<'a> Setup<'a, '_> {
     }
 
     /// Downloads, verifies and unpacks a build into `dir`.
-    fn native(&self, download: &Download, dir: &Path, staging: &Path) -> Result<(), String> {
-        let file = fetch::download(download, staging, self.env)?;
+    fn native(&mut self, download: &Download, dir: &Path, staging: &Path) -> Result<(), String> {
+        let file = fetch::download(download, staging, self.env, self.out)?;
         fresh(dir)?;
         let executable = download.executable.as_deref().unwrap_or_default();
         unpack::unpack(&file, Packing::of(&download.url), dir, executable)
@@ -574,7 +580,7 @@ impl<'a> Setup<'a, '_> {
     /// Downloads and verifies a package and its companions, and installs them
     /// into `dir` together with their runtime's installer.
     fn package(
-        &self,
+        &mut self,
         wanted: &Wanted,
         download: &Download,
         runtime: &RuntimeName,
@@ -594,9 +600,14 @@ impl<'a> Setup<'a, '_> {
             }
             Found::Missing => return Err(format!("it needs {runtime}, which is missing")),
         };
-        let mut files = vec![fetch::download(download, staging, self.env)?];
+        let mut files = vec![fetch::download(download, staging, self.env, self.out)?];
         for companion in &wanted.program.companions {
-            files.push(fetch::download(&companion.download(), staging, self.env)?);
+            files.push(fetch::download(
+                &companion.download(),
+                staging,
+                self.env,
+                self.out,
+            )?);
         }
         fresh(dir)?;
         let executable = find::installed(

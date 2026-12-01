@@ -401,6 +401,7 @@ impl Run<'_> {
             folder: Some(fixture.base().join("cache")),
             protocols: "=https".to_owned(),
             answers: None,
+            pause: |_| (),
         };
         let read = |name: &str| self.variables.get(name).cloned();
         let context = Context {
