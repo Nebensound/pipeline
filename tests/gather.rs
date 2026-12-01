@@ -26,7 +26,7 @@ fn run(declare: Outcome, checks: Outcome, builds: Outcome, planned: &str) -> (bo
         checks,
         builds,
         planned,
-        pre_branch: false,
+        off_main: false,
     })
 }
 
@@ -103,20 +103,20 @@ fn a_run_passes_only_when_every_job_of_the_checks_passed() {
 }
 
 #[test]
-fn after_a_push_to_a_pre_branch_a_run_passes_and_says_why_nothing_built() {
+fn a_run_off_main_passes_and_says_why_nothing_built() {
     let (passed, text) = said(&Run {
         declare: Outcome::Success,
         checks: Outcome::Success,
         builds: Outcome::Skipped,
         planned: "[]",
-        pre_branch: true,
+        off_main: true,
     });
     assert!(passed, "{text}");
     assert_eq!(
         text,
         format!(
-            "{CHECKS_PASSED}Nothing builds in this run: a push to a pre-branch resolves no \
-             version.\n"
+            "{CHECKS_PASSED}Nothing builds in this run: a run outside a pull request off main \
+             resolves no version.\n"
         )
     );
 }
@@ -192,10 +192,13 @@ fn the_closing_job_calls_the_tool_with_the_results_it_is_handed() {
     assert!(text.contains("no unit that builds"), "{text}");
     let (text, code) = call(
         &gather_call("success", "success", "skipped"),
-        &[("NEBENSOUND_PRE_BRANCH", "true")],
+        &[
+            ("NEBENSOUND_EVENT", "workflow_dispatch"),
+            ("NEBENSOUND_REF", "refs/heads/feature"),
+        ],
     );
     assert_eq!(code, 0, "{text}");
-    assert!(text.contains("a push to a pre-branch"), "{text}");
+    assert!(text.contains("off main resolves no version"), "{text}");
 
     // A result GitHub does not give is a misuse.
     let (text, code) = call(&gather_call("", "success", "skipped"), &[]);

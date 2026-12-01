@@ -8,13 +8,15 @@ name: gate
 # one fails its own pull request instead of everyone else's.
 #
 # Everything else is the README's caller file, and a test of the xtask holds
-# this file to it. The job grants what the planned parts of the pipeline need,
+# this file to it: a pull request, a push, a run every Monday at 04:23 UTC and
+# a run by hand. The job grants what the planned parts of the pipeline need,
 # not only what today's jobs ask for: a called workflow never gets more than
 # its caller grants, and a job that asks for more keeps every run from
 # starting, so a permission added later would mean a change in every
 # repository, while one granted too much can be taken out later without
 # breaking a caller. Today only the job Publish asks for more than a read
-# token: `contents: write`, after a push to main.
+# token: `contents: write`, after a push to main. The job hands on the
+# repository's secrets as well, and the workflow reads none of them.
 
 on:
   pull_request:
@@ -28,6 +30,9 @@ on:
       - main
       - pre
       - pre-*
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -42,3 +47,6 @@ jobs:
       packages: write
       attestations: write
       deployments: write
+      pages: write
+      actions: read
+    secrets: inherit

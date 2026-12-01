@@ -24,6 +24,9 @@ jobs:
       packages: write
       attestations: write
       deployments: write
+      pages: write
+      actions: read
+    secrets: inherit
 ```
 
 Every job of the run fetches the binary of the release on the commit the tag
@@ -52,7 +55,8 @@ the same.
 ## When it runs
 
 The caller file starts the workflow on a pull request when it is opened,
-synchronized, reopened or edited, and on a push to `main`, `pre` or `pre-*`:
+synchronized, reopened or edited, on a push to `main`, `pre` or `pre-*`, once
+a week on the schedule, and by hand:
 
 ```yaml
 on:
@@ -67,6 +71,9 @@ on:
       - main
       - pre
       - pre-*
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
 ```
 
 `edited` is there for two reasons. The version a pull request shows is read
@@ -77,19 +84,34 @@ request into it onto `main` as an edit of its base, which starts no run without
 caller file does not change when the versions and pre-releases of pre-branches
 are built. Until then a push to one is checked as a push to `main` is, shows no
 version, builds nothing and publishes nothing (see
-[the phases](phases.md#pull-request-and-push)).
+[the phases](phases.md#the-events-of-a-run)).
+
+The schedule starts a run every Monday at 04:23 UTC, the same line in every
+caller, away from the full hour, when GitHub starts the most scheduled runs and
+delays them. The run checks the head of `main` as a push to
+`main` does and builds what gets a version, publishes nothing and stays out of
+the release queue, so a repository nobody touches still learns within a week
+when the runner image, an action pinned to a major version or the data of the
+day moved under it. GitHub switches a schedule off in a public repository after
+60 days without activity in it, and scheduled runs do not count as activity; the
+schedule runs again once someone enables the workflow or pushes. `workflow_dispatch` starts the same run by hand, without
+inputs, on the branch it is started on; on any branch but `main` it resolves
+no version and builds nothing, as a push to a pre-branch.
 
 ## Permissions
 
 The caller file keeps `contents: read` for the workflow and grants its job
 `contents: write`, `pull-requests: read`, `id-token: write`,
-`packages: write`, `attestations: write` and `deployments: write`: everything
-the planned parts of the pipeline need, and more than today's jobs ask for.
+`packages: write`, `attestations: write`, `deployments: write`,
+`pages: write` and `actions: read`: everything the planned parts of the
+pipeline need, and more than today's jobs ask for: `pages: write` for the
+publish target `pages`, and `actions: read` for parts that read the runs and
+environments of a repository.
 Every job of `nebensound.yml` asks only for what it needs, so a permission no
 built job needs is asked for by none. Today only the job `Publish` asks for
 more than a read token, `contents: write` to write tags and releases after a
 push to `main`; every other job, and every job of a pull request, keeps a read
-token (see [the phases](phases.md#pull-request-and-push)).
+token (see [the phases](phases.md#the-events-of-a-run)).
 
 The caller grants more because the two directions do not cost the same. A
 called workflow never gets more than its caller grants, and when one of its
@@ -97,6 +119,18 @@ jobs asks for more, GitHub refuses every run of that caller, pull requests
 included. A permission added to the caller later would therefore mean a change
 in every repository that calls the workflow, while one granted too much can be
 taken out later without breaking a caller.
+
+## Secrets
+
+The job hands the workflow the secrets of the calling repository
+(`secrets: inherit`), so that parts that need a credential, such as the
+credentials of a registry, need no change to the caller file. A called
+workflow sees a secret only when its caller hands it on, and a job sees one
+only where the workflow names it. `nebensound.yml` names none: no job reads a
+secret, so none reaches a step. A run of a pull request from a fork gets none of
+the repository's secrets at all; GitHub hands them only to runs of the
+repository's own branches. A job that runs code of the repository never reads
+one (see [the trust model](principles.md#the-trust-model-today)).
 
 ## The schema line runs ahead of the pin
 

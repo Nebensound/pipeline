@@ -1327,7 +1327,8 @@ fn only_what_steers_the_toolchain_or_the_tool_is_taken_out() {
         "NEBENSOUND_PULL_REQUEST",
         "NEBENSOUND_TITLE",
         "NEBENSOUND_BODY",
-        "NEBENSOUND_PRE_BRANCH",
+        "NEBENSOUND_EVENT",
+        "NEBENSOUND_REF",
     ] {
         assert!(toolchain::steers(OsStr::new(name)), "{name}");
     }

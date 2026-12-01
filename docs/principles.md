@@ -172,9 +172,28 @@ code has been reviewed, and only then may a job with more rights act on it.
 
 ### The trust model today
 
-`nebensound.yml` reads no secret, and the caller file in
-[the README](../README.md#calling-the-pipeline) passes none. The workflow grants
-its jobs `contents: read`, and one job asks for more:
+The caller file in [the README](../README.md#calling-the-pipeline) hands the
+workflow the repository's secrets (`secrets: inherit`): every secret of the
+repository and every secret of its organization the repository may use, so
+that a later part that needs a credential needs no change to the caller. A secret reaches a job only where the workflow names it, and
+`nebensound.yml` names none, in no job and in no action it calls: no job reads
+a secret, and no job that runs code of the repository ever does. A run of a
+pull request from a fork gets none of them: GitHub hands the secrets only to
+runs of the repository's own branches, and Dependabot's runs get only the
+secrets kept for Dependabot.
+
+Here the rule ends. GitHub hands a run of a branch of the repository itself
+every secret that is not kept in an environment. A person who may push a branch
+can change the caller file in that branch and name a secret there, with or
+without the line `secrets: inherit`, because the caller file of the branch is
+the one that runs. Principle 6 therefore protects against the code of a pull
+request under a workflow that was reviewed; it does not bind a person with write
+access who changes the workflow. What holds there is the review of every change
+to a workflow, and keeping a credential that must not be reached from a branch
+in an environment limited to `main`.
+
+The workflow grants its jobs `contents: read`, and
+one job asks for more:
 
 | Job                                                            | Token                                          | Runs code of the repository                                                                                                                                                                     |
 | -------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -188,7 +207,11 @@ its jobs `contents: read`, and one job asks for more:
 The table holds for a caller, which pins the workflow. In this repository the
 gate calls the workflow at its own commit, so on a pull request every job runs
 code of the pull request: the tool is built from its source and every step is
-its own. Each of those jobs holds only the read token.
+its own. Each of those jobs asks only for the read token. On a pull request
+from a branch of this repository the workflow of that pull request is the one
+that runs, so it could name any secret the repository may use. None does: a test
+holds that for `nebensound.yml` and its actions, and the review of the change is
+what holds it for the pull request.
 
 Every job of a caller gets the tool the same way: where the pinned commit
 carries a release of the pipeline, the release's binary for the runner's

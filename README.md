@@ -108,6 +108,9 @@ on:
       - main
       - pre
       - pre-*
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -122,6 +125,9 @@ jobs:
       packages: write
       attestations: write
       deployments: write
+      pages: write
+      actions: read
+    secrets: inherit
 ```
 
 One job, no inputs: what the repository is stands in its declaration, and the
@@ -142,15 +148,21 @@ each file only where it is missing and marks every decision it cannot take with
 The file already holds what the parts planned after `v0.1.0` need, pre-branches
 among them, so that they need no change to it. It starts the workflow on every
 pull request, also when its title or description is edited, since the version
-shown is read from them, and on every push to `main`, `pre` and `pre-*`. A
-push to a pre-branch is checked as one to `main` is, but versions and
-pre-releases of pre-branches are not built yet: such a run shows no version,
-builds nothing and publishes nothing, and says so (see
-[the phases](docs/phases.md#pull-request-and-push)).
+shown is read from them, on every push to `main`, `pre` and `pre-*`, every
+Monday at 04:23 UTC on the head of `main`, and by hand. A push to a pre-branch
+is checked as one to `main` is, but versions and pre-releases of pre-branches
+are not built yet: such a run shows no version, builds nothing and publishes
+nothing, and says so. A scheduled run checks and builds as a push to `main`
+does, publishes nothing and never holds up a release; a run started by hand is
+a scheduled run of the branch it is started on (see
+[the phases](docs/phases.md#the-events-of-a-run)).
 
 The job grants `contents: write`, `pull-requests: read`, `id-token: write`,
-`packages: write`, `attestations: write` and `deployments: write`: what the
-planned parts of the pipeline need, not only what today's jobs ask for. Today
+`packages: write`, `attestations: write`, `deployments: write`,
+`pages: write` and `actions: read`, and hands on the repository's secrets
+(`secrets: inherit`): what the planned parts of the pipeline need, not only
+what today's jobs ask for. No job reads a secret (see
+[Calling the workflow](docs/calling.md#secrets)). Today
 only the job `Publish` asks for more than a read token, `contents: write` to
 write tags and releases after a push to `main`; every other job, and every job
 of a pull request, keeps a read token. Why the caller grants more is in

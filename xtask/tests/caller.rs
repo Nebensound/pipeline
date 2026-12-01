@@ -79,6 +79,8 @@ const GRANTED: &[(&str, &str)] = &[
     ("packages", "write"),
     ("attestations", "write"),
     ("deployments", "write"),
+    ("pages", "write"),
+    ("actions", "read"),
 ];
 
 #[test]
@@ -98,10 +100,15 @@ fn the_readme_caller_grants_the_full_list_at_its_job_and_reads_at_the_top() {
         .map(|(name, level)| (name.as_str().unwrap(), level.as_str().unwrap()))
         .collect();
     assert_eq!(top, [("contents", "read")]);
+    // The repository's secrets are handed on; the workflow reads none.
+    assert_eq!(
+        caller["jobs"]["nebensound"]["secrets"].as_str(),
+        Some("inherit")
+    );
 }
 
 #[test]
-fn the_readme_caller_starts_on_every_pull_request_state_and_on_the_pre_branches() {
+fn the_readme_caller_starts_on_pull_requests_pushes_the_schedule_and_by_hand() {
     let on = &readme_caller()["on"];
     let types: Vec<&str> = on["pull_request"]["types"]
         .as_vec()
@@ -117,6 +124,32 @@ fn the_readme_caller_starts_on_every_pull_request_state_and_on_the_pre_branches(
         .map(|branch| branch.as_str().unwrap())
         .collect();
     assert_eq!(branches, ["main", "pre", "pre-*"]);
+    // Once a week, at the same minute in every caller, away from the full
+    // hour.
+    let schedule = on["schedule"].as_vec().unwrap();
+    assert_eq!(schedule.len(), 1);
+    let cron = schedule[0]["cron"].as_str().unwrap();
+    assert_eq!(cron, "23 4 * * 1");
+    let fields: Vec<&str> = cron.split(' ').collect();
+    assert_ne!(fields[0], "0", "{cron}");
+    assert_eq!(fields[2..4], ["*", "*"], "{cron}");
+    assert!(fields[4].parse::<u8>().is_ok(), "{cron}");
+    // By hand, without inputs.
+    assert!(
+        on["workflow_dispatch"].is_null(),
+        "{:?}",
+        on["workflow_dispatch"]
+    );
+    let triggers: Vec<&str> = on
+        .as_hash()
+        .unwrap()
+        .keys()
+        .map(|key| key.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        triggers,
+        ["pull_request", "push", "schedule", "workflow_dispatch"]
+    );
 }
 
 #[test]
@@ -145,13 +178,15 @@ fn gate_is_the_readme_caller_but_for_the_reference() {
 #[test]
 fn the_documents_quote_the_readme_caller() {
     let readme = readme_caller();
-    let phases = blocks("docs/phases.md", "## Pull request and push");
+    let phases = blocks("docs/phases.md", "## The events of a run");
     assert_eq!(phases[0]["on"], readme["on"]);
     let pinning = blocks("docs/calling.md", "## Pinning");
-    assert_eq!(
-        pinning[0]["jobs"]["nebensound"]["permissions"],
-        readme["jobs"]["nebensound"]["permissions"]
-    );
+    for part in ["permissions", "secrets"] {
+        assert_eq!(
+            pinning[0]["jobs"]["nebensound"][part], readme["jobs"]["nebensound"][part],
+            "{part}"
+        );
+    }
     let triggers = blocks("docs/calling.md", "## When it runs");
     assert_eq!(triggers[0]["on"], readme["on"]);
 }

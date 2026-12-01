@@ -45,7 +45,8 @@ fn what_a_step_hands_the_tool_is_named_by_its_prefix() {
         "NEBENSOUND_PULL_REQUEST",
         "NEBENSOUND_TITLE",
         "NEBENSOUND_BODY",
-        "NEBENSOUND_PRE_BRANCH",
+        "NEBENSOUND_EVENT",
+        "NEBENSOUND_REF",
         "NEBENSOUND_NAME",
     ] {
         assert!(workflow::handed_in(OsStr::new(name)), "{name}");
@@ -65,13 +66,39 @@ fn a_variable_counts_only_when_it_is_set_and_not_empty() {
 }
 
 #[test]
-fn only_true_is_a_push_to_a_pre_branch() {
-    for (value, expected) in [("true", true), ("false", false), ("", false)] {
-        let variables = run(&[("NEBENSOUND_PRE_BRANCH", value)]);
+fn outside_a_pull_request_only_a_run_on_main_resolves_versions() {
+    for (event, reference, expected) in [
+        // A pull request resolves its own versions, whatever its ref.
+        ("pull_request", "refs/pull/7/merge", None),
+        // Every run on main does, whatever started it.
+        ("push", workflow::MAIN, None),
+        ("schedule", workflow::MAIN, None),
+        ("workflow_dispatch", workflow::MAIN, None),
+        // A run on any other ref resolves none, and names the branch or tag.
+        ("push", "refs/heads/pre", Some("pre")),
+        ("push", "refs/heads/pre-x", Some("pre-x")),
+        ("workflow_dispatch", "refs/heads/feature", Some("feature")),
+        (
+            "workflow_dispatch",
+            "refs/tags/v1.2.3",
+            Some("refs/tags/v1.2.3"),
+        ),
+        ("schedule", "refs/heads/mainline", Some("mainline")),
+        // Outside a workflow run there is no event: the tool reads HEAD as
+        // the line of main.
+        ("", "refs/heads/pre", None),
+    ] {
+        let variables = run(&[("NEBENSOUND_EVENT", event), ("NEBENSOUND_REF", reference)]);
         let read = |name: &str| variables.get(name).cloned();
-        assert_eq!(workflow::pre_branch(&read), expected, "{value}");
+        assert_eq!(
+            workflow::off_main(&read).as_deref(),
+            expected,
+            "{event} {reference}"
+        );
     }
-    assert!(!workflow::pre_branch(&|_| None));
+    assert_eq!(workflow::off_main(&|_| None), None);
+    let event_only = |name: &str| (name == "NEBENSOUND_EVENT").then(|| "push".to_owned());
+    assert_eq!(workflow::off_main(&event_only).as_deref(), Some(""));
 }
 
 #[test]

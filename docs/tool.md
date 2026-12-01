@@ -490,10 +490,10 @@ findings as annotations in a workflow run and as lines elsewhere.
 
 | Variable                                                                | What it says                                                                                                                                                                                                     |
 | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NEBENSOUND_PRE_BRANCH`                                                 | `true` after a push to a pre-branch, as the workflow decides it for the whole run.                                                                                                                               |
+| `NEBENSOUND_EVENT`, `NEBENSOUND_REF`                                    | The event that started the run and the ref it runs on, handed in for the whole run. Outside a pull request a run on any ref but `main` resolves no version and builds nothing, and `declare` says so.            |
 | `NEBENSOUND_PULL_REQUEST`, `NEBENSOUND_TITLE`, `NEBENSOUND_BODY`        | The pull request of the run, empty when there is none. A number that is none is a misuse. `declare` reads it, and so do `run`, `build`, `write-versions` and `job` where they resolve versions from the history. |
 | `NEBENSOUND_NAME`, `NEBENSOUND_DEFAULT_BRANCH`, `NEBENSOUND_VISIBILITY` | What the event says of the repository.                                                                                                                                                                           |
-| `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_REF_NAME`               | Set by the runner: where the outputs and the summary go, and the branch.                                                                                                                                         |
+| `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`                                  | Set by the runner: where the outputs and the summary go.                                                                                                                                                         |
 | `GITHUB_API_URL`, `GITHUB_REPOSITORY`, `GITHUB_TOKEN`                   | For `declare` to ask GitHub for the visibility when the event names none.                                                                                                                                        |
 | `PATH`, `HOME` (`XDG_CACHE_HOME`, `LOCALAPPDATA`)                       | Where `run`, `build` and `job` find programs, and where `job` keeps the pinned ones.                                                                                                                             |
 
@@ -505,8 +505,9 @@ findings as annotations in a workflow run and as lines elsewhere.
   pull request holds them against the records as `version --pull-request`
   does. It prints the table of `version` into the log and its Markdown into
   the summary; with a finding, which instead, and then it fails and hands
-  nothing on. After a push to a pre-branch it shows no table and says why no
-  version is resolved, as a notice and in the summary. Then it prints the
+  nothing on. In a run off `main`, outside a pull request on another branch
+  or a tag, as after a push to a pre-branch, it shows no table and says why
+  no version is resolved, as a notice and in the summary. Then it prints the
   plan, for the squash merge of the pull request if there is one, names a
   change of the audience on a pull request as a notice and in the summary,
   names every excluded package with its reason as a notice, and prints the two
@@ -521,8 +522,8 @@ findings as annotations in a workflow run and as lines elsewhere.
   preparing job and the jobs of the checks passed, since the preparing job
   always hands on the entry of the reading checks and jobs that did not run are
   no pass, and when the jobs of the builds passed or the entries of the builds
-  Declare handed on (`--planned`) are empty, as after a push to a pre-branch,
-  which it says. It does not repeat which check or build failed, but says where
+  Declare handed on (`--planned`) are empty, as in a run off `main`, which it
+  says. It does not repeat which check or build failed, but says where
   to look.
 - **`xtask`** runs `cargo xtask check --all` at the repository root with the
   toolchain the xtask pins: the `rust-toolchain.toml` (or `rust-toolchain`) in
@@ -570,7 +571,7 @@ without a cache has no key `cache`, so that the matrix holds no null.
 
 The entries of the builds are one per unit that starts a build the tool
 carries out and that the plan gives a version of this run, in the order of the
-plan, and none after a push to a pre-branch:
+plan, and none in a run off `main`:
 
 | Entry                                                                                                                                 | What it runs                                                                                                                                                                      | `fetch-depth` | Cache |
 | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ----- |

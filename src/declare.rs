@@ -56,7 +56,7 @@ use crate::release::GitHub;
 use crate::workflow::{self, Log, Variables, given};
 
 /// What the event of the run says of the repository, and whether the run
-/// follows a push to a pre-branch.
+/// resolves versions of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     /// The repository's name, as `NEBENSOUND_NAME` gives it.
@@ -65,8 +65,9 @@ pub struct Run {
     pub default_branch: Option<String>,
     /// How GitHub shows it.
     pub visibility: Visibility,
-    /// Whether the run follows a push to a pre-branch.
-    pub pre_branch: bool,
+    /// The branch or tag of a run that resolves no version, [`None`] for one
+    /// that does ([`workflow::off_main`]).
+    pub off_main: Option<String>,
 }
 
 impl Run {
@@ -97,7 +98,7 @@ impl Run {
             name: given(variables, "NEBENSOUND_NAME"),
             default_branch: given(variables, "NEBENSOUND_DEFAULT_BRANCH"),
             visibility,
-            pre_branch: workflow::pre_branch(variables),
+            off_main: workflow::off_main(variables),
         })
     }
 }
@@ -196,8 +197,8 @@ pub fn hand_on(
     log.lines(&format!("{entries:#}"));
     log.command("::endgroup::");
     log.command("::group::The entries of the builds");
-    if run.pre_branch {
-        log.line("A push to a pre-branch resolves no version, so no unit builds.");
+    if run.off_main.is_some() {
+        log.line("A run outside a pull request off main resolves no version, so no unit builds.");
     }
     log.lines(&format!("{builds:#}"));
     log.command("::endgroup::");

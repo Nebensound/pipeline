@@ -191,26 +191,59 @@ fn phase_0_passes_and_hands_on_the_entries_of_the_checks_and_of_the_builds() {
 }
 
 #[test]
+fn a_scheduled_run_and_a_run_by_hand_on_main_resolve_and_build_as_a_push_to_main() {
+    let git = repository();
+    let on = |event: &'static str, reference: &'static str| {
+        let files = Files::new();
+        let (text, code) = declare(
+            &git,
+            &files,
+            &[
+                ("NEBENSOUND_VISIBILITY", "public"),
+                ("NEBENSOUND_EVENT", event),
+                ("NEBENSOUND_REF", reference),
+            ],
+        );
+        assert_eq!(code, 0, "{text}");
+        (files.outputs(), Files::read(&files.summary()))
+    };
+    let pushed = on("push", "refs/heads/main");
+    assert_ne!(pushed.0[1].1, "[]");
+    assert!(pushed.1.contains("## Versions"), "{}", pushed.1);
+    for event in ["schedule", "workflow_dispatch"] {
+        assert_eq!(on(event, "refs/heads/main"), pushed, "{event}");
+    }
+    // Started by hand on another branch, it resolves nothing, as a push to a
+    // pre-branch.
+    let (outputs, summary) = on("workflow_dispatch", "refs/heads/feature");
+    assert_eq!(outputs[1], ("builds".to_owned(), "[]".to_owned()));
+    assert!(summary.contains("`feature`"), "{summary}");
+}
+
+#[test]
 fn after_a_push_to_a_pre_branch_no_version_is_resolved_and_no_unit_builds() {
     let git = repository();
     let files = Files::new();
     let pre_branch = [
         ("NEBENSOUND_VISIBILITY", "public"),
-        ("NEBENSOUND_PRE_BRANCH", "true"),
-        ("GITHUB_REF_NAME", "pre-x%1"),
+        ("NEBENSOUND_EVENT", "push"),
+        ("NEBENSOUND_REF", "refs/heads/pre-x%1"),
     ];
     let (text, code) = declare(&git, &files, &pre_branch);
     assert_eq!(code, 0, "{text}");
     assert_eq!(files.outputs()[1], ("builds".to_owned(), "[]".to_owned()));
     assert!(
-        text.contains("A push to a pre-branch resolves no version, so no unit builds."),
+        text.contains(
+            "A run outside a pull request off main resolves no version, so no unit builds."
+        ),
         "{text}"
     );
     // No table: the sentence why, as a notice and in the summary.
     assert!(!text.contains("This commit"), "{text}");
     assert!(
         text.contains(
-            "::notice title=Pre-branch::This run follows a push to the pre-branch `pre-x%251`."
+            "::notice title=Not on main::This run is on `pre-x%251`, outside a pull request and \
+             not on main."
         ),
         "{text}"
     );
@@ -344,7 +377,7 @@ fn a_change_of_the_audience_that_cannot_be_named_in_the_summary_fails() {
         name: None,
         default_branch: None,
         visibility: Visibility::Public,
-        pre_branch: false,
+        off_main: None,
     };
     let mut out = Vec::new();
     let mut log = Log::new(&mut out, true);
@@ -736,7 +769,7 @@ fn a_visibility_github_does_not_give_is_refused() {
         let run = Run::read(&variables).unwrap();
         assert_eq!(run.visibility.as_str(), visibility);
         assert_eq!(run.name, None);
-        assert!(!run.pre_branch);
+        assert_eq!(run.off_main, None);
     }
 }
 
