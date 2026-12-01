@@ -38,7 +38,7 @@ fn every_check_with_a_building_block_names_the_programs_it_calls() {
         ("json", &["prettier"]),
         ("markdown", &["lychee", "markdownlint", "prettier"]),
         ("python", &["coverage", "pyright", "ruff", "uv"]),
-        ("rust", &["cargo-llvm-cov"]),
+        ("rust", &["cargo-deny", "cargo-llvm-cov"]),
         ("toml", &["taplo"]),
         ("yaml", &["actionlint", "prettier"]),
     ] {
@@ -67,6 +67,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
     let register = builtin();
     for (name, version, runtime) in [
         ("actionlint", "1.7.12", None),
+        ("cargo-deny", "0.22.2", None),
         ("cargo-llvm-cov", "0.9.0", None),
         ("coverage", "7.17.4", Some(("python", "3.11.0"))),
         ("dockerfmt", "1.0.0", None),
@@ -103,7 +104,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
             assert!(download.url.contains(version), "{name} {platform}");
         }
     }
-    assert_eq!(register.program.len(), 14);
+    assert_eq!(register.program.len(), 15);
 
     // Stylelint brings the configurations the pipeline's default extends and
     // the syntax it reads SCSS with; no other program brings anything.

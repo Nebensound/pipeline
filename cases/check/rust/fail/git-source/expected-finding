@@ -1,0 +1,1 @@
+::error file=Cargo.lock::itoa 1.0.15 comes from git+https://github.com/dtolnay/itoa?tag=1.0.15, and the policy allows only https://github.com/rust-lang/crates.io-index: take the package from there

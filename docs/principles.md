@@ -126,7 +126,9 @@ curl, Cargo, rustup and Docker come from the runner image, unpinned, and so
 does `gh`, with which the action `tool` verifies the release's binary, at
 least in version 2.93.0. The
 image build's BuildKit and Trivy stand in the register and nowhere else; the
-database Trivy scans with is fetched in every run and pinned nowhere.
+database Trivy scans with is fetched in every run and pinned nowhere, and so is
+the advisory database cargo-deny holds the dependencies of the Rust check
+against.
 
 ## 5. One rule per kind of problem
 
@@ -251,7 +253,8 @@ yet, it says so.
   the build of the tool from source, for a commit that carries no release. No
   issue exists yet for the fingerprint and the build.
 - **Linters read their configuration themselves** (rule 2). markdownlint,
-  Prettier, Stylelint and the link check get their configuration from the tool.
+  Prettier, Stylelint and the link check get their configuration from the tool,
+  and so does the Rust check's cargo-deny.
   The other linters find the repository's configuration and read it, and some
   of their ways load code of the repository: a configuration file in
   JavaScript, a plugin, a module a configuration extends. Hadolint,
@@ -272,6 +275,12 @@ yet, it says so.
   database of vulnerabilities fresh in every run, verified only by the digests
   the registry serves for its tag at that moment; it is pinned nowhere. Whether
   and how to pin it is open. No issue exists yet.
+- **The advisory database of the Rust check** (rule 4). cargo-deny fetches the
+  advisory database from GitHub in every run, without a credential, and nothing
+  pins it. So the result of the Rust check depends on the day, as the image
+  build's does: a pull request can fail for an advisory published since its
+  last run, without a change of its own. Whether and how to pin it is open. No
+  issue exists yet.
 - **One list in a form an updater reads** (rule 4). The register pins programs
   with digests, but Dependabot does not read it, and `AGENTS.md` allows actions
   pinned to a major version, without a digest. The Dependabot file does not

@@ -71,6 +71,7 @@ pub(crate) mod ruff_config;
 pub mod rules;
 #[cfg(feature = "program")]
 pub mod run;
+pub mod rust_dependencies;
 #[cfg(feature = "program")]
 pub mod schema;
 #[cfg(feature = "program")]
@@ -1296,6 +1297,7 @@ fn run_check(
     let excluded = repository.excluded_packages(analysis);
     let context = run::Context {
         register: central.register(),
+        rust_dependencies: central.rust_dependencies(),
         env: environment,
         root: &root,
         temp: &std::env::temp_dir(),

@@ -61,6 +61,7 @@ pub fn register(central: &Central) -> String {
         version_writers(register),
         ecosystems(register),
         dependabot(central),
+        rust_dependencies(central),
         excluded(central),
     ]
     .join("\n\n");
@@ -213,6 +214,9 @@ fn configuration(register: &Register) -> String {
          tool reads `.editorconfig` at the root as well (see\n\
          [Prettier](tool.md#prettier)). For Stylelint the tool also names a `package.json`\n\
          whose `stylelint` key holds a configuration (see [Stylelint](tool.md#stylelint)).\n\
+         For cargo-deny the file holds a repository's exceptions to the\n\
+         [Rust dependency policy](#rust-dependency-policy) (see\n\
+         [the tool](tool.md#dependencies)).\n\
          A program not named here still reads its configuration itself.",
         &["Program", "Read", "Not read"],
         &rows,
@@ -443,6 +447,32 @@ fn dependabot(central: &Central) -> String {
          dependencies stay out of the group (`exclude-patterns`), each raise of them a\n\
          pull request of its own:\n\n{}",
         table(&["Ecosystem", "Commit prefix", "Out of the group"], &rows).join("\n")
+    )
+}
+
+fn rust_dependencies(central: &Central) -> String {
+    let policy = central.rust_dependencies();
+    let mut rows = vec![
+        vec!["Registries".to_owned(), codes(&policy.registries)],
+        vec!["Licences allowed".to_owned(), codes(&policy.licenses)],
+    ];
+    rows.extend(
+        policy.severities().into_iter().map(|(kind, severity)| {
+            vec![format!("Advisory {}", code(kind)), code(severity.word())]
+        }),
+    );
+    section(
+        "Rust dependency policy",
+        "What the dependencies of every Rust workspace are held to, in the Rust check,\n\
+         by cargo-deny (see [the tool](tool.md#dependencies)). A git source and a\n\
+         dependency by path outside the repository are errors, and so is every licence\n\
+         not allowed here; the repository's own unpublished packages are not judged.\n\
+         An unmaintained or unsound package counts wherever it stands in the graph, and\n\
+         several versions of one package are no finding. Only the defaults hold the\n\
+         policy; a repository adds exceptions, each with a reason, in\n\
+         `rust-dependencies.toml` at its root.",
+        &["Setting", "Value"],
+        &rows,
     )
 }
 

@@ -180,6 +180,9 @@ impl Check {
 pub struct Context<'a> {
     /// The register, which names the programs and pins them.
     pub register: &'a Register,
+    /// The policy the Rust check holds the dependencies of a workspace to,
+    /// from the defaults.
+    pub rust_dependencies: &'a crate::rust_dependencies::Policy,
     /// The computer: where programs are looked for, and the tool's folder.
     pub env: &'a Environment,
     /// The repository root, as an absolute path without links: every program

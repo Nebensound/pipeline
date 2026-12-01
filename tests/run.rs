@@ -391,8 +391,10 @@ impl Fixture {
         // Every file of the repository counts as tracked and kept, so that
         // the Markdown check finds the files of markdownlint's configuration.
         let all = every_file(&root);
+        let central = nebensound_repo::Central::builtin().unwrap();
         let context = Context {
             register,
+            rust_dependencies: central.rust_dependencies(),
             env: &env,
             root: &root,
             temp,

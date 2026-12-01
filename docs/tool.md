@@ -804,7 +804,8 @@ database, `trivy-java-db`, the same way.
 ## Starting the Rust toolchain
 
 Wherever the tool starts the Rust toolchain (rustup, Cargo, rustc, rustfmt,
-and with them what Cargo starts), it does so under one rule, and one place in
+and with them what Cargo starts, and cargo-deny and cargo-llvm-cov, which
+start Cargo), it does so under one rule, and one place in
 the tool builds every such command: in [the Rust check](#the-rust-check), in
 [the builds `cargo-package` and `cargo-release`](#running-a-build) and in
 [`xtask`](#the-calls-of-a-workflow-run). Every such program runs without the
@@ -1115,23 +1116,26 @@ the first that fails, which it names below the group as `<step>: failed`:
    file of a checked package and no configuration of Clippy lowers the lints
    for them, except the exemption of one item
    ([`todo!`, `unimplemented!` and `dbg!`](#todo-unimplemented-and-dbg)).
-5. Clippy with all features and with no default features, `--no-deps` and
+5. Dependencies: sources, licences and advisories, held to the policy of the
+   defaults by cargo-deny as the register pins it
+   ([Dependencies](#dependencies)).
+6. Clippy with all features and with no default features, `--no-deps` and
    `-D warnings`, and with the lints for `todo!`, `unimplemented!` and `dbg!`
    as errors: `-D clippy::todo`, `-D clippy::unimplemented` and
    `-D clippy::dbg_macro`.
-6. Tests with all features, the doc tests included, and with no default
+7. Tests with all features, the doc tests included, and with no default
    features.
-7. Documentation with `RUSTDOCFLAGS=-D warnings`.
-8. A release build.
-9. The oldest `rust-version` a checked package claims, compared as numbers,
-   installed with the minimal profile, and the workspace built with it.
-10. Coverage: the nightly toolchain the register pins for the check
+8. Documentation with `RUSTDOCFLAGS=-D warnings`.
+9. A release build.
+10. The oldest `rust-version` a checked package claims, compared as numbers,
+    installed with the minimal profile, and the workspace built with it.
+11. Coverage: the nightly toolchain the register pins for the check
     (`coverage-toolchain`), installed with `llvm-tools-preview`, and
     cargo-llvm-cov as the register pins it, found as for every other program,
     at 100% of regions, lines and functions. An excluded package's folder is
     left uncounted, or its own `.rs` files one by one where another package
     lies inside it.
-11. The package test: the versions written as
+12. The package test: the versions written as
     `write-versions --workspace <unit>` writes them, from the plan `--plan`
     names or, without it, resolved from the history; every published package
     that is checked packaged in one `cargo package`, each copied out of the
@@ -1144,8 +1148,9 @@ A workspace whose members are all excluded is only formatted. Every program
 runs in the workspace's folder, under
 [the rule for the Rust toolchain](#starting-the-rust-toolchain). What the
 programs print stands in the output as it comes; the findings with a file are
-the formatting's and those of the step for `todo!`, `unimplemented!` and
-`dbg!`, which name the line as well.
+the formatting's, those of the step for `todo!`, `unimplemented!` and `dbg!`,
+which name the line as well, and those of the dependencies, on the
+workspace's `Cargo.lock` or on the file they name.
 
 #### `todo!`, `unimplemented!` and `dbg!`
 
@@ -1216,6 +1221,94 @@ over everything in the repository's Cargo configuration: a `--cap-lints` in
 its `rustflags` caps every lint, these and `-D warnings` alike, and a
 `CLIPPY_ARGS` that its `[env]` table forces replaces what the check hands
 Clippy ([#250](https://github.com/Nebensound/pipeline/issues/250)).
+
+#### Dependencies
+
+The dependencies of every Rust workspace are held to one policy, which the
+defaults hold under `[rust-dependencies]`
+([the register](register.md#rust-dependency-policy)) and no repository can
+change:
+
+- **Sources**: a package comes from crates.io. A git source fails, and so does
+  a local package outside the repository, a dependency by path that cargo-deny
+  would let pass: the tool finds it in what `cargo metadata` said and names it
+  on the workspace's `Cargo.lock`. The repository's Cargo configuration cannot
+  replace a source: a table `[source]` or the key `paths` in a `.cargo/config.toml`
+  or `.cargo/config` that Git tracks, in the workspace's folder or a folder
+  above it up to the repository root, fails by name on that file, since with
+  either Cargo takes packages from elsewhere while `Cargo.lock` still names
+  crates.io. The tool reads the file as data and starts nothing for it.
+- **Licences**: a package stands under a licence the policy allows; every other
+  licence, every copyleft licence among them, fails. The repository's own
+  unpublished packages are not judged.
+- **Advisories**: a known vulnerability and a version its registry has yanked
+  fail; an unmaintained or an unsound package is a warning, a direct
+  dependency or not.
+- Several versions of one package are no finding.
+
+A repository adds exceptions only, each with a reason, in
+`rust-dependencies.toml` at its root, the file the register names for
+cargo-deny:
+
+```toml
+[[advisory]]
+id     = "RUSTSEC-2021-0003"
+reason = "the crate never calls insert_many"
+
+[[license]]
+package = "option-ext@0.2.0"  # or a name alone, for every version
+allow   = ["MPL-2.0"]
+reason  = "used unchanged, as a library"
+
+[[clarify]]
+package    = "ring"
+expression = "MIT AND ISC AND OpenSSL"
+files      = [{ path = "LICENSE", hash = 0xbd0eed23 }]
+reason     = "its licence file holds three texts"
+```
+
+The tool reads the file key by key
+([`src/rust_dependencies.rs`](../src/rust_dependencies.rs)), names each
+exception with its reason in the log, and writes the configuration cargo-deny
+gets itself. An exception without a reason, a key that would change the
+policy (such as `licenses`, `sources` or `advisories`, cargo-deny's own
+tables), and a key it does not know fail the step by name. A yanked version
+cannot be excepted, and neither can a source.
+
+cargo-deny reads its configuration and its exceptions to licences by itself
+from `deny.toml`, `.deny.toml`, `.cargo/deny.toml` and `.config/deny.toml`, and
+from `deny.exceptions.toml` and the same three forms of it, in the folder of
+the workspace and in every folder above it, also when it is handed a
+configuration. The tool reads none of them: each in the workspace's folder or a
+folder above it, up to the repository root, fails the step before cargo-deny
+starts, and phase 0 names each one Git tracks that no `[[exclude]]` entry takes
+out, wherever it lies (`unread-configuration`). Such a file in a folder above the repository is a way
+a run on a developer's computer can differ from the gate's.
+
+Then cargo-deny runs, with the workspace's members an `[[exclude]]` entry takes
+out left out, with all features and `--locked`, on the checks of advisories,
+licences and sources, the severity of each kind of advisory set on the command
+line, and its findings as JSON. Each finding is one of the tool's, on the
+workspace's `Cargo.lock`, with the package, its version, the advisory or the
+licence, and the way out: raise or replace the package, or except it in
+`rust-dependencies.toml` with a reason.
+
+**The day counts.** cargo-deny fetches the advisory database,
+`rustsec/advisory-db` on GitHub, in every run, into `CARGO_HOME`, without a
+credential: it is public, the check's job holds only the token that reads the
+repository and no secret, its checkout leaves the token behind nowhere, and the
+step that starts cargo-deny is handed neither. It reads the index of crates.io
+as well, to see whether a version is yanked. A run that cannot fetch the
+database or read the index fails by name and never passes unchecked. So the
+result depends on the day: a pull request can fail for an advisory published
+since its last run, without a change of its own, as the image build can for a
+vulnerability Trivy's database has learnt of. Nothing pins the database.
+
+cargo-deny has no build for macOS on Intel. There a run uses the computer's
+copy; without one, the step says with a warning that it did not check the
+dependencies, and the check goes on. The gate checks them on Linux. `setup
+--pinned` fails for cargo-deny there, as for every program without a build for
+the computer.
 
 ### The Python check
 
@@ -1738,8 +1831,8 @@ even switched off.
 Not read, and named (`unread-configuration`): another of the names at the
 root, one in a folder below it, the same four forms in the folder `.config`
 (`.config/stylelintrc`, `.config/stylelintrc.json` and the others), which
-Stylelint would also find and which are named as files in a folder below the
-root, a configuration in JavaScript or TypeScript (`.stylelintrc.js`,
+Stylelint would also find and which are named as files Stylelint would read by
+itself, a configuration in JavaScript or TypeScript (`.stylelintrc.js`,
 `stylelint.config.mjs` and the others), wherever it lies, and the `stylelint`
 key of a `package.json`, wherever it lies. A YAML file with more than one
 document, at which Stylelint stops, fails by name and hands nothing over.

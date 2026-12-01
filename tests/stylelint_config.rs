@@ -159,8 +159,8 @@ fn the_first_name_at_the_root_is_read_and_every_other_file_is_named() {
         [
             format!(
                 ".config/stylelintrc.json: not read: the tool reads the configuration of \
-                 stylelint from one file at the root of the repository {names}, and from no \
-                 folder below it; a difference for a folder belongs in that file, as a pattern"
+                 stylelint from one file at the root of the repository {names} and never this \
+                 one, which stylelint would read by itself"
             ),
             format!(
                 ".stylelintrc.cjs: not read: the tool reads the configuration of stylelint only \
@@ -847,8 +847,8 @@ fn a_file_in_the_folder_config_is_not_read_and_its_patterns_count_for_nothing() 
         assert!(
             problems[0].message.ends_with(
                 "from one file at the root of the repository (`.stylelintrc`, \
-                 `.stylelintrc.json`, `.stylelintrc.yaml`, `.stylelintrc.yml`), and from no \
-                 folder below it; a difference for a folder belongs in that file, as a pattern"
+                 `.stylelintrc.json`, `.stylelintrc.yaml`, `.stylelintrc.yml`) and never this \
+                 one, which stylelint would read by itself"
             ),
             "{name}: {problems:?}"
         );

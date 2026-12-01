@@ -49,6 +49,41 @@ commit-prefix = "docker(deps)"
 commit-prefix      = "ci(deps)"
 exclude-from-group = ["Nebensound/pipeline/.github/workflows/nebensound.yml"]
 
+# The policy for the dependencies of a Rust workspace, which the Rust check
+# writes into the configuration it hands cargo-deny. Only the defaults hold
+# this table; a repository adds exceptions only, each with a reason, in
+# `rust-dependencies.toml` at its root.
+#
+# Sources: crates.io alone, by the address of its index; a git source and a
+# dependency by path outside the repository are errors. Licences: the
+# permissive ones below; every other one, every copyleft licence among them, is
+# an error unless the repository excepts the package. The repository's own
+# unpublished packages are not judged. Advisories: a known vulnerability and a
+# yanked version fail the check; an unmaintained or unsound package, a direct
+# dependency or not, is a warning. Several versions of one package are no
+# finding.
+[rust-dependencies]
+registries = ["https://github.com/rust-lang/crates.io-index"]
+licenses = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "0BSD",
+  "Zlib",
+  "Unicode-3.0",
+  "CC0-1.0",
+  "Unlicense",
+  "BSL-1.0",
+]
+vulnerability = "error"
+yanked = "error"
+unmaintained = "warning"
+unsound = "warning"
+
 # What nobody checks. A repository may pull an entry back in with `include`, but
 # may not add one — otherwise it could excuse a whole language in a single line.
 #

@@ -349,8 +349,10 @@ impl Fixture {
         let root = self.root();
         let repository = Repository::at(&root);
         let tracked: Vec<RelativePath> = self.tracked.iter().map(|file| path(file)).collect();
+        let central = nebensound_repo::Central::builtin().unwrap();
         let context = Context {
             register: &self.register,
+            rust_dependencies: central.rust_dependencies(),
             env: &env,
             root: &root,
             temp: &self.temp,

@@ -1,0 +1,1 @@
+::error file=rust-dependencies.toml::the exception for the licence of option-ext has no `reason`: an exception holds only with one

@@ -1,0 +1,5 @@
+# Excepts the licence of option-ext, with the reason.
+[[license]]
+package = "option-ext@0.2.0"
+allow   = ["MPL-2.0"]
+reason  = "a test case: the exception with a reason holds"

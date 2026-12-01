@@ -559,8 +559,10 @@ pub fn locate<'a>(
                     .any(|wanted| path == *wanted || path.ends_with(&format!("/{wanted}")))
             };
             // A name the register lists as not read is code, which the tool
-            // never runs, or a file of data in a folder below the root, which
-            // it never reads; its format says which.
+            // never runs, or a file of data the linter would read by itself
+            // and the tool never reads, wherever it lies; its format says
+            // which. A name the tool reads, in a folder below the root, is a
+            // difference for that folder.
             let code = matches!(rules::format(candidate), Format::Script);
             let why = if code && listed(&program.configuration_not_read) {
                 format!(
@@ -574,6 +576,12 @@ pub fn locate<'a>(
                     "not read: the tool reads the configuration of {name} from one file at the \
                      root of the repository, and that is `{}`",
                     file.map(ToString::to_string).unwrap_or_default()
+                )
+            } else if !listed(&program.configuration) {
+                format!(
+                    "not read: the tool reads the configuration of {name} from one file at the \
+                     root of the repository ({names}) and never this one, which {name} would \
+                     read by itself"
                 )
             } else {
                 format!(

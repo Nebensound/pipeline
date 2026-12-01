@@ -61,12 +61,13 @@ kind       = "reading"
 
 # The toolchain, rustfmt and Clippy are the ones the workspace pins in its
 # rust-toolchain.toml, and rustup provides them; only what comes on top is
-# pinned here: cargo-llvm-cov, and the nightly toolchain coverage is measured
-# on, pinned by date, since only there does `#[coverage(off)]` take effect.
-# The tool installs both toolchains through rustup.
+# pinned here: cargo-deny, which holds the dependencies to the policy of the
+# defaults, cargo-llvm-cov, and the nightly toolchain coverage is measured on,
+# pinned by date, since only there does `#[coverage(off)]` take effect. The
+# tool installs both toolchains through rustup.
 [check.rust]
 extensions         = [".rs"]
-programs           = ["cargo-llvm-cov"]
+programs           = ["cargo-deny", "cargo-llvm-cov"]
 coverage-toolchain = "nightly-2026-11-14"
 kind               = "executing"
 
@@ -418,6 +419,53 @@ executable = "actionlint.exe"
 url        = "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_windows_arm64.zip"
 digest     = "sha256:cadcf7ea4efe3a68728893813643cebe1185e5b1d4be5b96245f65c9a4d5ea41"
 executable = "actionlint.exe"
+
+# The digests GitHub states for the release assets, the same as the `.sha256`
+# file beside each. Since 0.21 there is no build for macOS on Intel; there a
+# run of the Rust check uses the computer's copy, or says that it did not check
+# the dependencies.
+#
+# `configuration` names the file a repository writes its exceptions to the
+# policy for Rust dependencies in, at the root; the tool reads it and writes
+# the configuration cargo-deny gets. `configuration-not-read` names the files
+# cargo-deny would read by itself, its configuration and its exceptions to
+# licences, in the folder of the workspace and every folder above it: the tool
+# reads none of them, names each, and starts cargo-deny on no workspace beside
+# one of them.
+[program.cargo-deny]
+version = "0.22.2"
+command = "cargo-deny"
+configuration = ["rust-dependencies.toml"]
+configuration-not-read = [
+  "deny.toml",
+  ".deny.toml",
+  ".cargo/deny.toml",
+  ".config/deny.toml",
+  "deny.exceptions.toml",
+  ".deny.exceptions.toml",
+  ".cargo/deny.exceptions.toml",
+  ".config/deny.exceptions.toml",
+]
+
+[program.cargo-deny.download.linux-x86_64]
+url        = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-x86_64-unknown-linux-musl.tar.gz"
+digest     = "sha256:9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf"
+executable = "cargo-deny-0.22.2-x86_64-unknown-linux-musl/cargo-deny"
+
+[program.cargo-deny.download.linux-aarch64]
+url        = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-aarch64-unknown-linux-musl.tar.gz"
+digest     = "sha256:e35a08517fd126a360361b316af76fbbbb55e608ce765010a9b5a537851b80fd"
+executable = "cargo-deny-0.22.2-aarch64-unknown-linux-musl/cargo-deny"
+
+[program.cargo-deny.download.macos-aarch64]
+url        = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-aarch64-apple-darwin.tar.gz"
+digest     = "sha256:901e729e66a544985d85762b75d6e109e06a67372c8176a4faf7ef30ec2468cd"
+executable = "cargo-deny-0.22.2-aarch64-apple-darwin/cargo-deny"
+
+[program.cargo-deny.download.windows-x86_64]
+url        = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-x86_64-pc-windows-msvc.tar.gz"
+digest     = "sha256:da696b3647f5a661d599807cadb13ed120e56fb421ee3ef113082c274194572c"
+executable = "cargo-deny-0.22.2-x86_64-pc-windows-msvc/cargo-deny.exe"
 
 # The digests GitHub states for the release assets. Called on its own, it
 # expects the subcommand first.

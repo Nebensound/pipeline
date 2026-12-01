@@ -493,8 +493,8 @@ Python write no cache and no bytecode into the checkout.
 ### `rust`
 
 The check `rust` executes, in a job of its own per unit; it checks one Cargo
-workspace, the unit's path. Its job sets up cargo-llvm-cov as the register
-pins it and calls `nebensound-repo run rust`, which runs the steps below in this
+workspace, the unit's path. Its job sets up cargo-deny and cargo-llvm-cov as
+the register pins them and calls `nebensound-repo run rust`, which runs the steps below in this
 order, each in a group of the log, up to the first that fails (see
 [the tool](docs/tool.md#running-a-check)). The toolchain is
 the one the workspace pins in its `rust-toolchain.toml`; the oldest supported
@@ -510,6 +510,21 @@ can tell the check to look away:
   `unimplemented!` and `dbg!`, except `#[expect(…, reason = "…")]` on the one
   item it exempts (see
   [the tool](docs/tool.md#todo-unimplemented-and-dbg)).
+- The dependencies hold to the policy of
+  [the defaults](docs/register.md#rust-dependency-policy), with all features
+  (`cargo-deny`): every package comes from crates.io, none by git and none by
+  path from outside the repository; every package stands under a licence the
+  policy allows, the repository's own unpublished packages aside; no package
+  carries a known vulnerability or is yanked, and an unmaintained or unsound
+  one is a warning. A repository cannot change the policy. It adds exceptions
+  only, each with a reason, in `rust-dependencies.toml` at its root: an
+  advisory it ignores, a package whose licence it excepts or clarifies. The
+  tool reads that file and writes the configuration cargo-deny gets; a file
+  cargo-deny would read by itself, such as `deny.toml` or
+  `deny.exceptions.toml`, fails the check (see
+  [the tool](docs/tool.md#dependencies)). The advisory database is fetched in
+  every run, so a pull request can fail for an advisory published since its
+  last run.
 - Clippy without a warning, with all features and with no default features,
   and without a call of `todo!`, `unimplemented!` or `dbg!`, tests included.
 - Tests pass with all features and with no default features.

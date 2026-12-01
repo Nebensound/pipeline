@@ -241,7 +241,7 @@ fn the_page_names_the_side_of_every_check() {
             "`rust`",
             "`.rs`",
             "none",
-            "`cargo-llvm-cov`",
+            "`cargo-deny`, `cargo-llvm-cov`",
             "`nightly-2026-11-14`",
             "`executing`",
         ],
