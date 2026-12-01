@@ -1340,7 +1340,7 @@ fn run_entry(
         entry::builds(
             &plan,
             central.register(),
-            workflow::pre_branch(context.variables),
+            workflow::off_main(context.variables).is_some(),
         )
     } else {
         entry::entries(&plan, central.register(), &tracked, repository.root())
@@ -1526,7 +1526,7 @@ fn alone_call(
                 checks: args.checks,
                 builds: args.builds,
                 planned: &args.planned,
-                pre_branch: workflow::pre_branch(variables),
+                off_main: workflow::off_main(variables).is_some(),
             },
             log,
         ),
@@ -1604,7 +1604,11 @@ fn declare(
         &tracked,
         repository.root(),
     ));
-    let builds = entry::matrix(&entry::builds(&plan, central.register(), run.pre_branch));
+    let builds = entry::matrix(&entry::builds(
+        &plan,
+        central.register(),
+        run.off_main.is_some(),
+    ));
     Ok(
         if declare::hand_on(
             &declare::Handed {
@@ -1686,10 +1690,9 @@ fn build_unit(
 /// Markdown into the summary of the run, for the pull request if there is
 /// one; with errors, which instead. Whether the summary was written.
 ///
-/// After a push to a pre-branch no version is resolved: the tool would read
-/// the branch's own commits as commits of `main` and give them full versions
-/// that `main` never gives. It says so instead, as a notice and as a line in
-/// the summary.
+/// A run outside a pull request off `main`, as after a push to a pre-branch,
+/// resolves no version ([`workflow::off_main`]). It says so instead, as a
+/// notice and as a line in the summary.
 #[cfg(feature = "program")]
 fn report_versions(
     context: &Execution<'_>,
@@ -1698,14 +1701,14 @@ fn report_versions(
     pull_request: Option<&PullRequest>,
     out: &mut Console<'_>,
 ) -> bool {
-    let summary = if run.pre_branch {
-        let branch = (context.variables)("GITHUB_REF_NAME").unwrap_or_default();
+    let summary = if let Some(branch) = &run.off_main {
         let line = format!(
-            "This run follows a push to the pre-branch `{branch}`. Versions and pre-releases of \
-             pre-branches are not built yet, so no version is resolved, nothing is built and \
-             nothing is published."
+            "This run is on `{branch}`, outside a pull request and not on main. Only main gives \
+             versions outside a pull request, and versions and pre-releases of pre-branches are \
+             not built yet, so no version is resolved, nothing is built and nothing is \
+             published."
         );
-        out.command(&workflow::notice("Pre-branch", &line));
+        out.command(&workflow::notice("Not on main", &line));
         format!("{line}\n")
     } else {
         say(out, &versions::report(analysis, false, pull_request));

@@ -9,8 +9,10 @@
 //! The workflow names in each step what it hands in, through the step's `env`,
 //! never inside a script, so that text from the event is never read as shell:
 //!
-//! - `NEBENSOUND_PRE_BRANCH`: `true` after a push to a pre-branch, as the
-//!   workflow decides it for the whole run.
+//! - `NEBENSOUND_EVENT` and `NEBENSOUND_REF`: the event that started the run
+//!   and the ref it runs on, as the workflow hands them in for the whole run.
+//!   From them the tool decides whether the run reads versions of its own
+//!   ([`off_main`]).
 //! - `NEBENSOUND_PULL_REQUEST`, `NEBENSOUND_TITLE` and `NEBENSOUND_BODY`: the
 //!   pull request of the run, empty when there is none. `declare` reads it,
 //!   and `run`, `build`, `write-versions` and `job` where they resolve the
@@ -20,7 +22,7 @@
 //!   `NEBENSOUND_VISIBILITY`: what the event says of the repository.
 //!
 //! The runner sets the rest for every step: `GITHUB_OUTPUT`,
-//! `GITHUB_STEP_SUMMARY`, `GITHUB_REF_NAME`, and for a call of the API
+//! `GITHUB_STEP_SUMMARY`, and for a call of the API
 //! `GITHUB_REPOSITORY` and `GITHUB_API_URL`; `GITHUB_TOKEN` is handed to the
 //! one step that asks the API.
 
@@ -63,12 +65,37 @@ pub fn on_github(variables: Variables<'_>) -> bool {
     variables("GITHUB_ACTIONS").as_deref() == Some("true")
 }
 
-/// Whether the run follows a push to a pre-branch: `NEBENSOUND_PRE_BRANCH`
-/// is `true`. The workflow decides it once for the whole run, and every call
-/// that would read the versions of such a branch as those of `main` reads it.
+/// The ref every run but a pull request's must be on to read versions of its
+/// own.
+pub const MAIN: &str = "refs/heads/main";
+
+/// The branch or tag of a run that resolves no version, [`None`] for a run
+/// that does: a pull request's run, a run on `main` (after a push, on the
+/// schedule or started by hand) and a call outside a workflow run, where
+/// `NEBENSOUND_EVENT` is empty.
+///
+/// The tool knows no branch: it reads the first-parent line of HEAD as the
+/// line of `main`. Outside a pull request only `main` gives versions, and a run
+/// on any other ref, after a push to a pre-branch or started by hand on a
+/// branch or a tag, would read that ref's own commits as commits of `main` and
+/// give them full versions that `main` never gives. So such a run resolves
+/// none, builds nothing and publishes nothing, whatever its event.
 #[must_use]
-pub fn pre_branch(variables: Variables<'_>) -> bool {
-    variables("NEBENSOUND_PRE_BRANCH").as_deref() == Some("true")
+pub fn off_main(variables: Variables<'_>) -> Option<String> {
+    let event = given(variables, "NEBENSOUND_EVENT")?;
+    if event == "pull_request" {
+        return None;
+    }
+    let reference = variables("NEBENSOUND_REF").unwrap_or_default();
+    if reference == MAIN {
+        return None;
+    }
+    Some(
+        reference
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&reference)
+            .to_owned(),
+    )
 }
 
 /// The pull request of the run, as `NEBENSOUND_PULL_REQUEST`,

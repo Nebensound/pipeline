@@ -82,8 +82,8 @@ it start from. It writes nothing and tags nothing. It is one call,
    ([the tool](tool.md#the-entries-of-the-checks)). The units whose build is
    not `null` and that the plan gives a version of this run go on to the Build
    phase; a build whose register entry lists targets stands once per target,
-   on the runner the register names for it. After a push to a pre-branch no
-   unit builds.
+   on the runner the register names for it. In a run off `main`, as after a
+   push to a pre-branch, no unit builds.
 
 The preparing job decides which jobs start. An error ends it where it is
 found, in phase 0 or in the versions: nothing is handed on, no check runs,
@@ -139,13 +139,16 @@ commit at hand did not, such as a version the merge cannot be given, there is
 no table either: the log and the summary list every finding, and the job
 fails.
 
-After a push to a pre-branch, `pre` or `pre-*`, no version is reported and no
-table shown. The tool knows no branch and reads the first-parent line of
+In a run off `main`, outside a pull request on any other branch or tag, such
+as after a push to a pre-branch, `pre` or `pre-*`, no version is reported and
+no table shown. The tool knows no branch and reads the first-parent line of
 `HEAD` as the line of `main`, so it would give each own commit of the branch a
-full version that `main` never gives. Versions and pre-releases of pre-branches
-are not built yet, so the job says that instead, as a notice and as a line in
-the summary of the run: no version is resolved, nothing is built and nothing is
-published.
+full version that `main` never gives. Outside a pull request only `main` gives
+versions, and versions and pre-releases of pre-branches are not built yet, so
+the job says that instead, as a notice and as a line in the summary of the
+run: no version is resolved, nothing is built and nothing is published. The
+tool decides it from the event and the ref the workflow hands it
+(`NEBENSOUND_EVENT`, `NEBENSOUND_REF`).
 
 ## Check
 
@@ -211,8 +214,8 @@ finding. The closing job `nebensound / Check` does not repeat any of it (see
 ### One job per unit that builds in this run
 
 Every unit whose build the plan names, whose build the tool carries out and
-that the plan gives a version of this run, in a run that is not one after a
-push to a pre-branch, gets a job of its own, named
+that the plan gives a version of this run, in a run that is not one off
+`main`, gets a job of its own, named
 `nebensound / Build repository` for the repository and
 `nebensound / Build component <name>` for a component, on `ubuntu-latest`. A
 build whose register entry lists targets, such as `cargo-release`, gets one job
@@ -267,8 +270,8 @@ It fails when the preparing job did not pass, naming it as the place to look,
 and when any job of the checks did not pass: failed, was cancelled, or did not
 run at all. When Declare passes, it always hands on the entry `Check files`, so
 the jobs of the checks are never left out by design, and a ruleset would count
-a skipped required check as passed. When nothing builds in this run, as after a
-push to a pre-branch, it says so; otherwise it fails when any job of the
+a skipped required check as passed. When nothing builds in this run, as in a
+run off `main`, it says so; otherwise it fails when any job of the
 builds did not pass or none ran. It passes only when Declare and every job of
 the checks passed and every build the plan started passed.
 
@@ -401,11 +404,11 @@ one name a ruleset requires. `nebensound / Publish` runs after the merge, on
 `main`; on a pull request it is skipped, and a ruleset counts a skipped check
 as passed, so requiring it would add no signal.
 
-## Pull request and push
+## The events of a run
 
 The caller file starts the workflow on every pull request, when it is opened,
-synchronized, reopened or edited, and on every push to `main`, `pre` and
-`pre-*`:
+synchronized, reopened or edited, on every push to `main`, `pre` and `pre-*`,
+once a week on the schedule, and by hand:
 
 ```yaml
 on:
@@ -420,6 +423,9 @@ on:
       - main
       - pre
       - pre-*
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
 ```
 
 A pull request and a push to `main` run the same jobs, Declare, the checks, the
@@ -448,15 +454,32 @@ the history as a push to `main` would, so its package test writes the versions
 phase 0 reads into its own checkout, packages and puts the files back, as on
 `main`; no job reports those versions in the summary or builds with them.
 
+A scheduled run starts every Monday at 04:23 UTC on the commit at the head of
+`main`. Between two runs at the same pin, the runner image, the actions pinned
+to a major version and the data of the day can move, and a weekly run finds
+that in a repository nobody touches. In a public repository GitHub switches the
+schedule off after 60 days without activity, which scheduled runs do not count
+as; it runs again once someone enables the workflow or pushes. It runs every job a push to `main` runs
+but Publish: Declare, the checks, and the builds by the rules of a push, so a
+unit that gets a version in this run is built, and `Check`. Nothing is
+published, since Publish runs only after a push to `main`. A run started by
+hand is a scheduled run of the branch it is started on: on `main` it runs as
+the scheduled run does; on any other branch or a tag it is a run off `main`,
+as after a push to a pre-branch, and resolves no version, builds nothing and
+publishes nothing. Neither run takes inputs.
+
 A newer push or edit of a pull request cancels its run that is still going:
 only the newest state of a pull request counts. A run after a push, to `main`
 or to a pre-branch, is never cancelled. It waits in the one queue of the
-repository until the run before it has finished, so the runs after two merges
-publish in the order of their pushes and with two different versions, and a run
-that waits is never replaced by a newer one. The workflow sets this itself, in
-its `concurrency`: a pull request's group cancels and keeps one run waiting, the
-repository's group keeps up to 100 runs waiting and cancels none, and a run
-beyond that is cancelled. GitHub gives the waiting runs their turn in the order
+repository, the release queue, until the run before it has finished, so the
+runs after two merges publish in the order of their pushes and with two
+different versions, and a run that waits is never replaced by a newer one. A
+scheduled run and a run started by hand join a group of their own per
+repository, outside the release queue: they never hold up a release and are
+never cancelled either. The workflow sets this itself, in its `concurrency`: a
+pull request's group cancels and keeps one run waiting, the release queue and
+the group of the scheduled runs each keep up to 100 runs waiting and cancel
+none, and a run beyond that is cancelled. GitHub gives the waiting runs their turn in the order
 in which they began to wait, and since a run may begin to wait a moment after
 it was started, it does not guarantee that order. Should two runs swap places,
 the versions stay what the history gives each commit; the older run then finds
@@ -464,8 +487,10 @@ its commit held by the newer release and releases nothing (see
 [Publish](#publish)).
 
 The caller's job grants `contents: write`, `pull-requests: read`,
-`id-token: write`, `packages: write`, `attestations: write` and
-`deployments: write`, and only Publish asks for more than a read token,
+`id-token: write`, `packages: write`, `attestations: write`,
+`deployments: write`, `pages: write` and `actions: read`, and hands on the
+repository's secrets, which no job reads. Only Publish asks for more than a
+read token,
 `contents: write`: every other job reads the repository and writes nothing
 back, and so does every job of a pull request. The caller grants what the
 planned parts need, since a permission added to it later would mean a change

@@ -862,7 +862,10 @@ fn a_build_entry_writes_the_version_of_the_run_and_then_builds() {
     let (text, code) = computer.job(
         &root,
         &package_entry(),
-        &[("NEBENSOUND_PRE_BRANCH", "true")],
+        &[
+            ("NEBENSOUND_EVENT", "push"),
+            ("NEBENSOUND_REF", "refs/heads/pre"),
+        ],
     );
     assert_eq!(code, 1, "{text}");
     assert!(text.starts_with("the plan holds no such entry: "), "{text}");

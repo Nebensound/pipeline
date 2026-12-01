@@ -299,14 +299,15 @@ pub fn entries(
 /// fails by name for it, and no build starts after a check that failed. A
 /// build whose register entry lists targets stands once per target, on the
 /// runner the register names beside it, with the target in the name of its
-/// job; any other once, on [`RUNNER`]. None after a push to a pre-branch
-/// (`pre_branch`): such a run resolves no version of its own.
+/// job; any other once, on [`RUNNER`]. None in a run outside a pull request
+/// off `main` (`off_main`), as after a push to a pre-branch: such a run
+/// resolves no version of its own.
 ///
 /// Each reads the whole history, from which the call resolves the unit's
 /// version of the run, as the preparing job does.
 #[must_use]
-pub fn builds(plan: &Plan, register: &Register, pre_branch: bool) -> Vec<Entry> {
-    if pre_branch {
+pub fn builds(plan: &Plan, register: &Register, off_main: bool) -> Vec<Entry> {
+    if off_main {
         return Vec::new();
     }
     let mut entries = Vec::new();

@@ -34,7 +34,7 @@ const MINIMUM: &[(&str, &str)] = &[
 
 /// The caller of the workflow as `init` writes it for a tool of `v0.0.83`:
 /// the README's caller, pinned to the tag of a release.
-const CALLER: &str = r"name: nebensound
+const CALLER: &str = r#"name: nebensound
 
 on:
   pull_request:
@@ -48,6 +48,9 @@ on:
       - main
       - pre
       - pre-*
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -62,7 +65,10 @@ jobs:
       packages: write
       attestations: write
       deployments: write
-";
+      pages: write
+      actions: read
+    secrets: inherit
+"#;
 
 /// A small HTTP service in Python: a uv project with its lockfile, the Python
 /// version uv reads, a typed package, its tests and the Dockerfile the build
