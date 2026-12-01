@@ -28,7 +28,7 @@
 //! `jsonschema` is built without the features that fetch over HTTP or read a
 //! file itself.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -210,6 +210,8 @@ impl Schemas {
                     holders
                         .iter()
                         .map(|(at, _)| at.as_str())
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
                         .collect::<Vec<_>>()
                         .join(", ")
                 ))),

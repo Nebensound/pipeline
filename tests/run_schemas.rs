@@ -48,6 +48,9 @@ impl Repo {
     fn schemas(&self) -> Arc<Schemas> {
         let mut files = Vec::new();
         collect(&self.root(), &self.root(), &mut files);
+        // Backwards, so that no finding depends on the order of the files.
+        files.sort();
+        files.reverse();
         Arc::new(Schemas::collect(
             &self.root(),
             files.iter().map(String::as_str),
