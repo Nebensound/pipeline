@@ -1,14 +1,16 @@
 //! The YAML check: every `.yml` and `.yaml` file parses and is formatted the
 //! way Prettier writes it, every GitHub Actions workflow among them passes
-//! actionlint, and the Dependabot configuration among them matches the
-//! Dependabot schema. A `.prettierrc` and a `.stylelintrc` are YAML too, which
+//! actionlint, the Dependabot configuration among them matches the
+//! Dependabot schema, and every other file that names its schema matches
+//! that one ([`schemas`]), unless it is a linter's configuration. A `.prettierrc` and a `.stylelintrc` are YAML too, which
 //! holds JSON as well: the tool reads them so, and so does Prettier, which
 //! guesses its parser `yaml` from these names.
 //!
-//! Whether a file parses, and whether the Dependabot configuration matches
-//! its schema, is the tool's own judgement, with `yaml-rust2` and `jsonschema`
+//! Whether a file parses, and whether it matches its schema, is the tool's
+//! own judgement, with `yaml-rust2` and `jsonschema`
 //! linked into it. Prettier and actionlint are the programs it starts.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 
@@ -19,6 +21,7 @@ use yaml_rust2::scanner::{Marker, ScanError};
 use yaml_rust2::yaml::Hash;
 use yaml_rust2::{Yaml, YamlLoader};
 
+use super::schemas::{self, Document};
 use super::{Finding, Session, Tool};
 use crate::setup::find;
 
@@ -131,6 +134,9 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     // The Dependabot configuration as read, once it parses: one that does not
     // is named already, and there is nothing to hold against the schema.
     let mut configuration = None;
+    // Every other file that parses and names its schema, with that
+    // reference; a linter's configuration is judged by its reader.
+    let mut naming = Vec::new();
     for file in &all {
         let Some(bytes) = session.contents(file) else {
             parsed = false;
@@ -144,16 +150,176 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
             parsed = false;
         } else if Some(*file) == dependabot {
             configuration = Some(bytes);
+        } else if !schemas::is_configuration(session.context.register, file) {
+            let text = String::from_utf8_lossy(&bytes);
+            let text = text.trim_start_matches(super::BOM);
+            if let Some(reference) = schemas::yaml_reference(text) {
+                naming.push((*file, reference.to_owned(), text.to_owned()));
+            }
         }
     }
     session.log.line(&format!("{} file(s) parsed.", all.len()));
+    let mut named = true;
+    if !naming.is_empty() {
+        let schemas = schemas::collect(session);
+        for (file, reference, text) in &naming {
+            named &= match documents(text) {
+                Ok(documents) => schemas::report(session, &schemas, file, reference, &documents),
+                Err(finding) => {
+                    session.finding(file, &finding);
+                    false
+                }
+            };
+        }
+    }
     let workflows_pass = actionlint.is_none_or(|actionlint| {
         actionlint.is_some_and(|actionlint| actionlint_run(session, &actionlint, &workflows))
     });
     let dependabot_passes = dependabot
         .zip(configuration)
         .is_none_or(|(dependabot, bytes)| schema(session, dependabot, &bytes));
-    formatted && parsed && workflows_pass && dependabot_passes
+    formatted && parsed && workflows_pass && dependabot_passes && named
+}
+
+/// Every document of a YAML file that parses, with every merge key `<<`
+/// applied as [`schema_findings`] applies it, and the place of each value
+/// the parser marks; one document `null` for a file that holds none. A
+/// file whose loading fails is the finding at the place where it does.
+///
+/// A value a merge key brings in, or an alias stands for, has no place of
+/// its own: a finding about it names the file and the JSON path alone.
+fn documents(text: &str) -> Result<Vec<Document>, Finding> {
+    let loaded = YamlLoader::load_from_str(text).map_err(|error| broken(text, &error))?;
+    let mut places = Places::default();
+    // The text parses: the loader just read it.
+    let _ = Parser::new_from_str(text).load(&mut places, true);
+    let mut places = places.documents.into_iter();
+    let mut documents: Vec<Document> = loaded
+        .iter()
+        .map(|document| Document {
+            value: crate::rules::json(&merged(document)),
+            places: places.next().unwrap_or_default(),
+        })
+        .collect();
+    if documents.is_empty() {
+        documents.push(Document::default());
+    }
+    Ok(documents)
+}
+
+/// Where each value of each document starts, by its JSON path, read off the
+/// parser's events. A collection starts where its first node does: the
+/// parser marks the start of a block mapping after its first key.
+#[derive(Default)]
+struct Places {
+    documents: Vec<BTreeMap<String, (usize, usize)>>,
+    /// The collections that are open, the innermost last.
+    open: Vec<Open>,
+}
+
+/// An open collection, with its JSON path, empty for one that is a key or
+/// inside one, whose values have no path; and whether a node of it came yet.
+struct Open {
+    path: String,
+    started: bool,
+    kind: Kind,
+}
+
+/// What an open collection is.
+enum Kind {
+    /// A mapping: the key of the value that comes next, and whether the next
+    /// node is a key.
+    Mapping { key: Option<String>, key_next: bool },
+    /// A sequence: the index of the item that comes next.
+    Sequence { index: usize },
+}
+
+impl Places {
+    /// The JSON path of the node that starts now at `mark`, [`None`] for a
+    /// key and for a node without a path. A key that is a scalar, `scalar`,
+    /// is the key of the value after it. The first node of a collection
+    /// marks where the collection starts.
+    fn node(&mut self, scalar: Option<&str>, mark: Marker) -> Option<String> {
+        let Some(open) = self.open.last_mut() else {
+            return Some("$".to_owned());
+        };
+        let first = !open.started;
+        open.started = true;
+        let path = match &mut open.kind {
+            Kind::Mapping { key, key_next } => {
+                let is_key = *key_next;
+                *key_next = !is_key;
+                if is_key {
+                    *key = scalar.map(str::to_owned);
+                    None
+                } else {
+                    key.take()
+                        .filter(|_| !open.path.is_empty())
+                        .map(|key| format!("{}.{key}", open.path))
+                }
+            }
+            Kind::Sequence { index } => {
+                let at = format!("{}[{index}]", open.path);
+                *index += 1;
+                (!open.path.is_empty()).then_some(at)
+            }
+        };
+        if first {
+            let collection = open.path.clone();
+            self.mark((!collection.is_empty()).then_some(collection), mark);
+        }
+        path
+    }
+
+    /// Writes where the node at `path` starts.
+    fn mark(&mut self, path: Option<String>, mark: Marker) {
+        if let (Some(path), Some(places)) = (path, self.documents.last_mut()) {
+            places.entry(path).or_insert_with(|| place(mark));
+        }
+    }
+
+    /// Opens a collection at `path`.
+    fn open(&mut self, path: Option<String>, kind: Kind) {
+        self.open.push(Open {
+            path: path.unwrap_or_default(),
+            started: false,
+            kind,
+        });
+    }
+}
+
+impl MarkedEventReceiver for Places {
+    fn on_event(&mut self, event: Event, mark: Marker) {
+        match event {
+            Event::DocumentStart => self.documents.push(BTreeMap::new()),
+            Event::Scalar(text, ..) => {
+                let path = self.node(Some(&text), mark);
+                self.mark(path, mark);
+            }
+            Event::Alias(_) => {
+                let path = self.node(None, mark);
+                self.mark(path, mark);
+            }
+            Event::MappingStart(..) => {
+                let path = self.node(None, mark);
+                self.open(
+                    path,
+                    Kind::Mapping {
+                        key: None,
+                        key_next: true,
+                    },
+                );
+            }
+            Event::SequenceStart(..) => {
+                let path = self.node(None, mark);
+                self.open(path, Kind::Sequence { index: 0 });
+            }
+            Event::MappingEnd | Event::SequenceEnd => {
+                self.open.pop();
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Whether a file is a workflow: directly under `.github/workflows`, with the

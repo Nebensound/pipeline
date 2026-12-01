@@ -3190,3 +3190,187 @@ fn without_its_programs_the_html_check_fails() {
         assert!(!text.contains("lychee --"), "{text}");
     }
 }
+
+/// A schema with a rule of each kind a file can break, that lets a file name
+/// it by `$schema` as well.
+const ITEM_SCHEMA: &str = r#"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["name"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string" },
+    "id": { "type": "string", "pattern": "^R(?:[0-9]+)(?![\\s\\S])" },
+    "kind": { "enum": ["rule", "note"] },
+    "level": { "type": "integer" },
+    "list": { "type": "array", "items": { "type": "integer" } }
+  },
+  "if": { "properties": { "kind": { "const": "rule" } }, "required": ["kind"] },
+  "then": { "required": ["level"] }
+}
+"#;
+
+#[test]
+fn a_yaml_file_is_held_against_the_schema_it_names() {
+    let fixture = Fixture::new();
+    let names = "# yaml-language-server: $schema=../schemas/item.json\n";
+    let missing = "# yaml-language-server: $schema=missing.json\n";
+    fixture
+        .everything()
+        .file("schemas/item.json", ITEM_SCHEMA)
+        .file("schemas/any.json", "{}")
+        .file(
+            "items/broken.yaml",
+            &format!("{names}id: R12x\nkind: rule\nextra: true\n"),
+        )
+        .file(
+            "items/valid.yaml",
+            &format!("{names}name: a\nid: R12\nkind: rule\nlevel: 1\n"),
+        )
+        .file("items/empty.yaml", names)
+        .file(
+            "items/several.yaml",
+            &format!("{names}name: a\nlist: [1, x]\n---\nname: 1\n"),
+        )
+        .file(
+            "items/keys.yaml",
+            "# yaml-language-server: $schema=../schemas/any.json\nbase: &b {x: 1}\nm:\n  <<: \
+             *b\n  ? [k]\n  : v\n  ? {a: 1}\n  : w\n  *b : z\n",
+        )
+        .file(
+            "items/loads.yaml",
+            "# yaml-language-server: $schema=../schemas/any.json\ntrue: 1\nTrue: 2\n",
+        )
+        .file(
+            "url.yaml",
+            "# yaml-language-server: $schema=https://example.org/nowhere.json\na: 1\n",
+        )
+        .file(".prettierrc", &format!("{missing}semi: false\n"))
+        .file(
+            ".github/dependabot.yml",
+            &format!(
+                "{missing}version: 2\nupdates:\n  - package-ecosystem: cargo\n    directory: /\n    \
+                 schedule:\n      interval: weekly\n"
+            ),
+        )
+        .file("plain.yaml", "a: 1\n");
+    let files = [
+        ".github/dependabot.yml",
+        ".prettierrc",
+        "items/broken.yaml",
+        "items/empty.yaml",
+        "items/keys.yaml",
+        "items/loads.yaml",
+        "items/several.yaml",
+        "items/valid.yaml",
+        "plain.yaml",
+        "url.yaml",
+    ];
+    let (code, text) = fixture.run(Check::Yaml, &files, true);
+    assert_eq!(code, 1, "{text}");
+    for line in [
+        "0 `$id`(s) of schema files in the repository.",
+        "::error file=items/broken.yaml,line=2,col=1::$: \"name\" is a required property",
+        "::error file=items/broken.yaml,line=2,col=5::$.id: \"R12x\" does not match \
+         \"^R(?:[0-9]+)(?![\\s\\S])\"",
+        "::error file=items/broken.yaml,line=2,col=1::$: Additional properties are not allowed \
+         ('extra' was unexpected)",
+        "::error file=items/broken.yaml,line=2,col=1::$: \"level\" is a required property",
+        "items/broken.yaml against its schema ../schemas/item.json: 4 finding(s).",
+        "::error file=items/several.yaml,line=3,col=11::document 1, $.list[1]: \"x\" is not of \
+         type \"integer\"",
+        "::error file=items/several.yaml,line=5,col=7::document 2, $.name: 1 is not of type \
+         \"string\"",
+        "items/keys.yaml against its schema ../schemas/any.json: 0 finding(s).",
+        "::error file=items/empty.yaml::$: null is not of type \"object\"",
+        "items/valid.yaml against its schema ../schemas/item.json: 0 finding(s).",
+        "::error file=items/loads.yaml,line=3,col=7::not valid YAML: Boolean(true): duplicated \
+         key in mapping",
+        "::warning file=url.yaml::not held against its schema https://example.org/nowhere.json: \
+         no file of the repository carries it as its `$id`, and the tool fetches nothing; a copy \
+         of the schema in the repository, a `.json` file with the `$id` \
+         https://example.org/nowhere.json, holds the file against it",
+        ".github/dependabot.yml against the Dependabot schema: 0 finding(s).",
+    ] {
+        has(&text, line);
+    }
+    // A linter's configuration and the Dependabot configuration are judged
+    // as before, whatever schema they name.
+    assert!(!text.contains("missing.json"), "{text}");
+    assert!(!text.contains("plain.yaml against"), "{text}");
+
+    // A file that names a URL nothing resolves passes with its warning.
+    let (code, text) = fixture.run(Check::Yaml, &["url.yaml"], true);
+    assert_eq!(code, 0, "{text}");
+    // Without a file that names a schema, no schema file is looked for.
+    let (code, text) = fixture.run(Check::Yaml, &["plain.yaml"], true);
+    assert_eq!(code, 0, "{text}");
+    assert!(!text.contains("`$id`"), "{text}");
+}
+
+#[test]
+fn a_json_file_is_held_against_the_schema_it_names() {
+    let fixture = Fixture::new();
+    let same = "{\"$id\": \"https://example.org/same.json\"}\n";
+    fixture
+        .everything()
+        .file("schemas/item.json", ITEM_SCHEMA)
+        .file(
+            "broken.json",
+            "{\n  \"$schema\": \"schemas/item.json\",\n  \"id\": \"R12x\",\n  \"kind\": \
+             \"rule\",\n  \"extra\": true\n}\n",
+        )
+        .file(
+            "valid.jsonc",
+            "// an item\n{\n  \"$schema\": \"schemas/item.json\",\n  \"name\": \"a\", // its \
+             name\n}\n",
+        )
+        .file(
+            "only-id.json",
+            "{\"$id\": \"https://example.org/only.json\"}\n",
+        )
+        .file("same-a.json", same)
+        .file("same-b.json", same)
+        .file(".markdownlint.json", "{\"$schema\": \"missing.json\"}\n")
+        .file(
+            "nested.json",
+            "{\"a\": {\"$id\": \"x\", \"$schema\": \"missing.json\"}}\n",
+        )
+        .file("plain.json", "{}\n");
+    let files = [
+        ".markdownlint.json",
+        "broken.json",
+        "nested.json",
+        "only-id.json",
+        "plain.json",
+        "same-a.json",
+        "same-b.json",
+        "schemas/item.json",
+        "valid.jsonc",
+    ];
+    let (code, text) = fixture.run(Check::Json, &files, true);
+    assert_eq!(code, 1, "{text}");
+    for line in [
+        "2 `$id`(s) of schema files in the repository.",
+        "::error file=broken.json,line=1,col=1::$: \"name\" is a required property",
+        "::error file=broken.json,line=3,col=9::$.id: \"R12x\" does not match \
+         \"^R(?:[0-9]+)(?![\\s\\S])\"",
+        "::error file=broken.json,line=1,col=1::$: Additional properties are not allowed \
+         ('extra' was unexpected)",
+        "::error file=broken.json,line=1,col=1::$: \"level\" is a required property",
+        "valid.jsonc against its schema schemas/item.json: 0 finding(s).",
+        "schemas/item.json against its schema https://json-schema.org/draft/2020-12/schema: 0 \
+         finding(s).",
+        "::error file=same-a.json::its `$id` https://example.org/same.json is the `$id` of \
+         same-b.json as well: a schema is found by its `$id`, so no two files carry the same",
+        "::error file=same-b.json::its `$id` https://example.org/same.json is the `$id` of \
+         same-a.json as well: a schema is found by its `$id`, so no two files carry the same",
+    ] {
+        has(&text, line);
+    }
+    assert!(!text.contains("missing.json"), "{text}");
+    assert!(!text.contains("only-id.json against"), "{text}");
+    assert!(!text.contains("plain.json against"), "{text}");
+    assert!(!text.contains("nested.json against"), "{text}");
+}

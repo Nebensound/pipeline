@@ -1044,7 +1044,9 @@ files with the same rules, the configuration the tool reads ([The configuration
 of a linter](#the-configuration-of-a-linter)), and reads nothing else. What the
 tool judges itself starts no program: whether a JSON, JSONC or YAML file parses,
 which a missing program never keeps from running, whether the Dependabot
-configuration matches the schema compiled in, and whether an HTML page carries
+configuration matches the schema compiled in, whether a file that names its
+schema matches that one, resolved without the network ([the schema a file
+names](../README.md#the-schema-a-file-names)), and whether an HTML page carries
 what a page must carry ([The page rules](#the-page-rules)). Stylelint gets, for
 each group of stylesheets with the same configuration, a configuration object
 the tool built and looks for none ([Stylelint](#stylelint)); what the default
@@ -1110,7 +1112,9 @@ print data print it inside such a stretch there too. Outside a workflow run
 nothing is a command, and text goes out as it is. Prettier names
 no position for a file it finds unformatted, and the schema check of the
 Dependabot configuration a JSON path instead of a line; there the finding
-names the file alone.
+names the file alone. The check against the schema a file names gives the
+line and column of the value where the parser marks it, and the JSON path
+always.
 
 ### The Rust check
 

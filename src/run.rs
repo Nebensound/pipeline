@@ -18,8 +18,9 @@
 //! internals are known. A program that is not there fails the check and names
 //! `setup`, which installs it; `run` installs nothing. What the tool can judge
 //! itself starts no program: whether a JSON or a YAML file parses, whether a
-//! Dependabot configuration matches its schema, and whether an HTML page
-//! carries what a page must carry.
+//! Dependabot configuration matches its schema, whether a file that names its
+//! schema matches that one ([`schemas`]), and whether an HTML page carries what
+//! a page must carry.
 //!
 //! Every program is called with the flags that set its own ignore mechanisms
 //! aside: what is not to be checked is not in the list. Each part of a check
@@ -54,6 +55,7 @@ mod links;
 pub mod markdown;
 pub mod python;
 pub mod rust;
+pub mod schemas;
 pub mod toml;
 pub mod yaml;
 

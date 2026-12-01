@@ -1,0 +1,1 @@
+::error file=item.yaml,line=2,col=1::$: "level" is a required property

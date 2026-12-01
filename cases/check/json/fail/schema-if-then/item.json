@@ -1,0 +1,5 @@
+{
+  "$schema": "schemas/item.json",
+  "name": "a",
+  "kind": "rule"
+}

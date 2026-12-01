@@ -1,0 +1,1 @@
+::error file=schemas/item.json,line=3,col=11::$.type: *

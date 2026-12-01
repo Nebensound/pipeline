@@ -1,0 +1,2 @@
+::error file=schemas/a.json::its `$id` https://example.org/schemas/item.json is the `$id` of schemas/b.json as well: *
+::error file=schemas/b.json::its `$id` https://example.org/schemas/item.json is the `$id` of schemas/a.json as well: *

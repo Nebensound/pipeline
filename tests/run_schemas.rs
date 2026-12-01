@@ -1,0 +1,443 @@
+//! The schema a YAML or a JSON file names: how a reference resolves without
+//! the network, and what holding a file against its schema finds. How the
+//! YAML and the JSON check use it is tested in `run.rs`.
+
+#![cfg(unix)]
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+use std::fs;
+use std::io::ErrorKind;
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use nebensound_repo::Register;
+use nebensound_repo::run::Finding;
+use nebensound_repo::run::schemas::{
+    BACKTRACK_LIMIT, Document, Held, Schemas, is_configuration, json_document, yaml_reference,
+};
+use serde_json::json;
+use tempfile::TempDir;
+
+/// A repository below a folder of its own, so that a path can leave it.
+struct Repo {
+    _dir: TempDir,
+    outer: PathBuf,
+}
+
+impl Repo {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = fs::canonicalize(dir.path()).unwrap();
+        let repo = Self { _dir: dir, outer };
+        fs::create_dir_all(repo.root()).unwrap();
+        for (path, content) in files {
+            let file = repo.root().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, content).unwrap();
+        }
+        repo
+    }
+
+    fn root(&self) -> PathBuf {
+        self.outer.join("repo")
+    }
+
+    /// The schema files of every file of the repository.
+    fn schemas(&self) -> Arc<Schemas> {
+        let mut files = Vec::new();
+        collect(&self.root(), &self.root(), &mut files);
+        Arc::new(Schemas::collect(
+            &self.root(),
+            files.iter().map(String::as_str),
+        ))
+    }
+
+    /// What `file`, holding the JSON `text`, makes of the schema
+    /// `reference` names.
+    fn hold(&self, file: &str, reference: &str, text: &str) -> Held {
+        self.schemas().hold(file, reference, &[json_document(text)])
+    }
+
+    /// The messages of what holding finds, each with its place where it has
+    /// one.
+    fn found(&self, file: &str, reference: &str, text: &str) -> Vec<String> {
+        match self.hold(file, reference, text) {
+            Held::Findings(found) => found.iter().map(shown).collect(),
+            Held::NotHeld(warning) => panic!("not held: {warning}"),
+        }
+    }
+}
+
+fn collect(root: &Path, folder: &Path, files: &mut Vec<String>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let relative = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        files.push(relative);
+        if path.is_dir() && !path.is_symlink() {
+            collect(root, &path, files);
+        }
+    }
+}
+
+fn shown(finding: &Finding) -> String {
+    match finding.position {
+        Some((line, column)) => format!("{line}:{column} {}", finding.message),
+        None => finding.message.clone(),
+    }
+}
+
+/// A schema of draft 2020-12 with each kind of rule a file can break.
+const RULE: &str = r#"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["name"],
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string" },
+    "id": { "type": "string", "pattern": "^R(?:[0-9]+)(?![\\s\\S])" },
+    "kind": { "enum": ["rule", "note"] },
+    "level": { "type": "integer" }
+  },
+  "if": { "properties": { "kind": { "const": "rule" } }, "required": ["kind"] },
+  "then": { "required": ["level"] }
+}
+"#;
+
+#[test]
+fn each_kind_of_failure_names_the_path_its_place_and_the_message() {
+    let repo = Repo::new(&[("schemas/rule.json", RULE)]);
+    let valid = "{\"name\": \"a\", \"id\": \"R12\", \"kind\": \"rule\", \"level\": 1}";
+    assert_eq!(
+        repo.found("items/a.json", "../schemas/rule.json", valid),
+        Vec::<String>::new()
+    );
+    let broken = "{\n  \"id\": \"R12x\",\n  \"kind\": \"rule\",\n  \"extra\": true\n}";
+    assert_eq!(
+        repo.found("items/a.json", "../schemas/rule.json", broken),
+        [
+            "1:1 $: \"name\" is a required property",
+            "2:9 $.id: \"R12x\" does not match \"^R(?:[0-9]+)(?![\\s\\S])\"",
+            "1:1 $: Additional properties are not allowed ('extra' was unexpected)",
+            "1:1 $: \"level\" is a required property",
+        ]
+    );
+}
+
+#[test]
+fn a_ref_by_id_resolves_to_a_sibling_schema_file_and_a_relative_one_to_a_file() {
+    let repo = Repo::new(&[
+        (
+            "schemas/item.json",
+            r#"{"$id": "https://example.org/schemas/item.json#", "$ref": "id.json"}"#,
+        ),
+        (
+            "schemas/id.json",
+            r#"{"$id": "https://example.org/schemas/id.json", "type": "object",
+                "properties": {"id": {"pattern": "^R[0-9]+$"}}}"#,
+        ),
+        (
+            "my schemas/local.json",
+            r#"{"$ref": "sub%20folder/pattern.json"}"#,
+        ),
+        (
+            "my schemas/sub folder/pattern.json",
+            r#"{"properties": {"id": {"pattern": "^R[0-9]+$"}}}"#,
+        ),
+    ]);
+    let address = "https://example.org/schemas/item.json";
+    assert_eq!(
+        repo.found("a.json", address, r#"{"id": "R1"}"#),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        repo.found("a.json", address, r#"{"id": "X"}"#),
+        ["1:8 $.id: \"X\" does not match \"^R[0-9]+$\""]
+    );
+    assert_eq!(
+        repo.found("a.json", "my%20schemas/local.json", r#"{"id": "X"}"#),
+        ["1:8 $.id: \"X\" does not match \"^R[0-9]+$\""]
+    );
+    // A file whose path holds what a URI escapes names its schema all the
+    // same.
+    assert_eq!(
+        repo.found(
+            "my items/ä.json",
+            "../my%20schemas/local.json",
+            r#"{"id": "X"}"#
+        ),
+        ["1:8 $.id: \"X\" does not match \"^R[0-9]+$\""]
+    );
+    // An empty fragment names the whole file.
+    assert_eq!(
+        repo.found(
+            "a.json",
+            "https://example.org/schemas/item.json#",
+            r#"{"id": "R1"}"#
+        ),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_ref_that_resolves_to_nothing_is_a_finding() {
+    let repo = Repo::new(&[
+        (
+            "unknown.json",
+            r#"{"$ref": "https://example.org/nothing.json"}"#,
+        ),
+        ("missing.json", r#"{"$ref": "gone.json"}"#),
+    ]);
+    assert_eq!(
+        repo.found("a.json", "unknown.json", "{}"),
+        [
+            "the schema unknown.json cannot be used: Resource 'https://example.org/nothing.json' \
+             is not present in a registry and retrieving it failed: no file of the repository \
+             carries https://example.org/nothing.json as its `$id`, and the tool fetches nothing"
+        ]
+    );
+    let found = repo.found("a.json", "missing.json", "{}");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("the schema missing.json cannot be used: ")
+            && found[0].contains("the schema file gone.json cannot be found: "),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_schema_file_that_cannot_be_used_is_a_finding() {
+    let repo = Repo::new(&[
+        ("folder.json/inside", ""),
+        ("text.json", "not json"),
+        ("wrong.json", r#"{"type": 1}"#),
+        ("in/a.json", "{}"),
+    ]);
+    fs::write(repo.outer.join("outside.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(
+        repo.outer.join("outside.json"),
+        repo.root().join("link.json"),
+    )
+    .unwrap();
+    let one = |reference: &str| {
+        let found = repo.found("in/a.json", reference, "{}");
+        assert_eq!(found.len(), 1, "{found:?}");
+        found[0].clone()
+    };
+    assert!(one("../missing.json").starts_with("the schema file missing.json cannot be found: "));
+    assert!(one("../folder.json").starts_with("the schema file folder.json cannot be read: "));
+    assert!(one("../text.json").starts_with("the schema file text.json is no JSON: "));
+    assert!(one("../wrong.json").starts_with("the schema wrong.json cannot be used: "));
+    assert_eq!(
+        one("../link.json"),
+        "the schema file link.json leads out of the repository through a link and is not read"
+    );
+    let outside = one("../../outside.json");
+    assert!(
+        outside.starts_with("the schema file://")
+            && outside.ends_with("/outside.json lies outside the repository and is not read"),
+        "{outside}"
+    );
+    assert_eq!(
+        one("../a.json#/$defs/x"),
+        "the schema it names, ../a.json#/$defs/x, is a part of a schema file: a file names a \
+         whole schema file"
+    );
+    assert!(
+        one("a b").starts_with("the schema it names, a b, is no reference: "),
+        "{}",
+        one("a b")
+    );
+}
+
+#[test]
+fn a_url_nothing_resolves_is_not_held_and_not_fetched() {
+    // A server that would see a request: nothing may connect to it.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/schema.json", listener.local_addr().unwrap());
+    let repo = Repo::new(&[("refers.json", &format!(r#"{{"$ref": "{address}"}}"#))]);
+    assert_eq!(
+        repo.hold("a.yaml", &address, "{}"),
+        Held::NotHeld(format!(
+            "not held against its schema {address}: no file of the repository carries it as its \
+             `$id`, and the tool fetches nothing; a copy of the schema in the repository, a \
+             `.json` file with the `$id` {address}, holds the file against it"
+        ))
+    );
+    let found = repo.found("a.yaml", "refers.json", "{}");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].ends_with("and the tool fetches nothing"),
+        "{found:?}"
+    );
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().map(|_| ()).unwrap_err().kind(),
+        ErrorKind::WouldBlock,
+        "a request reached the server"
+    );
+}
+
+#[test]
+fn a_file_that_names_a_draft_is_held_against_its_meta_schema() {
+    let repo = Repo::new(&[]);
+    for draft in [
+        "http://json-schema.org/draft-04/schema#",
+        "http://json-schema.org/draft-07/schema#",
+        "https://json-schema.org/draft/2020-12/schema",
+    ] {
+        let valid = format!(r#"{{"$schema": "{draft}", "type": "object"}}"#);
+        assert_eq!(
+            repo.found("s.json", draft, &valid),
+            Vec::<String>::new(),
+            "{draft}"
+        );
+        let broken = format!("{{\"$schema\": \"{draft}\",\n \"type\": 1}}");
+        let found = repo.found("s.json", draft, &broken);
+        assert!(!found.is_empty(), "{draft}");
+        assert!(
+            found.iter().all(|found| found.starts_with("2:10 $.type: ")),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn two_files_with_the_same_id_are_a_finding_that_names_both() {
+    let id = r#"{"$id": "https://example.org/same.json"}"#;
+    let repo = Repo::new(&[
+        ("a.json", id),
+        ("b.json", id),
+        ("c.json", r#"{"$id": 1}"#),
+        ("d.json", r#"{"$id": "a b"}"#),
+    ]);
+    let schemas = repo.schemas();
+    assert_eq!(schemas.ids(), 1);
+    assert_eq!(
+        schemas.shared("a.json").unwrap().message,
+        "its `$id` https://example.org/same.json is the `$id` of b.json as well: a schema is \
+         found by its `$id`, so no two files carry the same"
+    );
+    assert!(schemas.shared("c.json").is_none());
+    assert_eq!(
+        repo.found("d.json", "https://example.org/same.json", "{}"),
+        [
+            "the `$id` https://example.org/same.json is carried by more than one file, a.json, \
+             b.json: a schema is found by its `$id`, so none of them is"
+        ]
+    );
+}
+
+#[test]
+fn a_pattern_the_engine_gives_up_on_is_a_finding_that_names_it() {
+    let repo = Repo::new(&[
+        (
+            "costly.json",
+            r#"{"properties": {"a": {"pattern": "^(a|a)*\\1b"}}}"#,
+        ),
+        (
+            "elsewhere.json",
+            r#"{"properties": {"a": {"$ref": "costly.json#/properties/a"}}}"#,
+        ),
+    ]);
+    let costly = format!(r#"{{"a": "{}!"}}"#, "a".repeat(40));
+    assert_eq!(
+        repo.found("v.json", "costly.json", &costly),
+        [format!(
+            "1:7 $.a: the pattern ^(a|a)*\\1b at /properties/a/pattern of its schema is not \
+             decided: the pattern engine gave up after {BACKTRACK_LIMIT} steps of backtracking"
+        )]
+    );
+    assert_eq!(
+        repo.found("v.json", "elsewhere.json", &costly),
+        [format!(
+            "1:7 $.a: a pattern at /properties/a/$ref/pattern of its schema is not decided: the \
+             pattern engine gave up after {BACKTRACK_LIMIT} steps of backtracking"
+        )]
+    );
+}
+
+#[test]
+fn each_document_of_several_is_held_and_named() {
+    let repo = Repo::new(&[("s.json", r#"{"type": "object"}"#)]);
+    let documents = [json_document("{}"), json_document("[]")];
+    assert_eq!(
+        repo.schemas().hold("a.yaml", "s.json", &documents),
+        Held::Findings(vec![Finding {
+            position: Some((1, 1)),
+            message: "document 2, $: [] is not of type \"object\"".to_owned(),
+        }])
+    );
+}
+
+#[test]
+fn a_yaml_file_names_its_schema_in_a_comment_before_its_first_key() {
+    assert_eq!(
+        yaml_reference("# yaml-language-server: $schema=../s.json\na: 1\n"),
+        Some("../s.json")
+    );
+    assert_eq!(
+        yaml_reference("\n  # a comment\n#yaml-language-server:$schema=s.json  \n---\n"),
+        Some("s.json")
+    );
+    assert_eq!(
+        yaml_reference("a: 1\n# yaml-language-server: $schema=s.json\n"),
+        None
+    );
+    assert_eq!(
+        yaml_reference("---\n# yaml-language-server: $schema=s.json\n"),
+        None
+    );
+    assert_eq!(yaml_reference("# yaml-language-server: other\n"), None);
+    assert_eq!(yaml_reference(""), None);
+}
+
+#[test]
+fn a_json_document_is_read_with_the_place_of_each_value() {
+    let document = json_document(
+        "// a comment\n{\"a\": [1, 2.5, true, null],\n \"b\": {\"c\": \"ü\"}, \"d\": 1e999,}",
+    );
+    assert_eq!(
+        document.value,
+        json!({"a": [1, 2.5, true, null], "b": {"c": "ü"}, "d": null})
+    );
+    let places: Vec<(&str, (usize, usize))> = document
+        .places
+        .iter()
+        .map(|(path, place)| (path.as_str(), *place))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            ("$", (2, 1)),
+            ("$.a", (2, 7)),
+            ("$.a[0]", (2, 8)),
+            ("$.a[1]", (2, 11)),
+            ("$.a[2]", (2, 16)),
+            ("$.a[3]", (2, 22)),
+            ("$.b", (3, 7)),
+            ("$.b.c", (3, 13)),
+            ("$.d", (3, 24)),
+        ]
+    );
+    assert_eq!(json_document("not json"), Document::default());
+}
+
+#[test]
+fn a_linter_configuration_is_judged_by_its_reader() {
+    let register = Register::builtin().unwrap();
+    for file in [
+        ".markdownlint.json",
+        "docs/.prettierrc",
+        ".config/stylelintrc.json",
+    ] {
+        assert!(is_configuration(&register, file), "{file}");
+    }
+    for file in ["data.json", "markdownlint.json", "a.prettierrc"] {
+        assert!(!is_configuration(&register, file), "{file}");
+    }
+}
