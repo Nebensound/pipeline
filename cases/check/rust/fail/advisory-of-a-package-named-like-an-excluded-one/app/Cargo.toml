@@ -1,0 +1,8 @@
+[package]
+name    = "app"
+edition = "2024"
+publish = false
+
+# smallvec from crates.io, not the member of the same name.
+[dependencies]
+smallvec = "=1.6.0"

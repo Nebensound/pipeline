@@ -1,0 +1,10 @@
+[repo]
+audience = "public"
+pipeline = "rust-workspace"
+
+# Phase 0 sees the link .cargo as one file no check covers; an [[exclude]]
+# entry takes it out of phase 0, and the Rust check reads what Cargo reads
+# through it all the same.
+[[exclude]]
+path   = ".cargo"
+reason = "the folder of Cargo's configuration, a link to cfg"

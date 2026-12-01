@@ -4,16 +4,17 @@
 //!
 //! Before cargo-deny starts, the tool judges what it can see itself: a local
 //! package outside the repository, a dependency by path cargo-deny would let
-//! pass, is a finding; so is a tracked Cargo configuration in the workspace's
+//! pass, is a finding; so is a Cargo configuration in the workspace's
 //! folder or a folder above it that replaces a source ([`replaced`]), which
-//! cargo-deny cannot see; so is every file cargo-deny would read by itself in the
+//! cargo-deny cannot see, or that the tool cannot read as a plain file of the
+//! repository, a link on the way included; so is every file cargo-deny would read by itself in the
 //! workspace's folder or a folder above it, up to the repository root, and
 //! every reason the repository's file of exceptions does not read. Any of them
 //! ends the step before cargo-deny starts, so that nothing reaches it past the
 //! tool. Then cargo-deny checks the sources, the licences and the advisories
-//! of the workspace with all features, its excluded members left out, with the
-//! configuration the tool wrote, and each finding it reports is one of the
-//! tool's, on the workspace's `Cargo.lock`.
+//! of the workspace with all features, its excluded members left out by their
+//! package IDs ([`excluded`]), with the configuration the tool wrote, and each
+//! finding it reports is one of the tool's, on the workspace's `Cargo.lock`.
 //!
 //! cargo-deny fetches the advisory database itself, in every run, so the
 //! result depends on the day: an advisory published since the last run fails
@@ -22,6 +23,8 @@
 //! it did not check the dependencies and passes: the gate checks them on
 //! Linux.
 
+use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use toml::Table;
@@ -38,12 +41,11 @@ use crate::setup::find;
 const PROGRAM: &str = "cargo-deny";
 
 /// Holds the dependencies of the workspace in `dir` to the policy, with the
-/// members in `without` (`--exclude=<name>`) left out: whether they hold.
+/// members of `locals` that are out left out: whether they hold.
 pub(super) fn dependencies(
     session: &mut Session<'_, '_, '_>,
     dir: &Path,
     locals: &[Local],
-    without: &[String],
 ) -> bool {
     let register = session.context.register;
     let Some((name, program)) = ProgramName::new(PROGRAM)
@@ -104,7 +106,27 @@ pub(super) fn dependencies(
         return true;
     }
     let file = file.unwrap_or_else(|| program.configuration.first().cloned().unwrap_or_default());
-    deny(session, dir, without, &exceptions, (&file, &lockfile))
+    deny(
+        session,
+        dir,
+        &excluded(locals),
+        &exceptions,
+        (&file, &lockfile),
+    )
+}
+
+/// The arguments that leave the members of `locals` that are out out of
+/// cargo-deny's graph, each by its package ID. cargo-deny takes every package
+/// an `--exclude` matches out of the whole graph, not only out of the
+/// members: a bare name would match a package of a registry that shares it
+/// too, and hide it, with its advisories and its licence. The package ID
+/// names the package's source, its folder, and matches it alone.
+fn excluded(locals: &[Local]) -> Vec<String> {
+    locals
+        .iter()
+        .filter(|local| local.member && local.reason.is_some())
+        .map(|local| format!("--exclude={}", local.id))
+        .collect()
 }
 
 /// Every local package outside the repository, a dependency by path
@@ -236,53 +258,66 @@ fn deny(
 /// folder from the workspace's up to the root, and further up.
 const CARGO_CONFIGURATION: [&str; 2] = [".cargo/config.toml", ".cargo/config"];
 
-/// Every key of a tracked Cargo configuration Cargo reads for the workspace
-/// at `unit` that replaces a source, a table `[source]` or the key `paths`,
-/// as a finding on its file: how many there are. With either Cargo takes
+/// Every key of a Cargo configuration Cargo reads for the workspace at
+/// `unit` that replaces a source, a table `[source]` or the key `paths`, as a
+/// finding on its file: how many findings there are. With either Cargo takes
 /// packages from elsewhere while `Cargo.lock` still names crates.io, so
-/// cargo-deny would see nothing. The file is read as data; one that does not
-/// read is left to Cargo, which refuses it itself.
+/// cargo-deny would see nothing. Every such file the disk holds counts,
+/// whether Git tracks it or not: Git tracks a folder `.cargo` that is a link
+/// as the link alone, never as the files Cargo reads through it. The file is
+/// read as data, as a plain file of the repository; one the tool cannot read
+/// so, behind a link or one itself, the folder `.cargo` included, or a file
+/// it may not read, is a finding on it, since Cargo would read it all the
+/// same. One that is not there Cargo does not read either, and one that is no
+/// TOML is left to Cargo, which refuses it itself.
 fn replaced(session: &mut Session<'_, '_, '_>, unit: &str) -> usize {
-    let packages = &session.context.packages;
-    let found: Vec<(String, &str)> = folders(unit)
+    let root = session.context.root;
+    let repository = &session.context.packages.repository;
+    let mut found: Vec<(String, String)> = Vec::new();
+    for path in folders(unit)
         .iter()
         .flat_map(|folder| CARGO_CONFIGURATION.map(|name| from_root(folder, name)))
-        .filter(|path| {
-            packages
-                .tracked
-                .iter()
-                .any(|file| file.to_string() == *path)
-        })
-        .filter_map(|path| {
-            let table = packages
-                .repository
-                .read(&path)
-                .ok()?
-                .parse::<Table>()
-                .ok()?;
-            Some((path, table))
-        })
-        .flat_map(|(path, table)| {
-            ["source", "paths"]
-                .into_iter()
-                .filter(move |key| table.contains_key(*key))
-                .map(move |key| (path.clone(), key))
-        })
-        .collect();
-    for (path, key) in &found {
-        let what = if *key == "source" {
-            "a table `[source]`"
-        } else {
-            "the key `paths`"
+    {
+        // As Cargo looks for it: through every link, so that a file a link
+        // leads to counts and one nothing leads to does not.
+        if fs::metadata(root.join(&path)).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+            continue;
+        }
+        let text = match repository.read(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                found.push((
+                    path,
+                    format!(
+                        "Cargo reads this configuration for the workspace, and the tool cannot \
+                         read it as a plain file of the repository to see whether it replaces \
+                         where Cargo takes packages from: {error}"
+                    ),
+                ));
+                continue;
+            }
         };
-        session.log.error(
-            Some(path),
-            None,
-            &format!(
-                "{what} replaces where Cargo takes packages from, while `Cargo.lock` still names \
-                 crates.io, and the policy takes the dependencies from crates.io only: remove it"
-            ),
-        );
+        let Ok(table) = text.parse::<Table>() else {
+            continue;
+        };
+        for (key, what) in [
+            ("source", "a table `[source]`"),
+            ("paths", "the key `paths`"),
+        ] {
+            if table.contains_key(key) {
+                found.push((
+                    path.clone(),
+                    format!(
+                        "{what} replaces where Cargo takes packages from, while `Cargo.lock` \
+                         still names crates.io, and the policy takes the dependencies from \
+                         crates.io only: remove it"
+                    ),
+                ));
+            }
+        }
+    }
+    for (path, text) in &found {
+        session.log.error(Some(path), None, text);
     }
     found.len()
 }
