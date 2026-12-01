@@ -171,6 +171,7 @@ ignore = [{ id = "RUSTSEC-2021-0003", reason = "never called" }]
 [licenses]
 allow = ["MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause",
   "BSD-3-Clause", "ISC", "0BSD", "Zlib", "Unicode-3.0", "CC0-1.0", "Unlicense", "BSL-1.0"]
+include-dev = true
 private = { ignore = true }
 unused-allowed-license = "allow"
 exceptions = [{ crate = "option-ext", allow = ["MPL-2.0"] }]

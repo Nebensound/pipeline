@@ -1,0 +1,9 @@
+[package]
+name = "fixture"
+edition = "2024"
+publish = false
+
+# Only the tests use it, and the policy holds it to the allowed licences all
+# the same.
+[dev-dependencies]
+option-ext = "=0.2.0"

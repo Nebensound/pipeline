@@ -572,7 +572,7 @@ fn dependencies_ran(text: &str, fixture: &Fixture) {
     assert!(
         call.starts_with(&format!(
             "> cargo-deny --format json --color never --manifest-path {root}/Cargo.toml \
-             --workspace --locked --all-features --exclude=old --config "
+             --workspace --locked --all-features --exclude=old-id --config "
         )),
         "{call}"
     );
@@ -957,6 +957,7 @@ fn a_file_the_search_cannot_read_is_a_finding_and_one_without_tokens_is_left_to_
 fn the_search_reads_every_rust_file_unless_a_package_left_out_or_an_unseen_project_holds_it() {
     let local = |dir: &str, member: bool, reason: Option<&str>| Local {
         name: dir.to_owned(),
+        id: dir.to_owned(),
         dir: dir.to_owned(),
         member,
         nested: Vec::new(),
@@ -1352,6 +1353,7 @@ fn versions_compare_as_numbers() {
     assert_eq!(rust::numbers("1.x"), [1, 0]);
     let local = |name: &str, version: Option<&str>, member: bool, reason: Option<&str>| Local {
         name: name.to_owned(),
+        id: name.to_owned(),
         dir: name.to_owned(),
         member,
         nested: Vec::new(),
@@ -1375,6 +1377,7 @@ fn what_coverage_leaves_out_is_matched_from_the_start() {
     let root = Path::new("/w.s/repo");
     let local = |dir: &str, nested: &[&str], reason: Option<&str>| Local {
         name: dir.to_owned(),
+        id: dir.to_owned(),
         dir: dir.to_owned(),
         member: true,
         nested: nested.iter().map(|dir| (*dir).to_owned()).collect(),
@@ -1425,6 +1428,7 @@ fn local_packages_are_named_by_their_folder_from_the_root() {
         &[("/else/o".to_owned(), "elsewhere".to_owned())],
     );
     assert_eq!(locals[0].dir, ".");
+    assert_eq!(locals[0].id, "r");
     // As the block had it: below the root lies every other local package.
     assert_eq!(locals[0].nested, ["/else/o"]);
     assert_eq!(locals[1].dir, "/else/o");
@@ -1944,6 +1948,44 @@ fn a_cargo_configuration_that_replaces_a_source_is_refused() {
     fixture.tracked.push(".cargo/config.toml");
     let (code, text) = fixture.run();
     assert_eq!(code, 0, "{text}");
+}
+
+#[test]
+fn a_cargo_configuration_the_tool_cannot_read_as_a_plain_file_is_refused() {
+    // Cargo follows a link and takes what it points at, so a link fails by
+    // name, whatever it points at, and cargo-deny does not start.
+    let mut fixture = Fixture::new();
+    fixture
+        .tracked
+        .extend([".cargo/config.toml", ".cargo/config"]);
+    fixture
+        .file("elsewhere.toml", "paths = [\"../copy\"]\n")
+        .file(".cargo/config", "paths = []\n");
+    std::os::unix::fs::symlink(
+        "../elsewhere.toml",
+        fixture.root().join(".cargo/config.toml"),
+    )
+    .unwrap();
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=.cargo/config.toml::Cargo reads this configuration for the workspace, and \
+         the tool cannot read it as a plain file of the repository to see whether it replaces \
+         where Cargo takes packages from: it lies behind a link, or is one. It is read as it \
+         stands in the repository; a link could point out of it",
+    );
+    has(
+        &text,
+        "::error file=.cargo/config::the key `paths` replaces where Cargo takes packages from, \
+         while `Cargo.lock` still names crates.io, and the policy takes the dependencies from \
+         crates.io only: remove it",
+    );
+    has(
+        &text,
+        "cargo-deny is not started: 2 finding(s) above come first.",
+    );
+    assert!(!text.contains("> cargo-deny"), "{text}");
 }
 
 #[test]

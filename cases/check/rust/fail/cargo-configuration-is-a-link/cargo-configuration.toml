@@ -1,0 +1,7 @@
+# What the link .cargo/config.toml points at: Cargo would follow the link and
+# take the packages of crates.io from the folder `vendor`.
+[source.crates-io]
+replace-with = "vendored"
+
+[source.vendored]
+directory = "vendor"

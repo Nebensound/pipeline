@@ -138,6 +138,10 @@ pub struct Node {
 pub struct Local {
     /// Its name.
     pub name: String,
+    /// Its package ID as Cargo's metadata gives it, which names its source,
+    /// the folder: a package specification that matches it alone, never a
+    /// package of a registry that shares its name.
+    pub id: String,
     /// The folder of its manifest, from the repository root, `.` for the
     /// root; an absolute path for one outside the repository.
     pub dir: String,
@@ -212,6 +216,7 @@ pub fn locals(metadata: &Metadata, root: &Path, excluded: &[(String, String)]) -
         .zip(&dirs)
         .map(|(package, dir)| Local {
             name: package.name.clone(),
+            id: package.id.clone(),
             dir: dir.clone(),
             member: metadata.workspace_members.contains(&package.id),
             nested: dirs
@@ -390,7 +395,7 @@ fn steps(session: &mut Session<'_, '_, '_>, dir: &Path) -> Option<()> {
     step(
         session,
         "Dependencies: sources, licences and advisories",
-        |s| dependencies::dependencies(s, dir, &locals, &without).then_some(()),
+        |s| dependencies::dependencies(s, dir, &locals).then_some(()),
     )?;
     // Clippy lints a workspace member it compiles as a dependency of another
     // one all the same, `-D warnings` included, unless it is told

@@ -380,7 +380,8 @@ fn table<const N: usize>(entries: [(&str, Toml); N]) -> Table {
 /// policy and a repository's exceptions, as TOML.
 ///
 /// Sources: only the policy's registries, every other registry and every git
-/// source an error. Licences: the policy's, a package unpublished from the
+/// source an error. Licences: the policy's, for every dependency, one only
+/// tests, examples or benchmarks use as well; a package unpublished from the
 /// workspace not judged, an allowed licence no package uses no finding; the
 /// exceptions and clarifications of the repository. Advisories: an
 /// unmaintained or unsound package counts wherever it stands in the graph,
@@ -442,6 +443,7 @@ pub fn configuration(policy: &Policy, exceptions: &Exceptions) -> String {
             "licenses",
             Toml::Table(table([
                 ("allow", texts(&policy.licenses)),
+                ("include-dev", Toml::Boolean(true)),
                 (
                     "private",
                     Toml::Table(table([("ignore", Toml::Boolean(true))])),

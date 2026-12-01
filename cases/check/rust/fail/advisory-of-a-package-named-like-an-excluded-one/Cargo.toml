@@ -1,0 +1,3 @@
+[workspace]
+members  = ["app", "smallvec"]
+resolver = "3"
