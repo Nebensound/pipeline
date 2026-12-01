@@ -3,17 +3,21 @@
 //!
 //! A file names its schema the way an editor reads it: a YAML file by the
 //! comment `# yaml-language-server: $schema=<reference>` among the comment
-//! lines before its first key or document marker ([`yaml_reference`]), a JSON
-//! file by a string `$schema` at its top level. A reference resolves without
-//! the network, never with it, and a `$ref` inside a schema the same way:
+//! lines before its first key, past a document marker and directives
+//! ([`yaml_reference`]), a JSON file by a string `$schema` at its top level. A
+//! reference resolves without the network, never with it, and a `$ref` inside
+//! a schema the same way, seen from the schema file it stands in:
 //!
 //! - a relative path to the file at that path, seen from the file that names
-//!   it; one that leaves the repository, through `..` or a link, is a finding
-//!   and is not read;
+//!   it. One that leaves the repository, in whatever spelling, is a finding,
+//!   decided from the path alone before the file system is asked anything; one
+//!   that is a link or goes through one is a finding as well: links are not
+//!   followed;
 //! - a URL to the `.json` file of the repository whose top-level `$id` it is
 //!   ([`Schemas`]), or to the meta-schema of a JSON Schema draft, which the
 //!   tool carries: a file that names one is a schema and is held against its
-//!   draft.
+//!   draft. An `[[exclude]]` entry takes a file out of being checked, not out
+//!   of being read, so an excluded file is a schema all the same.
 //!
 //! A schema file that is missing, unreadable or no usable JSON Schema is a
 //! finding, and so is a `$ref` that resolves to nothing. A URL the file names
@@ -27,13 +31,13 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use jsonc_parser::ast;
 use jsonc_parser::common::Ranged as _;
 use jsonschema::error::ValidationErrorKind;
-use jsonschema::{Draft, PatternOptions, Retrieve, Uri, ValidationError};
+use jsonschema::{Draft, PatternOptions, Retrieve, Uri, ValidationError, ValidationOptions};
 use serde_json::{Value, json};
 
 use super::yaml::json_path;
@@ -58,6 +62,10 @@ pub struct Document {
     pub value: Value,
     /// Where each value starts, by its JSON path, as [`json_path`] writes it.
     pub places: BTreeMap<String, (usize, usize)>,
+    /// Every value the tool cannot carry, such as a number outside the range
+    /// it represents, as a finding at its place. A document with one is not
+    /// held against its schema: it would be held with another value.
+    pub uncarried: Vec<Finding>,
 }
 
 /// What a file's schema makes of it.
@@ -94,18 +102,20 @@ pub struct Schemas {
 
 impl Schemas {
     /// The `.json` files among `files`, paths from `root`, an absolute path
-    /// without links, by the `$id` at their top level. A file that cannot be
-    /// read or is no JSON is no schema source; the JSON check names it.
+    /// without links, by the `$id` at their top level. A file that is a link
+    /// or lies behind one, whose text cannot hold a `$id` ([`may_name`]), that
+    /// cannot be read or is no JSON is no schema source; the JSON check names
+    /// what does not parse.
     #[must_use]
     pub fn collect<'f>(root: &Path, files: impl IntoIterator<Item = &'f str>) -> Self {
         let mut by_id: BTreeMap<String, Vec<(String, Value)>> = BTreeMap::new();
         for file in files.into_iter().filter(|file| has_extension(file, "json")) {
-            let found = fs::read(root.join(file))
-                .ok()
-                .and_then(|bytes| {
-                    let bytes = bytes.strip_prefix(BOM.as_bytes()).unwrap_or(&bytes);
-                    serde_json::from_slice::<Value>(bytes).ok()
-                })
+            let found = link_in(root, file)
+                .is_none()
+                .then(|| fs::read(root.join(file)).ok())
+                .flatten()
+                .filter(|bytes| may_name(&String::from_utf8_lossy(bytes)))
+                .and_then(|bytes| serde_json::from_slice::<Value>(without_bom(&bytes)).ok())
                 .and_then(|value| Some((identifier(&value)?, value)));
             if let Some((id, value)) = found {
                 by_id.entry(id).or_default().push((file.to_owned(), value));
@@ -122,28 +132,6 @@ impl Schemas {
     #[must_use]
     pub fn ids(&self) -> usize {
         self.by_id.len()
-    }
-
-    /// The finding that `file` carries a `$id` another file carries as well:
-    /// a schema is found by its `$id`, so neither is.
-    #[must_use]
-    pub fn shared(&self, file: &str) -> Option<Finding> {
-        self.by_id
-            .iter()
-            .find(|(_, holders)| holders.len() > 1 && holders.iter().any(|(at, _)| at == file))
-            .map(|(id, holders)| Finding {
-                position: None,
-                message: format!(
-                    "its `$id` {id} is the `$id` of {} as well: a schema is found by its `$id`, \
-                     so no two files carry the same",
-                    holders
-                        .iter()
-                        .map(|(at, _)| at.as_str())
-                        .filter(|at| *at != file)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            })
     }
 
     /// `documents` of `file`, a path from the root, against the schema
@@ -196,60 +184,17 @@ impl Schemas {
         } else {
             (json!({ "$ref": address }), named.as_str())
         };
-        let validator = jsonschema::options()
+        let options = jsonschema::options()
             .with_retriever(Resolver(Arc::clone(self)))
-            .with_base_uri(base)
-            .with_pattern_options(PatternOptions::fancy_regex().backtrack_limit(BACKTRACK_LIMIT))
-            .build(&schema);
-        let validator = match validator {
-            Ok(validator) => validator,
-            Err(error) => {
-                return one(format!(
-                    "the schema {} cannot be used: {}",
-                    self.shown(address),
-                    self.shown(&error.to_string())
-                ));
-            }
-        };
-        let several = documents.len() > 1;
-        let mut found = Vec::new();
-        for (index, document) in documents.iter().enumerate() {
-            for error in validator.iter_errors(&document.value) {
-                let path = json_path(error.instance_path());
-                let message = match error.kind() {
-                    ValidationErrorKind::BacktrackLimitExceeded { .. } => {
-                        Self::undecided(&error, &schema)
-                    }
-                    _ => error.to_string(),
-                };
-                let which = if several {
-                    format!("document {}, ", index + 1)
-                } else {
-                    String::new()
-                };
-                found.push(Finding {
-                    position: document.places.get(&path).copied(),
-                    message: format!("{which}{path}: {message}"),
-                });
-            }
+            .with_base_uri(base);
+        match against(options, &schema, documents) {
+            Ok(found) => Held::Findings(found),
+            Err(message) => one(format!(
+                "the schema {} cannot be used: {}",
+                self.shown(address),
+                self.shown(&message)
+            )),
         }
-        Held::Findings(found)
-    }
-
-    /// What a pattern the engine gave up on is a finding of: the pattern,
-    /// where the schema holds it in its own document, and the way to it
-    /// from the schema the file names.
-    fn undecided(error: &ValidationError<'_>, schema: &Value) -> String {
-        let pattern = schema
-            .pointer(error.schema_path().as_str())
-            .and_then(Value::as_str)
-            .map(|pattern| format!("the pattern {pattern}"));
-        format!(
-            "{} at {} of its schema is not decided: the pattern engine gave up after \
-             {BACKTRACK_LIMIT} steps of backtracking",
-            pattern.unwrap_or_else(|| "a pattern".to_owned()),
-            error.evaluation_path()
-        )
     }
 
     /// The document an address without a fragment names: the schema file
@@ -270,30 +215,44 @@ impl Schemas {
                 ))),
             };
         }
+        let outside = || {
+            Missing::Problem(format!(
+                "the schema {} lies outside the repository and is not read",
+                self.shown(address)
+            ))
+        };
         if let Some(path) = address.strip_prefix(&self.base) {
-            return self.read(&decoded(path));
+            // Decided from the path alone, before the file system is asked
+            // anything: `..` written as `..%2F` stays one segment of the
+            // address and is a part of the path only once decoded.
+            let path = decoded(path);
+            if Path::new(&path)
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+            {
+                return Err(outside());
+            }
+            return self.read(&path);
         }
         if address.starts_with("file:") {
-            return Err(Missing::Problem(format!(
-                "the schema {address} lies outside the repository and is not read"
-            )));
+            return Err(outside());
         }
         Err(Missing::Unknown)
     }
 
-    /// The schema file at `path`, from the root.
+    /// The schema file at `path`, from the root, a path that stays inside
+    /// it. One that is a link or goes through one is not read.
     fn read(&self, path: &str) -> Result<Value, Missing> {
         let problem = |what: String| Missing::Problem(format!("the schema file {path} {what}"));
-        let real = fs::canonicalize(self.root.join(path))
-            .map_err(|error| problem(format!("cannot be found: {error}")))?;
-        if !real.starts_with(&self.root) {
-            return Err(problem(
-                "leads out of the repository through a link and is not read".to_owned(),
-            ));
+        if let Some(link) = link_in(&self.root, path) {
+            return Err(problem(format!(
+                "goes through the link {link}, and links are not followed"
+            )));
         }
-        let bytes = fs::read(&real).map_err(|error| problem(format!("cannot be read: {error}")))?;
-        let bytes = bytes.strip_prefix(BOM.as_bytes()).unwrap_or(&bytes);
-        serde_json::from_slice(bytes).map_err(|error| problem(format!("is no JSON: {error}")))
+        let bytes = fs::read(self.root.join(path))
+            .map_err(|error| problem(format!("cannot be read: {error}")))?;
+        serde_json::from_slice(without_bom(&bytes))
+            .map_err(|error| problem(format!("is no JSON: {error}")))
     }
 
     /// A message or an address with the repository root left out, so that a
@@ -301,6 +260,83 @@ impl Schemas {
     fn shown(&self, text: &str) -> String {
         text.replace(&self.base, "")
     }
+}
+
+/// `documents` against `schema`, with the tool's options for patterns laid
+/// over `options`: what they break, or why the schema cannot be used. A
+/// document that holds a value the tool cannot carry is not held: its
+/// findings are those values. A finding about one document of several names
+/// it.
+fn against(
+    options: ValidationOptions<'_>,
+    schema: &Value,
+    documents: &[Document],
+) -> Result<Vec<Finding>, String> {
+    let validator = options
+        .with_pattern_options(PatternOptions::fancy_regex().backtrack_limit(BACKTRACK_LIMIT))
+        .build(schema)
+        .map_err(|error| error.to_string())?;
+    let several = documents.len() > 1;
+    let mut found = Vec::new();
+    for (index, document) in documents.iter().enumerate() {
+        let which = if several {
+            format!("document {}, ", index + 1)
+        } else {
+            String::new()
+        };
+        let broken: Vec<Finding> = if document.uncarried.is_empty() {
+            validator
+                .iter_errors(&document.value)
+                .map(|error| {
+                    let path = json_path(error.instance_path());
+                    let message = match error.kind() {
+                        ValidationErrorKind::BacktrackLimitExceeded { .. } => {
+                            undecided(&error, schema)
+                        }
+                        _ => error.to_string(),
+                    };
+                    Finding {
+                        position: document.places.get(&path).copied(),
+                        message: format!("{path}: {message}"),
+                    }
+                })
+                .collect()
+        } else {
+            document.uncarried.clone()
+        };
+        found.extend(broken.into_iter().map(|finding| Finding {
+            message: format!("{which}{}", finding.message),
+            ..finding
+        }));
+    }
+    Ok(found)
+}
+
+/// `documents` against a schema the tool compiles in, which refers to
+/// nothing outside itself, such as the Dependabot schema: held the way a file
+/// is held against the schema it names, so that a finding names its place.
+///
+/// # Errors
+///
+/// Why the schema cannot be used.
+pub fn hold_against(schema: &Value, documents: &[Document]) -> Result<Vec<Finding>, String> {
+    against(jsonschema::options().offline(), schema, documents)
+}
+
+/// What a pattern the engine gave up on is a finding of: the pattern,
+/// where the schema holds it in its own document, and the way to it
+/// from the schema the file names.
+fn undecided(error: &ValidationError<'_>, schema: &Value) -> String {
+    let pattern = schema
+        .pointer(error.schema_path().as_str())
+        .and_then(Value::as_str)
+        .map(|pattern| format!("the pattern {pattern}"));
+    format!(
+        "{} at {} of its schema is not decided: the pattern engine gave up after \
+         {BACKTRACK_LIMIT} steps of backtracking",
+        pattern.unwrap_or_else(|| "a pattern".to_owned()),
+        error.evaluation_path()
+    )
 }
 
 /// What hands the validator every document it does not hold: [`Schemas`],
@@ -337,6 +373,36 @@ fn identifier(value: &Value) -> Option<String> {
 /// An address without its fragment.
 fn whole(address: &str) -> &str {
     address.split('#').next().unwrap_or_default()
+}
+
+/// Bytes without the byte order mark they may open with.
+fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(BOM.as_bytes()).unwrap_or(bytes)
+}
+
+/// Whether the text of a JSON file may hold a top-level `$schema` or `$id`:
+/// it holds one of the two keys as written, or a `\u` escape, which can
+/// spell either. A file that holds none of them is neither held against a
+/// schema nor read as the source of a `$id`, so that a large file without
+/// them, such as a lockfile, is not parsed a second time.
+#[must_use]
+pub fn may_name(text: &str) -> bool {
+    text.contains("\"$schema\"") || text.contains("\"$id\"") || text.contains("\\u")
+}
+
+/// The first part of `path`, from `root`, that is a symbolic link, if any:
+/// links are not followed, wherever they point.
+fn link_in(root: &Path, path: &str) -> Option<String> {
+    let mut at = root.to_path_buf();
+    let mut shown = PathBuf::new();
+    for part in Path::new(path).components() {
+        at.push(part);
+        shown.push(part);
+        if fs::symlink_metadata(&at).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            return Some(shown.to_string_lossy().into_owned());
+        }
+    }
+    None
 }
 
 /// A path as a `file:` URI: each part of it percent-encoded.
@@ -387,11 +453,13 @@ fn decoded(text: &str) -> String {
 
 /// The reference a YAML file names its schema by: the comment
 /// `# yaml-language-server: $schema=<reference>` among the comment lines
-/// before its first key or document marker. [`None`] when it names none.
+/// before its first key. A document marker `---` and directives (`%YAML`)
+/// before it are passed over, and so is a byte order mark. [`None`] when it
+/// names none.
 #[must_use]
 pub fn yaml_reference(text: &str) -> Option<&str> {
-    for line in text.lines().map(str::trim) {
-        if line.is_empty() {
+    for line in text.trim_start_matches(BOM).lines().map(str::trim) {
+        if line.is_empty() || line == "---" || line.starts_with('%') {
             continue;
         }
         let comment = line.strip_prefix('#')?;
@@ -406,69 +474,124 @@ pub fn yaml_reference(text: &str) -> Option<&str> {
     None
 }
 
-/// A JSON or a JSONC file that parses, as one [`Document`]: the value and
-/// where each value of it starts.
+/// A JSON or a JSONC file that parses, as one [`Document`]: the value,
+/// where each value of it starts, and every number the tool cannot carry.
 #[must_use]
 pub fn json_document(text: &str) -> Document {
-    let mut places = BTreeMap::new();
-    let value = jsonc_parser::parse_to_ast(
+    let mut walk = Walk {
+        cursor: Cursor {
+            text,
+            offset: 0,
+            line: 1,
+            column: 1,
+        },
+        document: Document::default(),
+    };
+    if let Some(node) = jsonc_parser::parse_to_ast(
         text,
         &jsonc_parser::CollectOptions::default(),
         &super::json::JSONC,
     )
     .ok()
     .and_then(|parsed| parsed.value)
-    .map_or(Value::Null, |node| {
-        walk(&node, "$".to_owned(), text, &mut places)
-    });
-    Document { value, places }
+    {
+        walk.document.value = walk.value(&node, "$".to_owned());
+    }
+    walk.document
 }
 
-/// A node of the syntax tree as the value it stands for, with the place of
-/// every value in it written into `places`.
-fn walk(
-    node: &ast::Value<'_>,
-    path: String,
-    text: &str,
-    places: &mut BTreeMap<String, (usize, usize)>,
-) -> Value {
-    let value = match node {
-        ast::Value::Object(object) => Value::Object(
-            object
-                .properties
-                .iter()
-                .map(|property| {
-                    let name = property.name.as_str();
-                    let value = walk(&property.value, format!("{path}.{name}"), text, places);
-                    (name.to_owned(), value)
-                })
-                .collect(),
-        ),
-        ast::Value::Array(array) => Value::Array(
-            array
-                .elements
-                .iter()
-                .enumerate()
-                .map(|(index, item)| walk(item, format!("{path}[{index}]"), text, places))
-                .collect(),
-        ),
-        ast::Value::StringLit(string) => Value::String(string.value.to_string()),
-        ast::Value::NumberLit(number) => number.value.parse().map_or(Value::Null, Value::Number),
-        ast::Value::BooleanLit(flag) => Value::Bool(flag.value),
-        ast::Value::NullKeyword(_) => Value::Null,
-    };
-    places.insert(path, place(text, node.range().start));
-    value
+/// The syntax tree of a JSON file read into a [`Document`].
+struct Walk<'t> {
+    cursor: Cursor<'t>,
+    document: Document,
 }
 
-/// The line and the column, both from 1, of a byte offset into `text`.
-fn place(text: &str, offset: usize) -> (usize, usize) {
-    let before = &text[..offset];
-    let start = before.rfind('\n').map_or(0, |at| at + 1);
-    (
-        before.matches('\n').count() + 1,
-        before[start..].chars().count() + 1,
+impl Walk<'_> {
+    /// A node as the value it stands for, with the place of every value in
+    /// it written down. The nodes come in the order they stand in the text.
+    fn value(&mut self, node: &ast::Value<'_>, path: String) -> Value {
+        let place = self.cursor.at(node.range().start);
+        let value = match node {
+            ast::Value::Object(object) => Value::Object(
+                object
+                    .properties
+                    .iter()
+                    .map(|property| {
+                        let name = property.name.as_str();
+                        let value = self.value(&property.value, format!("{path}.{name}"));
+                        (name.to_owned(), value)
+                    })
+                    .collect(),
+            ),
+            ast::Value::Array(array) => Value::Array(
+                array
+                    .elements
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| self.value(item, format!("{path}[{index}]")))
+                    .collect(),
+            ),
+            ast::Value::StringLit(string) => Value::String(string.value.to_string()),
+            ast::Value::NumberLit(number) => {
+                let parsed = number.value.parse::<serde_json::Number>().ok();
+                // An integer serde_json reads as a float has lost digits.
+                let whole = !number.value.contains(['.', 'e', 'E']);
+                if let Some(parsed) = parsed.filter(|parsed| !whole || !parsed.is_f64()) {
+                    Value::Number(parsed)
+                } else {
+                    self.document.uncarried.push(Finding {
+                        position: Some(place),
+                        message: format!("{path}: {}", uncarried(number.value)),
+                    });
+                    Value::Null
+                }
+            }
+            ast::Value::BooleanLit(flag) => Value::Bool(flag.value),
+            ast::Value::NullKeyword(_) => Value::Null,
+        };
+        self.document.places.insert(path, place);
+        value
+    }
+}
+
+/// What a value the tool cannot carry is a finding of.
+#[must_use]
+pub fn uncarried(written: &str) -> String {
+    format!(
+        "the number {written} lies outside what the tool can carry, so the file is not held \
+         against its schema with another value in its stead"
     )
+}
+
+/// Where a byte offset of a text lies, found going forward from the last
+/// one asked for, so that the places of a whole file cost one pass over it.
+struct Cursor<'t> {
+    text: &'t str,
+    offset: usize,
+    line: usize,
+    column: usize,
+}
+
+impl Cursor<'_> {
+    /// The line and the column, both from 1, of `offset`, which is not before
+    /// the last one asked for.
+    fn at(&mut self, offset: usize) -> (usize, usize) {
+        for character in self
+            .text
+            .get(self.offset..offset)
+            .unwrap_or_default()
+            .chars()
+        {
+            if character == '\n' {
+                self.line += 1;
+                self.column = 1;
+            } else {
+                self.column += 1;
+            }
+        }
+        self.offset = self.offset.max(offset);
+        (self.line, self.column)
+    }
 }
 
 /// Whether a file is one of a linter's configuration as the register names
@@ -488,12 +611,14 @@ pub fn is_configuration(register: &Register, file: &str) -> bool {
 }
 
 /// The schema files of the repository the check runs in, collected once for
-/// the run: the `.json` files no `[[exclude]]` entry takes out.
+/// the run: every `.json` file Git tracks, an excluded one as well, since an
+/// `[[exclude]]` entry takes a file out of being checked, not out of being
+/// read.
 pub(super) fn collect(session: &mut Session<'_, '_, '_>) -> Arc<Schemas> {
     let kept: Vec<String> = session
         .context
         .packages
-        .kept
+        .tracked
         .iter()
         .map(ToString::to_string)
         .collect();

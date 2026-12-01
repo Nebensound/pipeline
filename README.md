@@ -392,9 +392,9 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
   file whose `$schema` is the address of a JSON Schema draft is a schema
   itself and is held against that draft's meta-schema. A linter's
   configuration the tool reads, such as `.markdownlint.json`, is judged by its
-  reader, and its `$schema` is passed over. No two `.json` files carry the
-  same `$id` at their top level: each such file is a finding that names the
-  other.
+  reader, and its `$schema` is passed over. The key is found however the text
+  spells it, an escaped `\u0024schema` as well, and it stays part of the value
+  that is held, as an editor holds it.
 
 Every part runs even when one before it failed, so one run shows every finding.
 
@@ -673,16 +673,20 @@ names it ([`unread-configuration`](docs/declaration.md#unread-configuration)).
   from SchemaStore) and validates against itself, without a request. Merge keys
   `<<` are applied first, as YAML 1.1 defines them, so a mapping brought in
   with `<<` counts as part of the mapping that merges it. An unknown
-  key fails the check with the file and the path of the key named, instead of
-  surfacing only after the merge. The Dependabot configuration is held
-  against this schema whatever schema it names itself.
+  key fails the check with the file, the path of the key and its line and
+  column named, instead of surfacing only after the merge. The Dependabot
+  configuration is held against this schema whatever schema it names itself,
+  with its first document, the same way as every other file is held against
+  the schema it names.
 - Every other file that names its schema by the comment
   `# yaml-language-server: $schema=<reference>`, among the comment lines
-  before its first key or document marker, matches that schema, as in
+  before its first key, matches that schema, as in
   [the schema a file names](#the-schema-a-file-names). Each document of the
   file is held against it, with merge keys `<<` applied as for the Dependabot
   configuration; a finding about a document of several names it, such as
-  `document 2, $.name: …`. A linter's configuration the tool reads, such as
+  `document 2, $.name: …`. A document marker `---` and directives such as
+  `%YAML 1.2` before the comment are passed over, and so are a byte order mark
+  and line ends written as CRLF. A linter's configuration the tool reads, such as
   `.markdownlint.yaml` or `.prettierrc`, is judged by its reader, and its
   comment is passed over.
 
@@ -696,14 +700,23 @@ its key `$schema`. So a repository writes no mapping anywhere, and the editor
 reads the same line as the check. The reference resolves without the network,
 and so does every `$ref` in the schema:
 
-- A relative path is the file at that path, seen from the file that names it.
-  One that leaves the repository, through `..` or a link, is a finding and is
-  not read.
+- A relative path is the file at that path, seen from the file that names it;
+  a `$ref` inside a schema is seen from the schema file it stands in. A path
+  that leaves the repository, in whatever spelling (`..`, an encoded
+  `..%2F`, an absolute path, a `file:` address), is a finding decided from the
+  path alone: nothing outside the repository is touched, not even to see
+  whether it exists.
+- Links are not followed. A reference whose path is a symbolic link or goes
+  through one is a finding that says so, inside the repository or out of it,
+  and a `.json` file that is a link is no source of a `$id`.
 - A URL is the `.json` file of the repository that carries it as the `$id` at
   its top level, or the meta-schema of a JSON Schema draft the tool carries
   (draft 4, 6, 7, 2019-09 and 2020-12). The `.json` files of the repository
-  that no `[[exclude]]` entry takes out are read for their `$id` once per run
-  of a check.
+  are read for their `$id` once per run of a check, and only those whose text
+  holds `"$schema"`, `"$id"` or a `\u` escape are parsed for it, so a large
+  lockfile costs nothing more. When two files carry the `$id` a file names,
+  that file gets a finding that names both; two files with one `$id` that
+  nothing names are no finding.
 - A URL nothing resolves is not fetched. The file gets a warning that it was
   not held against that schema, and no other finding; a copy of the schema in
   the repository, a `.json` file with that `$id`, holds the file against it.
@@ -713,18 +726,23 @@ schema without one; patterns are ECMA-262 regular expressions, lookahead
 included. What fails the check, each finding on the file that names the schema:
 a schema file that is missing, unreadable or no usable JSON Schema; a `$ref`
 that resolves to nothing, a URL nothing resolves among them; a reference to a
-part of a schema file (`#/…`), since a file names a whole one; and a value
-that breaks the schema, named by its JSON path with the validator's
-message, at its line and column where the parser marks the value. A value a
-merge key brings in or an alias stands for has no place of its own and is named
-by its path alone. A pattern the engine gives up on, after 1,000,000 steps of
-backtracking for one value, is a finding that names the pattern and where it
-stands, not a run that hangs.
+part of a schema file (`#/…`), since a file names a whole one; a value the
+tool cannot carry, such as a number outside the range it represents, at its
+place, since the file is never held with another value in its stead; and a
+value that breaks the schema, named by its JSON path with the validator's
+message, at its line and column where the parser marks the value, an empty
+list or mapping included. A value a merge key brings in or an alias stands for
+has no place of its own and is named by its path alone. A pattern the engine
+gives up on, after 1,000,000 steps of backtracking for one value, is a finding
+that names the pattern and where it stands, not a run that hangs, also when
+it stands in a schema reached through a `$ref`. The work of the check grows
+with the size of the files and not faster.
 
 `.github/dependabot.yml` is held against the Dependabot schema and
-`.nebensound/repo.toml` against the declaration's, whatever the file names. A
-file an `[[exclude]]` entry takes out is not held against anything, and no
-schema is found in it.
+`.nebensound/repo.toml` against the declaration's, whatever the file names. An
+`[[exclude]]` entry takes a file out of being checked, not out of being read:
+an excluded file is not held against anything, and it can still be the schema
+another file names, by its path or by its `$id`.
 
 ### Linter rules
 

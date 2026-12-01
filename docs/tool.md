@@ -1110,11 +1110,10 @@ which the tool reads and writes, a line such as
 for every call in a workflow run, so `plan`, `files` and the other calls that
 print data print it inside such a stretch there too. Outside a workflow run
 nothing is a command, and text goes out as it is. Prettier names
-no position for a file it finds unformatted, and the schema check of the
-Dependabot configuration a JSON path instead of a line; there the finding
-names the file alone. The check against the schema a file names gives the
-line and column of the value where the parser marks it, and the JSON path
-always.
+no position for a file it finds unformatted; there the finding names the file
+alone. The check against a schema, the Dependabot configuration's and the one
+a file names, gives the JSON path always, and the line and column of the value
+where the parser marks it.
 
 ### The Rust check
 

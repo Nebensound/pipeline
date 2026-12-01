@@ -2,8 +2,7 @@
 //! formatted the way Prettier writes it; every JSON lockfile parses, and so
 //! does `.prettierrc.json5`, which is formatted as well. A file that names its
 //! schema by a string `$schema` at its top level matches that one
-//! ([`schemas`]), unless it is a linter's configuration, and no two files
-//! carry the same `$id`.
+//! ([`schemas`]), unless it is a linter's configuration.
 //!
 //! Whether a file parses, and whether it matches its schema, is the tool's
 //! own judgement: `serde_json` reads
@@ -60,8 +59,7 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
 /// `.json5` file. A finding names the file, and the line and column where the
 /// parser stopped.
 ///
-/// A file that parses and names its schema is held against it, and one that
-/// carries a `$id` is held to carrying it alone.
+/// A file that parses and names its schema is held against it.
 fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
     let mut passed = true;
     let mut commented = 0;
@@ -96,10 +94,9 @@ fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
     passed
 }
 
-/// A file that parses against the schema it names, and the finding that its
-/// `$id` is another file's as well: whether it passed. A file that names no
-/// schema and carries no `$id` needs no schema file, and one that does not
-/// hold either key at all is not read again, such as a large lockfile.
+/// A file that parses against the schema it names: whether it passed. A file
+/// whose text cannot hold a `$schema` ([`schemas::may_name`]) is not parsed
+/// again, such as a large lockfile.
 fn held(
     session: &mut Session<'_, '_, '_>,
     schemas: &mut Option<Arc<Schemas>>,
@@ -107,31 +104,23 @@ fn held(
     bytes: &[u8],
 ) -> bool {
     let text = String::from_utf8_lossy(bytes);
-    if !text.contains("\"$schema\"") && !text.contains("\"$id\"") {
+    if !schemas::may_name(&text) {
         return true;
     }
     let document = schemas::json_document(text.trim_start_matches(BOM));
-    let reference = document
+    let Some(reference) = document
         .value
         .get("$schema")
         .and_then(Value::as_str)
-        .map(str::to_owned);
-    if reference.is_none() && document.value.get("$id").is_none() {
+        .map(str::to_owned)
+    else {
         return true;
-    }
+    };
     let schemas = match schemas {
         Some(schemas) => Arc::clone(schemas),
         None => Arc::clone(schemas.insert(schemas::collect(session))),
     };
-    let mut passed = true;
-    if let Some(finding) = schemas.shared(file) {
-        session.finding(file, &finding);
-        passed = false;
-    }
-    if let Some(reference) = reference {
-        passed &= schemas::report(session, &schemas, file, &reference, &[document]);
-    }
-    passed
+    schemas::report(session, &schemas, file, &reference, &[document])
 }
 
 /// Strict JSON: no comments, no trailing commas, and exactly one value. An

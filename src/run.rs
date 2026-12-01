@@ -460,7 +460,7 @@ const BOM: &str = "\u{feff}";
 
 /// What the tool's own parser finds wrong with a file, and where, when it
 /// says where.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     /// The line and the column, both from 1.
     pub position: Option<(usize, usize)>,

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/schemas/item.json",
+  "type": "object",
+  "required": ["name"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^R(?:[0-9]+)(?![\\s\\S])"
+    },
+    "kind": {
+      "enum": ["rule", "note"]
+    },
+    "level": {
+      "type": "integer"
+    }
+  },
+  "if": {
+    "properties": {
+      "kind": {
+        "const": "rule"
+      }
+    },
+    "required": ["kind"]
+  },
+  "then": {
+    "required": ["level"]
+  }
+}

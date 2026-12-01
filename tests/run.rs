@@ -1395,9 +1395,10 @@ fn every_kind_of_yaml_finding_is_reported() {
          declared before it in its document",
         "::error file=.github/workflows/broken.yaml,line=10,col=3::\"runs-on\" section is missing \
          in job \"test\" [syntax-check]",
-        "::error file=.github/dependabot.yaml::$.updates[0]: Additional properties are not \
-         allowed ('schedules' was unexpected)",
-        "::error file=.github/dependabot.yaml::$.updates[0]: \"schedule\" is a required property",
+        "::error file=.github/dependabot.yaml,line=3,col=5::$.updates[0]: Additional properties \
+         are not allowed ('schedules' was unexpected)",
+        "::error file=.github/dependabot.yaml,line=3,col=5::$.updates[0]: \"schedule\" is a \
+         required property",
         ".github/dependabot.yaml against the Dependabot schema: 2 finding(s).",
         "ShellCheck is not on the search path, so actionlint reads no `run:` script with it",
     ] {
@@ -3204,7 +3205,7 @@ const ITEM_SCHEMA: &str = r#"{
     "id": { "type": "string", "pattern": "^R(?:[0-9]+)(?![\\s\\S])" },
     "kind": { "enum": ["rule", "note"] },
     "level": { "type": "integer" },
-    "list": { "type": "array", "items": { "type": "integer" } }
+    "list": { "type": "array", "minItems": 1, "items": { "type": "integer" } }
   },
   "if": { "properties": { "kind": { "const": "rule" } }, "required": ["kind"] },
   "then": { "required": ["level"] }
@@ -3229,6 +3230,14 @@ fn a_yaml_file_is_held_against_the_schema_it_names() {
             &format!("{names}name: a\nid: R12\nkind: rule\nlevel: 1\n"),
         )
         .file("items/empty.yaml", names)
+        .file(
+            "items/empty-list.yaml",
+            &format!("{names}name: a\nlist: []\nm: {{}}\n"),
+        )
+        .file(
+            "items/marker.yaml",
+            &format!("%YAML 1.2\n---\n{names}name: a\nlist: []\nlevel: .inf\n"),
+        )
         .file(
             "items/several.yaml",
             &format!("{names}name: a\nlist: [1, x]\n---\nname: 1\n"),
@@ -3259,8 +3268,10 @@ fn a_yaml_file_is_held_against_the_schema_it_names() {
         ".github/dependabot.yml",
         ".prettierrc",
         "items/broken.yaml",
+        "items/empty-list.yaml",
         "items/empty.yaml",
         "items/keys.yaml",
+        "items/marker.yaml",
         "items/loads.yaml",
         "items/several.yaml",
         "items/valid.yaml",
@@ -3284,6 +3295,14 @@ fn a_yaml_file_is_held_against_the_schema_it_names() {
          \"string\"",
         "items/keys.yaml against its schema ../schemas/any.json: 0 finding(s).",
         "::error file=items/empty.yaml::$: null is not of type \"object\"",
+        // An empty list has the place of its start.
+        "::error file=items/empty-list.yaml,line=3,col=7::$.list: [] has less than 1 item",
+        // Past a directive and a document marker; a number the tool cannot
+        // carry keeps the document from being held at all.
+        "::error file=items/marker.yaml,line=6,col=8::$.level: the number .inf lies outside \
+         what the tool can carry, so the file is not held against its schema with another value \
+         in its stead",
+        "items/marker.yaml against its schema ../schemas/item.json: 1 finding(s).",
         "items/valid.yaml against its schema ../schemas/item.json: 0 finding(s).",
         "::error file=items/loads.yaml,line=3,col=7::not valid YAML: Boolean(true): duplicated \
          key in mapping",
@@ -3299,10 +3318,21 @@ fn a_yaml_file_is_held_against_the_schema_it_names() {
     // as before, whatever schema they name.
     assert!(!text.contains("missing.json"), "{text}");
     assert!(!text.contains("plain.yaml against"), "{text}");
+}
 
-    // A file that names a URL nothing resolves passes with its warning.
+#[test]
+fn a_yaml_file_that_names_a_url_nothing_resolves_passes_with_its_warning() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file(
+            "url.yaml",
+            "# yaml-language-server: $schema=https://example.org/nowhere.json\na: 1\n",
+        )
+        .file("plain.yaml", "a: 1\n");
     let (code, text) = fixture.run(Check::Yaml, &["url.yaml"], true);
     assert_eq!(code, 0, "{text}");
+    assert!(text.contains("::warning file=url.yaml::not held"), "{text}");
     // Without a file that names a schema, no schema file is looked for.
     let (code, text) = fixture.run(Check::Yaml, &["plain.yaml"], true);
     assert_eq!(code, 0, "{text}");
@@ -3332,6 +3362,10 @@ fn a_json_file_is_held_against_the_schema_it_names() {
         )
         .file("same-a.json", same)
         .file("same-b.json", same)
+        .file(
+            "names-same.json",
+            "{\"\\u0024schema\": \"https://example.org/same.json\"}\n",
+        )
         .file(".markdownlint.json", "{\"$schema\": \"missing.json\"}\n")
         .file(
             "nested.json",
@@ -3344,6 +3378,7 @@ fn a_json_file_is_held_against_the_schema_it_names() {
         "nested.json",
         "only-id.json",
         "plain.json",
+        "names-same.json",
         "same-a.json",
         "same-b.json",
         "schemas/item.json",
@@ -3362,10 +3397,11 @@ fn a_json_file_is_held_against_the_schema_it_names() {
         "valid.jsonc against its schema schemas/item.json: 0 finding(s).",
         "schemas/item.json against its schema https://json-schema.org/draft/2020-12/schema: 0 \
          finding(s).",
-        "::error file=same-a.json::its `$id` https://example.org/same.json is the `$id` of \
-         same-b.json as well: a schema is found by its `$id`, so no two files carry the same",
-        "::error file=same-b.json::its `$id` https://example.org/same.json is the `$id` of \
-         same-a.json as well: a schema is found by its `$id`, so no two files carry the same",
+        // Two files with one `$id` are a finding only where a file names it,
+        // here by an escaped `$schema`.
+        "::error file=names-same.json::the `$id` https://example.org/same.json is carried by \
+         more than one file, same-a.json, same-b.json: a schema is found by its `$id`, so none \
+         of them is",
     ] {
         has(&text, line);
     }
@@ -3373,4 +3409,5 @@ fn a_json_file_is_held_against_the_schema_it_names() {
     assert!(!text.contains("only-id.json against"), "{text}");
     assert!(!text.contains("plain.json against"), "{text}");
     assert!(!text.contains("nested.json against"), "{text}");
+    assert!(!text.contains("::error file=same-"), "{text}");
 }

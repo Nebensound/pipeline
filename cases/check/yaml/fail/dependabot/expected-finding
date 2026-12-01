@@ -1,1 +1,1 @@
-::error file=.github/dependabot.yml::*'schedules' was unexpected*
+::error file=.github/dependabot.yml,line=*::*'schedules' was unexpected*
