@@ -457,7 +457,9 @@ phase 0 reads into its own checkout, packages and puts the files back, as on
 A scheduled run starts every Monday at 04:23 UTC on the commit at the head of
 `main`. Between two runs at the same pin, the runner image, the actions pinned
 to a major version and the data of the day can move, and a weekly run finds
-that in a repository nobody touches. It runs every job a push to `main` runs
+that in a repository nobody touches. In a public repository GitHub switches the
+schedule off after 60 days without activity, which scheduled runs do not count
+as; it runs again once someone enables the workflow or pushes. It runs every job a push to `main` runs
 but Publish: Declare, the checks, and the builds by the rules of a push, so a
 unit that gets a version in this run is built, and `Check`. Nothing is
 published, since Publish runs only after a push to `main`. A run started by

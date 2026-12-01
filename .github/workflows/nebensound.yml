@@ -18,9 +18,9 @@ name: nebensound
 #
 # The caller's job grants contents: write, pull-requests: read,
 # id-token: write, packages: write, attestations: write, deployments: write,
-# pages: write and actions: read, and hands on the repository's secrets
-# (`secrets: inherit`); the caller itself keeps contents: read. No job here
-# reads a secret, so none reaches a step. Every job here
+# pages: write and actions: read, and hands on the repository's credentials
+# (the inherit line of the caller file); the caller itself keeps contents: read.
+# No job here reads a credential, so none reaches a step. Every job here
 # asks only for what it needs, and a permission no built job needs is asked
 # for by none. The list is wider than today's jobs because a called workflow
 # never gets more than its caller grants, and a job that asks for more keeps

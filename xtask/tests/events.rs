@@ -81,8 +81,10 @@ fn a_scheduled_run_has_a_group_of_its_own_outside_the_release_queue() {
 #[test]
 fn no_job_reads_a_secret() {
     // The caller hands the repository's secrets on, and a secret reaches a
-    // job only where the workflow names it. Neither the workflow nor an action
-    // it calls names one.
+    // job only where the workflow names it. The word does not occur in the
+    // workflow or in an action it calls, in any spelling or case: that rules
+    // out `secrets.X`, `secrets[..]`, `toJSON(secrets)`, a bare `secrets` and
+    // a `secrets:` key that hands everything on to a further workflow.
     let mut files = vec![".github/workflows/nebensound.yml".to_owned()];
     for action in
         fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/actions")).unwrap()
@@ -91,9 +93,13 @@ fn no_job_reads_a_secret() {
         files.push(format!(".github/actions/{name}/action.yml"));
     }
     for file in &files {
-        let text = text(file);
-        assert!(!text.contains("secrets."), "{file}");
-        assert!(!text.contains("secrets["), "{file}");
+        for (number, line) in text(file).lines().enumerate() {
+            assert!(
+                !line.to_lowercase().contains("secrets"),
+                "{file}:{}: {line}",
+                number + 1
+            );
+        }
     }
     assert!(files.len() > 1, "{files:?}");
 }

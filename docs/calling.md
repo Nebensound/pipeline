@@ -92,7 +92,9 @@ delays them. The run checks the head of `main` as a push to
 `main` does and builds what gets a version, publishes nothing and stays out of
 the release queue, so a repository nobody touches still learns within a week
 when the runner image, an action pinned to a major version or the data of the
-day moved under it. `workflow_dispatch` starts the same run by hand, without
+day moved under it. GitHub switches a schedule off in a public repository after
+60 days without activity in it, and scheduled runs do not count as activity; the
+schedule runs again once someone enables the workflow or pushes. `workflow_dispatch` starts the same run by hand, without
 inputs, on the branch it is started on; on any branch but `main` it resolves
 no version and builds nothing, as a push to a pre-branch.
 
