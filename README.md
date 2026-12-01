@@ -34,8 +34,8 @@ machine, on GitHub Actions from the runner image.
 
 ## Status
 
-`v0.1.0` is the first version meant for callers. Below `1.0.0` a breaking
-change raises the minor version and every other change the patch (see
+`v0.1.0` is the first version meant for callers. From `v0.1.0` until `1.0.0` a
+breaking change raises the minor version and every other change the patch (see
 [How a version is resolved](docs/declaration.md#how-a-version-is-resolved)).
 The code arrives piece by piece; the open issues and milestones show what comes
 next.
