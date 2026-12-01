@@ -1,5 +1,5 @@
-//! `nebensound-repo build`: one build of one unit, the way its building block
-//! runs it in the unit's job of the Build phase.
+//! `nebensound-repo build`: one build of one unit, the way the job of a build
+//! entry runs it ([`crate::entry::Work::Build`]).
 //!
 //! The call has the shape of `run`: `build <build> <unit>`, the build as the
 //! register names it and the unit's path as the plan names it. The unit has to
@@ -7,7 +7,9 @@
 //! runs. What a build needs it works out from the repository at the commit of
 //! the run: the version writers have run before it in the same job, so the
 //! files carry the version of the run. What it hands on, it names as outputs
-//! of the step (`GITHUB_OUTPUT`), for the action that uploads the artifact.
+//! of the step (`GITHUB_OUTPUT`), the same two for every build: `artifact`,
+//! the name of the artifact, and `path`, its one file, for the generic step
+//! that uploads it.
 //!
 //! The gate decides, as for `run`: a call outside a workflow run opens with the
 //! line that says so ([`crate::run::OUTSIDE`]). A build starts Cargo and the

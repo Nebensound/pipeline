@@ -502,7 +502,7 @@ fn every_step_runs_in_its_order_and_names_the_artifact() {
     assert!(!text.contains("failed"), "{text}");
     assert_eq!(
         fixture.outputs(),
-        format!("artifact={artifact}\narchive={}\n", archived.display())
+        format!("artifact={artifact}\npath={}\n", archived.display())
     );
     // What the binary printed went into a file of its own, which goes again.
     assert_eq!(fs::read_dir(fixture.base().join("tmp")).unwrap().count(), 0);
@@ -932,4 +932,98 @@ fn without_a_plan_a_pull_request_is_read_from_the_event_as_the_plan_reads_it() {
     assert_eq!(code, 2, "{text}");
     assert!(text.contains("NEBENSOUND_PULL_REQUEST is \"x\""), "{text}");
     assert_eq!(outputs, "");
+}
+
+#[test]
+fn the_job_of_a_build_entry_writes_the_version_of_the_run_and_builds_with_it() {
+    let fixture = Fixture::new();
+    let register = Register::builtin().unwrap();
+    let targets = &register
+        .build
+        .iter()
+        .find(|(name, _)| name.as_str() == "cargo-release")
+        .unwrap()
+        .1
+        .targets;
+    let Ok(target) = target_for(targets, &Machine::current()) else {
+        // A machine the register builds for no target, such as Linux on ARM,
+        // has its refusal tested above.
+        return;
+    };
+    // A pull request, checked out as GitHub checks one out: the merge
+    // commit, detached.
+    let git = &fixture.git;
+    git.run(&["checkout", "--quiet", "-b", "topic"]);
+    git.write(&[(
+        "app/Cargo.toml",
+        "[package]\nname = \"app\" # with a main\n",
+    )]);
+    git.commit("wip");
+    git.run(&["checkout", "--quiet", "--detach", "main"]);
+    git.run(&[
+        "merge",
+        "--quiet",
+        "--no-ff",
+        "--message",
+        "Merge topic",
+        "topic",
+    ]);
+    let root = fixture.root().display().to_string();
+    let message = "feat: give the app a main";
+    let (plan, code) = call_with(
+        &[
+            "nebensound-repo",
+            "-C",
+            &root,
+            "plan",
+            "--pull-request",
+            "4",
+            "--message",
+            message,
+        ],
+        &[],
+        Output::Elsewhere,
+    );
+    assert_eq!(code, 0, "{plan}");
+    let parsed: Value = serde_json::from_str(&plan).unwrap();
+    let version = parsed["versions"][1]["version"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(version.ends_with("-pr.4"), "{version}");
+    // The binary prints the version of the run: the one the call resolves
+    // from the history for the pull request, as Declare does, with no plan
+    // handed in.
+    fixture.mark("binary", &format!("#!/bin/sh\necho \"app {version}\"\n"));
+    let entry = json!({"entry": "build", "build": "cargo-release", "unit": "app",
+                       "target": target, "job": format!("Build component app ({target})"),
+                       "runs-on": targets[target], "fetch-depth": 0});
+    let search_path = fixture.search_path();
+    let outputs = fixture.base().join("outputs");
+    let home = fixture.base().join("home");
+    let (text, code) = call_with(
+        &["nebensound-repo", "-C", &root, "job", &entry.to_string()],
+        &[
+            ("PATH", search_path.to_str().unwrap()),
+            ("HOME", home.to_str().unwrap()),
+            ("GITHUB_OUTPUT", outputs.to_str().unwrap()),
+            ("NEBENSOUND_PULL_REQUEST", "4"),
+            ("NEBENSOUND_TITLE", message),
+        ],
+        Output::Workflow,
+    );
+    assert_eq!(code, 0, "{text}");
+    let manifest = fs::read_to_string(fixture.root().join("app/Cargo.toml")).unwrap();
+    assert!(
+        manifest.contains(&format!("version = \"{version}\"")),
+        "{manifest}"
+    );
+    assert!(
+        fixture
+            .outputs()
+            .starts_with(&format!("artifact=executable-app@{version}@")),
+        "{}",
+        fixture.outputs()
+    );
+    assert!(fixture.outputs().contains(&format!("@{target}\npath=")));
 }

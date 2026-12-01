@@ -18,7 +18,7 @@ the API, are what the files say.
 | File                                                                   | What it is                                                                        | State                 |
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------- |
 | [`version-tags.json`](version-tags.json)                               | Version tags `v*` and `*-v*` are never moved or deleted.                          | live since 2026-11-24 |
-| [`required-checks.json`](required-checks.json)                         | The default branch needs `Check` and `Build`.                                     | live since 2026-11-24 |
+| [`required-checks.json`](required-checks.json)                         | The default branch needs `Check`.                                                 | live since 2026-11-24 |
 | [`grundschutz-standard-branch.json`](grundschutz-standard-branch.json) | The existing ruleset on the default branch: pull request, squash or merge commit. | live since 2026-11-24 |
 | [`conditions-central.json`](conditions-central.json)                   | Which repositories the two rulesets of the pipeline bind.                         | live since 2026-11-24 |
 | [`conditions-active.json`](conditions-active.json)                     | Which repositories the existing ruleset binds.                                    | live                  |
@@ -82,12 +82,12 @@ the protection is the review of the pull request that raises a caller's pin.
 
 ### `required-checks`
 
-On the default branch: `nebensound / Check` and `nebensound / Build` must have
-passed, reported by GitHub Actions, with no bypass, administrators included.
-Why exactly these two names is in [the phases](../phases.md#check-names); the
-preparing job `nebensound / Declare`, which reports the versions, is part of
-what both sum up, so a failure there fails both. "Branch must be up to date"
-stays off.
+On the default branch: `nebensound / Check` must have passed, reported by
+GitHub Actions, with no bypass, administrators included. Why exactly this one
+name is in [the phases](../phases.md#check-names); it sums up the preparing job
+`nebensound / Declare`, which reports the versions, the jobs of the checks and
+the jobs of the builds, so a failure in any of them fails it. "Branch must be
+up to date" stays off.
 
 It protects against a change entering the default branch without the pipeline
 having versioned, checked and built it. Measured on the test repository while
@@ -95,7 +95,7 @@ the ruleset still named three checks: an administrator, who bypasses the
 existing ruleset, could not merge a pull request before its checks had passed
 ("3 of 3 required status checks are expected").
 
-Live since 2026-11-24, at first with `nebensound / Version` as a third name.
+Live since 2026-11-24.
 Dropping a required name that the workflow of a pull request no longer reports
 needs this order, since the pull request that drops the job waits for the name
 and cannot merge before: the pull request is green on its own names and
@@ -243,13 +243,9 @@ gh api --paginate "orgs/$org/properties/values" \
         | .repository_name' |
   while read -r repo; do
     branch="$(gh api "repos/$org/$repo" --jq .default_branch)"
-    found=0
-    for job in Check Build; do
-      count="$(gh api "repos/$org/$repo/commits/$branch/check-runs?app_id=15368&check_name=nebensound%20%2F%20$job" \
-        --jq .total_count 2>/dev/null)"
-      [ "${count:-0}" -gt 0 ] && found=$((found + 1))
-    done
-    [ "$found" -eq 2 ] || echo "$repo"
+    count="$(gh api "repos/$org/$repo/commits/$branch/check-runs?app_id=15368&check_name=nebensound%20%2F%20Check" \
+      --jq .total_count 2>/dev/null)"
+    [ "${count:-0}" -gt 0 ] || echo "$repo"
   done
 ```
 
@@ -423,9 +419,8 @@ Done, as the API shows on 2026-11-25:
   changed `grundschutz-standard-branch.json` with `conditions-active.json`,
   applied on 2026-11-24; each reads back identical to its file and fragment as
   in [Applying and reading back](#applying-and-reading-back).
-- `required-checks` with the two names `nebensound / Check` and
-  `nebensound / Build`, applied with `-X PUT` right before `Version` became a
-  step of the preparing job, and read back.
+- `required-checks` with the one name `nebensound / Check`, applied with `-X PUT`
+  and read back.
 - [The one-time step](#the-one-time-step): its listing is empty.
 - This repository, `Nebensound/pipeline`, switched: it carries `central` and
   has no ruleset of its own; the rules of its default branch come from the

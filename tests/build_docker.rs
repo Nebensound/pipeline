@@ -620,7 +620,7 @@ fn removed_and_handed_on(fixture: &Fixture, dir: &Path, artifact: &str) {
     assert_eq!(left, ["image.tar"]);
     assert_eq!(
         fixture.outputs(),
-        format!("artifact={artifact}\nimage={}\n", image.display())
+        format!("artifact={artifact}\npath={}\n", image.display())
     );
     assert_eq!(
         fs::read_to_string(fixture.base().join("summary")).unwrap(),
@@ -722,7 +722,7 @@ fn what_keeps_the_image_from_being_found_is_named() {
             &run,
             "Find the image of the unit",
             &format!(
-                "::error::build-docker builds and starts images for linux/amd64 only, on the \
+                "::error::the build docker builds and starts images for linux/amd64 only, on the \
                  machine itself, and this one is {this}."
             ),
         );

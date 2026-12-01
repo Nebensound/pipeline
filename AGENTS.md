@@ -1,8 +1,8 @@
 # Contribution Rules
 
-This repository is Nebensound's central pipeline: one reusable workflow, its
-building blocks, and the tool `nebensound-repo` that reads a repository's
-declaration. Every repository that calls it runs its code, so a change here
+This repository is Nebensound's central pipeline: one reusable workflow, the
+actions it is built from, and the tool `nebensound-repo` that reads a
+repository's declaration. Every repository that calls it runs its code, so a change here
 changes what every caller runs. These rules apply to every change, whoever or
 whatever writes it.
 
@@ -47,31 +47,30 @@ the issue that changes it, or says that none exists yet.
    checks; the review of the change does that. Annotations are a reading aid,
    not proof.
 
-## Checks and building blocks
+## Checks, builds and version writers
 
-- A check is an entry of the register, code of the tool and its test cases. It
-  has no building block and no step of its own: the jobs of the checks run the
-  entries the preparing job hands on, each the same call of the tool, and the
-  register says on which side a check is (`kind`). A check added to the
-  register and the tool changes no workflow file.
-- A building block performs **one step** and is named after its register entry
-  with the category in front: `version-<writer>`, `build-<name>`,
-  `publish-<target>`. It is never named after a preset: nobody executes a
-  preset. Today the version writers and the builds have blocks; they are cut
-  like the checks with #232.
+- A check, a build and a version writer are each an entry of the register,
+  code of the tool and its test cases. None has a building block or a step of
+  its own: the jobs of the checks and of the builds run the entries the
+  preparing job hands on, each the same call of the tool, and the register
+  says on which side a check is (`kind`). A check or a build added to the
+  register and the tool changes no workflow file. A publish target is carried
+  out by the tool's release stage, in the job `Publish`.
 - A check, a build, a version writer or a publish target that does not exist
   yet fails by name instead of being left out. A missing one reports nothing
   and leaves a pull request without a signal.
-- A check arrives with its test cases, in a folder of its own: at least one
-  passing and one failing case under `cases/check/<name>/pass/` and
-  `cases/check/<name>/fail/`. A building block arrives with its cases under
-  `tests/pass/` and `tests/fail/` beside its `action.yml`. Each failing case
-  names the finding it must produce (see
-  [the README](README.md#test-cases-of-the-checks-and-the-building-blocks)).
+- A check, a build and a version writer arrive with their test cases, in a
+  folder of their own named after the register's category: at least one
+  passing and one failing case under `cases/<category>/<name>/pass/` and
+  `cases/<category>/<name>/fail/`, such as `cases/check/json/` or
+  `cases/build/docker/`. Each failing case names the finding it must produce
+  (see
+  [the README](README.md#test-cases-of-the-checks-the-builds-and-the-version-writers)).
   The gate runs them on every pull request through `cargo xtask check --all`,
-  never through `cargo test`, so the cases are the proof that a check or a
-  block works; a run linked once in the pull request that adds it is not
-  needed. A change to what a check or a block finds changes its cases with it.
+  never through `cargo test`, so the cases are the proof that a check, a build
+  or a version writer works; a run linked once in the pull request that adds
+  it is not needed. A change to what one of them finds changes its cases with
+  it.
 
 ## The tool
 

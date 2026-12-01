@@ -3,8 +3,7 @@ description: >-
   Reads the declaration of the calling repository, resolves it and checks it
   against what the repository holds: phase 0 of the pipeline. Reports the
   versions, holds them against the records on a pull request, and hands on
-  the entries of the jobs of the checks, the matrix of the builds and the
-  plan.
+  the entries of the jobs of the checks and of the jobs of the builds.
 
 # No inputs. What a repository is stands in its .nebensound/repo.toml, and this
 # action reads it there.
@@ -15,14 +14,6 @@ description: >-
 # every later job of the run takes the same tool from.
 
 outputs:
-  plan:
-    description: >-
-      Which unit runs which check, as one line of JSON (`nebensound-repo plan`),
-      with the versions a pull request's merge would get on a pull request:
-      what the version writers and the builds take their versions from.
-      Empty when phase 0 or the versions found errors: then nothing is to be
-      started.
-    value: ${{ steps.phase0.outputs.plan }}
   entries:
     description: >-
       The entries of the jobs of the checks, as one line of JSON: one for all
@@ -34,9 +25,10 @@ outputs:
     value: ${{ steps.phase0.outputs.entries }}
   builds:
     description: >-
-      The units of the plan that build in this run, each with the version
-      writers it selects, as one line of JSON: the matrix of the jobs of the
-      builds. Empty when phase 0 or the versions found errors.
+      The entries of the jobs of the builds, as one line of JSON: one per unit
+      that builds in this run, and for a build with targets one per target,
+      each with the name of its job, its runner and the depth of its checkout.
+      Empty when phase 0 or the versions found errors.
     value: ${{ steps.phase0.outputs.builds }}
 
 runs:
@@ -46,9 +38,9 @@ runs:
     # repository, then the versions as a table into the log and the summary of
     # the run (on a pull request held against the records, after a push to a
     # pre-branch the sentence why there is none), the plan, a change of the
-    # audience on a pull request, the excluded packages, the entries of the
-    # checks and the matrix of the builds, as `nebensound-repo declare`
-    # describes them. In a run the tool reports
+    # audience on a pull request, the excluded packages, and the entries of
+    # the checks and of the builds, as `nebensound-repo declare` describes
+    # them. In a run the tool reports
     # every finding of phase 0 as an annotation.
     #
     # The repository's name, default branch and visibility are not declared:

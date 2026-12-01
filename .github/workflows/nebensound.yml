@@ -3,10 +3,10 @@ name: nebensound
 # The one workflow a repository calls. No inputs: what the repository is stands
 # in its .nebensound/repo.toml.
 #
-# The preparing job (Declare: phase 0 and the versions), the jobs of the checks
-# and their closing job (Check), the builds (Build) and, after a push to main,
-# the release stage on main (Publish). The preparing job decides which jobs
-# start: when it fails, nothing starts, and Check and Build fail.
+# The preparing job (Declare: phase 0 and the versions), the jobs of the checks,
+# the jobs of the builds, the closing job (Check) and, after a push to main, the
+# release stage on main (Publish). The preparing job decides which jobs start:
+# when it fails, nothing starts, and Check fails.
 #
 # The caller starts it on a pull request (opened, synchronize, reopened and
 # edited) and on a push to main, pre or pre-*. A run of `edited` is a run like
@@ -72,16 +72,13 @@ jobs:
     # start from. It writes nothing and tags nothing. When it fails, it hands
     # nothing on and nothing starts.
     #
-    # The entries of the jobs of the checks, the matrix of the builds, and the
-    # whole plan, for what still needs the versions in a job whose checkout
-    # holds no history: the version writers and the builds. A job of the
-    # checks works out its versions itself. A matrix cannot leave out an
-    # entry, so only the builds of this run go on (see `nebensound-repo
+    # The entries of the jobs of the checks and those of the jobs of the
+    # builds. Every job works out its versions itself. A matrix cannot leave
+    # out an entry, so only the builds of this run go on (see `nebensound-repo
     # declare`).
     outputs:
       entries: ${{ steps.phase0.outputs.entries }}
       builds: ${{ steps.phase0.outputs.builds }}
-      plan: ${{ steps.phase0.outputs.plan }}
 
     steps:
       # The whole history, every branch and every tag: phase 0 reads the
@@ -186,154 +183,112 @@ jobs:
           NEBENSOUND_BODY: ${{ github.event.pull_request.body }}
         run: nebensound-repo -C "$GITHUB_WORKSPACE" job "$ENTRY"
 
-  # The one name a ruleset can require for the checks. The jobs of the checks
-  # are a matrix whose names change with the repository; this job gathers them
-  # into one result. It runs whatever happened before it, and passes only when
-  # Declare passed and every job of the checks passed: a ruleset counts a
-  # skipped required check as passed, and the jobs of the checks are never
-  # left out by design. It does not repeat which check failed: the job that
-  # failed stands in the list of the run, and Check files writes its table of
-  # check by unit into the summary. It checks nothing out and reads nothing of
-  # the repository, only the results of the jobs it waits for.
-  check:
-    name: Check
-    needs:
-      - declare
-      - checks
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    steps:
-      # The released binary, as in Declare; else from the cache Declare
-      # filled, and built here only when it misses.
-      - name: Get the tool
-        uses: $/.github/actions/tool
-        with:
-          commit: ${{ job.workflow_sha }}
-          repository: ${{ job.workflow_repository }}
-
-      - name: Gather the checks
-        env:
-          DECLARE: ${{ needs.declare.result }}
-          CHECKS: ${{ needs.checks.result }}
-        run: nebensound-repo gather checks --declare "$DECLARE" --checks "$CHECKS"
-
-  # One job per build of this run, as Declare names them: one per unit that
-  # builds, and for a build whose register entry lists targets one per target,
-  # on the runner the register names for it. Declare gives each its name, with
-  # the target in it, and its runner. Each starts only when Check passed:
-  # nothing is built from a tree that failed. The condition names the results
-  # it waits for itself, so that what keeps a build from starting stands in
-  # one place.
+  # The jobs of the builds: one per entry Declare hands on, each the same call
+  # of the tool with its entry, as a job of the checks. One per unit that
+  # builds in this run, and for a build whose register entry lists targets one
+  # per target, on the runner the register names beside it. The workflow names
+  # no build: a build added to the register and the tool changes nothing here.
   #
-  # The job first writes the unit's version with each version writer it
-  # selects, and then builds. A unit starts one build, so one of the build steps
-  # runs, switched by the build it implements. `uses:` takes no expression, so
-  # every building block is named here:
+  # They start only when Declare and every job of the checks passed: nothing
+  # is built from a tree whose checks failed. A build nobody has written yet
+  # fails the job Check files by name, so no build starts after it. When the
+  # matrix is empty, as after a push to a pre-branch, this job is skipped. The
+  # condition names the results it waits for itself, so that what keeps a
+  # build from starting stands in one place.
   #
-  #   - name: <writer>
-  #     if: ${{ contains(matrix.writers, '<writer>') }}
-  #     uses: $/.github/actions/version-<writer>
-  #     with:
-  #       plan: ${{ needs.declare.outputs.plan }}
-  #
-  #   - name: <build>
-  #     if: ${{ matrix.build == '<build>' }}
-  #     uses: $/.github/actions/build-<build>
-  #     with:
-  #       working-directory: ${{ matrix.path }}
-  #
-  # A build that takes the unit's version of the run also gets
-  # `plan: ${{ needs.declare.outputs.plan }}`, and nothing else. A build with
-  # targets gets no target: the tool builds for the target of the machine it
-  # runs on, which is the runner Declare chose for that target.
-  #
-  # Neither runs after a step that failed: a build from versions that were not
-  # written would hand on the wrong artifact. Each build block adds its step
-  # below and its name to the list `WRITTEN_BUILDS` in "Not written yet"; a
-  # version writer the tool does not carry out fails the job Check files, and
-  # with it Check, before any build starts. `cargo xtask check` fails until the
-  # register, the blocks and these steps agree.
+  # Each job holds a token that only reads, and none gets a secret: a build
+  # runs code of the repository. No cache: what is built here is the artifact
+  # a release hands on, and a cache that a pull request can write has no
+  # business in it. Each job runs to its end whatever another found, so that
+  # one run shows every build that fails.
   builds:
     name: ${{ matrix.job }}
     needs:
       - declare
-      - check
+      - checks
     if: >-
       ${{ !cancelled()
       && needs.declare.result == 'success'
-      && needs.check.result == 'success'
+      && needs.checks.result == 'success'
       && needs.declare.outputs.builds != '[]' }}
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 60
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.declare.outputs.builds) }}
 
     steps:
+      # The whole history: the call resolves the unit's version of the run
+      # from it, as Declare does.
       - name: Check out the calling repository
         uses: actions/checkout@v7
         with:
+          fetch-depth: ${{ matrix.fetch-depth }}
           persist-credentials: false
 
-      # The released binary for the runner's system, as in Declare; the
-      # version writers call it. Where there is none, from the cache Declare
-      # filled; on a runner of another system or image, such as a target's
-      # macOS runner, Declare's build does not fit, and the first job there
-      # builds the tool and keeps it in the cache for the next.
+      # The released binary for the runner's system, as in Declare. Where
+      # there is none, from the cache Declare filled; on a runner of another
+      # system or image, such as a target's macOS runner, Declare's build does
+      # not fit, and the first job there builds the tool and keeps it in the
+      # cache for the next.
       - name: Get the tool
         uses: $/.github/actions/tool
         with:
           commit: ${{ job.workflow_sha }}
           repository: ${{ job.workflow_repository }}
 
-      # A build the register knows and nobody has written yet fails by name, as
-      # a check does, so that a pull request says what is missing.
-      - name: Not written yet
+      # The entry reaches the tool as one argument, through the environment
+      # and never written into the script, and the tool refuses it unless the
+      # builds of this commit hold exactly that entry. So do the pull
+      # request's number, title and description, from which the call reads
+      # the pull request's squash merge, as Declare does. The call sets up the
+      # programs of the build, writes the unit's version with the version
+      # writers it selects and builds, each only after the one before passed,
+      # and names what it built as the outputs `artifact` and `path`.
+      - name: Run the entry
+        id: entry
         env:
-          BUILD: ${{ matrix.build }}
-          WRITTEN_BUILDS: '["cargo-package", "cargo-release", "docker"]'
-          UNIT_PATH: ${{ matrix.path }}
-        run: nebensound-repo unwritten build --unit="$UNIT_PATH" --planned "$BUILD" --written "$WRITTEN_BUILDS"
+          ENTRY: ${{ toJSON(matrix) }}
+          NEBENSOUND_PULL_REQUEST: ${{ github.event.pull_request.number }}
+          NEBENSOUND_TITLE: ${{ github.event.pull_request.title }}
+          NEBENSOUND_BODY: ${{ github.event.pull_request.body }}
+        run: nebensound-repo -C "$GITHUB_WORKSPACE" job "$ENTRY"
 
-      - name: cargo
-        if: ${{ contains(matrix.writers, 'cargo') }}
-        uses: $/.github/actions/version-cargo
+      # What the build made, handed on as an artifact of the run, under the
+      # name and from the file the tool names. Overwrite: a name is unique per
+      # unit, version, commit and target, so the only artifact this can
+      # replace is the one an earlier attempt of the same job left in this
+      # run, and a re-run must not fail on it. Every product is compressed
+      # already or holds compressed layers.
+      - name: Hand the product on
+        uses: actions/upload-artifact@v7
         with:
-          plan: ${{ needs.declare.outputs.plan }}
+          name: ${{ steps.entry.outputs.artifact }}
+          path: ${{ steps.entry.outputs.path }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
 
-      - name: cargo-package
-        if: ${{ matrix.build == 'cargo-package' }}
-        uses: $/.github/actions/build-cargo-package
-        with:
-          working-directory: ${{ matrix.path }}
-
-      - name: cargo-release
-        if: ${{ matrix.build == 'cargo-release' }}
-        uses: $/.github/actions/build-cargo-release
-        with:
-          working-directory: ${{ matrix.path }}
-          plan: ${{ needs.declare.outputs.plan }}
-
-      - name: docker
-        if: ${{ matrix.build == 'docker' }}
-        uses: $/.github/actions/build-docker
-        with:
-          working-directory: ${{ matrix.path }}
-          plan: ${{ needs.declare.outputs.plan }}
-
-  # The one name a ruleset can require for the builds, gathered like Check. When
-  # nothing builds in this run, as after a push to a pre-branch, it is green and
-  # says so, whatever Check found. Otherwise it passes only when Check passed: a
-  # build that never started because a check failed is no success. Like Check
-  # it checks nothing out.
-  build:
-    name: Build
+  # The one name a ruleset requires. The jobs of the checks and of the builds
+  # are matrices whose names change with the repository; this job gathers them
+  # into one result. It runs whatever happened before it, and passes only when
+  # Declare passed, every job of the checks passed, and every job of the
+  # builds passed or nothing builds in this run, as after a push to a
+  # pre-branch: a ruleset counts a skipped required check as passed, and the
+  # jobs of the checks are never left out by design. It does not repeat which
+  # check or build failed: the job that failed stands in the list of the run,
+  # and Check files writes its table of check by unit into the summary. It
+  # checks nothing out and reads nothing of the repository, only the results
+  # of the jobs it waits for and the entries of the builds Declare handed on.
+  check:
+    name: Check
     needs:
       - declare
-      - check
+      - checks
       - builds
     if: always()
     runs-on: ubuntu-latest
@@ -348,13 +303,13 @@ jobs:
           commit: ${{ job.workflow_sha }}
           repository: ${{ job.workflow_repository }}
 
-      - name: Gather the builds
+      - name: Gather the run
         env:
           DECLARE: ${{ needs.declare.result }}
-          CHECK: ${{ needs.check.result }}
+          CHECKS: ${{ needs.checks.result }}
           BUILDS: ${{ needs.builds.result }}
           PLANNED: ${{ needs.declare.outputs.builds }}
-        run: nebensound-repo gather builds --declare "$DECLARE" --check "$CHECK" --builds "$BUILDS" --planned "$PLANNED"
+        run: nebensound-repo gather --declare "$DECLARE" --checks "$CHECKS" --builds "$BUILDS" --planned "$PLANNED"
 
   # The release stage on main: after a push to main, and only there, never
   # after a push to a pre-branch, every unit the history gives a version of the
@@ -365,9 +320,9 @@ jobs:
   # `release`; this job only gets the tool, fetches the artifacts of the run's
   # builds and calls it.
   #
-  # It starts only when Declare, Check and Build passed. Check is named on its
-  # own: Build is green when nothing builds, whatever Check found, and nothing
-  # is released from a tree whose checks failed. It is the only job that may
+  # It starts only when Declare and Check passed: Check passes only when every
+  # job of the checks and of the builds passed, so nothing is released from a
+  # tree whose checks or builds failed. It is the only job that may
   # write to the repository; every other job, and every job of a pull request,
   # keeps a read token. The run it belongs to waits for its turn in the one
   # group of the repository (see `concurrency`), so its checkout holds every
@@ -388,13 +343,11 @@ jobs:
     needs:
       - declare
       - check
-      - build
     if: >-
       ${{ !cancelled()
       && github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.declare.result == 'success'
-      && needs.check.result == 'success'
-      && needs.build.result == 'success' }}
+      && needs.check.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

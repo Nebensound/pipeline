@@ -22,9 +22,8 @@ version writer `cargo` writes the repository's version into the root
 `Cargo.toml`, and the program built from it carries the version of the
 pipeline. The workspace has one lockfile, and the tool is its one default
 member, so a Cargo command at the root without `--package` or `--workspace`
-builds the tool alone. The test cases of the checks below `cases` and of the
-building blocks below `.github/actions` are Cargo projects of their own and
-stay out of the workspace: the root manifest excludes both folders.
+builds the tool alone. The test cases below `cases` are Cargo projects of their
+own and stay out of the workspace: the root manifest excludes that folder.
 
 The tool is one package, a library and the program: one name, one version. The
 part of the library that understands the format deliberately has no input and
@@ -63,7 +62,7 @@ action builds the tool from the source of that commit, which prints `0.0.0`.
 ## Calls
 
 ```text
-nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branch>] [--visibility <public|private|internal>] | init [--visibility <public|private|internal>] | tree | explain <path> | dependabot | plan [--pull-request <number> --message <message>] | version [--markdown] [--pull-request <number> --message <message>] | files [-z] <check> <unit> | run [--plan <file>] <check> <unit> | build [--plan <file>] <build> <unit> | excluded-packages | write-versions [--plan <file>] [--workspace <path>] | setup [--pinned] [--with-runtimes] [--check] [<check or build> ...] | declare | job <entry> | unwritten <checks|build|writers|targets> … | gather <checks|builds> … | xtask | release [--assets <folder>] | schema | register | ui]
+nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branch>] [--visibility <public|private|internal>] | init [--visibility <public|private|internal>] | tree | explain <path> | dependabot | plan [--pull-request <number> --message <message>] | version [--markdown] [--pull-request <number> --message <message>] | files [-z] <check> <unit> | run [--plan <file>] <check> <unit> | build [--plan <file>] <build> <unit> | excluded-packages | write-versions [--plan <file>] [--workspace <path>] | setup [--pinned] [--with-runtimes] [--check] [<check or build> ...] | declare | job <entry> | gather --declare <result> --checks <result> --builds <result> --planned <json> | xtask | release [--assets <folder>] | schema | register | ui]
 ```
 
 | Call                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -77,14 +76,13 @@ nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branc
 | `version`           | The version of every unit that carries one, as a table: current version and the version of the commit at hand. `--markdown` prints it as the preparing job `Declare` writes it. See [The versions](#the-versions).                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `files`             | The files one check covers in one unit, less what `[[exclude]]` takes out: exactly what the check checks there. One per line, or each ended by a zero byte with `-z`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `run`               | Runs one check over the files `files` names for it in one unit, with the programs `setup` finds or installs, the way a job of the checks runs it: for the checks `css`, `dockerfile`, `html`, `json`, `markdown`, `python`, `rust`, `toml` and `yaml`. The rust check writes the versions of `--plan <file>` before its package test, or, without it, the versions resolved from the history, for the pull request the variables of a run name as `declare` reads it. Every finding names its file, and its line and column where the program gives them; in a workflow run it is an annotation. See [Running a check](#running-a-check). |
-| `build`             | Runs one build of one unit the way its building block runs it, for the builds `cargo-package`, `cargo-release` and `docker`, and names the artifact it leaves as outputs of the step. The builds `docker` and `cargo-release` take the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build).                                                                 |
+| `build`             | Runs one build of one unit the way the job of its entry runs it, for the builds `cargo-package`, `cargo-release` and `docker`, and names the artifact it leaves as outputs of the step. The builds `docker` and `cargo-release` take the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build).                                                               |
 | `excluded-packages` | The Rust packages `[[exclude]]` takes out as a whole, each with its reason, as one line of JSON: what the Rust check leaves out of every step, and what `declare` names in the summary of the run.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `write-versions`    | Writes the version of every unit with the version writer `cargo` into its `Cargo.toml`, the path dependencies on it and `Cargo.lock`, in the working tree; never committed. With `--plan <file>`, takes the versions from a printed plan instead of the history; without it, resolves them from the history for the pull request the variables of a run name; with `--workspace <path>`, starts from the units of the workspace at that path.                                                                                                                                                                                             |
 | `setup`             | Finds or installs the programs that the checks the plan starts call, or those of the checks and builds named, as the register pins them: by default it uses those on the computer and installs the pinned version of what is missing; `--pinned` installs every one into its own folder; `--check` changes nothing. See [Setting up the programs](#setting-up-the-programs).                                                                                                                                                                                                                                                              |
 | `declare`           | The preparing job `Declare`: phase 0, the versions as a table into the log and the summary of the run, held against the records on a pull request, and the plan, the entries of the checks and the matrix of the builds it hands on as outputs of the step. See [The calls of a workflow run](#the-calls-of-a-workflow-run).                                                                                                                                                                                                                                                                                                              |
 | `job`               | Runs one entry of the check matrix `declare` hands on, when the plan of the commit at hand holds it: the reading checks of every unit, one executing check in one unit, or the repository's own checks. Sets up the programs the entry needs first. See [The entries of the checks](#the-entries-of-the-checks).                                                                                                                                                                                                                                                                                                                          |
-| `unwritten`         | Fails by name for the build of a unit that has no building block yet, as the step `Not written yet` of a build's job does. See [The calls of a workflow run](#the-calls-of-a-workflow-run).                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `gather`            | The one result of the checks or of the builds, from the results of the jobs the closing job `Check` or `Build` waits for. See [The calls of a workflow run](#the-calls-of-a-workflow-run).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `gather`            | The one result of a run, from the results of the jobs the closing job `Check` waits for. See [The calls of a workflow run](#the-calls-of-a-workflow-run).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `xtask`             | The repository's own checks, `cargo xtask check --all`, with the toolchain the xtask pins, as the job `Check xtask` runs them. See [The calls of a workflow run](#the-calls-of-a-workflow-run).                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `release`           | Writes the records of the versions of the commit at hand, as the job `Publish` does after a push to `main`: for every unit the commit touches, a tag on it and a full GitHub Release, with the archives its build handed on attached first where it publishes to `release-assets` (`--assets <folder>`). Takes the repository, the token and the summary of the run from the variables of a workflow run. See [The release stage](#the-release-stage).                                                                                                                                                                                    |
 | `schema`            | The JSON Schema of `.nebensound/repo.toml`, derived from the types phase 0 reads it with. Reads no repository. The TOML check assigns the copy in `schemas/`, which `run` compiles in; [their README](../schemas/README.md#nebensound-declarationjson) says how to write that copy again.                                                                                                                                                                                                                                                                                                                                                 |
@@ -390,9 +388,8 @@ Wrote crates/lib/Cargo.toml.
 ```
 
 Without `--plan` the versions are resolved from the history, as `plan` resolves
-them. A build job after Declare checks out the commit at hand and nothing
-before it, so the version writer's block hands in the plan Declare printed
-with `--plan <file>`.
+them, for the pull request the variables of the run name; the job of a build
+writes them so, from the whole history its checkout holds.
 A repository with errors gets nothing written, only a sentence and exit code
 `1`. A manifest or lockfile that cannot be read, is not TOML or cannot be
 written back, and a unit whose `Cargo.toml` holds no package with a name, end
@@ -485,8 +482,8 @@ what it got.
 
 ## The calls of a workflow run
 
-A step of the workflow or of a building block is one call of the tool. Six
-calls exist for the steps of the workflow: they read the run
+A step of the workflow or of an action is one call of the tool. Five calls
+exist for the steps of the workflow: they read the run
 from the variables the step hands them through its `env`, never inside a
 script, and from those the runner sets for every step. Each writes its
 findings as annotations in a workflow run and as lines elsewhere.
@@ -513,64 +510,48 @@ findings as annotations in a workflow run and as lines elsewhere.
   plan, for the squash merge of the pull request if there is one, names a
   change of the audience on a pull request as a notice and in the summary,
   names every excluded package with its reason as a notice, and prints the two
-  matrices: the entries of the checks, the matrix of the jobs of the checks,
-  each of which runs `job` with its entry (see
-  [The entries of the checks](#the-entries-of-the-checks)), and the builds of
-  this run, each with the version writers its unit selects, the name of its job
-  (`job`) and its runner (`runs-on`). A build whose register entry lists
-  targets stands once per target, with the target (`target`), the runner the
-  register names for it, and the target in brackets behind the name of its
-  job, as in `Build repository (x86_64-unknown-linux-musl)`; any other build
-  stands once, on `ubuntu-latest`. After a push to a pre-branch none builds.
-  The plan, the entries and the builds are its outputs `plan`, `entries` and
-  `builds`, one line of JSON each. With errors of phase 0 or of the versions
-  nothing is handed on.
-- **`unwritten build --unit=<path> --planned <build> --written <json>`** fails
-  for the build of a unit's matrix entry that the list of written blocks does
-  not name. The step hands the unit in with `=`, so a path that starts with
-  `-` is not read as an option. The list of written blocks stays in the step,
-  where `cargo xtask check` holds it to the blocks that exist. Every check,
-  version writer and publish target the run asks for and the tool does not
-  carry out fails by name in the entry of the reading checks, and so does a
-  build without its block, in every run of its unit.
-- **`gather checks --declare <result> --checks <result>`** and
-  **`gather builds --declare <result> --check <result> --builds <result> --planned <json>`**
-  turn the results GitHub gives the jobs (`success`, `failure`, `cancelled`,
-  `skipped`) into the one result a ruleset can require: the checks pass only
-  when the preparing job and the jobs of the checks passed, since the preparing
-  job always hands on the entry of the reading checks and jobs that did not run
-  are no pass; it does not repeat which check failed, but says where to look.
-  The builds pass when nothing builds in this run, and otherwise only when the
-  checks and every planned build passed.
+  matrices: the entries of the checks and the entries of the builds, each of
+  which runs `job` with its entry (see
+  [The entries of the checks](#the-entries-of-the-checks)). They are its
+  outputs `entries` and `builds`, one line of JSON each; the plan stays in the
+  log. With errors of phase 0 or of the versions nothing is handed on.
+- **`gather --declare <result> --checks <result> --builds <result> --planned <json>`**
+  turns the results GitHub gives the jobs (`success`, `failure`, `cancelled`,
+  `skipped`) into the one result a ruleset can require. It passes only when the
+  preparing job and the jobs of the checks passed, since the preparing job
+  always hands on the entry of the reading checks and jobs that did not run are
+  no pass, and when the jobs of the builds passed or the entries of the builds
+  Declare handed on (`--planned`) are empty, as after a push to a pre-branch,
+  which it says. It does not repeat which check or build failed, but says where
+  to look.
 - **`xtask`** runs `cargo xtask check --all` at the repository root with the
   toolchain the xtask pins: the `rust-toolchain.toml` (or `rust-toolchain`) in
   `xtask/`, else the one at the root, installed through rustup. An xtask that
   pins none fails before anything runs. rustup and Cargo start under
   [the rule for the Rust toolchain](#starting-the-rust-toolchain).
 
-- **`job <entry>`** runs one entry of the check matrix: see
-  [The entries of the checks](#the-entries-of-the-checks).
+- **`job <entry>`** runs one entry of the check matrix or of the build matrix:
+  see [The entries of the checks](#the-entries-of-the-checks).
 
-The plan stays an input where a step takes it today: the version writers, the
-builds and the matrix of the builds. The calls no longer need it: without
-`--plan`, `run`, `build` and `write-versions` resolve the versions from the
-history, and on a pull request they read it from the variables of the run as
-`declare` does, as its squash merge, so that each version carries
-`-pr.<number>` exactly as the plan gives it. A job that does so checks out the
-whole history, as the job of the Rust check does. That the builds work out
-what they need themselves follows with the cut of the builds
-([#232](https://github.com/Nebensound/pipeline/issues/232)).
+No step hands on the plan. Without `--plan`, `run`, `build`, `write-versions`
+and `job` resolve the versions from the history, and on a pull request they
+read it from the variables of the run as `declare` does, as its squash merge,
+so that each version carries `-pr.<number>` exactly as the plan gives it. A
+job that does so checks out the whole history, as the jobs of the Rust check
+and of the builds do. `--plan <file>` stays for a call on a computer that has
+a printed plan at hand.
 
 ## The entries of the checks
 
 `declare` hands on, as its output `entries`, one matrix for the jobs of the
-checks, and `nebensound-repo job <entry>` runs one entry of it. Each job is the
+checks, and as its output `builds` one for the jobs of the builds, and
+`nebensound-repo job <entry>` runs one entry of either. Each job is the
 same call with its entry, as one object of JSON; what the job has to do, the
 tool works out from the repository at the commit of the run, and only passed or
 failed crosses from one job to another. The workflow hands the entry on as the
 job's whole matrix, `toJSON(matrix)`, through a variable of the step and never
-written into its script, and names no check: a check added to the register and
-the tool changes no workflow file.
+written into its script, and names no check and no build: a check or a build
+added to the register and the tool changes no workflow file.
 
 The register says on which side each check is (`kind`, see
 [the register](register.md#checks)): a reading check runs only programs of the
@@ -583,14 +564,29 @@ repository. The entries are, in this order:
 | `{"entry": "check", "check": "<check>", "unit": "<path>", "job": "Check <check> (<unit>)", …}`, one per executing check and unit | That check in that unit.                                                                                                                                                                                               | `0` for a check that writes the versions before it tests a package (`rust`), else `1` | Cargo for `rust` |
 | `{"entry": "xtask", "job": "Check xtask", …}`, where `xtask/Cargo.toml` exists                                                   | The repository's own checks, as `xtask` runs them.                                                                                                                                                                     | `1`                                                                                   | Cargo            |
 
-Every entry also names its runner (`runs-on`, `ubuntu-latest`). The unit in the
-name of a job is `repository` or `component <name>`. An entry without a cache
-has no key `cache`, so that the matrix holds no null.
+Every entry of the checks also names its runner (`runs-on`, `ubuntu-latest`).
+The unit in the name of a job is `repository` or `component <name>`. An entry
+without a cache has no key `cache`, so that the matrix holds no null.
 
-The call recomputes the plan, files alone or, for an entry that writes the
-versions, with the history and the pull request of the run (the variables
-`NEBENSOUND_PULL_REQUEST`, `NEBENSOUND_TITLE` and `NEBENSOUND_BODY`), and
-computes the entries again. An entry that is not exactly one of them is refused before
+The entries of the builds are one per unit that starts a build the tool
+carries out and that the plan gives a version of this run, in the order of the
+plan, and none after a push to a pre-branch:
+
+| Entry                                                                                                                                 | What it runs                                                                                                                                                                      | `fetch-depth` | Cache |
+| ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ----- |
+| `{"entry": "build", "build": "<build>", "unit": "<path>", "job": "Build <unit>", …}`                                                  | The programs the register names for the build, set up; the versions written with the version writer `cargo` when the unit selects it, as `write-versions` writes them; the build. | `0`           | none  |
+| `{"entry": "build", "build": "<build>", "unit": "<path>", "target": "<target>", "job": "Build <unit> (<target>)", …}`, one per target | The same, for a build whose register entry lists targets, on the runner the register names beside the target.                                                                     | `0`           | none  |
+
+A build the tool does not carry out has no entry: the reading entry fails by
+name for it, and no build starts after a job of the checks that failed. Each
+step runs only after the one before passed, and the build names what it built
+as the outputs `artifact` and `path` of the step, which a generic step uploads
+(see [Running a build](#running-a-build)).
+
+The call recomputes the plan, files alone or, for a build or an entry that
+writes the versions, with the history and the pull request of the run (the
+variables `NEBENSOUND_PULL_REQUEST`, `NEBENSOUND_TITLE` and `NEBENSOUND_BODY`),
+and computes the entries of the checks or of the builds again. An entry that is not exactly one of them is refused before
 anything runs, and the call prints the ones the plan holds. Then it sets up, in
 their pinned versions as `setup --pinned --with-runtimes` does, the programs of
 every reading check the plan starts, or those of the one executing check, and
@@ -649,9 +645,10 @@ stays. Elsewhere nothing saves a cache, and what Cargo built is left alone.
 
 ## Running a build
 
-`build <build> <unit>` carries out one build of one unit the way its building
-block runs it, in the unit's job of the Build phase, after the version writers
-the unit selects: the builds `cargo-package`, `cargo-release` and `docker`. The unit has to be
+`build <build> <unit>` carries out one build of one unit the way the job of its
+entry runs it (see [The entries of the checks](#the-entries-of-the-checks)),
+after the version writers the unit selects: the builds `cargo-package`,
+`cargo-release` and `docker`. The unit has to be
 one the plan starts that build for; a repository with errors builds nothing. As
 for `run`, the gate decides, and every call of `build` outside a workflow run
 opens with the same line. A temporary folder a build makes lies in the folder
@@ -679,8 +676,8 @@ metadata --locked --all-features`, each patched in from its folder for
    failure names the two usual causes: a file the package leaves out, a
    dev-dependency without a version.
 
-Then it names the artifact and the file as the outputs `artifact` and `crate`
-of the step, for `actions/upload-artifact`.
+Then it names the artifact and the file as the outputs `artifact` and `path`
+of the step, for the step that uploads it with `actions/upload-artifact`.
 
 rustup, rustc and Cargo start under
 [the rule for the Rust toolchain](#starting-the-rust-toolchain).
@@ -697,9 +694,9 @@ one that ends in `-apple-darwin`. Only a machine of the target's platform can
 start the binary it built. The register holds that rule when it is read: it
 refuses a target of any other platform, two targets of one platform, targets
 on a build that builds once, and `cargo-release` without targets. The version
-is the unit's version of the run, taken from `--plan <file>`, as the block
-hands in the plan Declare printed, or, without it, resolved from the history
-as `plan` resolves it. Its steps,
+is the unit's version of the run, resolved from the history as `plan` resolves
+it, for the pull request the variables of the run name, or taken from
+`--plan <file>`. Its steps,
 each in a group of the log, up to the first that fails:
 
 1. The target of this machine, named in the log; a machine the register lists
@@ -732,8 +729,8 @@ each in a group of the log, up to the first that fails:
    level with neither a time, a file name nor an operating system in its
    header. Its SHA-256 is printed.
 
-Then it names the artifact and the file as the outputs `artifact` and
-`archive` of the step, for `actions/upload-artifact`.
+Then it names the artifact and the file as the outputs `artifact` and `path`
+of the step, for the step that uploads it with `actions/upload-artifact`.
 
 The target `x86_64-apple-darwin` is built on GitHub's Intel image of macOS.
 GitHub ends its Intel images of macOS in 2027; what happens to the target then
@@ -744,9 +741,9 @@ build context at the repository root, and runs only on an `x86_64` Linux
 machine with Docker and its Buildx on the `PATH` and a daemon it reaches: it
 builds and starts images for `linux/amd64` on the machine itself and reads
 the user of the container from the host's `/proc`. Its version is the unit's
-version of the run, taken from `--plan <file>`, as the block hands in the plan
-Declare printed, or, without it, resolved from the history as `plan` resolves
-it; the title is the unit's name, for the repository itself the name
+version of the run, resolved from the history as `plan` resolves it, for the
+pull request the variables of the run name, or taken from `--plan <file>`; the
+title is the unit's name, for the repository itself the name
 `GITHUB_REPOSITORY` gives, else that of its folder. Its steps, each in a group
 of the log, up to the first that fails:
 
@@ -786,8 +783,9 @@ of the log, up to the first that fails:
     `--ignore-unfixed` and a JSON report; every vulnerability in the report is
     a finding on the Dockerfile.
 
-Then it names the artifact and the file as the outputs `artifact` and `image`
-of the step, for `actions/upload-artifact`. Whatever happened, a last group
+Then it names the artifact and the file as the outputs `artifact` and `path`
+of the step, for the step that uploads it with `actions/upload-artifact`.
+Whatever happened, a last group
 removes what the build started: the container, its volumes, the loaded image,
 the builder, and every file of the build's folder but `image.tar`, which goes
 as well when the build failed. Docker, its Buildx and Trivy start under
@@ -886,9 +884,10 @@ nebensound-repo setup --pinned docker  # only the programs of the build docker
 
 It sets up the programs of the checks the plan starts, or of the checks and
 builds it is named, as the register names them (a name that names a check and a
-build, such as `typst`, sets up both); a job of the checks and a building
-block name their own checks or build, so that they install only what those
-call: `build-docker` calls `setup --pinned docker` for Trivy. It reads the repository like
+build, such as `typst`, sets up both); the call of a job of the checks or of
+the builds sets up the programs of its own checks or build alone, so that it
+installs only what those call: the job of a `docker` build sets up Trivy. It
+reads the repository like
 `plan` does, and a repository with errors gets nothing set up,
 for the same reason it gets no plan. It does not read the history, though, like
 `files` and `excluded-packages`: which checks the plan starts never depends on a
@@ -900,8 +899,8 @@ from setting up the programs.
   installs the pinned version of what is missing, and nothing that is present.
 - **`--pinned`** installs the pinned version of every program into its own
   folder, whatever the computer has, and leaves the computer's programs alone.
-  This is the mode the gate runs in: the blocks of the checks that run from the
-  tool call `setup --pinned --with-runtimes <check>`.
+  This is the mode the gate runs in: the call of a job sets up the programs of
+  its entry as `setup --pinned --with-runtimes <check or build>` does.
 - **`--check`** changes nothing. It lists every program, and every runtime the
   default mode would need, with where it was found, what is missing, and which
   version differs from the pinned one.

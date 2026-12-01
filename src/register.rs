@@ -122,9 +122,9 @@ impl std::fmt::Display for Stands {
 
 /// A format-aware writer of the derived copy of a unit's version.
 ///
-/// How the copy is written is the knowledge of its building block
-/// `version-<name>`, not of the register. The entry makes the name one a
-/// pipeline may select, and says in words what it writes.
+/// How the copy is written is the knowledge of the tool, not of the register.
+/// The entry makes the name one a pipeline may select, and says in words what
+/// it writes.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VersionWriter {

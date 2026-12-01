@@ -83,8 +83,6 @@ pub mod tree;
 #[cfg(feature = "ui")]
 pub mod ui;
 pub mod unread;
-#[cfg(feature = "program")]
-pub mod unwritten;
 pub mod validate;
 pub mod version;
 pub mod versions;
@@ -257,7 +255,7 @@ pub enum Command {
         #[arg(long)]
         check: bool,
         /// Only the programs of these checks or builds, as the register
-        /// names them, such as one building block needs. Without any, those
+        /// names them, such as one entry of a job needs. Without any, those
         /// of every check the declaration starts.
         #[arg(value_name = "CHECK")]
         checks: Vec<String>,
@@ -282,9 +280,9 @@ pub enum Command {
         /// The path of the unit, as the plan names it.
         unit: String,
     },
-    /// Run one build of one unit, as its building block runs it in the Build
-    /// phase: for the builds cargo-package, cargo-release and docker. Names
-    /// the artifact it leaves as outputs of the step.
+    /// Run one build of one unit, as the job of its entry runs it after the
+    /// version writers: for the builds cargo-package, cargo-release and
+    /// docker. Names the artifact it leaves as outputs of the step.
     // It starts Cargo and the Rust toolchain, or Docker and Trivy, and unpacks
     // what it built, so it is part of the feature `program`.
     #[cfg(feature = "program")]
@@ -328,38 +326,26 @@ pub enum Command {
     // It may call GitHub through curl, so it is part of the feature `program`.
     #[cfg(feature = "program")]
     Declare,
-    /// Fail by name for a build the register knows and nobody has written a
-    /// building block for yet, as the step `Not written yet` of a build's job
-    /// does.
+    /// Turn the results of the jobs the closing job Check waits for into one:
+    /// the preparing job Declare, the jobs of the checks and the jobs of the
+    /// builds.
     // Only a workflow run calls it, so it is part of the feature `program`.
     #[cfg(feature = "program")]
-    Unwritten {
-        /// What is held against the written blocks.
-        #[command(subcommand)]
-        what: Unwritten,
-    },
-    /// Turn the results of the jobs the closing jobs Check and Build wait
-    /// for into one.
-    // Only a workflow run calls it, so it is part of the feature `program`.
-    #[cfg(feature = "program")]
-    Gather {
-        /// Which closing job.
-        #[command(subcommand)]
-        what: Gather,
-    },
+    Gather(GatherArgs),
     /// Run the repository's own checks, `cargo xtask check --all`, with the
     /// toolchain the xtask pins.
     // It starts Cargo and rustup, so it is part of the feature `program`.
     #[cfg(feature = "program")]
     Xtask,
-    /// Run one entry of the check matrix the preparing job hands on, when the
-    /// plan of the commit at hand holds it: the reading checks of every unit,
-    /// one executing check in one unit, or the repository's own checks. Sets
-    /// up the programs the entry needs first. Takes the pull request from the
-    /// variables of a workflow run, as `declare` does, for a check that
-    /// writes the versions.
-    // It starts the programs of the checks, so it is part of the feature
-    // `program`.
+    /// Run one entry of the check matrix or of the build matrix the preparing
+    /// job hands on, when the plan of the commit at hand holds it: the reading
+    /// checks of every unit, one executing check in one unit, the repository's
+    /// own checks, or one build of one unit after its versions are written.
+    /// Sets up the programs the entry needs first. Takes the pull request from
+    /// the variables of a workflow run, as `declare` does, for a build or a
+    /// check that writes the versions.
+    // It starts the programs of the checks and the builds, so it is part of
+    // the feature `program`.
     #[cfg(feature = "program")]
     Job {
         /// The entry, as one object of JSON, as the matrix holds it.
@@ -370,52 +356,22 @@ pub enum Command {
     Ui,
 }
 
-/// What `unwritten` holds against the blocks that are written.
+/// The results the closing job Check is handed, as GitHub names them.
 #[cfg(feature = "program")]
-#[derive(Debug, Clone, Subcommand)]
-pub enum Unwritten {
-    /// The build of a unit, as its matrix entry names it.
-    Build {
-        /// The path of the unit.
-        #[arg(long)]
-        unit: String,
-        /// Its build.
-        #[arg(long)]
-        planned: String,
-        /// The builds that have a block, as a JSON list of names.
-        #[arg(long)]
-        written: String,
-    },
-}
-
-/// Which closing job `gather` speaks for, with the results it is handed.
-#[cfg(feature = "program")]
-#[derive(Debug, Clone, Subcommand)]
-pub enum Gather {
-    /// The closing job Check.
-    Checks {
-        /// How the job Declare ended.
-        #[arg(long, value_enum)]
-        declare: gather::Outcome,
-        /// How the jobs of the checks ended.
-        #[arg(long, value_enum)]
-        checks: gather::Outcome,
-    },
-    /// The closing job Build.
-    Builds {
-        /// How the job Declare ended.
-        #[arg(long, value_enum)]
-        declare: gather::Outcome,
-        /// How the closing job Check ended.
-        #[arg(long, value_enum)]
-        check: gather::Outcome,
-        /// How the jobs of the builds ended.
-        #[arg(long, value_enum)]
-        builds: gather::Outcome,
-        /// The units Declare handed the build matrix, as JSON.
-        #[arg(long)]
-        planned: String,
-    },
+#[derive(Debug, Clone, Args)]
+pub struct GatherArgs {
+    /// How the job Declare ended.
+    #[arg(long, value_enum)]
+    declare: gather::Outcome,
+    /// How the jobs of the checks ended.
+    #[arg(long, value_enum)]
+    checks: gather::Outcome,
+    /// How the jobs of the builds ended.
+    #[arg(long, value_enum)]
+    builds: gather::Outcome,
+    /// The entries Declare handed the build matrix, as JSON.
+    #[arg(long)]
+    planned: String,
 }
 
 /// The repository's name and default branch, as a run hands them in from its
@@ -742,10 +698,8 @@ enum Deferred {
 /// handed, or files of the repository it names itself.
 #[cfg(feature = "program")]
 enum Alone {
-    /// Fail for what has no block yet.
-    Unwritten(Unwritten),
-    /// Turn the results of the jobs a closing job waits for into one.
-    Gather(Gather),
+    /// Turn the results of the jobs the closing job waits for into one.
+    Gather(GatherArgs),
     /// Run the repository's xtask.
     Xtask,
 }
@@ -913,11 +867,7 @@ fn call(cli: &Cli, variables: &dyn Fn(&str) -> Option<String>) -> Result<Call, F
             ));
         }
         #[cfg(feature = "program")]
-        Some(Command::Unwritten { what }) => {
-            return Ok(Call::Alone(Alone::Unwritten(what.clone())));
-        }
-        #[cfg(feature = "program")]
-        Some(Command::Gather { what }) => return Ok(Call::Alone(Alone::Gather(what.clone()))),
+        Some(Command::Gather(args)) => return Ok(Call::Alone(Alone::Gather(args.clone()))),
         #[cfg(feature = "program")]
         Some(Command::Xtask) => return Ok(Call::Alone(Alone::Xtask)),
         #[cfg(feature = "program")]
@@ -1029,16 +979,13 @@ fn versions_of(job: &Job) -> Option<&PullRequest> {
 /// Whether the call reads the files of the repository alone, without its
 /// history.
 ///
-/// So are the calls of the building blocks in a build job, whose checkout
-/// holds only the commit at hand: the history is read in Declare, and the
-/// versions come with the plan it hands on. Which programs `setup` needs follows from
-/// the checks the plan starts, never from a version, so a question about a
-/// release does not keep anyone from setting up the programs either, and
-/// Dependabot needs no version. A check that writes versions, and a build that
-/// takes the unit's version of the run, read the history only when no plan
-/// hands them in. An entry of the check matrix reads it only when it is a
-/// check that writes versions: the reading entry and the repository's own
-/// checks run on the commit at hand.
+/// Which programs `setup` needs follows from the checks the plan starts,
+/// never from a version, so a question about a release does not keep anyone
+/// from setting up the programs, and Dependabot needs no version. A check that
+/// writes versions, and a build that takes the unit's version of the run, read
+/// the history only when no plan hands them in. An entry of a matrix reads it
+/// only when it is a build or a check that writes versions: the reading entry
+/// and the repository's own checks run on the commit at hand.
 fn files_alone(job: &Job) -> bool {
     match job {
         Job::Files { .. }
@@ -1128,6 +1075,10 @@ fn refusal(job: &Job) -> Option<&'static str> {
         #[cfg(feature = "program")]
         Job::Setup(..) => {
             "there is nothing to set up: phase 0 found errors, and `check` says which\n"
+        }
+        #[cfg(feature = "program")]
+        Job::Entry { given, .. } if entry::is_build(given) => {
+            "nothing is built: phase 0 found errors, and `check` says which\n"
         }
         #[cfg(feature = "program")]
         Job::Run { .. } | Job::Entry { .. } => {
@@ -1362,7 +1313,9 @@ fn run_check(
 /// `job`: the entry it is handed, when the plan of the commit at hand holds
 /// it, with the programs it needs set up first in their pinned versions, and
 /// in a run on GitHub Actions, for an entry with a cache, the cache pruned
-/// after it ran. The computer is the one the variables of the run describe.
+/// after it ran. A build is held against the builds of the run, which a push
+/// to a pre-branch has none of, and writes the unit's version before it
+/// builds. The computer is the one the variables of the run describe.
 #[cfg(feature = "program")]
 fn run_entry(
     context: &Execution<'_>,
@@ -1383,7 +1336,15 @@ fn run_entry(
         .into_iter()
         .map(|(node, _)| node.path.clone())
         .collect();
-    let entries = entry::entries(&plan, central.register(), &tracked, repository.root());
+    let entries = if entry::is_build(given) {
+        entry::builds(
+            &plan,
+            central.register(),
+            workflow::pre_branch(context.variables),
+        )
+    } else {
+        entry::entries(&plan, central.register(), &tracked, repository.root())
+    };
     let Some(held) = entries.iter().find(|held| held.to_json() == *given) else {
         say(
             out,
@@ -1430,6 +1391,10 @@ fn run_entry(
                 && run_check(context.cli, checked, (*check, unit), &environment, out) == OK
         }
         entry::Work::Xtask => xtask::run(&context.cli.repository, &environment.search_path, out),
+        entry::Work::Build { build, unit, .. } => {
+            let at = (repository, analysis, central);
+            build_entry(context, at, (*build, unit), (&plan, orders), out)
+        }
     };
     // After the entry and before the cache step saves the cache: what the
     // workspace's own packages built changes with every commit. The step is
@@ -1441,6 +1406,69 @@ fn run_entry(
         entry::prune(cache, repository.root(), out);
     }
     if passed { OK } else { FOUND }
+}
+
+/// The entry of one build, each step only after the one before passed: the
+/// programs the register names for the build set up in their pinned versions,
+/// the versions written with the version writer cargo when the unit selects
+/// it, for every unit of the plan that selects it, as `write-versions` writes
+/// them, and the build. Whether it passed. A version writer nobody has
+/// written yet fails the reading entry, and no build starts after it.
+#[cfg(feature = "program")]
+fn build_entry(
+    context: &Execution<'_>,
+    (repository, analysis, central): (&Repository, &Analysis, &Central),
+    (which, unit): (build::Build, &RelativePath),
+    (plan, orders): (&plan::Plan, &[writer::Order]),
+    out: &mut Console<'_>,
+) -> bool {
+    let register = central.register();
+    let named: Vec<names::BuildName> = register
+        .build
+        .keys()
+        .filter(|name| name.as_str() == which.name())
+        .cloned()
+        .collect();
+    let mut environment = setup::Environment::of(context.variables);
+    let pinned = setup::Options {
+        mode: setup::Mode::Pinned,
+        with_runtimes: true,
+    };
+    if setup::run_for(register, &[], &named, pinned, &mut environment, out) != OK {
+        return false;
+    }
+    let selects = plan.versions.iter().any(|versioned| {
+        versioned.unit.path == *unit
+            && versioned
+                .writers
+                .iter()
+                .any(|name| name.as_str() == writer::CARGO)
+    });
+    if selects {
+        out.command("::group::Write the versions");
+        let written = writer::write(repository, &manifests(analysis), orders, None);
+        let passed = match written {
+            Ok(text) => {
+                say(out, &format!("{text}\n"));
+                true
+            }
+            Err(error) => {
+                out.error(&format!("The versions could not be written: {error}"));
+                false
+            }
+        };
+        out.command("::endgroup::");
+        if !passed {
+            return false;
+        }
+    }
+    build_unit(
+        context,
+        (repository, analysis, central),
+        (which, unit),
+        orders,
+        out,
+    ) == OK
 }
 
 /// `release`: the release stage on the commit at hand, with the settings the
@@ -1492,25 +1520,12 @@ fn alone_call(
     log: &mut Console<'_>,
 ) -> u8 {
     let passed = match alone {
-        Alone::Unwritten(what) => match unwritten_call(what, log) {
-            Ok(passed) => passed,
-            Err(message) => {
-                log.error(&message);
-                return MISUSE;
-            }
-        },
-        Alone::Gather(Gather::Checks { declare, checks }) => gather::checks(*declare, *checks, log),
-        Alone::Gather(Gather::Builds {
-            declare,
-            check,
-            builds,
-            planned,
-        }) => gather::builds(
-            &gather::Builds {
-                declare: *declare,
-                check: *check,
-                builds: *builds,
-                planned,
+        Alone::Gather(args) => gather::gather(
+            &gather::Run {
+                declare: args.declare,
+                checks: args.checks,
+                builds: args.builds,
+                planned: &args.planned,
                 pre_branch: workflow::pre_branch(variables),
             },
             log,
@@ -1518,22 +1533,6 @@ fn alone_call(
         Alone::Xtask => xtask::run(&cli.repository, &search_path(variables), log),
     };
     if passed { OK } else { FOUND }
-}
-
-/// `unwritten`: whether the build has a block, or why the call does not read.
-#[cfg(feature = "program")]
-fn unwritten_call(what: &Unwritten, log: &mut workflow::Log<'_>) -> Result<bool, String> {
-    let Unwritten::Build {
-        unit,
-        planned,
-        written,
-    } = what;
-    Ok(unwritten::build(
-        unit,
-        planned,
-        &unwritten::names(written, "the list of written builds")?,
-        log,
-    ))
 }
 
 /// `declare`: phase 0 with what the run knows of the repository, then, when
@@ -1605,14 +1604,15 @@ fn declare(
         &tracked,
         repository.root(),
     ));
+    let builds = entry::matrix(&entry::builds(&plan, central.register(), run.pre_branch));
     Ok(
         if declare::hand_on(
             &declare::Handed {
                 plan: &plan,
                 entries: &entries,
+                builds: &builds,
                 excluded: &excluded,
             },
-            central.register(),
             &run,
             context.variables,
             out,
@@ -1818,17 +1818,26 @@ fn write_versions(
         central,
         writing.pull_request.as_ref(),
     )?;
-    let manifests: Vec<RelativePath> = analysis
+    Ok(format!(
+        "{}\n",
+        writer::write(
+            repository,
+            &manifests(analysis),
+            &orders,
+            writing.workspace.as_ref()
+        )?
+    ))
+}
+
+/// Every `Cargo.toml` of the tree: the manifests a version writer may write.
+fn manifests(analysis: &Analysis) -> Vec<RelativePath> {
+    analysis
         .tree
         .files()
         .into_iter()
         .map(|(node, _)| node.path.clone())
         .filter(|path| path.file_name() == Some("Cargo.toml"))
-        .collect();
-    Ok(format!(
-        "{}\n",
-        writer::write(repository, &manifests, &orders, writing.workspace.as_ref())?
-    ))
+        .collect()
 }
 
 /// The versions of the units: from the plan in `file`, or, without one,

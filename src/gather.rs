@@ -1,19 +1,21 @@
-//! `nebensound-repo gather`: the one result of the checks and the one result
-//! of the builds, as the closing jobs `Check` and `Build` give them.
+//! `nebensound-repo gather`: the one result of a run, as the closing job
+//! `Check` gives it.
 //!
 //! A matrix gives one result per job, and those names change with the
-//! repository; a ruleset can only require a name that stays. So `Check` and
-//! `Build` each turn the results of the jobs they wait for into one. They read
-//! nothing of the repository: what they are handed is what GitHub says of
-//! those jobs, and for the builds the list Declare handed the build matrix.
+//! repository; a ruleset can only require a name that stays. So `Check` turns
+//! the results of the jobs it waits for into one: the preparing job, the jobs
+//! of the checks and the jobs of the builds. It reads nothing of the
+//! repository: what it is handed is what GitHub says of those jobs, and the
+//! list Declare handed the build matrix.
 //!
 //! The preparing job `Declare` decides which jobs start. When it does not
 //! pass, whether for an error of phase 0 or for one in the versions of a pull
-//! request, nothing starts, and both fail and name it as the place to look.
+//! request, nothing starts, and `Check` fails and names it as the place to
+//! look.
 //!
-//! `Check` does not repeat which check failed: the job that failed stands red
-//! in the list of the run, and the job `Check files` writes its table of check
-//! by unit into the summary of the run. It says where to look.
+//! `Check` does not repeat which check or build failed: the job that failed
+//! stands red in the list of the run, and the job `Check files` writes its
+//! table of check by unit into the summary of the run. It says where to look.
 
 use clap::ValueEnum;
 
@@ -46,95 +48,72 @@ impl Outcome {
     }
 }
 
-/// The result of the checks, from how the preparing job (`declare`) and the
-/// jobs of the checks (`checks`) ended: whether it passes.
-///
-/// It passes only when both passed. When Declare passes, it hands on the
-/// entry of the reading checks in every run, so the jobs of the checks are
-/// never left out by design: skipped, as cancelled, is no pass. A ruleset
-/// counts a skipped required check as passed, so this job runs whatever
-/// happened before it and fails unless everything it waits for passed.
-pub fn checks(declare: Outcome, checks: Outcome, log: &mut Log<'_>) -> bool {
-    if declare != Outcome::Success {
-        log.error(&format!(
-            "The preparing job Declare did not pass ({}), so nothing was checked. Its \
-             log says why.",
-            declare.as_str()
-        ));
-        return false;
-    }
-    match checks {
-        Outcome::Success => {
-            log.line("Every job of the checks passed.");
-            true
-        }
-        Outcome::Skipped => {
-            log.error(
-                "The jobs of the checks did not run, though Declare passed and always hands on \
-                 the job Check files, so nothing was checked.",
-            );
-            false
-        }
-        other => {
-            log.error(&format!(
-                "At least one job of the checks did not pass ({}). The job that did not pass \
-                 stands in the list of this run with its log, and the job Check files writes a \
-                 table of every reading check by unit into the summary of the run.",
-                other.as_str()
-            ));
-            false
-        }
-    }
-}
-
-/// How the builds of a run went.
+/// How the jobs `Check` waits for ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Builds<'a> {
+pub struct Run<'a> {
     /// How the preparing job ended.
     pub declare: Outcome,
-    /// How the closing job of the checks ended.
-    pub check: Outcome,
+    /// How the jobs of the checks ended.
+    pub checks: Outcome,
     /// How the jobs of the builds ended.
     pub builds: Outcome,
-    /// The units Declare handed the build matrix, as JSON.
+    /// The entries Declare handed the build matrix, as JSON.
     pub planned: &'a str,
     /// Whether the run follows a push to a pre-branch.
     pub pre_branch: bool,
 }
 
-/// The result of the builds: whether it passes.
+/// The result of the run: whether it passes.
 ///
-/// When nothing builds in this run, as after a push to a pre-branch, it
-/// passes and says why, whatever the checks found. Otherwise it passes only
-/// when the checks passed: a build that never started because a check failed
-/// is no success.
-pub fn builds(builds: &Builds<'_>, log: &mut Log<'_>) -> bool {
-    if builds.declare != Outcome::Success {
+/// It passes only when Declare and the jobs of the checks passed, and the
+/// jobs of the builds passed or nothing builds in this run, as after a push to
+/// a pre-branch. When Declare passes, it hands on the entry of the reading
+/// checks in every run, so the jobs of the checks are never left out by
+/// design: skipped, as cancelled, is no pass. The builds start only when every
+/// job of the checks passed, so a build that never started because a check
+/// failed is no success either. A ruleset counts a skipped required check as
+/// passed, so this job runs whatever happened before it and fails unless
+/// everything it waits for passed.
+pub fn gather(run: &Run<'_>, log: &mut Log<'_>) -> bool {
+    if run.declare != Outcome::Success {
         log.error(&format!(
-            "The preparing job Declare did not pass ({}), so nothing was built. Its log \
-             says why.",
-            builds.declare.as_str()
+            "The preparing job Declare did not pass ({}), so nothing was checked or built. Its \
+             log says why.",
+            run.declare.as_str()
         ));
         return false;
     }
-    let nothing = serde_json::from_str::<Vec<serde_json::Value>>(builds.planned)
+    match run.checks {
+        Outcome::Success => log.line("Every job of the checks passed."),
+        Outcome::Skipped => {
+            log.error(
+                "The jobs of the checks did not run, though Declare passed and always hands on \
+                 the job Check files, so nothing was checked or built.",
+            );
+            return false;
+        }
+        other => {
+            log.error(&format!(
+                "At least one job of the checks did not pass ({}), so nothing was built. The job \
+                 that did not pass stands in the list of this run with its log, and the job \
+                 Check files writes a table of every reading check by unit into the summary of \
+                 the run.",
+                other.as_str()
+            ));
+            return false;
+        }
+    }
+    let nothing = serde_json::from_str::<Vec<serde_json::Value>>(run.planned)
         .is_ok_and(|planned| planned.is_empty());
     if nothing {
-        log.line(if builds.pre_branch {
+        log.line(if run.pre_branch {
             "Nothing builds in this run: a push to a pre-branch resolves no version."
         } else {
             "Nothing builds in this run: no unit that builds has a version of this run."
         });
         return true;
     }
-    if builds.check != Outcome::Success {
-        log.error(&format!(
-            "Check did not pass ({}), so nothing was built.",
-            builds.check.as_str()
-        ));
-        return false;
-    }
-    match builds.builds {
+    match run.builds {
         Outcome::Success => {
             log.line("Every build the plan started passed.");
             true
@@ -145,7 +124,8 @@ pub fn builds(builds: &Builds<'_>, log: &mut Log<'_>) -> bool {
         }
         other => {
             log.error(&format!(
-                "At least one build did not pass ({}).",
+                "At least one build did not pass ({}). The job that did not pass stands in the \
+                 list of this run with its log.",
                 other.as_str()
             ));
             false

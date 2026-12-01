@@ -33,25 +33,22 @@
 //!    for all reading checks of all units, one per executing check and unit,
 //!    and one for the repository's own check where it has one. The reading
 //!    entry always stands, so the matrix is never empty.
-//! 7. **The builds** (`builds`): the builds of this run, each with the version
-//!    writers its unit selects, the name of its job and the runner it runs
-//!    on. A unit that builds carries a version, and it builds only when the
-//!    plan gives it a version of this run: a unit the commit does not touch
-//!    has no new artifact to hand on. A matrix cannot leave out an entry, so
-//!    only the builds of this run go on. A build whose register entry lists
-//!    targets builds once per target, each on the runner the register names
-//!    beside it, with the target in the name of its job; any other build
-//!    builds once, on [`RUNNER`]. After a push to a pre-branch no unit builds:
-//!    the run resolves no version of its own.
+//! 7. **The entries of the builds** (`builds`): the matrix of the jobs of the
+//!    builds, each the call `job` with its entry ([`crate::entry::builds`]):
+//!    one per unit that builds in this run, and for a build whose register
+//!    entry lists targets one per target, on the runner the register names
+//!    beside it. A unit that builds carries a version, and it builds only when
+//!    the plan gives it a version of this run: a unit the commit does not
+//!    touch has no new artifact to hand on. A matrix cannot leave out an
+//!    entry, so only the builds of this run go on. After a push to a
+//!    pre-branch no unit builds: the run resolves no version of its own.
 //!
-//! The plan, the entries and the builds are the outputs of the step, one line
-//! of JSON each. The plan goes on for the version writers and the builds,
-//! which still take their versions from it; the jobs of the checks work out
-//! theirs themselves.
+//! The entries of the checks and of the builds are the outputs of the step,
+//! one line of JSON each. Every job after Declare works out its versions
+//! itself; the plan stands in the log.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::Register;
 use crate::audience::Visibility;
 use crate::packages::{self, Excluded};
 use crate::plan::Plan;
@@ -138,86 +135,25 @@ pub fn audience_change(plan: &Plan) -> Option<String> {
     })
 }
 
-/// The runner of a build whose register entry lists no targets: the one
-/// every other job of the workflow runs on.
-pub const RUNNER: &str = "ubuntu-latest";
-
-/// The matrix of the builds of this run: the units of the plan, as it prints
-/// them, that start a build and have a version of this run, each with the
-/// version writers it selects, the name of its job (`job`) and the runner it
-/// runs on (`runs-on`). A unit whose build lists targets in the register
-/// stands once per target, with the target (`target`) and its runner, and the
-/// target in the name of its job. None after a push to a pre-branch.
-#[must_use]
-pub fn builds(plan: &Value, pre_branch: bool, register: &Register) -> Value {
-    if pre_branch {
-        return json!([]);
-    }
-    let versions = plan["versions"].as_array().cloned().unwrap_or_default();
-    plan["units"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|unit| !unit["build"].is_null())
-        .filter_map(|unit| {
-            let version = versions.iter().find(|version| {
-                version["kind"] == unit["kind"] && version["name"] == unit["name"]
-            })?;
-            if version["version"].is_null() {
-                return None;
-            }
-            let mut unit = unit.clone();
-            unit["writers"] = version["writers"].clone();
-            Some(unit)
-        })
-        .flat_map(|unit| {
-            let job = match unit["name"].as_str() {
-                Some(name) => format!("Build component {name}"),
-                None => "Build repository".to_owned(),
-            };
-            let targets = register
-                .build
-                .iter()
-                .find(|(name, _)| unit["build"].as_str() == Some(name.as_str()))
-                .map(|(_, build)| build.targets.clone())
-                .unwrap_or_default();
-            if targets.is_empty() {
-                let mut unit = unit;
-                unit["job"] = json!(job);
-                unit["runs-on"] = json!(RUNNER);
-                return vec![unit];
-            }
-            targets
-                .into_iter()
-                .map(|(target, runner)| {
-                    let mut entry = unit.clone();
-                    entry["job"] = json!(format!("{job} ({target})"));
-                    entry["runs-on"] = json!(runner);
-                    entry["target"] = json!(target);
-                    entry
-                })
-                .collect()
-        })
-        .collect()
-}
-
-/// What the preparing job hands on beside the matrix of the builds, which it
-/// derives from the plan.
+/// What the preparing job hands on.
 pub struct Handed<'a> {
-    /// The plan.
+    /// The plan, for the log.
     pub plan: &'a Plan,
-    /// The entries of the check matrix ([`crate::entry`]), as one JSON list.
+    /// The entries of the check matrix ([`crate::entry::entries`]), as one
+    /// JSON list.
     pub entries: &'a Value,
+    /// The entries of the build matrix ([`crate::entry::builds`]), as one
+    /// JSON list.
+    pub builds: &'a Value,
     /// The Rust packages `[[exclude]]` takes out as a whole.
     pub excluded: &'a [Excluded],
 }
 
-/// Hands the plan, the entries of the checks and the builds on, and names
-/// what a reader of the run should see: whether everything could be handed
-/// on.
+/// Hands the entries of the checks and of the builds on, and names what a
+/// reader of the run should see: the plan, a change of the audience and the
+/// excluded packages. Whether everything could be handed on.
 pub fn hand_on(
     handed: &Handed<'_>,
-    register: &Register,
     run: &Run,
     variables: Variables<'_>,
     log: &mut Log<'_>,
@@ -225,6 +161,7 @@ pub fn hand_on(
     let Handed {
         plan,
         entries,
+        builds,
         excluded,
     } = *handed;
     let json = plan.to_json();
@@ -255,13 +192,10 @@ pub fn hand_on(
             ),
         ));
     }
-    // The plan is JSON the tool wrote, so it reads.
-    let value: Value = serde_json::from_str(&json).unwrap_or_default();
-    let builds = builds(&value, run.pre_branch, register);
     log.command("::group::The entries of the checks");
     log.lines(&format!("{entries:#}"));
     log.command("::endgroup::");
-    log.command("::group::The units that build");
+    log.command("::group::The entries of the builds");
     if run.pre_branch {
         log.line("A push to a pre-branch resolves no version, so no unit builds.");
     }
@@ -270,7 +204,6 @@ pub fn hand_on(
     match workflow::output(
         variables,
         &[
-            ("plan", &json),
             ("entries", &entries.to_string()),
             ("builds", &builds.to_string()),
         ],
