@@ -1,0 +1,8 @@
+# What the link .cargo points at: Cargo would follow the link, read this file
+# and take the packages of crates.io from the folder `vendor`. Git tracks the
+# link .cargo alone, never .cargo/config.toml.
+[source.crates-io]
+replace-with = "vendored"
+
+[source.vendored]
+directory = "vendor"

@@ -1933,16 +1933,24 @@ fn a_cargo_configuration_that_replaces_a_source_is_refused() {
     );
     assert!(!text.contains("> cargo-deny"), "{text}");
 
-    // One that is no TOML is left to Cargo, which refuses it itself, and one
-    // Git does not track is none of the repository's.
+    // One that is no TOML is left to Cargo, which refuses it itself.
     let mut fixture = Fixture::new();
     fixture.tracked.push(".cargo/config");
-    fixture
-        .file(".cargo/config", "[source\n")
-        .file(".cargo/config.toml", "paths = []\n");
+    fixture.file(".cargo/config", "[source\n");
     let (code, text) = fixture.run();
     assert_eq!(code, 0, "{text}");
     assert!(!text.contains("::error file=.cargo"), "{text}");
+    // One Git does not track counts all the same: Cargo reads it.
+    let fixture = Fixture::new();
+    fixture.file(".cargo/config.toml", "paths = []\n");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=.cargo/config.toml::the key `paths` replaces where Cargo takes packages \
+         from, while `Cargo.lock` still names crates.io, and the policy takes the dependencies \
+         from crates.io only: remove it",
+    );
     // Nor does one the disk does not hold count.
     let mut fixture = Fixture::new();
     fixture.tracked.push(".cargo/config.toml");
@@ -1986,6 +1994,28 @@ fn a_cargo_configuration_the_tool_cannot_read_as_a_plain_file_is_refused() {
         "cargo-deny is not started: 2 finding(s) above come first.",
     );
     assert!(!text.contains("> cargo-deny"), "{text}");
+
+    // Git tracks a folder `.cargo` that is a link as the link alone, and
+    // Cargo reads the configuration behind it; a file the link leads to
+    // nowhere is none Cargo reads.
+    let mut fixture = Fixture::new();
+    fixture.tracked.extend([".cargo", "cfg/config.toml"]);
+    fixture.file("cfg/config.toml", "[source]\n");
+    std::os::unix::fs::symlink("cfg", fixture.root().join(".cargo")).unwrap();
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=.cargo/config.toml::Cargo reads this configuration for the workspace, and \
+         the tool cannot read it as a plain file of the repository to see whether it replaces \
+         where Cargo takes packages from: it lies behind a link, or is one. It is read as it \
+         stands in the repository; a link could point out of it",
+    );
+    assert!(!text.contains("file=.cargo/config::"), "{text}");
+    has(
+        &text,
+        "cargo-deny is not started: 1 finding(s) above come first.",
+    );
 }
 
 #[test]

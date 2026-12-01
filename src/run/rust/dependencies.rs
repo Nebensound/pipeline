@@ -4,10 +4,10 @@
 //!
 //! Before cargo-deny starts, the tool judges what it can see itself: a local
 //! package outside the repository, a dependency by path cargo-deny would let
-//! pass, is a finding; so is a tracked Cargo configuration in the workspace's
+//! pass, is a finding; so is a Cargo configuration in the workspace's
 //! folder or a folder above it that replaces a source ([`replaced`]), which
 //! cargo-deny cannot see, or that the tool cannot read as a plain file of the
-//! repository; so is every file cargo-deny would read by itself in the
+//! repository, a link on the way included; so is every file cargo-deny would read by itself in the
 //! workspace's folder or a folder above it, up to the repository root, and
 //! every reason the repository's file of exceptions does not read. Any of them
 //! ends the step before cargo-deny starts, so that nothing reaches it past the
@@ -23,6 +23,7 @@
 //! it did not check the dependencies and passes: the gate checks them on
 //! Linux.
 
+use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -257,31 +258,33 @@ fn deny(
 /// folder from the workspace's up to the root, and further up.
 const CARGO_CONFIGURATION: [&str; 2] = [".cargo/config.toml", ".cargo/config"];
 
-/// Every key of a tracked Cargo configuration Cargo reads for the workspace
-/// at `unit` that replaces a source, a table `[source]` or the key `paths`,
-/// as a finding on its file: how many findings there are. With either Cargo
-/// takes packages from elsewhere while `Cargo.lock` still names crates.io,
-/// so cargo-deny would see nothing. The file is read as data, as a plain
-/// file of the repository; one the tool cannot read so, a link or a file it
-/// may not read, is a finding on it, since Cargo would read it all the same.
-/// One that is not there Cargo does not read either, and one that is no TOML
-/// is left to Cargo, which refuses it itself.
+/// Every key of a Cargo configuration Cargo reads for the workspace at
+/// `unit` that replaces a source, a table `[source]` or the key `paths`, as a
+/// finding on its file: how many findings there are. With either Cargo takes
+/// packages from elsewhere while `Cargo.lock` still names crates.io, so
+/// cargo-deny would see nothing. Every such file the disk holds counts,
+/// whether Git tracks it or not: Git tracks a folder `.cargo` that is a link
+/// as the link alone, never as the files Cargo reads through it. The file is
+/// read as data, as a plain file of the repository; one the tool cannot read
+/// so, behind a link or one itself, the folder `.cargo` included, or a file
+/// it may not read, is a finding on it, since Cargo would read it all the
+/// same. One that is not there Cargo does not read either, and one that is no
+/// TOML is left to Cargo, which refuses it itself.
 fn replaced(session: &mut Session<'_, '_, '_>, unit: &str) -> usize {
-    let packages = &session.context.packages;
+    let root = session.context.root;
+    let repository = &session.context.packages.repository;
     let mut found: Vec<(String, String)> = Vec::new();
     for path in folders(unit)
         .iter()
         .flat_map(|folder| CARGO_CONFIGURATION.map(|name| from_root(folder, name)))
-        .filter(|path| {
-            packages
-                .tracked
-                .iter()
-                .any(|file| file.to_string() == *path)
-        })
     {
-        let text = match packages.repository.read(&path) {
+        // As Cargo looks for it: through every link, so that a file a link
+        // leads to counts and one nothing leads to does not.
+        if fs::metadata(root.join(&path)).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+            continue;
+        }
+        let text = match repository.read(&path) {
             Ok(text) => text,
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Err(error) => {
                 found.push((
                     path,

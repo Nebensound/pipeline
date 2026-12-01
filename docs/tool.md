@@ -1234,13 +1234,14 @@ change:
   would let pass: the tool finds it in what `cargo metadata` said and names it
   on the workspace's `Cargo.lock`. The repository's Cargo configuration cannot
   replace a source: a table `[source]` or the key `paths` in a `.cargo/config.toml`
-  or `.cargo/config` that Git tracks, in the workspace's folder or a folder
-  above it up to the repository root, fails by name on that file, since with
-  either Cargo takes packages from elsewhere while `Cargo.lock` still names
-  crates.io. The tool reads the file as data and starts nothing for it. Such a
-  file the tool cannot read as a plain file of the repository, a link or a file
-  it may not read, fails by name on that file too, since Cargo would read it
-  all the same.
+  or `.cargo/config` in the workspace's folder or a folder above it up to the
+  repository root, tracked by Git or not, fails by name on that file, since
+  with either Cargo takes packages from elsewhere while `Cargo.lock` still
+  names crates.io. The tool reads the file as data and starts nothing for it.
+  Such a file the tool cannot read as a plain file of the repository fails by
+  name on that file too, since Cargo would read it all the same: a link, a file
+  behind a link (a folder `.cargo` that is one, which Git tracks as the link
+  alone), or a file it may not read.
 - **Licences**: a package stands under a licence the policy allows; every other
   licence, every copyleft licence among them, fails. That holds for every
   dependency, also one that only tests, examples or benchmarks use. The
