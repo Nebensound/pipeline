@@ -40,6 +40,13 @@ pub const POLICY_KEYS: &[&str] = &[
     "yanked",
 ];
 
+/// The code cargo-deny gives a package whose registry's index it cannot read,
+/// so that it cannot tell whether the version is yanked. By itself cargo-deny
+/// makes it a warning; the call makes it an error, so that a run that cannot
+/// read the index fails by name, as one that cannot fetch the advisory
+/// database does, and never passes unchecked.
+pub const INDEX_FAILURE: &str = "index-failure";
+
 /// How a kind of advisory counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -106,12 +113,15 @@ impl Policy {
     }
 
     /// The options of `cargo deny check` that give each kind of advisory its
-    /// severity. cargo-deny lets the call set it, and for an unmaintained or
-    /// unsound package only the call can make it a warning.
+    /// severity, and that make an index of a registry cargo-deny cannot read
+    /// an error ([`INDEX_FAILURE`]). cargo-deny lets the call set it, and for
+    /// an unmaintained or unsound package only the call can make it a
+    /// warning.
     #[must_use]
     pub fn levels(&self) -> Vec<String> {
         self.severities()
             .into_iter()
+            .chain([(INDEX_FAILURE, Severity::Error)])
             .flat_map(|(code, severity)| [severity.option().to_owned(), code.to_owned()])
             .collect()
     }
@@ -514,6 +524,11 @@ pub fn reported(line: &str, file: &str, registries: &[String]) -> Reported {
         "yanked" => format!(
             "{package} is yanked from its registry: raise the package to a version that is not \
              yanked"
+        ),
+        INDEX_FAILURE => format!(
+            "{package}: the index of its registry could not be read, so whether the version is \
+             yanked is not checked ({message}): run the check again once the registry can be \
+             reached"
         ),
         "rejected" => format!(
             "{package} stands under {}, which the policy does not allow: raise or replace the \

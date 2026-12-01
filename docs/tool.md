@@ -1231,7 +1231,12 @@ change:
 - **Sources**: a package comes from crates.io. A git source fails, and so does
   a local package outside the repository, a dependency by path that cargo-deny
   would let pass: the tool finds it in what `cargo metadata` said and names it
-  on the workspace's `Cargo.lock`.
+  on the workspace's `Cargo.lock`. The repository's Cargo configuration cannot
+  replace a source: a table `[source]` or the key `paths` in a `.cargo/config.toml`
+  or `.cargo/config` that Git tracks, in the workspace's folder or a folder
+  above it up to the repository root, fails by name on that file, since with
+  either Cargo takes packages from elsewhere while `Cargo.lock` still names
+  crates.io. The tool reads the file as data and starts nothing for it.
 - **Licences**: a package stands under a licence the policy allows; every other
   licence, every copyleft licence among them, fails. The repository's own
   unpublished packages are not judged.
@@ -1289,11 +1294,14 @@ licence, and the way out: raise or replace the package, or except it in
 
 **The day counts.** cargo-deny fetches the advisory database,
 `rustsec/advisory-db` on GitHub, in every run, into `CARGO_HOME`, without a
-credential: it is public, no step of the check's job is handed a token, and its
-checkout leaves none behind. So the result depends on the day: a pull request can fail for an
-advisory published since its last run, without a change of its own, as the
-image build can for a vulnerability Trivy's database has learnt of. Nothing
-pins the database.
+credential: it is public, the check's job holds only the token that reads the
+repository and no secret, its checkout leaves the token behind nowhere, and the
+step that starts cargo-deny is handed neither. It reads the index of crates.io
+as well, to see whether a version is yanked. A run that cannot fetch the
+database or read the index fails by name and never passes unchecked. So the
+result depends on the day: a pull request can fail for an advisory published
+since its last run, without a change of its own, as the image build can for a
+vulnerability Trivy's database has learnt of. Nothing pins the database.
 
 cargo-deny has no build for macOS on Intel. There a run uses the computer's
 copy; without one, the step says with a warning that it did not check the
@@ -1822,8 +1830,8 @@ even switched off.
 Not read, and named (`unread-configuration`): another of the names at the
 root, one in a folder below it, the same four forms in the folder `.config`
 (`.config/stylelintrc`, `.config/stylelintrc.json` and the others), which
-Stylelint would also find and which are named as files in a folder below the
-root, a configuration in JavaScript or TypeScript (`.stylelintrc.js`,
+Stylelint would also find and which are named as files Stylelint would read by
+itself, a configuration in JavaScript or TypeScript (`.stylelintrc.js`,
 `stylelint.config.mjs` and the others), wherever it lies, and the `stylelint`
 key of a `package.json`, wherever it lies. A YAML file with more than one
 document, at which Stylelint stops, fails by name and hands nothing over.

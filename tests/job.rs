@@ -744,15 +744,10 @@ fn rust_pull_request() -> Git {
     git
 }
 
-#[test]
-#[cfg_attr(
-    all(target_os = "macos", target_arch = "x86_64"),
-    ignore = "cargo-deny, a program of the Rust check, has no build for macOS on Intel, so \
-              `setup --pinned rust` fails there"
-)]
-fn an_executing_entry_sets_up_its_check_and_runs_it() {
+/// The pull request of [`rust_pull_request`], at its root, the entry of its
+/// Rust check, and the variables of a pull request.
+fn rust_entry() -> (Git, PathBuf, Value, [(&'static str, &'static str); 2]) {
     let git = rust_pull_request();
-    let computer = Computer::new();
     let tracked = [".nebensound/repo.toml", "Cargo.toml", "src/lib.rs"];
     let root = fs::canonicalize(git.path()).unwrap();
     let analysis = nebensound_repo::repository::Repository::at(&root)
@@ -767,6 +762,18 @@ fn an_executing_entry_sets_up_its_check_and_runs_it() {
         ("NEBENSOUND_PULL_REQUEST", "4"),
         ("NEBENSOUND_TITLE", "fix: change the library"),
     ];
+    (git, root, rust, pull_request)
+}
+
+#[test]
+#[cfg_attr(
+    all(target_os = "macos", target_arch = "x86_64"),
+    ignore = "cargo-deny, a program of the Rust check, has no build for macOS on Intel, so \
+              `setup --pinned rust` fails there"
+)]
+fn an_executing_entry_sets_up_its_check_and_runs_it() {
+    let (_git, root, rust, pull_request) = rust_entry();
+    let computer = Computer::new();
     // The toolchain the workspace pins cannot be installed: the check runs
     // and fails, after its program was set up.
     executable(&computer.base.join("refuse"), "");
@@ -775,6 +782,12 @@ fn an_executing_entry_sets_up_its_check_and_runs_it() {
     assert!(text.contains("Checks: rust\n"), "{text}");
     assert!(text.contains("1 Rust file(s) to check:"), "{text}");
     assert!(text.contains("rustup toolchain install"), "{text}");
+}
+
+#[test]
+fn the_cargo_cache_is_pruned_after_the_entry_whether_it_passed_or_not() {
+    let (_git, root, rust, pull_request) = rust_entry();
+    let computer = Computer::new();
     // Without its program, and nothing to download it with, it does not run.
     let bare = Computer::bare();
     let (text, code) = bare.job(&root, &rust, &pull_request);
@@ -811,6 +824,63 @@ fn an_executing_entry_sets_up_its_check_and_runs_it() {
     );
     assert!(deps.join("libserde-1a.rlib").exists());
     assert!(!deps.join("demo-2b").exists());
+}
+
+#[test]
+fn an_executing_entry_runs_its_check_once_its_programs_are_set_up() {
+    // Every program of the Python check has a build for every computer the
+    // register names, so this holds wherever the tests run.
+    let git = Git::new();
+    let tracked = [".nebensound/repo.toml", "pyproject.toml", "main.py"];
+    git.write(&[
+        (
+            ".nebensound/repo.toml",
+            "[repo]\naudience = \"public\"\npipeline = { check = [\"python\"] }\n",
+        ),
+        (
+            "pyproject.toml",
+            "[project]\nname = \"demo\"\nversion = \"0.0.0\"\n",
+        ),
+        ("main.py", "\"\"\"A module.\"\"\"\n"),
+    ]);
+    git.commit("feat: start");
+    let root = fs::canonicalize(git.path()).unwrap();
+    let analysis = nebensound_repo::repository::Repository::at(&root)
+        .analyse_files(&support::central())
+        .unwrap();
+    let plan = plan::plan(&analysis, &support::central());
+    let tracked: Vec<RelativePath> = tracked.iter().map(|file| path(file)).collect();
+    let entries = entry::entries(&plan, &Register::builtin().unwrap(), &tracked, &root);
+    let python = entries[1].to_json();
+    assert_eq!(python["check"], "python", "{python}");
+    let computer = Computer::new();
+    executable(
+        &computer.base.join("bin/python3"),
+        "#!/bin/sh\necho 'Python 3.14.0'\nexit 0\n",
+    );
+    for name in ["uv", "ruff", "pyright", "coverage"] {
+        computer.pin(name, "#!/bin/sh\nexit 0\n");
+    }
+    // coverage lies in a virtual environment, which counts only while its
+    // Python starts.
+    let register = Register::builtin().unwrap();
+    let coverage = ProgramName::new("coverage").unwrap();
+    let environment = computer.environment();
+    let dir = find::program_folder(
+        environment.folder.as_deref().unwrap(),
+        &coverage,
+        &register.program[&coverage].version,
+    );
+    executable(
+        &find::environment_python(&dir, false),
+        "#!/bin/sh\nexit 0\n",
+    );
+    let (text, code) = computer.job(&root, &python, &[]);
+    assert!(text.contains("Checks: python\n"), "{text}");
+    // The check ran, after its programs were set up.
+    assert!(text.contains("Nothing is missing.\n"), "{text}");
+    assert!(text.contains("1 Python file(s) to check:\n"), "{text}");
+    assert_eq!(code, 1, "{text}");
 }
 
 /// A repository whose package at the root builds cargo-package, with a pull

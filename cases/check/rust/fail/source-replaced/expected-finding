@@ -1,0 +1,1 @@
+::error file=.cargo/config.toml::a table `[source]` replaces where Cargo takes packages from, while `Cargo.lock` still names crates.io, and the policy takes the dependencies from crates.io only: remove it

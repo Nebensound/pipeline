@@ -579,7 +579,7 @@ fn dependencies_ran(text: &str, fixture: &Fixture) {
     assert!(
         call.ends_with(
             "/deny.toml check --deny vulnerability --deny yanked --warn unmaintained --warn \
-             unsound advisories licenses sources"
+             unsound --deny index-failure advisories licenses sources"
         ),
         "{call}"
     );
@@ -1752,6 +1752,22 @@ fn each_finding_of_cargo_deny_is_one_of_the_tool_on_the_lockfile() {
     let (code, text) = fixture.run();
     assert_eq!(code, 0, "{text}");
     has(&text, "::group::Clippy, all features");
+
+    // An index of a registry cargo-deny could not read fails the step.
+    let fixture = Fixture::new();
+    fixture.mark("deny", &finding("error", "index-failure", "cfg-if"));
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=Cargo.lock::cfg-if 1.0.0: the index of its registry could not be read, so \
+         whether the version is yanked is not checked (said): run the check again once the \
+         registry can be reached",
+    );
+    assert_eq!(
+        text.lines().last(),
+        Some("Dependencies: sources, licences and advisories: failed")
+    );
 }
 
 #[test]
@@ -1826,33 +1842,107 @@ fn a_file_cargo_deny_would_read_by_itself_is_refused() {
     fixture.files = vec!["inner/src/lib.rs"];
     fixture
         .file("deny.exceptions.toml", "exceptions = []\n")
+        .file(".cargo/deny.toml", "")
+        .file(".config/deny.toml", "")
+        .file(".cargo/deny.exceptions.toml", "")
+        .file(".config/deny.exceptions.toml", "")
         .file("inner/.cargo/deny.toml", "")
         .file("third/deny.toml", "");
     let (code, text) = fixture.run_in("inner");
     assert_eq!(code, 1, "{text}");
-    let names = "(`rust-dependencies.toml`)";
-    has(
-        &text,
-        &format!(
-            "::error file=inner/.cargo/deny.toml::not read: the tool reads the configuration of \
-             cargo-deny from one file at the root of the repository {names}, and from no folder \
-             below it; a difference for a folder belongs in that file, as a pattern"
-        ),
-    );
-    has(
-        &text,
-        &format!(
-            "::error file=deny.exceptions.toml::not read: the tool reads the configuration of \
-             cargo-deny from one file at the root of the repository {names} and never this one, \
-             which cargo-deny would read by itself"
-        ),
-    );
+    // Each one, at the root or in a folder below it, is refused by name, and
+    // the exceptions belong in the one file the tool reads: it has no
+    // patterns for a folder.
+    for file in [
+        "deny.exceptions.toml",
+        ".cargo/deny.toml",
+        ".config/deny.toml",
+        ".cargo/deny.exceptions.toml",
+        ".config/deny.exceptions.toml",
+        "inner/.cargo/deny.toml",
+    ] {
+        has(
+            &text,
+            &format!(
+                "::error file={file}::not read: the tool reads the configuration of cargo-deny \
+                 from one file at the root of the repository (`rust-dependencies.toml`) and \
+                 never this one, which cargo-deny would read by itself"
+            ),
+        );
+    }
+    assert!(!text.contains("as a pattern"), "{text}");
     // A folder beside the workspace is none cargo-deny reads.
     assert!(!text.contains("third/deny.toml"), "{text}");
     has(
         &text,
-        "cargo-deny is not started: 2 finding(s) above come first.",
+        "cargo-deny is not started: 6 finding(s) above come first.",
     );
+}
+
+#[test]
+fn a_cargo_configuration_that_replaces_a_source_is_refused() {
+    let mut fixture = Fixture::new();
+    fixture.orders.clear();
+    fixture.files = vec!["inner/src/lib.rs"];
+    fixture.tracked.extend([
+        ".cargo/config.toml",
+        "inner/.cargo/config",
+        "inner/.cargo/config.toml",
+        "third/.cargo/config.toml",
+    ]);
+    fixture
+        .file(
+            ".cargo/config.toml",
+            "paths = [\"../copy\"]\n\n[source.crates-io]\nreplace-with = \"vendored\"\n\n\
+             [source.vendored]\ndirectory = \"vendor\"\n",
+        )
+        .file("inner/.cargo/config", "[source]\n")
+        // A registry beside crates.io is not this rule's business.
+        .file(
+            "inner/.cargo/config.toml",
+            "[registries.other]\nindex = \"sparse+https://example.org/\"\n",
+        )
+        // A folder beside the workspace is none Cargo reads for it.
+        .file("third/.cargo/config.toml", "paths = []\n");
+    let (code, text) = fixture.run_in("inner");
+    assert_eq!(code, 1, "{text}");
+    let rest = "replaces where Cargo takes packages from, while `Cargo.lock` still names \
+                crates.io, and the policy takes the dependencies from crates.io only: remove it";
+    has(
+        &text,
+        &format!("::error file=.cargo/config.toml::a table `[source]` {rest}"),
+    );
+    has(
+        &text,
+        &format!("::error file=.cargo/config.toml::the key `paths` {rest}"),
+    );
+    has(
+        &text,
+        &format!("::error file=inner/.cargo/config::a table `[source]` {rest}"),
+    );
+    assert!(!text.contains("third/.cargo"), "{text}");
+    assert!(!text.contains("inner/.cargo/config.toml"), "{text}");
+    has(
+        &text,
+        "cargo-deny is not started: 3 finding(s) above come first.",
+    );
+    assert!(!text.contains("> cargo-deny"), "{text}");
+
+    // One that is no TOML is left to Cargo, which refuses it itself, and one
+    // Git does not track is none of the repository's.
+    let mut fixture = Fixture::new();
+    fixture.tracked.push(".cargo/config");
+    fixture
+        .file(".cargo/config", "[source\n")
+        .file(".cargo/config.toml", "paths = []\n");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 0, "{text}");
+    assert!(!text.contains("::error file=.cargo"), "{text}");
+    // Nor does one the disk does not hold count.
+    let mut fixture = Fixture::new();
+    fixture.tracked.push(".cargo/config.toml");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 0, "{text}");
 }
 
 #[test]

@@ -4,7 +4,9 @@
 //!
 //! Before cargo-deny starts, the tool judges what it can see itself: a local
 //! package outside the repository, a dependency by path cargo-deny would let
-//! pass, is a finding; so is every file cargo-deny would read by itself in the
+//! pass, is a finding; so is a tracked Cargo configuration in the workspace's
+//! folder or a folder above it that replaces a source ([`replaced`]), which
+//! cargo-deny cannot see; so is every file cargo-deny would read by itself in the
 //! workspace's folder or a folder above it, up to the repository root, and
 //! every reason the repository's file of exceptions does not read. Any of them
 //! ends the step before cargo-deny starts, so that nothing reaches it past the
@@ -21,6 +23,8 @@
 //! Linux.
 
 use std::path::Path;
+
+use toml::Table;
 
 use super::{Local, command};
 use crate::linter_config;
@@ -60,6 +64,7 @@ pub(super) fn dependencies(
         format!("{unit}/Cargo.lock")
     };
     let mut found = outside(session, locals, &lockfile);
+    found += replaced(session, &unit);
     let beside = read_by_itself(session.context.root, &unit, &program.configuration_not_read);
     let beside: Vec<&RelativePath> = beside.iter().collect();
     for unread in linter_config::locate(&beside, &|_| true, name, program).unread {
@@ -227,10 +232,64 @@ fn deny(
     true
 }
 
-/// The files cargo-deny would read by itself for the workspace at `unit`:
-/// those of `names` that lie in its folder or in a folder above it, up to
-/// the repository root, each from the root.
-fn read_by_itself(root: &Path, unit: &str, names: &[String]) -> Vec<RelativePath> {
+/// The files of Cargo's configuration Cargo reads for a workspace in every
+/// folder from the workspace's up to the root, and further up.
+const CARGO_CONFIGURATION: [&str; 2] = [".cargo/config.toml", ".cargo/config"];
+
+/// Every key of a tracked Cargo configuration Cargo reads for the workspace
+/// at `unit` that replaces a source, a table `[source]` or the key `paths`,
+/// as a finding on its file: how many there are. With either Cargo takes
+/// packages from elsewhere while `Cargo.lock` still names crates.io, so
+/// cargo-deny would see nothing. The file is read as data; one that does not
+/// read is left to Cargo, which refuses it itself.
+fn replaced(session: &mut Session<'_, '_, '_>, unit: &str) -> usize {
+    let packages = &session.context.packages;
+    let found: Vec<(String, &str)> = folders(unit)
+        .iter()
+        .flat_map(|folder| CARGO_CONFIGURATION.map(|name| from_root(folder, name)))
+        .filter(|path| {
+            packages
+                .tracked
+                .iter()
+                .any(|file| file.to_string() == *path)
+        })
+        .filter_map(|path| {
+            let table = packages
+                .repository
+                .read(&path)
+                .ok()?
+                .parse::<Table>()
+                .ok()?;
+            Some((path, table))
+        })
+        .flat_map(|(path, table)| {
+            ["source", "paths"]
+                .into_iter()
+                .filter(move |key| table.contains_key(*key))
+                .map(move |key| (path.clone(), key))
+        })
+        .collect();
+    for (path, key) in &found {
+        let what = if *key == "source" {
+            "a table `[source]`"
+        } else {
+            "the key `paths`"
+        };
+        session.log.error(
+            Some(path),
+            None,
+            &format!(
+                "{what} replaces where Cargo takes packages from, while `Cargo.lock` still names \
+                 crates.io, and the policy takes the dependencies from crates.io only: remove it"
+            ),
+        );
+    }
+    found.len()
+}
+
+/// The folder of the workspace at `unit` and every folder above it, up to
+/// the repository root (`.`).
+fn folders(unit: &str) -> Vec<String> {
     let mut folders = vec![unit.to_owned()];
     let mut folder = unit;
     while folder != "." {
@@ -238,14 +297,26 @@ fn read_by_itself(root: &Path, unit: &str, names: &[String]) -> Vec<RelativePath
         folders.push(folder.to_owned());
     }
     folders
+}
+
+/// The path from the root of `name` in `folder`.
+fn from_root(folder: &str, name: &str) -> String {
+    if folder == "." {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
+/// The files cargo-deny would read by itself for the workspace at `unit`:
+/// those of `names` that lie in its folder or in a folder above it, up to
+/// the repository root, each from the root.
+fn read_by_itself(root: &Path, unit: &str, names: &[String]) -> Vec<RelativePath> {
+    folders(unit)
         .iter()
         .flat_map(|folder| {
             names.iter().filter_map(move |name| {
-                let path = if folder == "." {
-                    name.clone()
-                } else {
-                    format!("{folder}/{name}")
-                };
+                let path = from_root(folder, name);
                 root.join(&path)
                     .is_file()
                     .then(|| RelativePath::new(&path).ok())

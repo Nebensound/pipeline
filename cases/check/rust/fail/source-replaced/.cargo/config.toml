@@ -1,0 +1,7 @@
+# Cargo would take the packages of crates.io from the folder `vendor`, while
+# `Cargo.lock` still names crates.io.
+[source.crates-io]
+replace-with = "vendored"
+
+[source.vendored]
+directory = "vendor"

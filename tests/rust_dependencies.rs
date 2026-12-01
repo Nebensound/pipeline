@@ -52,7 +52,9 @@ fn the_compiled_in_policy_is_the_one_the_issue_states() {
             "--warn",
             "unmaintained",
             "--warn",
-            "unsound"
+            "unsound",
+            "--deny",
+            "index-failure"
         ]
     );
     assert_eq!(Severity::Error.word(), "error");
@@ -218,6 +220,17 @@ fn each_finding_names_the_package_and_the_way_out() {
         Reported::Error(
             "cfg-if 1.0.0 is yanked from its registry: raise the package to a version that is not \
              yanked"
+                .to_owned()
+        )
+    );
+    // An index cargo-deny cannot read fails the check by name, as the call
+    // makes it an error; by itself cargo-deny would only warn.
+    assert_eq!(
+        read(&diagnostic("error", "index-failure", "cfg-if", "")),
+        Reported::Error(
+            "cfg-if 1.0.0: the index of its registry could not be read, so whether the version \
+             is yanked is not checked (what it says): run the check again once the registry can \
+             be reached"
                 .to_owned()
         )
     );
