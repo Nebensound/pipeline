@@ -653,7 +653,8 @@ fn pauses() -> Vec<u64> {
 /// Puts a curl on the computer that fails as `answers` say, one answer to
 /// each call: the exit code, and the HTTP status it writes out. Once the
 /// answers are used up, it is the real curl. It counts its calls in the file
-/// `calls`, which [`curl_calls`] reads.
+/// `calls`, which [`curl_calls`] reads, and writes the arguments of each call
+/// as a line of the file `arguments`.
 fn failing_curl(fixture: &Fixture, answers: &[(u8, &str)]) {
     let real = fs::read_link(fixture.path("bin/curl")).expect("the real curl");
     fs::remove_file(fixture.path("bin/curl")).expect("the real curl taken away");
@@ -668,12 +669,13 @@ fn failing_curl(fixture: &Fixture, answers: &[(u8, &str)]) {
         "curl",
         &format!(
             "#!/bin/sh\nn=0\n[ -f '{calls}' ] && read -r n < '{calls}'\nn=$((n + 1))\n\
-             echo \"$n\" > '{calls}'\ni=0\nwhile read -r code status; do\n  i=$((i + 1))\n  \
+             echo \"$n\" > '{calls}'\necho \"$*\" >> '{arguments}'\ni=0\nwhile read -r code status; do\n  i=$((i + 1))\n  \
              if [ \"$i\" -eq \"$n\" ]; then\n    printf '%s' \"$status\"\n    \
              echo \"curl: ($code) stand-in failure $status\" >&2\n    exit \"$code\"\n  fi\n\
              done < '{answers}'\nexec '{real}' \"$@\"\n",
             calls = fixture.path("calls").display(),
             answers = fixture.path("answers").display(),
+            arguments = fixture.path("arguments").display(),
             real = real.display(),
         ),
     );
@@ -725,6 +727,17 @@ fn a_download_that_fails_for_a_passing_reason_is_tried_again() {
         "{text}"
     );
     assert_eq!(curl_calls(&fixture), "3");
+    // Every attempt has its limits in time: for the connection, and for a
+    // transfer that stays too slow.
+    let arguments = fs::read_to_string(fixture.path("arguments")).expect("the arguments");
+    assert_eq!(arguments.lines().count(), 3, "{arguments}");
+    for line in arguments.lines() {
+        assert!(
+            line.contains("--connect-timeout 30 --speed-limit 1024 --speed-time 30 "),
+            "{line}"
+        );
+        assert!(!line.contains("--max-time"), "{line}");
+    }
     assert_eq!(pauses(), [2, 4]);
     assert!(fixture.path("cache/programs/delta/1.0.0/delta").is_file());
 }

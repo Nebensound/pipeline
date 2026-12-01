@@ -926,9 +926,13 @@ address curl cannot read fail at once. The log names each further attempt with
 the reason and the pause; when the fourth fails as well, the error says that the
 download failed after four attempts and that running the job again may help.
 The digest is held against the file once it has arrived whole: a file with
-another digest is refused at once and not fetched again. The attempts and the
-pauses are fixed in the tool, not options. This holds for every download of the
-tool: a program, a runtime, a companion, and coverage.py for the Python check.
+another digest is refused at once and not fetched again. An attempt whose
+connection is not made within 30 seconds, or whose transfer stays below 1 kB per
+second for 30 seconds, is given up as a timeout; the whole download has no limit
+in time, since the archives differ much in size. The attempts, the pauses and
+the limits are fixed in the tool, not options. This holds for every download of
+the tool: a program, a runtime, a companion, and coverage.py for the Python
+check.
 
 A **runtime** (Node.js, Python) is needed only for the programs the run
 installs on it or starts through it: a program that is to be installed, since

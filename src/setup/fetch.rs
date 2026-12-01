@@ -30,6 +30,18 @@ pub const ATTEMPTS: u32 = 4;
 /// twice the one before it.
 pub const FIRST_PAUSE: Duration = Duration::from_secs(2);
 
+/// How long an attempt waits for its connection to be made before it gives
+/// up, as a timeout.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The fewest bytes per second a transfer may stay below for [`SLOW_TIME`]
+/// before the attempt gives up, as a timeout. There is no limit on the whole
+/// download, since the archives differ much in size.
+pub const SLOWEST: u32 = 1024;
+
+/// How long a transfer may stay below [`SLOWEST`] bytes per second.
+pub const SLOW_TIME: Duration = Duration::from_secs(30);
+
 /// Downloads a file into `into`, under the last segment of its address, and
 /// refuses it unless it has the digest the register pins: then it is deleted
 /// again. Each further attempt of the download is named in `notes`, one line
@@ -110,6 +122,12 @@ pub fn fetch(
         let output = Command::new(&curl)
             .args(["--fail", "--silent", "--show-error", "--location"])
             .args(["--write-out", "%{http_code}"])
+            .arg("--connect-timeout")
+            .arg(CONNECT_TIMEOUT.as_secs().to_string())
+            .arg("--speed-limit")
+            .arg(SLOWEST.to_string())
+            .arg("--speed-time")
+            .arg(SLOW_TIME.as_secs().to_string())
             .arg("--proto")
             .arg(&env.protocols)
             .arg("--proto-redir")
@@ -164,7 +182,8 @@ pub fn fetch(
 /// too many requests (429) can pass; every other one, a 404 above all, cannot.
 /// Without such a status the exit code decides: a host that could not be
 /// resolved (6), a connection that could not be made (7), a transfer that
-/// broke off (16, 18, 55, 56, 92), a timeout (28) and an empty answer (52)
+/// broke off (16, 18, 55, 56, 92), a timeout (28, which both limits in time
+/// end in) and an empty answer (52)
 /// can pass. Everything else cannot: a refused certificate, an address curl
 /// cannot read, a protocol that is not allowed.
 #[must_use]
