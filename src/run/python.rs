@@ -477,7 +477,10 @@ fn coverage_wheel(
         );
         return None;
     };
-    match fetch::download(download, &paths.temp, session.context.env) {
+    let mut notes = Vec::new();
+    let fetched = fetch::download(download, &paths.temp, session.context.env, &mut notes);
+    session.log.lines(&String::from_utf8_lossy(&notes));
+    match fetched {
         Ok(wheel) => Some((
             wheel,
             (

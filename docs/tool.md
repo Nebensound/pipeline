@@ -916,6 +916,24 @@ program's companions with it, the packages the register pins beside it that
 are no command (Stylelint's: the configurations the pipeline's default extends
 and the syntax it reads SCSS with), each held against its digest as well.
 
+A download that fails for a reason that can pass is tried again: four attempts
+in all, with a pause of 2, 4 and 8 seconds before the second, third and fourth.
+A reason that can pass is an HTTP status of the server's side (500 and above,
+GitHub's 618 among them), 408 or 429, a timeout, a host that could not be
+resolved, a connection that could not be made or broke off, and an empty or
+partial answer. Any other status, a 404 above all, a refused certificate and an
+address curl cannot read fail at once. The log names each further attempt with
+the reason and the pause; when the fourth fails as well, the error says that the
+download failed after four attempts and that running the job again may help.
+The digest is held against the file once it has arrived whole: a file with
+another digest is refused at once and not fetched again. An attempt whose
+connection is not made within 30 seconds, or whose transfer stays below 1 kB per
+second for 30 seconds, is given up as a timeout; the whole download has no limit
+in time, since the archives differ much in size. The attempts, the pauses and
+the limits are fixed in the tool, not options. This holds for every download of
+the tool: a program, a runtime, a companion, and coverage.py for the Python
+check.
+
 A **runtime** (Node.js, Python) is needed only for the programs the run
 installs on it or starts through it: a program that is to be installed, since
 the runtime's installer puts it in place, and a pinned copy installed with npm,

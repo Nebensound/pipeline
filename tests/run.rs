@@ -354,6 +354,7 @@ impl Fixture {
             folder: Some(self.base.join("cache")),
             protocols: "=file".to_owned(),
             answers: None,
+            pause: |_| (),
         }
     }
 

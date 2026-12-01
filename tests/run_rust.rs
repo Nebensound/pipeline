@@ -372,6 +372,7 @@ impl Fixture {
             folder: Some(self.base.path().join("cache")),
             protocols: "=file".to_owned(),
             answers: None,
+            pause: |_| (),
         }
     }
 
