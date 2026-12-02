@@ -3419,12 +3419,13 @@ fn a_yaml_file_carries_its_numbers_exactly_and_is_placed_by_exact_paths() {
         .everything()
         .file(
             "schemas/exact.json",
-            r#"{"properties": {"n": {"const": 18446744073709551614}, "a.b": {"type": "integer"}}}"#,
+            r#"{"properties": {"n": {"const": 18446744073709551614}, "a.b": {"type": "integer"},
+                "z": {"const": 0}}}"#,
         )
         .file(
             "exact.yaml",
             "# yaml-language-server: $schema=schemas/exact.json\nn: 18446744073709551615\na:\n  \
-             b: 1\na.b: bad\n",
+             b: 1\na.b: bad\nz: -0\n",
         )
         .file(
             "large.yaml",
@@ -3445,6 +3446,8 @@ fn a_yaml_file_carries_its_numbers_exactly_and_is_placed_by_exact_paths() {
          lies outside what the tool can carry, so the file is not held against its schema with \
          another value in its stead",
         "large.yaml against its schema schemas/exact.json: 1 finding(s).",
+        // `-0` is the integer 0.
+        "exact.yaml against its schema schemas/exact.json: 2 finding(s).",
     ] {
         has(&text, line);
     }
@@ -3468,9 +3471,19 @@ fn a_file_that_is_a_link_is_not_held_against_a_schema() {
     let root = fixture.root();
     std::os::unix::fs::symlink(root.join("items/list.yaml"), root.join("linked.yaml")).unwrap();
     std::os::unix::fs::symlink(root.join("items"), root.join("folder")).unwrap();
+    // A Dependabot configuration that is a link is not held against the
+    // Dependabot schema either: this one would break it.
+    fixture.file("dependabot.yml", "version: 1\n");
+    fs::create_dir_all(root.join(".github")).unwrap();
+    std::os::unix::fs::symlink(
+        root.join("dependabot.yml"),
+        root.join(".github/dependabot.yml"),
+    )
+    .unwrap();
     for (check, file) in [
         (Check::Yaml, "linked.yaml"),
         (Check::Json, "folder/list.json"),
+        (Check::Yaml, ".github/dependabot.yml"),
     ] {
         let (code, text) = fixture.run(check, &[file], true);
         assert_eq!(code, 0, "{text}");

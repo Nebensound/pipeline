@@ -150,7 +150,11 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
         if !found.is_empty() {
             parsed = false;
         } else if Some(*file) == dependabot {
-            configuration = Some(bytes);
+            // A link is not followed, so a configuration behind one is not
+            // held against the schema either.
+            if !schemas::linked(session, file) {
+                configuration = Some(bytes);
+            }
         } else if !schemas::is_configuration(session.context.register, file) {
             let text = String::from_utf8_lossy(&bytes);
             let text = text.trim_start_matches(super::BOM);

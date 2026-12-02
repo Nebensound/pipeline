@@ -661,6 +661,8 @@ fn a_whole_number_is_carried_exactly_and_a_float_as_the_nearest_double() {
     );
     assert_eq!(carried("-9223372036854775808"), Some(json!(i64::MIN)));
     assert_eq!(carried("+12"), Some(json!(12)));
+    assert_eq!(carried("-0"), Some(json!(0)));
+    assert_eq!(json_document(r#"{"a": -0}"#).value, json!({"a": 0}));
     assert_eq!(carried("18446744073709551616"), None);
     assert_eq!(carried("-9223372036854775809"), None);
     // Written with a fraction or an exponent, a number is a float, and a

@@ -658,11 +658,13 @@ pub fn carried(written: &str) -> Option<Value> {
     let whole = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
     if whole {
         let unsigned = written.strip_prefix('+').unwrap_or(written);
+        // Judged as an integer, not by how a JSON reader would store it, so
+        // that `-0` is the integer 0.
         return unsigned
-            .parse::<serde_json::Number>()
-            .ok()
-            .filter(|number| !number.is_f64())
-            .map(Value::Number);
+            .parse::<i64>()
+            .map(Value::from)
+            .or_else(|_| unsigned.parse::<u64>().map(Value::from))
+            .ok();
     }
     written
         .parse::<f64>()
