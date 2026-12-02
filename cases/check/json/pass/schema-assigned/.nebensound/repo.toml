@@ -1,0 +1,20 @@
+# The root is assigned a schema that the Dependabot configuration and the
+# configuration of markdownlint break: their schemas are not the declaration's
+# to give, and they are not held against it. A file that names, by its `$id`,
+# a schema the declaration assigns it as well is held against it once. The
+# schemas lie in the root as well, and pass the schema of the root.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[[schema]]
+path   = "."
+schema = "schemas/plain.json"
+
+[[schema]]
+path   = "items"
+schema = "schemas/level.json"
+
+[[schema]]
+path   = "items"
+schema = "schemas/item.json"

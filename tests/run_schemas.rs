@@ -14,8 +14,8 @@ use std::sync::Arc;
 use nebensound_repo::Register;
 use nebensound_repo::run::Finding;
 use nebensound_repo::run::schemas::{
-    BACKTRACK_LIMIT, Document, Held, Schemas, carried, is_configuration, json_document, may_name,
-    uncarried, yaml_reference,
+    BACKTRACK_LIMIT, Document, Held, Schemas, assigned, carried, is_configuration, json_document,
+    may_name, uncarried, yaml_reference,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -708,4 +708,67 @@ fn the_place_of_a_value_is_found_by_its_exact_path() {
             "1:38 $.a/c: \"x\" is not of type \"integer\"",
         ]
     );
+}
+
+#[test]
+fn an_assigned_schema_is_held_as_a_named_one_and_each_finding_names_it() {
+    let repo = Repo::new(&[
+        ("schemas/rule.json", RULE),
+        ("schemas/wrapper.json", r#"{"$ref": "rule.json"}"#),
+    ]);
+    let schemas = repo.schemas();
+    let found = |schema: &str, text: &str| match schemas.hold_assigned(
+        "items/a.json",
+        schema,
+        &[json_document(text)],
+    ) {
+        Held::Findings(found) => found.iter().map(shown).collect::<Vec<_>>(),
+        Held::NotHeld(warning) => panic!("not held: {warning}"),
+    };
+    assert!(found("schemas/rule.json", "{\"name\": \"a\"}").is_empty());
+    assert_eq!(
+        found("schemas/rule.json", "{\"name\": 1}"),
+        [
+            "1:10 against schemas/rule.json, which the declaration assigns: $.name: 1 is not of \
+          type \"string\""
+        ]
+    );
+    // A `$ref` in an assigned schema resolves from the schema file, as in
+    // one a file names.
+    assert_eq!(
+        found("schemas/wrapper.json", "{}"),
+        [
+            "1:1 against schemas/wrapper.json, which the declaration assigns: $: \"name\" is a \
+          required property"
+        ]
+    );
+    // A schema that cannot be used is a finding that names it too.
+    assert_eq!(
+        found("schemas/missing.json", "{}"),
+        [
+            "against schemas/missing.json, which the declaration assigns: the schema file \
+          schemas/missing.json is not a file of the repository, and is not read"
+        ]
+    );
+}
+
+#[test]
+fn the_schemas_assigned_to_a_file_are_those_of_every_entry_that_covers_it_each_once() {
+    let declaration = nebensound_repo::Declaration::parse(
+        "[repo]\n\n[[schema]]\npath = \"rules\"\nschema = \"z.json\"\n\n\
+         [[schema]]\npath = \"rules/a.yaml\"\nschema = \"a.json\"\n\n\
+         [[schema]]\npath = \"rules/a.yaml\"\nschema = \"z.json\"\n\n\
+         [[schema]]\npath = \"rules/sub\"\nschema = \"s.json\"\n\n\
+         [[schema]]\npath = \"rule\"\nschema = \"r.json\"\n",
+    )
+    .unwrap();
+    let entries = &declaration.schema;
+    assert_eq!(assigned(entries, "rules/a.yaml"), ["a.json", "z.json"]);
+    assert_eq!(assigned(entries, "rules/sub/b.json"), ["s.json", "z.json"]);
+    assert_eq!(assigned(entries, "rules"), ["z.json"]);
+    // A folder holds what lies below it, not what shares its name's start.
+    assert!(assigned(entries, "rulesx/a.yaml").is_empty());
+    assert!(assigned(entries, "other.yaml").is_empty());
+    // A name that is no path of the repository is assigned nothing.
+    assert!(assigned(entries, "rules//a.yaml").is_empty());
 }

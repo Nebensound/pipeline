@@ -1,0 +1,1 @@
+::error file=items/broken.yaml,line=1,col=1::against schemas/item.json, which the declaration assigns: $: "name" is a required property

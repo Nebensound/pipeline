@@ -282,3 +282,28 @@ fn the_reader_keeps_its_own_lines_and_writes_its_message_as_one() {
         "the declaration is not readable: a\\n::warning::forged\n"
     );
 }
+
+#[test]
+fn a_path_or_a_schema_of_a_schema_entry_with_a_control_character_is_an_error() {
+    let source = "[repo]\naudience = \"public\"\npipeline = \"none\"\n\n\
+                  [[schema]]\npath = \"a\\nb\"\nschema = \"s.json\"\n\n\
+                  [[schema]]\npath = \"lib\"\nschema = \"s\\u001b.json\"\n";
+    let analysis = analysis(source, &["README.md", "lib/a.json", "s.json"]);
+
+    assert!(analysis.failed());
+    let tail = "which holds a control character, shown here as an escape. No tracked file may \
+                carry it either; write the path without it";
+    assert_eq!(
+        written(&analysis),
+        [
+            format!(
+                "error[control-character] at .nebensound/repo.toml: the path of [[schema]] \
+                 entry 1 is \"a\\nb\", {tail}"
+            ),
+            format!(
+                "error[control-character] at .nebensound/repo.toml: the schema of [[schema]] \
+                 entry 2 is \"s\\u{{1b}}.json\", {tail}"
+            ),
+        ]
+    );
+}

@@ -1,0 +1,1 @@
+::error file=items/broken.json,line=1,col=11::against schemas/item.json, which the declaration assigns: $.name: 1 is not of type "string"

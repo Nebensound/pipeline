@@ -1,0 +1,2 @@
+# `twice` is held once against the schema it names and the declaration assigns.
+::error file=items/twice.json,line=1,col=1::$: "level"*

@@ -757,6 +757,17 @@ prepared once per run of a check.
 an excluded file is not held against anything, and it can still be the schema
 another file names, by its path or by its `$id`.
 
+A file that names no schema can be held against one all the same: a
+`[[schema]]` entry of the declaration assigns a schema file to a file or to
+every file of a folder (see [the declaration](docs/declaration.md#schema)).
+Such a file is held against it with the same resolver, and also when it names
+a schema of its own; a schema reached twice, named and assigned, is held once.
+Each finding of an assigned schema starts with the schema it comes from:
+`against schemas/rule.json, which the declaration assigns: $.name: …`. A JSON
+file an entry covers is parsed for it whatever its text holds. The Dependabot
+configuration, the declaration and a linter's configuration keep the schema or
+the reader they have, whatever an entry for their folder assigns.
+
 ### Linter rules
 
 Markdownlint and Stylelint run with a default of the pipeline:

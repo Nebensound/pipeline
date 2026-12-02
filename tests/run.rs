@@ -393,6 +393,11 @@ impl Fixture {
         // the Markdown check finds the files of markdownlint's configuration.
         let all = every_file(&root);
         let central = nebensound_repo::Central::builtin().unwrap();
+        // The schemas a declaration in the fixture assigns, if it has one.
+        let assigned = repository
+            .declaration()
+            .map(|declaration| declaration.schema)
+            .unwrap_or_default();
         let context = Context {
             register,
             rust_dependencies: central.rust_dependencies(),
@@ -406,6 +411,7 @@ impl Fixture {
                 excluded: &[],
                 orders: &[],
             },
+            assigned: &assigned,
         };
         let paths: Vec<RelativePath> = files
             .iter()
@@ -3497,4 +3503,159 @@ fn a_file_that_is_a_link_is_not_held_against_a_schema() {
         );
         assert!(!text.contains("::error"), "{text}");
     }
+}
+
+/// A declaration that assigns the schemas of the tests below.
+const ASSIGNING: &str = "[repo]\naudience = \"public\"\npipeline = \"none\"\n\n\
+    [[schema]]\npath = \"items\"\nschema = \"schemas/item.json\"\n\n\
+    [[schema]]\npath = \"items/both.yaml\"\nschema = \"schemas/item.json\"\n\n\
+    [[schema]]\npath = \"items/both.yaml\"\nschema = \"schemas/level.json\"\n\n\
+    [[schema]]\npath = \"items/both.json\"\nschema = \"schemas/level.json\"\n\n\
+    [[schema]]\npath = \".\"\nschema = \"schemas/plain.json\"\n";
+
+/// A schema every file of the tests below passes but one that holds
+/// `default: true` at its top level, such as a markdownlint configuration,
+/// or `version: 2`, such as a Dependabot configuration.
+const PLAIN_SCHEMA: &str =
+    r#"{"properties": {"default": {"const": false}, "version": {"const": 1}}}"#;
+
+/// A schema whose `$id` a file can name.
+const LEVEL_SCHEMA: &str = r#"{
+  "$id": "https://example.org/level.json",
+  "required": ["level"]
+}
+"#;
+
+#[test]
+fn a_yaml_file_is_held_against_every_schema_the_declaration_assigns_to_it() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file(".nebensound/repo.toml", ASSIGNING)
+        .file("schemas/item.json", ITEM_SCHEMA)
+        .file("schemas/level.json", LEVEL_SCHEMA)
+        .file("schemas/plain.json", PLAIN_SCHEMA)
+        .file("items/valid.yaml", "name: a\n")
+        .file("items/broken.yaml", "id: R12\n")
+        // It names one schema the declaration assigns as well, by its `$id`,
+        // and another one that it breaks.
+        .file(
+            "items/both.yaml",
+            "# yaml-language-server: $schema=https://example.org/level.json\nname: a\n",
+        )
+        .file(
+            "items/named.yaml",
+            "# yaml-language-server: $schema=../schemas/level.json\nname: a\n",
+        )
+        .file(".markdownlint.yaml", "default: true\n")
+        .file(
+            ".github/dependabot.yml",
+            "version: 2\nupdates:\n  - package-ecosystem: cargo\n    directory: /\n    \
+             schedule:\n      interval: weekly\n",
+        )
+        .file("other.yaml", "a: 1\n");
+    let files = [
+        ".github/dependabot.yml",
+        ".markdownlint.yaml",
+        "items/both.yaml",
+        "items/broken.yaml",
+        "items/named.yaml",
+        "items/valid.yaml",
+        "other.yaml",
+    ];
+    let (code, text) = fixture.run(Check::Yaml, &files, true);
+    assert_eq!(code, 1, "{text}");
+    let assigns = |schema: &str| format!("against {schema}, which the declaration assigns: ");
+    for line in [
+        format!(
+            "::error file=items/broken.yaml,line=1,col=1::{}$: \"name\" is a required property",
+            assigns("schemas/item.json")
+        ),
+        "items/broken.yaml against schemas/item.json, which the declaration assigns: 1 \
+         finding(s)."
+            .to_owned(),
+        "items/broken.yaml against schemas/plain.json, which the declaration assigns: 0 \
+         finding(s)."
+            .to_owned(),
+        "items/valid.yaml against schemas/item.json, which the declaration assigns: 0 \
+         finding(s)."
+            .to_owned(),
+        // The schema it names by its `$id` is one the declaration assigns,
+        // so it is held once, as the assigned one.
+        format!(
+            "::error file=items/both.yaml,line=2,col=1::{}$: \"level\" is a required property",
+            assigns("schemas/level.json")
+        ),
+        // A file that names one schema and is assigned another is held
+        // against both, each finding naming the schema it comes from.
+        "::error file=items/named.yaml,line=2,col=1::$: \"level\" is a required property"
+            .to_owned(),
+        "items/named.yaml against its schema ../schemas/level.json: 1 finding(s).".to_owned(),
+        "items/named.yaml against schemas/item.json, which the declaration assigns: 0 \
+         finding(s)."
+            .to_owned(),
+        "other.yaml against schemas/plain.json, which the declaration assigns: 0 finding(s)."
+            .to_owned(),
+        ".github/dependabot.yml against the Dependabot schema: 0 finding(s).".to_owned(),
+    ] {
+        has(&text, &line);
+    }
+    assert_eq!(text.matches("items/both.yaml against").count(), 3, "{text}");
+    assert!(
+        !text.contains("its schema https://example.org/level.json"),
+        "{text}"
+    );
+    // A linter's configuration and the Dependabot configuration are not held
+    // against what a folder entry assigns.
+    assert!(!text.contains(".markdownlint.yaml against"), "{text}");
+    assert!(
+        !text.contains(".github/dependabot.yml against schemas"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_json_file_is_held_against_every_schema_the_declaration_assigns_to_it() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file(".nebensound/repo.toml", ASSIGNING)
+        .file("schemas/item.json", ITEM_SCHEMA)
+        .file("schemas/level.json", LEVEL_SCHEMA)
+        .file("schemas/plain.json", PLAIN_SCHEMA)
+        // Its text holds neither `$schema` nor `$id`: it is read all the
+        // same, since the declaration assigns it a schema.
+        .file("items/broken.json", "{\"name\": 1}\n")
+        .file(
+            "items/both.json",
+            "{\"$schema\": \"../schemas/level.json\", \"name\": \"a\"}\n",
+        )
+        .file(".markdownlint.json", "{\"default\": true}\n");
+    let files = [
+        ".markdownlint.json",
+        "items/both.json",
+        "items/broken.json",
+        "schemas/plain.json",
+    ];
+    let (code, text) = fixture.run(Check::Json, &files, true);
+    assert_eq!(code, 1, "{text}");
+    for line in [
+        "::error file=items/broken.json,line=1,col=10::against schemas/item.json, which the \
+         declaration assigns: $.name: 1 is not of type \"string\"",
+        // Named by its path and assigned: held once, as the assigned one.
+        "::error file=items/both.json,line=1,col=1::against schemas/level.json, which the \
+         declaration assigns: $: \"level\" is a required property",
+        "items/both.json against schemas/item.json, which the declaration assigns: 0 \
+         finding(s).",
+        // A schema in the folder it is assigned to is held against it.
+        "schemas/plain.json against schemas/plain.json, which the declaration assigns: 0 \
+         finding(s).",
+    ] {
+        has(&text, line);
+    }
+    assert!(
+        !text.contains("items/both.json against its schema"),
+        "{text}"
+    );
+    assert!(!text.contains(".markdownlint.json against"), "{text}");
 }

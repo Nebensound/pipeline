@@ -11,7 +11,7 @@ use crate::audience::Visibility;
 use crate::central::{Central, Ruling};
 use crate::finding::{Finding, Rule, UnitName};
 use crate::history::{History, UnitVersion};
-use crate::model::{Audience, Declaration};
+use crate::model::{Assignment, Audience, Declaration};
 use crate::names::CheckName;
 use crate::resolve::{Origin, Resolution, Unit};
 use crate::tree::Tree;
@@ -45,6 +45,7 @@ fn findings_for(
     every_check_finds_something(resolution, central, tree, &mut findings);
     suppressions_are_used(resolution, &mut findings);
     exclusions_are_used(declaration, tree, &mut findings);
+    findings.extend(crate::assigned::findings(declaration, central, tree));
     inclusions_are_used(declaration, central, tree, &mut findings);
     manifests_are_watched(resolution, central, tree, &mut findings);
     publication_is_reachable(resolution, central, &mut findings);
@@ -514,6 +515,10 @@ pub struct Analysis {
     /// The commit types that count like `feat` in the declaration at hand,
     /// beside `feat` itself.
     pub feat_types: FeatTypes,
+    /// The `[[schema]]` entries of the declaration at hand: the schemas the
+    /// YAML check and the JSON check hold a file against beside the one it
+    /// names.
+    pub assigned: Vec<Assignment>,
 }
 
 impl Analysis {
@@ -590,6 +595,7 @@ pub fn analyse(declaration: &Declaration, central: &Central, tree: &Tree) -> Ana
         audience: declaration.repo.audience,
         previous_audience: None,
         feat_types: declaration.repo.feat_types.clone(),
+        assigned: declaration.schema.clone(),
     }
 }
 

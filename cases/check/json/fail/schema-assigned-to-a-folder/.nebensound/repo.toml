@@ -1,0 +1,8 @@
+# The files in `items` name no schema, and the declaration assigns them one.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[[schema]]
+path   = "items"
+schema = "schemas/item.json"

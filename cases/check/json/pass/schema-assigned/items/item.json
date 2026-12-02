@@ -1,0 +1,5 @@
+{
+  "$schema": "https://example.org/schemas/level.json",
+  "name": "a",
+  "level": 1
+}

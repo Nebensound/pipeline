@@ -364,6 +364,7 @@ impl Fixture {
                 excluded: &[],
                 orders: &[],
             },
+            assigned: &[],
         };
         let files: Vec<RelativePath> = self.files.iter().map(|file| path(file)).collect();
         let refs: Vec<&RelativePath> = files.iter().collect();

@@ -1,7 +1,8 @@
 //! The JSON check: every `.json`, `.jsonc` and `.geojson` file parses and is
 //! formatted the way Prettier writes it; every JSON lockfile parses, and so
 //! does `.prettierrc.json5`, which is formatted as well. A file that names its
-//! schema by a string `$schema` at its top level matches that one
+//! schema by a string `$schema` at its top level matches that one, and
+//! every file matches each schema the declaration assigns to it
 //! ([`schemas`]), unless it is a linter's configuration.
 //!
 //! Whether a file parses, and whether it matches its schema, is the tool's
@@ -94,10 +95,11 @@ fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
     passed
 }
 
-/// A file that parses against the schema it names: whether it passed. A file
-/// whose text cannot hold a `$schema` ([`schemas::may_name`]) is not parsed
-/// again, such as a large lockfile, and one that is a link or lies behind one
-/// is not held.
+/// A file that parses against the schema it names and every schema the
+/// declaration assigns to it: whether it passed. A file nothing assigns a
+/// schema to whose text cannot hold a `$schema` ([`schemas::may_name`]) is
+/// not parsed again, such as a large lockfile, and one that is a link or lies
+/// behind one is not held.
 fn held(
     session: &mut Session<'_, '_, '_>,
     schemas: &mut Option<Arc<Schemas>>,
@@ -105,23 +107,30 @@ fn held(
     bytes: &[u8],
 ) -> bool {
     let text = String::from_utf8_lossy(bytes);
-    if !schemas::may_name(&text) || schemas::linked(session, file) {
+    let assigned = schemas::assigned(session.context.assigned, file);
+    if (assigned.is_empty() && !schemas::may_name(&text)) || schemas::linked(session, file) {
         return true;
     }
     let document = schemas::json_document(text.trim_start_matches(BOM));
-    let Some(reference) = document
+    let reference = document
         .value
         .get("$schema")
         .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
+        .map(str::to_owned);
+    if reference.is_none() && assigned.is_empty() {
         return true;
-    };
+    }
     let schemas = match schemas {
         Some(schemas) => Arc::clone(schemas),
         None => Arc::clone(schemas.insert(schemas::collect(session))),
     };
-    schemas::report(session, &schemas, file, &reference, &[document])
+    schemas::report(
+        session,
+        &schemas,
+        file,
+        (reference.as_deref(), &assigned),
+        &[document],
+    )
 }
 
 /// Strict JSON: no comments, no trailing commas, and exactly one value. An
