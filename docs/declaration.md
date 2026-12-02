@@ -151,6 +151,7 @@ out, and its effect.
 | `component` | table of tables by name | none     | The components, each a unit of its own. See `[component.<name>]` below.                         |
 | `include`   | array of tables         | none     | What is pulled back into the check after an exclusion. See `[[include]]` below.                 |
 | `exclude`   | array of tables         | none     | What is taken out of the check, each entry with its reason. See `[[exclude]]` below.            |
+| `schema`    | array of tables         | none     | The schemas files are held against without naming them. See `[[schema]]` below.                 |
 
 ### `[repo]`
 
@@ -264,6 +265,67 @@ phase 0 fails on every file such a setting takes out that no `[[exclude]]` entry
 does (see [`unexcused-ignore`](#unexcused-ignore) and
 [the README](../README.md#exclusions)).
 
+### `[[schema]]`
+
+Assigns a schema to a file, or to every file of a folder, so that the file is
+held against it without naming it. The YAML check and the JSON check hold every
+file at or below `path` they cover against the schema, with the validation and
+the resolution of references a schema a file names gets (see
+[the README](../README.md#the-schema-a-file-names)). Like `[[exclude]]`, an
+entry names a concrete path, never a pattern.
+
+```toml
+[[schema]]
+path   = "rules"
+schema = "schemas/rule.json"
+```
+
+| Field    | Type | Default  | Effect                                                                  |
+| -------- | ---- | -------- | ----------------------------------------------------------------------- |
+| `path`   | path | required | The file, or the folder whose files are held against the schema.        |
+| `schema` | path | required | The schema file, a file Git tracks, as a path from the repository root. |
+
+- A file that names a schema itself is held against that one as well: nothing
+  a file writes takes it out of the schema assigned to it. Several entries may
+  cover one file, which is then held against each, in the order of their
+  schemas' paths. A schema reached twice, named by the file and assigned by an
+  entry, by its path or by its `$id`, or assigned by an entry for a folder and
+  one for the file, is held once.
+- A finding of an assigned schema reads as one of a schema the file names, and
+  starts with the schema it comes from:
+  `against schemas/rule.json, which the declaration assigns: $: "name" is a required property`.
+  Where a file is held against more than one schema, a finding of the schema
+  it names starts with that one too: `against its schema ../schemas/level.json: …`.
+  So a file held against two schemas shows which one it breaks. A file held
+  against the schema it names alone keeps the wording it has without an entry.
+- A schema the tool carries, the meta-schema of a JSON Schema draft, is always
+  that schema: a file of the repository whose `$id` is a draft's address does
+  not stand in for it, and holding a file against the one never leaves out the
+  other.
+- A file an `[[exclude]]` entry takes out is not held against anything, and
+  can still be the schema an entry names. A file that is a link, or lies
+  behind one, is not held. The Dependabot configuration under either of its
+  names (`.github/dependabot.yml`, `.github/dependabot.yaml`) and
+  `.nebensound/repo.toml`, whose schemas are fixed, and a linter configuration
+  the tool reads itself are never held against an assigned schema: where an
+  entry for a folder covers one, it keeps the schema or the reader it has.
+- A schema file that lies in the folder it is assigned to is held against
+  that schema like every other file there; keep the schemas beside the
+  folder, not in it.
+- An editor does not read the declaration. A repository that wants its editor
+  to validate as well keeps the line in the file or its editor's own setting;
+  the pipeline does not hold the two to each other.
+
+Phase 0 fails when `path` is a pattern or leaves the repository, when
+`schema` leaves the repository, and when the same pair of `path` and `schema`
+stands twice (see [When the file cannot be read](#when-the-file-cannot-be-read)).
+It fails as well on a `schema` that is no file Git tracks or lies behind a link
+([`missing-schema`](#missing-schema)), and on a `path` that names a file that
+can never be held against an assigned schema
+([`unassignable-schema`](#unassignable-schema)). It warns on an entry that
+holds no file as the repository stands, and says why
+([`pointless-schema`](#pointless-schema)).
+
 ## Audience
 
 `audience` in `[repo]` says for whom the repository is meant. Rules come in
@@ -317,7 +379,9 @@ So that no fact is kept twice, each lives in one of three places:
 
 A **path** is a path inside the repository, separated by `/`: `.` for the
 repository itself, never absolute, no `.` or `..` segment, no empty segment, no
-backslash. A trailing `/` is allowed and means nothing more. A path matches the
+backslash. A path with `*` or `?` in a segment is a pattern, not a path, and
+`[[exclude]]` and `[[schema]]` refuse it as one; `[` is a character of file
+names. A trailing `/` is allowed and means nothing more. A path matches the
 file it names and everything below the folder it names. Neither a path nor a
 pattern holds a control character (see
 [`control-character`](#control-character)).
@@ -831,6 +895,33 @@ Remove the entry.
 Warning. An `[[exclude]]` entry matches no file Git tracks, so its reason
 excuses nothing. Remove the entry, or correct its path.
 
+### `missing-schema`
+
+Error. The `schema` of a `[[schema]]` entry is no file Git tracks, or a link
+lies on its path, the file or a folder before it. The check reads a schema
+only from a file Git tracks and follows no link, so no file could be held
+against it. Add the schema file, or correct the path; for a link, name the
+file it points to.
+
+### `unassignable-schema`
+
+Error. The `path` of a `[[schema]]` entry names a file that can never be held
+against an assigned schema: the Dependabot configuration under either of its
+names (`.github/dependabot.yml`, `.github/dependabot.yaml`) or
+`.nebensound/repo.toml`, whose schemas are fixed, a linter configuration the
+tool reads itself, whose reader judges it, or a file Git tracks that neither
+the YAML check nor the JSON check covers. Remove the entry.
+
+### `pointless-schema`
+
+Warning. A `[[schema]]` entry holds no file as the repository stands, so it
+assigns its schema to nothing. The warning says which it is: its `path`
+matches no file Git tracks, or every file it covers is of a format neither the
+YAML nor the JSON check covers, is taken out by an `[[exclude]]` entry, or is a
+file whose schema or reader is fixed (see
+[`unassignable-schema`](#unassignable-schema)). Remove the entry, or correct
+its path.
+
 ### `pointless-inclusion`
 
 Warning. An `[[include]]` entry pulls nothing back: no file it matches would be
@@ -1226,6 +1317,8 @@ sentence that names the file and the mistake, and fails:
   twice;
 - an `[[exclude]]` entry names a pattern, or the same path stands twice under
   `[[exclude]]`;
+- a `[[schema]]` entry names a pattern as its `path`, or the same pair of
+  `path` and `schema` stands twice under `[[schema]]`;
 - a pipeline combines `repo = true` with other keys, or says `repo = false`, or
   a table says `publish = true`.
 

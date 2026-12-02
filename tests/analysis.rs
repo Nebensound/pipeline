@@ -953,6 +953,9 @@ fn every_rule_has_a_code_of_its_own() {
         Rule::UnusedCheck,
         Rule::PointlessSuppression,
         Rule::PointlessExclusion,
+        Rule::MissingSchema,
+        Rule::UnassignableSchema,
+        Rule::PointlessSchema,
         Rule::PointlessInclusion,
         Rule::UnreachableTarget,
         Rule::TargetDemandsCheck,
@@ -1225,4 +1228,156 @@ fn a_generated_unit_cannot_take_another_units_tag_prefix() {
         .collect();
     assert!(names.contains(&"component intro".to_owned()), "{names:?}");
     assert!(!names.contains(&"component guide".to_owned()), "{names:?}");
+}
+
+/// Every finding of a rule, as the report writes it.
+fn written(analysis: &Analysis, rule: Rule) -> Vec<String> {
+    analysis
+        .findings()
+        .into_iter()
+        .filter(|finding| finding.rule == rule)
+        .map(ToString::to_string)
+        .collect()
+}
+
+const SCHEMA_FILES: &[&str] = &[
+    ".nebensound/repo.toml",
+    ".github/dependabot.yml",
+    ".github/dependabot.yaml",
+    ".markdownlint.yaml",
+    "schemas/rule.json",
+    "rules/a.yaml",
+    "rules/b.json",
+    "rules/c.toml",
+    "README.md",
+    "docs/a.toml",
+    "mixed/a.toml",
+    "mixed/.markdownlint.yaml",
+    "vendor/x.yaml",
+];
+
+fn assigning(entries: &[(&str, &str)]) -> Analysis {
+    let mut source = "[repo]\naudience = \"public\"\npipeline = \"none\"\n\n\
+                      [[exclude]]\npath = \"vendor\"\nreason = \"vendored\"\n"
+        .to_owned();
+    for (path, schema) in entries {
+        std::fmt::Write::write_fmt(
+            &mut source,
+            format_args!("\n[[schema]]\npath = \"{path}\"\nschema = \"{schema}\"\n"),
+        )
+        .unwrap();
+    }
+    run(&source, SCHEMA_FILES)
+}
+
+#[test]
+fn a_schema_entry_that_holds_a_file_with_a_tracked_schema_finds_nothing() {
+    let analysis = assigning(&[
+        ("rules", "schemas/rule.json"),
+        ("rules/a.yaml", "schemas/rule.json"),
+        ("rules/b.json", "schemas/rule.json"),
+        (".", "schemas/rule.json"),
+    ]);
+    assert!(analysis.findings().is_empty(), "{:?}", analysis.findings());
+    assert_eq!(analysis.assigned.len(), 4);
+}
+
+#[test]
+fn a_schema_that_is_no_tracked_file_fails_by_the_name_of_the_entry() {
+    let analysis = assigning(&[("rules", "schemas/missing.json"), ("rules", "schemas")]);
+    assert!(analysis.failed());
+    assert_eq!(
+        written(&analysis, Rule::MissingSchema),
+        [
+            "error[missing-schema]: the [[schema]] entry with the path rules and the schema \
+             schemas names a schema that is no file Git tracks, so no file can be held against \
+             it; add the schema file, or correct the path",
+            "error[missing-schema]: the [[schema]] entry with the path rules and the schema \
+             schemas/missing.json names a schema that is no file Git tracks, so no file can be \
+             held against it; add the schema file, or correct the path",
+        ]
+    );
+}
+
+#[test]
+fn a_schema_entry_that_holds_no_file_is_a_warning_that_says_why() {
+    let analysis = assigning(&[
+        ("items", "schemas/rule.json"),
+        ("rules/z.yaml", "schemas/rule.json"),
+        (".github", "schemas/rule.json"),
+        ("vendor", "schemas/rule.json"),
+        ("vendor/x.yaml", "schemas/rule.json"),
+        ("docs", "schemas/rule.json"),
+        ("mixed", "schemas/rule.json"),
+    ]);
+    assert!(!analysis.failed(), "{:?}", analysis.findings());
+    let warned = |path: &str, because: &str| {
+        format!(
+            "warning[pointless-schema]: the [[schema]] entry with the path {path} and the schema \
+             schemas/rule.json {because}, so it assigns its schema to nothing; remove the entry, \
+             or correct its path"
+        )
+    };
+    let every = |what: &str| format!("holds no file: every file it covers is {what}");
+    assert_eq!(
+        written(&analysis, Rule::PointlessSchema),
+        [
+            warned(".github", &every("a file whose schema or reader is fixed")),
+            warned(
+                "docs",
+                &every("of a format neither the YAML nor the JSON check covers")
+            ),
+            warned("items", "matches no file Git tracks"),
+            warned(
+                "mixed",
+                &every(
+                    "of a format neither the YAML nor the JSON check covers, or a file whose \
+                     schema or reader is fixed"
+                )
+            ),
+            warned("rules/z.yaml", "matches no file Git tracks"),
+            warned("vendor", &every("taken out by an [[exclude]] entry")),
+            warned("vendor/x.yaml", &every("taken out by an [[exclude]] entry")),
+        ]
+    );
+}
+
+#[test]
+fn a_schema_entry_that_names_a_file_it_can_never_hold_fails() {
+    let analysis = assigning(&[
+        (".github/dependabot.yml", "schemas/rule.json"),
+        (".github/dependabot.yaml", "schemas/rule.json"),
+        (".markdownlint.yaml", "schemas/rule.json"),
+        (".nebensound/repo.toml", "schemas/rule.json"),
+        ("rules/c.toml", "schemas/rule.json"),
+        ("README.md", "schemas/rule.json"),
+    ]);
+    assert!(analysis.failed());
+    let fixed = |path: &str| {
+        format!(
+            "error[unassignable-schema]: the [[schema]] entry with the path {path} and the \
+             schema schemas/rule.json names {path}, whose schema or reader is fixed: it is never \
+             held against an assigned schema; remove the entry"
+        )
+    };
+    let other = |path: &str| {
+        format!(
+            "error[unassignable-schema]: the [[schema]] entry with the path {path} and the \
+             schema schemas/rule.json names {path}, which neither the YAML nor the JSON check \
+             covers, so nothing holds it against the schema; remove the entry"
+        )
+    };
+    assert_eq!(
+        written(&analysis, Rule::UnassignableSchema),
+        [
+            fixed(".github/dependabot.yaml"),
+            fixed(".github/dependabot.yml"),
+            fixed(".markdownlint.yaml"),
+            fixed(".nebensound/repo.toml"),
+            other("README.md"),
+            other("rules/c.toml"),
+        ]
+    );
+    // An entry that can never hold its file is not called pointless besides.
+    assert!(written(&analysis, Rule::PointlessSchema).is_empty());
 }

@@ -2,7 +2,8 @@
 //! way Prettier writes it, every GitHub Actions workflow among them passes
 //! actionlint, the Dependabot configuration among them matches the
 //! Dependabot schema, and every other file that names its schema matches
-//! that one ([`schemas`]), unless it is a linter's configuration. A `.prettierrc` and a `.stylelintrc` are YAML too, which
+//! that one and each schema the declaration assigns to it ([`schemas`]),
+//! unless it is a linter's configuration. A `.prettierrc` and a `.stylelintrc` are YAML too, which
 //! holds JSON as well: the tool reads them so, and so does Prettier, which
 //! guesses its parser `yaml` from these names.
 //!
@@ -134,9 +135,10 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     // The Dependabot configuration as read, once it parses: one that does not
     // is named already, and there is nothing to hold against the schema.
     let mut configuration = None;
-    // Every other file that parses and names its schema, with that
-    // reference; a linter's configuration is judged by its reader, and a file
-    // that is a link or lies behind one is not held.
+    // Every other file that parses and names its schema or is assigned one,
+    // with the reference it names and the schemas the declaration assigns; a
+    // linter's configuration is judged by its reader, and a file that is a
+    // link or lies behind one is not held.
     let mut naming = Vec::new();
     for file in &all {
         let Some(bytes) = session.contents(file) else {
@@ -158,10 +160,11 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
         } else if !schemas::is_configuration(session.context.register, file) {
             let text = String::from_utf8_lossy(&bytes);
             let text = text.trim_start_matches(super::BOM);
-            if let Some(reference) = schemas::yaml_reference(text)
-                && !schemas::linked(session, file)
-            {
-                naming.push((*file, reference.to_owned(), text.to_owned()));
+            let reference = schemas::yaml_reference(text).map(str::to_owned);
+            let assigned =
+                schemas::assigned(session.context.assigned, session.context.register, file);
+            if (reference.is_some() || !assigned.is_empty()) && !schemas::linked(session, file) {
+                naming.push((*file, reference, assigned, text.to_owned()));
             }
         }
     }
@@ -169,9 +172,15 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     let mut named = true;
     if !naming.is_empty() {
         let schemas = schemas::collect(session);
-        for (file, reference, text) in &naming {
+        for (file, reference, assigned, text) in &naming {
             named &= match documents(text) {
-                Ok(documents) => schemas::report(session, &schemas, file, reference, &documents),
+                Ok(documents) => schemas::report(
+                    session,
+                    &schemas,
+                    file,
+                    (reference.as_deref(), assigned),
+                    &documents,
+                ),
                 Err(finding) => {
                     session.finding(file, &finding);
                     false

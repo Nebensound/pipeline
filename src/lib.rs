@@ -24,6 +24,7 @@
 //! most trusted code in the organization compiles nothing it does not call.
 
 pub mod annotate;
+pub mod assigned;
 pub mod audience;
 #[cfg(feature = "program")]
 pub mod build;
@@ -1308,6 +1309,7 @@ fn run_check(
             excluded: &excluded,
             orders,
         },
+        assigned: &analysis.assigned,
     };
     run::run(&context, check, unit, &list, out)
 }
@@ -1927,6 +1929,29 @@ pub enum ReadError {
         /// The path of the rejected entry.
         path: String,
     },
+    /// A `[[schema]]` entry names a pattern rather than a path.
+    #[error(
+        "{} under [[schema]] is a pattern. An entry assigns its schema to a file or a folder, \
+         named by its path — write the path",
+        report::shown(.pattern)
+    )]
+    WildcardAssignment {
+        /// The rejected pattern.
+        pattern: String,
+    },
+    /// The same pair of path and schema stands twice under `[[schema]]`.
+    #[error(
+        "the [[schema]] entry with the path {} and the schema {} stands twice. One entry \
+         holds the files against the schema; remove the other",
+        report::shown(.path),
+        report::shown(.schema)
+    )]
+    DuplicateAssignment {
+        /// The path of the duplicated entry.
+        path: String,
+        /// Its schema.
+        schema: String,
+    },
     /// The declaration is written for an edition this tool does not know.
     #[error(
         "it is written for edition {edition}, and this tool knows edition {EDITION} only: a \
@@ -2021,7 +2046,7 @@ impl Declaration {
     /// Returns [`ReadError`] when the TOML does not read, names an edition
     /// this tool does not know, carries a field the shape does not have,
     /// writes an exclusion as a pattern, or makes one depend on the file
-    /// being empty.
+    /// being empty, or writes a `[[schema]]` entry as a pattern or twice.
     pub fn parse(source: &str) -> Result<Self, ReadError> {
         let declaration = Self::parse_central(source)?;
         for entry in &declaration.exclude {
@@ -2033,6 +2058,20 @@ impl Declaration {
             if entry.only_if_empty {
                 return Err(ReadError::ConditionalExclusion {
                     path: entry.path.to_string(),
+                });
+            }
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for entry in &declaration.schema {
+            if entry.path.is_wildcard() {
+                return Err(ReadError::WildcardAssignment {
+                    pattern: entry.path.to_string(),
+                });
+            }
+            if !seen.insert((&entry.path, &entry.schema)) {
+                return Err(ReadError::DuplicateAssignment {
+                    path: entry.path.to_string(),
+                    schema: entry.schema.to_string(),
                 });
             }
         }

@@ -1,0 +1,3 @@
+::error file=items/item.json,line=1,col=1::against its schema ../schemas/level.json: $: "level" is a required property
+::error file=items/item.json,line=1,col=47::against schemas/item.json, which the declaration assigns: $.name: 1 is not of type "string"
+::error file=items/twice.json,line=1,col=1::against schemas/level.json, which the declaration assigns: $: "level" is a required property

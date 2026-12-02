@@ -46,6 +46,13 @@ pub struct Declaration {
     /// decided by the central list.
     #[serde(default)]
     pub exclude: Vec<Exclusion>,
+    /// The schemas files are held against without naming them: each entry
+    /// assigns a schema file of the repository to a file or to every file of
+    /// a folder.
+    ///
+    /// Only concrete paths, as under `exclude`: a pattern is refused.
+    #[serde(default)]
+    pub schema: Vec<Assignment>,
 }
 
 /// The edition of a declaration: how a commit that holds it is read, with
@@ -106,6 +113,25 @@ pub struct Exclusion {
     #[serde(default, rename = "only-if-empty")]
     #[cfg_attr(feature = "program", schemars(skip))]
     pub only_if_empty: bool,
+}
+
+/// An entry that assigns a schema to a file or a folder.
+///
+/// The YAML check and the JSON check hold every file at or below `path`
+/// they cover against the schema, beside the schema a file names itself.
+#[cfg_attr(feature = "program", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assignment {
+    /// The file, or the folder whose files are held against the schema.
+    ///
+    /// Only a concrete path, as under `exclude`, so that is what the schema
+    /// of the file allows.
+    #[cfg_attr(feature = "program", schemars(with = "RelativePath"))]
+    pub path: Pattern,
+    /// The schema file, a file Git tracks, as a path from the repository
+    /// root.
+    pub schema: RelativePath,
 }
 
 /// The repository as a unit.

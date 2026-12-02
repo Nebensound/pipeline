@@ -198,6 +198,9 @@ pub struct Context<'a> {
     /// what the checks read for the configuration of markdownlint, Prettier
     /// and Stylelint.
     pub packages: Packages<'a>,
+    /// The `[[schema]]` entries of the declaration: the schemas the YAML
+    /// check and the JSON check hold a file against beside the one it names.
+    pub assigned: &'a [crate::model::Assignment],
 }
 
 /// What the Rust check reads of the repository beyond its files, and what

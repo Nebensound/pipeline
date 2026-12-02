@@ -341,3 +341,51 @@ fn a_git_that_does_not_answer_about_origin_is_reported() {
         nebensound_repo::conformance::Told::Known("pipeline".to_owned())
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_schema_entry_whose_schema_lies_behind_a_link_fails_phase_0() {
+    // The check follows no link, so phase 0 names an entry that would make it
+    // read a schema through one: a link that is the file, and a folder on the
+    // way that a step turned into a link after Git listed the file in it.
+    let dir = repository(&[
+        (
+            ".nebensound/repo.toml",
+            "[repo]\naudience = \"public\"\npipeline = \"none\"\n\n\
+             [[schema]]\npath = \"rules\"\nschema = \"real/rule.json\"\n\n\
+             [[schema]]\npath = \"rules\"\nschema = \"linked/rule.json\"\n\n\
+             [[schema]]\npath = \"rules\"\nschema = \"link.json\"\n",
+        ),
+        ("rules/a.json", "{}\n"),
+        ("real/rule.json", "{}\n"),
+        ("linked/rule.json", "{}\n"),
+    ]);
+    std::os::unix::fs::symlink("real/rule.json", dir.path().join("link.json")).expect("a link");
+    support::git(dir.path(), &["add", "link.json"]);
+    fs::remove_dir_all(dir.path().join("linked")).expect("the folder goes");
+    std::os::unix::fs::symlink("real", dir.path().join("linked")).expect("a link");
+
+    let analysis = Repository::at(dir.path())
+        .analyse_files(&central().expect("the central data"))
+        .expect("the repository reads");
+    let found: Vec<String> = analysis
+        .findings()
+        .into_iter()
+        .filter(|finding| finding.rule.code() == "missing-schema")
+        .map(ToString::to_string)
+        .collect();
+    let through = |schema: &str, link: &str| {
+        format!(
+            "error[missing-schema]: the [[schema]] entry with the path rules and the schema \
+             {schema} names a schema that goes through the link {link}, and links are not \
+             followed, so no file can be held against it; name the file the link points to"
+        )
+    };
+    assert_eq!(
+        found,
+        [
+            through("link.json", "link.json"),
+            through("linked/rule.json", "linked")
+        ]
+    );
+}

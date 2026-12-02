@@ -438,3 +438,108 @@ fn an_edition_is_a_whole_number_from_1() {
     // A file that does not read as TOML says so, before any edition.
     assert!(Declaration::read_edition("edition = \n").is_err());
 }
+
+#[test]
+fn a_schema_entry_assigns_a_schema_file_to_a_path() {
+    let declaration = parse(
+        "[repo]\n\n[[schema]]\npath = \"rules\"\nschema = \"schemas/rule.json\"\n\n\
+         [[schema]]\npath = \"rules/a.yaml\"\nschema = \"schemas/rule.json\"\n",
+    );
+    assert_eq!(declaration.schema.len(), 2);
+    assert_eq!(declaration.schema[0].path.to_string(), "rules");
+    assert_eq!(
+        declaration.schema[0].schema.to_string(),
+        "schemas/rule.json"
+    );
+    assert!(parse("[repo]\n").schema.is_empty());
+}
+
+#[test]
+fn a_schema_entry_names_a_concrete_path_inside_the_repository() {
+    for pattern in [
+        "*.yaml",
+        "**/rules",
+        "rules/*.yaml",
+        "rules/a?.yaml",
+        "*/a.yaml",
+    ] {
+        let message = refuses(&format!(
+            "[repo]\n\n[[schema]]\npath = \"{pattern}\"\nschema = \"s.json\"\n"
+        ));
+        assert_eq!(
+            message,
+            format!(
+                "{pattern} under [[schema]] is a pattern. An entry assigns its schema to a file \
+                 or a folder, named by its path — write the path"
+            )
+        );
+    }
+    for (path, schema) in [
+        ("../rules", "s.json"),
+        ("/rules", "s.json"),
+        ("rules", "../s.json"),
+        ("rules", "/s.json"),
+        ("rules", "a\\\\b"),
+    ] {
+        let message = refuses(&format!(
+            "[repo]\n\n[[schema]]\npath = \"{path}\"\nschema = \"{schema}\"\n"
+        ));
+        assert!(message.contains("not readable"), "{message}");
+    }
+    let message = refuses("[repo]\n\n[[schema]]\npath = \"rules\"\n");
+    assert!(message.contains("missing field `schema`"), "{message}");
+    let message =
+        refuses("[repo]\n\n[[schema]]\npath = \"rules\"\nschema = \"s.json\"\nreason = \"x\"\n");
+    assert!(message.contains("unknown field `reason`"), "{message}");
+}
+
+#[test]
+fn the_same_pair_of_path_and_schema_must_not_stand_twice() {
+    let message = refuses(
+        "[repo]\n\n[[schema]]\npath = \"rules\"\nschema = \"s.json\"\n\n\
+         [[schema]]\npath = \"rules/\"\nschema = \"s.json\"\n",
+    );
+    assert_eq!(
+        message,
+        "the [[schema]] entry with the path rules and the schema s.json stands twice. One entry \
+         holds the files against the schema; remove the other"
+    );
+
+    // Another schema for the same path, or the same schema for another path,
+    // is another entry.
+    let declaration = parse(
+        "[repo]\n\n[[schema]]\npath = \"rules\"\nschema = \"s.json\"\n\n\
+         [[schema]]\npath = \"rules\"\nschema = \"t.json\"\n\n\
+         [[schema]]\npath = \"other\"\nschema = \"s.json\"\n",
+    );
+    assert_eq!(declaration.schema.len(), 3);
+}
+
+#[test]
+fn a_path_with_a_star_or_a_question_mark_in_a_segment_is_a_pattern() {
+    // Under [[exclude]] as under [[schema]]: what a reader takes for a glob
+    // is refused by name, not read as a path that matches nothing.
+    for path in [
+        "rules/*.yaml",
+        "rules/a?.yaml",
+        "*/a.yaml",
+        "rules/**/a.yaml",
+    ] {
+        let message = refuses(&format!(
+            "[repo]\n\n[[exclude]]\npath = \"{path}\"\nreason = \"x\"\n"
+        ));
+        assert!(
+            message.starts_with(&format!(
+                "{path} takes a whole type or name out of the check"
+            )),
+            "{message}"
+        );
+    }
+    // `[` is a character of real file names, and stays one.
+    let declaration = parse(
+        "[repo]\n\n[[exclude]]\npath = \"pages/[id].json\"\nreason = \"x\"\n\n\
+         [[schema]]\npath = \"pages/[id].json\"\nschema = \"s.json\"\n",
+    );
+    assert_eq!(declaration.exclude[0].path.to_string(), "pages/[id].json");
+    assert_eq!(declaration.schema[0].path.to_string(), "pages/[id].json");
+}

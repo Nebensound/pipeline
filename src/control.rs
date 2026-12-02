@@ -84,6 +84,14 @@ pub fn findings(declaration: &Declaration, tree: &Tree) -> Vec<Finding> {
                 .map(|entry| entry.path.to_string())
                 .collect(),
         ),
+        (
+            "schema",
+            declaration
+                .schema
+                .iter()
+                .map(|entry| entry.path.to_string())
+                .collect(),
+        ),
     ] {
         for (index, path) in entries.into_iter().enumerate() {
             if holds_control(&path) {
@@ -92,6 +100,15 @@ pub fn findings(declaration: &Declaration, tree: &Tree) -> Vec<Finding> {
                     &path,
                 ));
             }
+        }
+    }
+    for (index, entry) in declaration.schema.iter().enumerate() {
+        let schema = entry.schema.to_string();
+        if holds_control(&schema) {
+            findings.push(declared(
+                format!("the schema of [[schema]] entry {}", index + 1),
+                &schema,
+            ));
         }
     }
     findings

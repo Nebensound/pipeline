@@ -409,6 +409,7 @@ impl Repository {
             &declaration_path(),
             &source,
         ));
+        found.extend(crate::assigned::linked(&declaration, &tree, &self.root));
         let loose = analysis.tree.attach(found);
         analysis.loose.extend(loose);
         Ok(analysis)

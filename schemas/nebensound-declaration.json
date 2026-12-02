@@ -2,6 +2,30 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "Assignment": {
+      "additionalProperties": false,
+      "description": "An entry that assigns a schema to a file or a folder.\n\nThe YAML check and the JSON check hold every file at or below `path`\nthey cover against the schema, beside the schema a file names itself.",
+      "properties": {
+        "path": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RelativePath"
+            }
+          ],
+          "description": "The file, or the folder whose files are held against the schema.\n\nOnly a concrete path, as under `exclude`, so that is what the schema\nof the file allows."
+        },
+        "schema": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RelativePath"
+            }
+          ],
+          "description": "The schema file, a file Git tracks, as a path from the repository\nroot."
+        }
+      },
+      "required": ["path", "schema"],
+      "type": "object"
+    },
     "Audience": {
       "description": "For whom a repository is meant: which layer of rules holds for it.\n\nWritten down rather than read off GitHub: GitHub knows whether a\nrepository is public, not whether a customer sees it.",
       "oneOf": [
@@ -438,6 +462,13 @@
         }
       ],
       "description": "The repository itself, which is a unit like any other.\n\nIt is required: a file without it would not be a statement, and the\npoint of demanding the file everywhere is to tell \"nothing is published\nhere\" apart from \"nobody ever set this up\"."
+    },
+    "schema": {
+      "description": "The schemas files are held against without naming them: each entry\nassigns a schema file of the repository to a file or to every file of\na folder.\n\nOnly concrete paths, as under `exclude`: a pattern is refused.",
+      "items": {
+        "$ref": "#/definitions/Assignment"
+      },
+      "type": "array"
     }
   },
   "required": ["repo"],

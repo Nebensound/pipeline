@@ -75,6 +75,14 @@ pub enum Rule {
     PointlessSuppression,
     /// An exclusion for a path the repository does not hold.
     PointlessExclusion,
+    /// A `[[schema]]` entry whose schema is no file Git tracks, or lies
+    /// behind a link.
+    MissingSchema,
+    /// A `[[schema]]` entry that names a file whose schema is not the
+    /// declaration's to give.
+    UnassignableSchema,
+    /// A `[[schema]]` entry for a path the repository does not hold.
+    PointlessSchema,
     /// An included extension that the register already checks.
     PointlessInclusion,
     /// A publication target the build cannot feed.
@@ -172,6 +180,9 @@ impl Rule {
             Self::UnusedCheck => "unused-check",
             Self::PointlessSuppression => "pointless-suppression",
             Self::PointlessExclusion => "pointless-exclusion",
+            Self::MissingSchema => "missing-schema",
+            Self::UnassignableSchema => "unassignable-schema",
+            Self::PointlessSchema => "pointless-schema",
             Self::PointlessInclusion => "pointless-inclusion",
             Self::UnreachableTarget => "unreachable-target",
             Self::TargetDemandsCheck => "target-demands-check",

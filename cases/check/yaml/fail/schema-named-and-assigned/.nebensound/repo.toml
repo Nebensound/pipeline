@@ -1,0 +1,15 @@
+# `item` names one schema and the declaration assigns it another; it breaks
+# both, and each finding names the schema it comes from. `twice` names, by its
+# `$id`, a schema the declaration assigns it as well, and is held against it
+# once, as the assigned one.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[[schema]]
+path   = "items"
+schema = "schemas/item.json"
+
+[[schema]]
+path   = "items/twice.yaml"
+schema = "schemas/level.json"

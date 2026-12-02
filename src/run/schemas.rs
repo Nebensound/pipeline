@@ -30,6 +30,12 @@
 //! itself and nothing resolves is not fetched: the file gets a warning that it
 //! was not held against that schema, and no other finding.
 //!
+//! A `[[schema]]` entry of the declaration assigns a schema file to a file or
+//! a folder ([`assigned`]): every file it covers is held against that schema
+//! as well, the same way ([`Schemas::hold_assigned`]), and each finding
+//! names the schema it comes from. A schema the file names that is one the
+//! declaration assigns, by its path or by its `$id`, is held once.
+//!
 //! The validator gets every document from the tool's resolver alone:
 //! `jsonschema` is built without the features that fetch over HTTP or read a
 //! file itself.
@@ -52,6 +58,9 @@ use serde_json::{Value, json};
 use super::yaml::json_path;
 use super::{BOM, Finding, Session, has_extension};
 use crate::Register;
+pub use crate::assigned::{is_configuration, link_in};
+use crate::model::Assignment;
+use crate::path::RelativePath;
 
 /// How many steps of backtracking the pattern engine takes for one match
 /// before it gives up. A match it gives up on is a finding that names the
@@ -178,43 +187,116 @@ impl Schemas {
     /// `reference` names.
     #[must_use]
     pub fn hold(self: &Arc<Self>, file: &str, reference: &str, documents: &[Document]) -> Held {
-        let one = |message: String| {
-            Held::Findings(vec![Finding {
+        self.hold_named(file, reference, "", documents)
+    }
+
+    /// [`Self::hold`], each finding's message after `from`.
+    fn hold_named(
+        self: &Arc<Self>,
+        file: &str,
+        reference: &str,
+        from: &str,
+        documents: &[Document],
+    ) -> Held {
+        match self.address(file, reference) {
+            Ok(address) => self.held(file, &address, reference, from, documents),
+            Err(message) => Held::Findings(vec![Finding {
+                position: None,
+                message: format!("{from}{message}"),
+            }]),
+        }
+    }
+
+    /// `documents` of `file`, a path from the root, against the schema file
+    /// `schema`, a path from the root, which the declaration assigns to it:
+    /// held as [`Self::hold`] holds a file against the schema it names, each
+    /// finding naming the schema it comes from.
+    #[must_use]
+    pub fn hold_assigned(
+        self: &Arc<Self>,
+        file: &str,
+        schema: &str,
+        documents: &[Document],
+    ) -> Held {
+        let from = format!("against {schema}, which the declaration assigns: ");
+        self.held(file, &self.address_of(schema), schema, &from, documents)
+    }
+
+    /// `documents` of `file` against the schema at `address`, which
+    /// `reference` names, each finding's message after `from`.
+    fn held(
+        self: &Arc<Self>,
+        file: &str,
+        address: &str,
+        reference: &str,
+        from: &str,
+        documents: &[Document],
+    ) -> Held {
+        let found = match self.prepare(address, &self.address_of(file)) {
+            Prepared::Ready(validator, schema) => check(&validator, &schema, documents),
+            Prepared::Failed(message) => vec![Finding {
                 position: None,
                 message,
-            }])
-        };
-        let named = format!("{}{}", self.base, encoded(file));
-        let uri = jsonschema::uri::from_str(&named)
-            .and_then(|named| jsonschema::uri::resolve_against(&named.borrow(), reference));
-        let uri = match uri {
-            Ok(uri) => uri,
-            Err(error) => {
-                return one(format!(
-                    "the schema it names, {reference}, is no reference: {error}"
+            }],
+            Prepared::Unknown => {
+                return Held::NotHeld(format!(
+                    "not held against its schema {reference}: no file of the repository carries \
+                     it as its `$id`, and the tool fetches nothing; a copy of the schema in the \
+                     repository, a `.json` file with the `$id` {address}, holds the file against \
+                     it"
                 ));
             }
         };
+        Held::Findings(
+            found
+                .into_iter()
+                .map(|finding| Finding {
+                    message: format!("{from}{}", finding.message),
+                    ..finding
+                })
+                .collect(),
+        )
+    }
+
+    /// The address of a file of the repository, a path from the root.
+    fn address_of(&self, path: &str) -> String {
+        format!("{}{}", self.base, encoded(path))
+    }
+
+    /// The address, without a fragment, of the schema `reference` names,
+    /// seen from `file`; or the finding of why it names none.
+    fn address(&self, file: &str, reference: &str) -> Result<String, String> {
+        let uri = jsonschema::uri::from_str(&self.address_of(file))
+            .and_then(|named| jsonschema::uri::resolve_against(&named.borrow(), reference))
+            .map_err(|error| {
+                format!("the schema it names, {reference}, is no reference: {error}")
+            })?;
         if uri
             .fragment()
             .is_some_and(|fragment| !fragment.as_str().is_empty())
         {
-            return one(format!(
+            return Err(format!(
                 "the schema it names, {reference}, is a part of a schema file: a file names a \
                  whole schema file"
             ));
         }
-        let address = whole(uri.as_str());
-        match self.prepare(address, &named) {
-            Prepared::Ready(validator, schema) => {
-                Held::Findings(check(&validator, &schema, documents))
-            }
-            Prepared::Failed(message) => one(message),
-            Prepared::Unknown => Held::NotHeld(format!(
-                "not held against its schema {reference}: no file of the repository carries it \
-                 as its `$id`, and the tool fetches nothing; a copy of the schema in the \
-                 repository, a `.json` file with the `$id` {address}, holds the file against it"
-            )),
+        Ok(whole(uri.as_str()).to_owned())
+    }
+
+    /// Which schema the address is, as [`Self::prepare`] finds it: a draft's
+    /// meta-schema, which the tool carries, is always that one; otherwise the
+    /// address of the file of the repository that carries it as its `$id`,
+    /// where exactly one does, and the address itself where none does. So
+    /// one schema file reached by its path and by its `$id` is one schema,
+    /// and a file that carries a draft's address as its `$id` is not the
+    /// draft.
+    fn identity(&self, address: &str) -> String {
+        if Draft::from_schema_uri(address) != Draft::Unknown {
+            return address.to_owned();
+        }
+        match self.by_id.get(address).map(Vec::as_slice) {
+            Some([(file, _)]) => self.address_of(file),
+            _ => address.to_owned(),
         }
     }
 
@@ -469,22 +551,6 @@ pub fn may_name(text: &str) -> bool {
     text.contains("\"$schema\"") || text.contains("\"$id\"") || text.contains("\\u")
 }
 
-/// The first part of `path`, from `root`, that is a symbolic link, if any:
-/// links are not followed, wherever they point.
-#[must_use]
-pub fn link_in(root: &Path, path: &str) -> Option<String> {
-    let mut at = root.to_path_buf();
-    let mut shown = PathBuf::new();
-    for part in Path::new(path).components() {
-        at.push(part);
-        shown.push(part);
-        if fs::symlink_metadata(&at).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-            return Some(shown.to_string_lossy().into_owned());
-        }
-    }
-    None
-}
-
 /// A path as a `file:` URI: each part of it percent-encoded.
 fn uri_of(path: &Path) -> String {
     let mut uri = "file://".to_owned();
@@ -713,22 +779,6 @@ impl Cursor<'_> {
     }
 }
 
-/// Whether a file is one of a linter's configuration as the register names
-/// them, read by its reader: its `$schema` is passed over.
-#[must_use]
-pub fn is_configuration(register: &Register, file: &str) -> bool {
-    register
-        .program
-        .values()
-        .flat_map(|program| {
-            program
-                .configuration
-                .iter()
-                .chain(&program.configuration_not_read)
-        })
-        .any(|name| file == name || file.ends_with(&format!("/{name}")))
-}
-
 /// The schema files of the repository the check runs in, collected once for
 /// the run: every `.json` file Git tracks, an excluded one as well, since an
 /// `[[exclude]]` entry takes a file out of being checked, not out of being
@@ -764,20 +814,75 @@ pub(super) fn linked(session: &mut Session<'_, '_, '_>, file: &str) -> bool {
     link.is_some()
 }
 
-/// Holds `documents` of `file` against the schema `reference` names and
-/// writes what that found: whether it passed. A file that was not held gets
-/// its warning and passes.
+/// The schema files the declaration assigns to `file`, a path from the
+/// repository root: each once, sorted. A file whose schema or reader is fixed
+/// ([`crate::assigned::is_fixed`]) is assigned none.
+#[must_use]
+pub fn assigned(assignments: &[Assignment], register: &Register, file: &str) -> Vec<String> {
+    if crate::assigned::is_fixed(register, file) {
+        return Vec::new();
+    }
+    let Ok(file) = RelativePath::new(file) else {
+        return Vec::new();
+    };
+    assignments
+        .iter()
+        .filter(|entry| entry.path.matches(&file))
+        .map(|entry| entry.schema.to_string())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Holds `documents` of `file` against every schema it is held against,
+/// `named`, the one it names itself, and `assigned`, those the declaration
+/// assigns to it ([`assigned`]), and writes what that found: whether it
+/// passed. A schema it names that is one the declaration assigns is held
+/// once, as the assigned one. Where a file is held against more than one
+/// schema, each finding names the schema it comes from, the one it names
+/// included; a file held against one keeps the wording of [`Schemas::hold`].
+/// A file that was not held against the schema it names gets its warning.
 pub(super) fn report(
     session: &mut Session<'_, '_, '_>,
     schemas: &Arc<Schemas>,
     file: &str,
-    reference: &str,
+    (named, assigned): (Option<&str>, &[String]),
     documents: &[Document],
 ) -> bool {
-    match schemas.hold(file, reference, documents) {
+    let identities: BTreeSet<String> = assigned
+        .iter()
+        .map(|schema| schemas.identity(&schemas.address_of(schema)))
+        .collect();
+    let named = named.filter(|reference| {
+        !schemas
+            .address(file, reference)
+            .is_ok_and(|address| identities.contains(&schemas.identity(&address)))
+    });
+    let mut passed = true;
+    if let Some(reference) = named {
+        let from = if assigned.is_empty() {
+            String::new()
+        } else {
+            format!("against its schema {reference}: ")
+        };
+        let held = schemas.hold_named(file, reference, &from, documents);
+        passed &= written(session, file, &format!("its schema {reference}"), held);
+    }
+    for schema in assigned {
+        let held = schemas.hold_assigned(file, schema, documents);
+        let what = format!("{schema}, which the declaration assigns");
+        passed &= written(session, file, &what, held);
+    }
+    passed
+}
+
+/// Writes what holding `file` against `what` found: whether it passed. A
+/// file that was not held gets its warning and passes.
+fn written(session: &mut Session<'_, '_, '_>, file: &str, what: &str, held: Held) -> bool {
+    match held {
         Held::Findings(found) => {
             session.log.line(&format!(
-                "{file} against its schema {reference}: {} finding(s).",
+                "{file} against {what}: {} finding(s).",
                 found.len()
             ));
             for finding in &found {

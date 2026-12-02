@@ -1,0 +1,20 @@
+# The root is assigned a schema that the configuration of markdownlint breaks:
+# its reader is fixed, and it is not held against the schema. A file that
+# names, by its `$id`, a schema the declaration assigns it as well is held
+# against it once. The schemas lie in the root as well, and pass the schema of
+# the root.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[[schema]]
+path   = "."
+schema = "schemas/plain.json"
+
+[[schema]]
+path   = "items"
+schema = "schemas/level.json"
+
+[[schema]]
+path   = "items"
+schema = "schemas/item.json"
