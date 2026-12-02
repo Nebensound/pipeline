@@ -113,12 +113,21 @@ impl Pattern {
         }
     }
 
-    /// Whether it is a pattern and not a concrete path.
+    /// Whether it is a pattern and not a concrete path: a type, a name
+    /// anywhere, or a path with `*` or `?` in a segment, which a reader takes
+    /// for a glob whatever this format makes of it. `[` stays a character of
+    /// a file name.
     ///
     /// A repository may only use a pattern to add work.
     #[must_use]
     pub fn is_wildcard(&self) -> bool {
-        !matches!(self, Self::Path(_))
+        match self {
+            Self::Path(path) => path
+                .segments()
+                .iter()
+                .any(|segment| segment.contains(['*', '?'])),
+            Self::Name(_) | Self::Type(_) => true,
+        }
     }
 }
 

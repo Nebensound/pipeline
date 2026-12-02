@@ -763,12 +763,35 @@ fn the_schemas_assigned_to_a_file_are_those_of_every_entry_that_covers_it_each_o
     )
     .unwrap();
     let entries = &declaration.schema;
-    assert_eq!(assigned(entries, "rules/a.yaml"), ["a.json", "z.json"]);
-    assert_eq!(assigned(entries, "rules/sub/b.json"), ["s.json", "z.json"]);
-    assert_eq!(assigned(entries, "rules"), ["z.json"]);
+    let register = Register::builtin().unwrap();
+    let assigned = |file: &str| assigned(entries, &register, file);
+    assert_eq!(assigned("rules/a.yaml"), ["a.json", "z.json"]);
+    assert_eq!(assigned("rules/sub/b.json"), ["s.json", "z.json"]);
+    assert_eq!(assigned("rules"), ["z.json"]);
     // A folder holds what lies below it, not what shares its name's start.
-    assert!(assigned(entries, "rulesx/a.yaml").is_empty());
-    assert!(assigned(entries, "other.yaml").is_empty());
+    assert!(assigned("rulesx/a.yaml").is_empty());
+    assert!(assigned("other.yaml").is_empty());
     // A name that is no path of the repository is assigned nothing.
-    assert!(assigned(entries, "rules//a.yaml").is_empty());
+    assert!(assigned("rules//a.yaml").is_empty());
+    // A file whose schema or reader is fixed is assigned nothing, whatever
+    // an entry for its folder assigns.
+    let root = nebensound_repo::Declaration::parse(
+        "[repo]\n\n[[schema]]\npath = \".\"\nschema = \"z.json\"\n",
+    )
+    .unwrap();
+    for file in [
+        ".github/dependabot.yml",
+        ".github/dependabot.yaml",
+        ".markdownlint.yaml",
+        "docs/.markdownlint.json",
+    ] {
+        assert!(
+            nebensound_repo::run::schemas::assigned(&root.schema, &register, file).is_empty(),
+            "{file}"
+        );
+    }
+    assert_eq!(
+        nebensound_repo::run::schemas::assigned(&root.schema, &register, "a.yaml"),
+        ["z.json"]
+    );
 }

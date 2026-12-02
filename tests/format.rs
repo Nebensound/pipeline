@@ -456,7 +456,13 @@ fn a_schema_entry_assigns_a_schema_file_to_a_path() {
 
 #[test]
 fn a_schema_entry_names_a_concrete_path_inside_the_repository() {
-    for pattern in ["*.yaml", "**/rules"] {
+    for pattern in [
+        "*.yaml",
+        "**/rules",
+        "rules/*.yaml",
+        "rules/a?.yaml",
+        "*/a.yaml",
+    ] {
         let message = refuses(&format!(
             "[repo]\n\n[[schema]]\npath = \"{pattern}\"\nschema = \"s.json\"\n"
         ));
@@ -507,4 +513,33 @@ fn the_same_pair_of_path_and_schema_must_not_stand_twice() {
          [[schema]]\npath = \"other\"\nschema = \"s.json\"\n",
     );
     assert_eq!(declaration.schema.len(), 3);
+}
+
+#[test]
+fn a_path_with_a_star_or_a_question_mark_in_a_segment_is_a_pattern() {
+    // Under [[exclude]] as under [[schema]]: what a reader takes for a glob
+    // is refused by name, not read as a path that matches nothing.
+    for path in [
+        "rules/*.yaml",
+        "rules/a?.yaml",
+        "*/a.yaml",
+        "rules/**/a.yaml",
+    ] {
+        let message = refuses(&format!(
+            "[repo]\n\n[[exclude]]\npath = \"{path}\"\nreason = \"x\"\n"
+        ));
+        assert!(
+            message.starts_with(&format!(
+                "{path} takes a whole type or name out of the check"
+            )),
+            "{message}"
+        );
+    }
+    // `[` is a character of real file names, and stays one.
+    let declaration = parse(
+        "[repo]\n\n[[exclude]]\npath = \"pages/[id].json\"\nreason = \"x\"\n\n\
+         [[schema]]\npath = \"pages/[id].json\"\nschema = \"s.json\"\n",
+    );
+    assert_eq!(declaration.exclude[0].path.to_string(), "pages/[id].json");
+    assert_eq!(declaration.schema[0].path.to_string(), "pages/[id].json");
 }

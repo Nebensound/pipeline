@@ -3553,8 +3553,11 @@ fn a_yaml_file_is_held_against_every_schema_the_declaration_assigns_to_it() {
             "version: 2\nupdates:\n  - package-ecosystem: cargo\n    directory: /\n    \
              schedule:\n      interval: weekly\n",
         )
+        // Both names of the Dependabot configuration keep their schema.
+        .file(".github/dependabot.yaml", "version: 2\n")
         .file("other.yaml", "a: 1\n");
     let files = [
+        ".github/dependabot.yaml",
         ".github/dependabot.yml",
         ".markdownlint.yaml",
         "items/both.yaml",
@@ -3588,7 +3591,8 @@ fn a_yaml_file_is_held_against_every_schema_the_declaration_assigns_to_it() {
         ),
         // A file that names one schema and is assigned another is held
         // against both, each finding naming the schema it comes from.
-        "::error file=items/named.yaml,line=2,col=1::$: \"level\" is a required property"
+        "::error file=items/named.yaml,line=2,col=1::against its schema ../schemas/level.json: \
+         $: \"level\" is a required property"
             .to_owned(),
         "items/named.yaml against its schema ../schemas/level.json: 1 finding(s).".to_owned(),
         "items/named.yaml against schemas/item.json, which the declaration assigns: 0 \
@@ -3612,6 +3616,7 @@ fn a_yaml_file_is_held_against_every_schema_the_declaration_assigns_to_it() {
         !text.contains(".github/dependabot.yml against schemas"),
         "{text}"
     );
+    assert!(!text.contains(".github/dependabot.yaml against"), "{text}");
 }
 
 #[test]
@@ -3658,4 +3663,43 @@ fn a_json_file_is_held_against_every_schema_the_declaration_assigns_to_it() {
         "{text}"
     );
     assert!(!text.contains(".markdownlint.json against"), "{text}");
+}
+
+#[test]
+fn a_file_that_carries_the_address_of_a_draft_as_its_id_does_not_stand_in_for_the_draft() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file(
+            ".nebensound/repo.toml",
+            "[repo]\naudience = \"public\"\npipeline = \"none\"\n\n\
+             [[schema]]\npath = \"bad.json\"\nschema = \"schemas/meta.json\"\n",
+        )
+        .file(
+            "schemas/meta.json",
+            "{\"$id\": \"https://json-schema.org/draft/2020-12/schema\"}\n",
+        )
+        .file(
+            "bad.json",
+            "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\", \"type\": 1}\n",
+        );
+    let (code, text) = fixture.run(Check::Json, &["bad.json"], true);
+    assert_eq!(code, 1, "{text}");
+    // Held against the draft the tool carries and against the permissive
+    // file the declaration assigns, each once.
+    has(
+        &text,
+        "bad.json against its schema https://json-schema.org/draft/2020-12/schema: 1 finding(s).",
+    );
+    has(
+        &text,
+        "bad.json against schemas/meta.json, which the declaration assigns: 0 finding(s).",
+    );
+    assert!(
+        text.lines().any(|line| line.starts_with(
+            "::error file=bad.json,line=1,col=69::against its schema \
+             https://json-schema.org/draft/2020-12/schema: $.type: "
+        )),
+        "{text}"
+    );
 }

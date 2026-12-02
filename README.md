@@ -762,11 +762,16 @@ A file that names no schema can be held against one all the same: a
 every file of a folder (see [the declaration](docs/declaration.md#schema)).
 Such a file is held against it with the same resolver, and also when it names
 a schema of its own; a schema reached twice, named and assigned, is held once.
-Each finding of an assigned schema starts with the schema it comes from:
-`against schemas/rule.json, which the declaration assigns: $.name: …`. A JSON
+Where a file is held against more than one schema, each finding starts with
+the schema it comes from, `against schemas/rule.json, which the declaration
+assigns: $.name: …` or `against its schema ../schemas/level.json: …`; a file
+held against the schema it names alone keeps the wording above. A draft's
+meta-schema the tool carries is always that one, whatever file of the
+repository carries its address as its `$id`. A JSON
 file an entry covers is parsed for it whatever its text holds. The Dependabot
-configuration, the declaration and a linter's configuration keep the schema or
-the reader they have, whatever an entry for their folder assigns.
+configuration under either of its names, the declaration and a linter's
+configuration keep the schema or the reader they have, whatever an entry for
+their folder assigns.
 
 ### Linter rules
 

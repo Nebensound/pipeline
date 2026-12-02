@@ -58,7 +58,7 @@ use serde_json::{Value, json};
 use super::yaml::json_path;
 use super::{BOM, Finding, Session, has_extension};
 use crate::Register;
-pub use crate::assigned::link_in;
+pub use crate::assigned::{is_configuration, link_in};
 use crate::model::Assignment;
 use crate::path::RelativePath;
 
@@ -187,11 +187,22 @@ impl Schemas {
     /// `reference` names.
     #[must_use]
     pub fn hold(self: &Arc<Self>, file: &str, reference: &str, documents: &[Document]) -> Held {
+        self.hold_named(file, reference, "", documents)
+    }
+
+    /// [`Self::hold`], each finding's message after `from`.
+    fn hold_named(
+        self: &Arc<Self>,
+        file: &str,
+        reference: &str,
+        from: &str,
+        documents: &[Document],
+    ) -> Held {
         match self.address(file, reference) {
-            Ok(address) => self.held(file, &address, reference, "", documents),
+            Ok(address) => self.held(file, &address, reference, from, documents),
             Err(message) => Held::Findings(vec![Finding {
                 position: None,
-                message,
+                message: format!("{from}{message}"),
             }]),
         }
     }
@@ -272,11 +283,17 @@ impl Schemas {
         Ok(whole(uri.as_str()).to_owned())
     }
 
-    /// Which schema the address is: the address of the file of the
-    /// repository that carries it as its `$id`, where exactly one does, and
-    /// the address itself otherwise. So one schema file reached by its path
-    /// and by its `$id` is one schema.
+    /// Which schema the address is, as [`Self::prepare`] finds it: a draft's
+    /// meta-schema, which the tool carries, is always that one; otherwise the
+    /// address of the file of the repository that carries it as its `$id`,
+    /// where exactly one does, and the address itself where none does. So
+    /// one schema file reached by its path and by its `$id` is one schema,
+    /// and a file that carries a draft's address as its `$id` is not the
+    /// draft.
     fn identity(&self, address: &str) -> String {
+        if Draft::from_schema_uri(address) != Draft::Unknown {
+            return address.to_owned();
+        }
         match self.by_id.get(address).map(Vec::as_slice) {
             Some([(file, _)]) => self.address_of(file),
             _ => address.to_owned(),
@@ -762,22 +779,6 @@ impl Cursor<'_> {
     }
 }
 
-/// Whether a file is one of a linter's configuration as the register names
-/// them, read by its reader: its `$schema` is passed over.
-#[must_use]
-pub fn is_configuration(register: &Register, file: &str) -> bool {
-    register
-        .program
-        .values()
-        .flat_map(|program| {
-            program
-                .configuration
-                .iter()
-                .chain(&program.configuration_not_read)
-        })
-        .any(|name| file == name || file.ends_with(&format!("/{name}")))
-}
-
 /// The schema files of the repository the check runs in, collected once for
 /// the run: every `.json` file Git tracks, an excluded one as well, since an
 /// `[[exclude]]` entry takes a file out of being checked, not out of being
@@ -814,9 +815,13 @@ pub(super) fn linked(session: &mut Session<'_, '_, '_>, file: &str) -> bool {
 }
 
 /// The schema files the declaration assigns to `file`, a path from the
-/// repository root: each once, sorted.
+/// repository root: each once, sorted. A file whose schema or reader is fixed
+/// ([`crate::assigned::is_fixed`]) is assigned none.
 #[must_use]
-pub fn assigned(assignments: &[Assignment], file: &str) -> Vec<String> {
+pub fn assigned(assignments: &[Assignment], register: &Register, file: &str) -> Vec<String> {
+    if crate::assigned::is_fixed(register, file) {
+        return Vec::new();
+    }
     let Ok(file) = RelativePath::new(file) else {
         return Vec::new();
     };
@@ -833,8 +838,10 @@ pub fn assigned(assignments: &[Assignment], file: &str) -> Vec<String> {
 /// `named`, the one it names itself, and `assigned`, those the declaration
 /// assigns to it ([`assigned`]), and writes what that found: whether it
 /// passed. A schema it names that is one the declaration assigns is held
-/// once, as the assigned one. A file that was not held against the schema
-/// it names gets its warning.
+/// once, as the assigned one. Where a file is held against more than one
+/// schema, each finding names the schema it comes from, the one it names
+/// included; a file held against one keeps the wording of [`Schemas::hold`].
+/// A file that was not held against the schema it names gets its warning.
 pub(super) fn report(
     session: &mut Session<'_, '_, '_>,
     schemas: &Arc<Schemas>,
@@ -846,13 +853,19 @@ pub(super) fn report(
         .iter()
         .map(|schema| schemas.identity(&schemas.address_of(schema)))
         .collect();
-    let mut passed = true;
-    if let Some(reference) = named
-        && !schemas
+    let named = named.filter(|reference| {
+        !schemas
             .address(file, reference)
             .is_ok_and(|address| identities.contains(&schemas.identity(&address)))
-    {
-        let held = schemas.hold(file, reference, documents);
+    });
+    let mut passed = true;
+    if let Some(reference) = named {
+        let from = if assigned.is_empty() {
+            String::new()
+        } else {
+            format!("against its schema {reference}: ")
+        };
+        let held = schemas.hold_named(file, reference, &from, documents);
         passed &= written(session, file, &format!("its schema {reference}"), held);
     }
     for schema in assigned {

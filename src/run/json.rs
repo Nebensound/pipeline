@@ -107,7 +107,7 @@ fn held(
     bytes: &[u8],
 ) -> bool {
     let text = String::from_utf8_lossy(bytes);
-    let assigned = schemas::assigned(session.context.assigned, file);
+    let assigned = schemas::assigned(session.context.assigned, session.context.register, file);
     if (assigned.is_empty() && !schemas::may_name(&text)) || schemas::linked(session, file) {
         return true;
     }

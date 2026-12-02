@@ -161,7 +161,8 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
             let text = String::from_utf8_lossy(&bytes);
             let text = text.trim_start_matches(super::BOM);
             let reference = schemas::yaml_reference(text).map(str::to_owned);
-            let assigned = schemas::assigned(session.context.assigned, file);
+            let assigned =
+                schemas::assigned(session.context.assigned, session.context.register, file);
             if (reference.is_some() || !assigned.is_empty()) && !schemas::linked(session, file) {
                 naming.push((*file, reference, assigned, text.to_owned()));
             }
