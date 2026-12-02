@@ -1395,9 +1395,10 @@ fn every_kind_of_yaml_finding_is_reported() {
          declared before it in its document",
         "::error file=.github/workflows/broken.yaml,line=10,col=3::\"runs-on\" section is missing \
          in job \"test\" [syntax-check]",
-        "::error file=.github/dependabot.yaml::$.updates[0]: Additional properties are not \
-         allowed ('schedules' was unexpected)",
-        "::error file=.github/dependabot.yaml::$.updates[0]: \"schedule\" is a required property",
+        "::error file=.github/dependabot.yaml,line=3,col=5::$.updates[0]: Additional properties \
+         are not allowed ('schedules' was unexpected)",
+        "::error file=.github/dependabot.yaml,line=3,col=5::$.updates[0]: \"schedule\" is a \
+         required property",
         ".github/dependabot.yaml against the Dependabot schema: 2 finding(s).",
         "ShellCheck is not on the search path, so actionlint reads no `run:` script with it",
     ] {
@@ -3188,5 +3189,312 @@ fn without_its_programs_the_html_check_fails() {
             "{text}"
         );
         assert!(!text.contains("lychee --"), "{text}");
+    }
+}
+
+/// A schema with a rule of each kind a file can break, that lets a file name
+/// it by `$schema` as well.
+const ITEM_SCHEMA: &str = r#"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["name"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string" },
+    "id": { "type": "string", "pattern": "^R(?:[0-9]+)(?![\\s\\S])" },
+    "kind": { "enum": ["rule", "note"] },
+    "level": { "type": "integer" },
+    "list": { "type": "array", "minItems": 1, "items": { "type": "integer" } }
+  },
+  "if": { "properties": { "kind": { "const": "rule" } }, "required": ["kind"] },
+  "then": { "required": ["level"] }
+}
+"#;
+
+#[test]
+fn a_yaml_file_is_held_against_the_schema_it_names() {
+    let fixture = Fixture::new();
+    let names = "# yaml-language-server: $schema=../schemas/item.json\n";
+    let missing = "# yaml-language-server: $schema=missing.json\n";
+    fixture
+        .everything()
+        .file("schemas/item.json", ITEM_SCHEMA)
+        .file("schemas/any.json", "{}")
+        .file(
+            "items/broken.yaml",
+            &format!("{names}id: R12x\nkind: rule\nextra: true\n"),
+        )
+        .file(
+            "items/valid.yaml",
+            &format!("{names}name: a\nid: R12\nkind: rule\nlevel: 1\n"),
+        )
+        .file("items/empty.yaml", names)
+        .file(
+            "items/empty-list.yaml",
+            &format!("{names}name: a\nlist: []\nm: {{}}\n"),
+        )
+        .file(
+            "items/marker.yaml",
+            &format!("%YAML 1.2\n---\n{names}name: a\nlist: []\nlevel: .inf\n"),
+        )
+        .file(
+            "items/several.yaml",
+            &format!("{names}name: a\nlist: [1, x]\n---\nname: 1\n"),
+        )
+        .file(
+            "items/keys.yaml",
+            "# yaml-language-server: $schema=../schemas/any.json\nbase: &b {x: 1}\nm:\n  <<: \
+             *b\n  ? [k]\n  : v\n  ? {a: 1}\n  : w\n  *b : z\n",
+        )
+        .file(
+            "items/loads.yaml",
+            "# yaml-language-server: $schema=../schemas/any.json\ntrue: 1\nTrue: 2\n",
+        )
+        .file(
+            "url.yaml",
+            "# yaml-language-server: $schema=https://example.org/nowhere.json\na: 1\n",
+        )
+        .file(".prettierrc", &format!("{missing}semi: false\n"))
+        .file(
+            ".github/dependabot.yml",
+            &format!(
+                "{missing}version: 2\nupdates:\n  - package-ecosystem: cargo\n    directory: /\n    \
+                 schedule:\n      interval: weekly\n"
+            ),
+        )
+        .file("plain.yaml", "a: 1\n");
+    let files = [
+        ".github/dependabot.yml",
+        ".prettierrc",
+        "items/broken.yaml",
+        "items/empty-list.yaml",
+        "items/empty.yaml",
+        "items/keys.yaml",
+        "items/marker.yaml",
+        "items/loads.yaml",
+        "items/several.yaml",
+        "items/valid.yaml",
+        "plain.yaml",
+        "url.yaml",
+    ];
+    let (code, text) = fixture.run(Check::Yaml, &files, true);
+    assert_eq!(code, 1, "{text}");
+    for line in [
+        "0 `$id`(s) of schema files in the repository.",
+        "::error file=items/broken.yaml,line=2,col=1::$: \"name\" is a required property",
+        "::error file=items/broken.yaml,line=2,col=5::$.id: \"R12x\" does not match \
+         \"^R(?:[0-9]+)(?![\\s\\S])\"",
+        "::error file=items/broken.yaml,line=2,col=1::$: Additional properties are not allowed \
+         ('extra' was unexpected)",
+        "::error file=items/broken.yaml,line=2,col=1::$: \"level\" is a required property",
+        "items/broken.yaml against its schema ../schemas/item.json: 4 finding(s).",
+        "::error file=items/several.yaml,line=3,col=11::document 1, $.list[1]: \"x\" is not of \
+         type \"integer\"",
+        "::error file=items/several.yaml,line=5,col=7::document 2, $.name: 1 is not of type \
+         \"string\"",
+        "items/keys.yaml against its schema ../schemas/any.json: 0 finding(s).",
+        "::error file=items/empty.yaml::$: null is not of type \"object\"",
+        // An empty list has the place of its start.
+        "::error file=items/empty-list.yaml,line=3,col=7::$.list: [] has less than 1 item",
+        // Past a directive and a document marker; a number the tool cannot
+        // carry keeps the document from being held at all.
+        "::error file=items/marker.yaml,line=6,col=8::$.level: the number .inf lies outside \
+         what the tool can carry, so the file is not held against its schema with another value \
+         in its stead",
+        "items/marker.yaml against its schema ../schemas/item.json: 1 finding(s).",
+        "items/valid.yaml against its schema ../schemas/item.json: 0 finding(s).",
+        "::error file=items/loads.yaml,line=3,col=7::not valid YAML: Boolean(true): duplicated \
+         key in mapping",
+        "::warning file=url.yaml::not held against its schema https://example.org/nowhere.json: \
+         no file of the repository carries it as its `$id`, and the tool fetches nothing; a copy \
+         of the schema in the repository, a `.json` file with the `$id` \
+         https://example.org/nowhere.json, holds the file against it",
+        ".github/dependabot.yml against the Dependabot schema: 0 finding(s).",
+    ] {
+        has(&text, line);
+    }
+    // A linter's configuration and the Dependabot configuration are judged
+    // as before, whatever schema they name.
+    assert!(!text.contains("missing.json"), "{text}");
+    assert!(!text.contains("plain.yaml against"), "{text}");
+}
+
+#[test]
+fn a_yaml_file_that_names_a_url_nothing_resolves_passes_with_its_warning() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file(
+            "url.yaml",
+            "# yaml-language-server: $schema=https://example.org/nowhere.json\na: 1\n",
+        )
+        .file("plain.yaml", "a: 1\n");
+    let (code, text) = fixture.run(Check::Yaml, &["url.yaml"], true);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("::warning file=url.yaml::not held"), "{text}");
+    // Without a file that names a schema, no schema file is looked for.
+    let (code, text) = fixture.run(Check::Yaml, &["plain.yaml"], true);
+    assert_eq!(code, 0, "{text}");
+    assert!(!text.contains("`$id`"), "{text}");
+}
+
+#[test]
+fn a_json_file_is_held_against_the_schema_it_names() {
+    let fixture = Fixture::new();
+    let same = "{\"$id\": \"https://example.org/same.json\"}\n";
+    fixture
+        .everything()
+        .file("schemas/item.json", ITEM_SCHEMA)
+        .file(
+            "broken.json",
+            "{\n  \"$schema\": \"schemas/item.json\",\n  \"id\": \"R12x\",\n  \"kind\": \
+             \"rule\",\n  \"extra\": true\n}\n",
+        )
+        .file(
+            "valid.jsonc",
+            "// an item\n{\n  \"$schema\": \"schemas/item.json\",\n  \"name\": \"a\", // its \
+             name\n}\n",
+        )
+        .file(
+            "only-id.json",
+            "{\"$id\": \"https://example.org/only.json\"}\n",
+        )
+        .file("same-a.json", same)
+        .file("same-b.json", same)
+        .file(
+            "names-same.json",
+            "{\"\\u0024schema\": \"https://example.org/same.json\"}\n",
+        )
+        .file(".markdownlint.json", "{\"$schema\": \"missing.json\"}\n")
+        .file(
+            "nested.json",
+            "{\"a\": {\"$id\": \"x\", \"$schema\": \"missing.json\"}}\n",
+        )
+        .file("plain.json", "{}\n");
+    let files = [
+        ".markdownlint.json",
+        "broken.json",
+        "nested.json",
+        "only-id.json",
+        "plain.json",
+        "names-same.json",
+        "same-a.json",
+        "same-b.json",
+        "schemas/item.json",
+        "valid.jsonc",
+    ];
+    let (code, text) = fixture.run(Check::Json, &files, true);
+    assert_eq!(code, 1, "{text}");
+    for line in [
+        "2 `$id`(s) of schema files in the repository.",
+        "::error file=broken.json,line=1,col=1::$: \"name\" is a required property",
+        "::error file=broken.json,line=3,col=9::$.id: \"R12x\" does not match \
+         \"^R(?:[0-9]+)(?![\\s\\S])\"",
+        "::error file=broken.json,line=1,col=1::$: Additional properties are not allowed \
+         ('extra' was unexpected)",
+        "::error file=broken.json,line=1,col=1::$: \"level\" is a required property",
+        "valid.jsonc against its schema schemas/item.json: 0 finding(s).",
+        "schemas/item.json against its schema https://json-schema.org/draft/2020-12/schema: 0 \
+         finding(s).",
+        // Two files with one `$id` are a finding only where a file names it,
+        // here by an escaped `$schema`.
+        "::error file=names-same.json::the `$id` https://example.org/same.json is carried by \
+         more than one file, same-a.json, same-b.json: a schema is found by its `$id`, so none \
+         of them is",
+    ] {
+        has(&text, line);
+    }
+    assert!(!text.contains("missing.json"), "{text}");
+    assert!(!text.contains("only-id.json against"), "{text}");
+    assert!(!text.contains("plain.json against"), "{text}");
+    assert!(!text.contains("nested.json against"), "{text}");
+    assert!(!text.contains("::error file=same-"), "{text}");
+}
+
+#[test]
+fn a_yaml_file_carries_its_numbers_exactly_and_is_placed_by_exact_paths() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file(
+            "schemas/exact.json",
+            r#"{"properties": {"n": {"const": 18446744073709551614}, "a.b": {"type": "integer"},
+                "z": {"const": 0}}}"#,
+        )
+        .file(
+            "exact.yaml",
+            "# yaml-language-server: $schema=schemas/exact.json\nn: 18446744073709551615\na:\n  \
+             b: 1\na.b: bad\nz: -0\n",
+        )
+        .file(
+            "large.yaml",
+            "--- # the first document\n# yaml-language-server: $schema=schemas/exact.json\nn: \
+             123456789012345678901234567890\nf: 18446744073709551617.0\n",
+        );
+    let (code, text) = fixture.run(Check::Yaml, &["exact.yaml", "large.yaml"], true);
+    assert_eq!(code, 1, "{text}");
+    for line in [
+        // Carried as the integer it is, not as the nearest double, which
+        // would equal the constant.
+        "::error file=exact.yaml,line=2,col=4::$.n: 18446744073709551614 was expected",
+        // At the value whose key holds a dot, not at the nested one.
+        "::error file=exact.yaml,line=5,col=6::$.a.b: \"bad\" is not of type \"integer\"",
+        // A whole number outside 64 bits is a finding; one written with a
+        // fraction is a float and none.
+        "::error file=large.yaml,line=3,col=4::$.n: the number 123456789012345678901234567890 \
+         lies outside what the tool can carry, so the file is not held against its schema with \
+         another value in its stead",
+        "large.yaml against its schema schemas/exact.json: 1 finding(s).",
+        // `-0` is the integer 0.
+        "exact.yaml against its schema schemas/exact.json: 2 finding(s).",
+    ] {
+        has(&text, line);
+    }
+}
+
+#[test]
+fn a_file_that_is_a_link_is_not_held_against_a_schema() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file("schemas/object.json", r#"{"type": "object"}"#)
+        .file(
+            "items/list.yaml",
+            "# yaml-language-server: $schema=../schemas/object.json\n- 1\n",
+        )
+        .file("schemas/text.json", r#"{"type": "string"}"#)
+        .file(
+            "items/list.json",
+            "{\"$schema\": \"../schemas/text.json\"}\n",
+        );
+    let root = fixture.root();
+    std::os::unix::fs::symlink(root.join("items/list.yaml"), root.join("linked.yaml")).unwrap();
+    std::os::unix::fs::symlink(root.join("items"), root.join("folder")).unwrap();
+    // A Dependabot configuration that is a link is not held against the
+    // Dependabot schema either: this one would break it.
+    fixture.file("dependabot.yml", "version: 1\n");
+    fs::create_dir_all(root.join(".github")).unwrap();
+    std::os::unix::fs::symlink(
+        root.join("dependabot.yml"),
+        root.join(".github/dependabot.yml"),
+    )
+    .unwrap();
+    for (check, file) in [
+        (Check::Yaml, "linked.yaml"),
+        (Check::Json, "folder/list.json"),
+        (Check::Yaml, ".github/dependabot.yml"),
+    ] {
+        let (code, text) = fixture.run(check, &[file], true);
+        assert_eq!(code, 0, "{text}");
+        assert!(
+            text.lines().any(
+                |line| line.starts_with(&format!("{file} goes through the link "))
+                    && line
+                        .ends_with(", so it is not held against a schema: links are not followed.")
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("::error"), "{text}");
     }
 }

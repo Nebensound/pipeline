@@ -1,14 +1,16 @@
 //! The YAML check: every `.yml` and `.yaml` file parses and is formatted the
 //! way Prettier writes it, every GitHub Actions workflow among them passes
-//! actionlint, and the Dependabot configuration among them matches the
-//! Dependabot schema. A `.prettierrc` and a `.stylelintrc` are YAML too, which
+//! actionlint, the Dependabot configuration among them matches the
+//! Dependabot schema, and every other file that names its schema matches
+//! that one ([`schemas`]), unless it is a linter's configuration. A `.prettierrc` and a `.stylelintrc` are YAML too, which
 //! holds JSON as well: the tool reads them so, and so does Prettier, which
 //! guesses its parser `yaml` from these names.
 //!
-//! Whether a file parses, and whether the Dependabot configuration matches
-//! its schema, is the tool's own judgement, with `yaml-rust2` and `jsonschema`
+//! Whether a file parses, and whether it matches its schema, is the tool's
+//! own judgement, with `yaml-rust2` and `jsonschema`
 //! linked into it. Prettier and actionlint are the programs it starts.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 
@@ -19,6 +21,7 @@ use yaml_rust2::scanner::{Marker, ScanError};
 use yaml_rust2::yaml::Hash;
 use yaml_rust2::{Yaml, YamlLoader};
 
+use super::schemas::{self, Document};
 use super::{Finding, Session, Tool};
 use crate::setup::find;
 
@@ -131,6 +134,10 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     // The Dependabot configuration as read, once it parses: one that does not
     // is named already, and there is nothing to hold against the schema.
     let mut configuration = None;
+    // Every other file that parses and names its schema, with that
+    // reference; a linter's configuration is judged by its reader, and a file
+    // that is a link or lies behind one is not held.
+    let mut naming = Vec::new();
     for file in &all {
         let Some(bytes) = session.contents(file) else {
             parsed = false;
@@ -143,17 +150,290 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
         if !found.is_empty() {
             parsed = false;
         } else if Some(*file) == dependabot {
-            configuration = Some(bytes);
+            // A link is not followed, so a configuration behind one is not
+            // held against the schema either.
+            if !schemas::linked(session, file) {
+                configuration = Some(bytes);
+            }
+        } else if !schemas::is_configuration(session.context.register, file) {
+            let text = String::from_utf8_lossy(&bytes);
+            let text = text.trim_start_matches(super::BOM);
+            if let Some(reference) = schemas::yaml_reference(text)
+                && !schemas::linked(session, file)
+            {
+                naming.push((*file, reference.to_owned(), text.to_owned()));
+            }
         }
     }
     session.log.line(&format!("{} file(s) parsed.", all.len()));
+    let mut named = true;
+    if !naming.is_empty() {
+        let schemas = schemas::collect(session);
+        for (file, reference, text) in &naming {
+            named &= match documents(text) {
+                Ok(documents) => schemas::report(session, &schemas, file, reference, &documents),
+                Err(finding) => {
+                    session.finding(file, &finding);
+                    false
+                }
+            };
+        }
+    }
     let workflows_pass = actionlint.is_none_or(|actionlint| {
         actionlint.is_some_and(|actionlint| actionlint_run(session, &actionlint, &workflows))
     });
     let dependabot_passes = dependabot
         .zip(configuration)
         .is_none_or(|(dependabot, bytes)| schema(session, dependabot, &bytes));
-    formatted && parsed && workflows_pass && dependabot_passes
+    formatted && parsed && workflows_pass && dependabot_passes && named
+}
+
+/// Every document of a YAML file that parses, with every merge key `<<`
+/// applied, the place of each value the parser marks, and every number the
+/// tool cannot carry; one document `null` for a file that holds none. A file
+/// whose loading fails is the finding at the place where it does.
+///
+/// A value a merge key brings in, or an alias stands for, has no place of
+/// its own: a finding about it names the file and the JSON path alone.
+fn documents(text: &str) -> Result<Vec<Document>, Finding> {
+    let loaded = YamlLoader::load_from_str(text).map_err(|error| broken(text, &error))?;
+    let mut reader = Reader::default();
+    // The text parses: the loader just read it.
+    let _ = Parser::new_from_str(text).load(&mut reader, true);
+    let mut places = reader.documents.into_iter();
+    let mut documents: Vec<Document> = loaded
+        .iter()
+        .map(|document| {
+            let places = places.next().unwrap_or_default();
+            let mut uncarried = Vec::new();
+            let value = carry(&merged(document), "$", "", &places, &mut uncarried);
+            Document {
+                value,
+                places,
+                uncarried,
+            }
+        })
+        .collect();
+    if documents.is_empty() {
+        documents.push(Document::default());
+    }
+    Ok(documents)
+}
+
+/// `yaml`, at `path` as it is shown and at `pointer`, as the JSON value it
+/// stands for, the way [`crate::rules::json`] reads it, with every number
+/// carried as [`schemas::carried`] carries it; one the tool cannot carry is
+/// a finding at its place, written into `found`. A key that is not text is
+/// written out as YAML would show it.
+fn carry(
+    yaml: &Yaml,
+    path: &str,
+    pointer: &str,
+    places: &BTreeMap<String, (usize, usize)>,
+    found: &mut Vec<Finding>,
+) -> serde_json::Value {
+    match yaml {
+        Yaml::Hash(hash) => serde_json::Value::Object(
+            hash.iter()
+                .map(|(key, value)| {
+                    let key = match key {
+                        Yaml::String(name) => name.clone(),
+                        other => crate::rules::json(other).to_string(),
+                    };
+                    let value = carry(
+                        value,
+                        &format!("{path}.{key}"),
+                        &format!("{pointer}/{}", schemas::escaped(&key)),
+                        places,
+                        found,
+                    );
+                    (key, value)
+                })
+                .collect(),
+        ),
+        Yaml::Array(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    carry(
+                        item,
+                        &format!("{path}[{index}]"),
+                        &format!("{pointer}/{index}"),
+                        places,
+                        found,
+                    )
+                })
+                .collect(),
+        ),
+        Yaml::Real(written) => schemas::carried(written).unwrap_or_else(|| {
+            found.push(Finding {
+                position: places.get(pointer).copied(),
+                message: format!("{path}: {}", schemas::uncarried(written)),
+            });
+            serde_json::Value::Null
+        }),
+        other => crate::rules::json(other),
+    }
+}
+
+/// What the parser's events tell of a YAML file: every key a mapping holds
+/// more than once, and where each value of each document starts, by its
+/// exact path, a JSON Pointer.
+///
+/// Keys are compared by their text, so `1` and `"1"` are the same key, and
+/// `true` and `True` are not. Only a key that is a scalar is compared. The
+/// merge key `<<` may stand several times: each brings in another mapping.
+///
+/// A collection starts where its first node does, since the parser marks
+/// the start of a block mapping after its first key; an empty one where the
+/// parser marks its start.
+#[derive(Default)]
+struct Reader {
+    /// The collections that are open, the innermost last.
+    open: Vec<Open>,
+    documents: Vec<BTreeMap<String, (usize, usize)>>,
+    found: Vec<Finding>,
+}
+
+/// An open collection: its JSON Pointer, [`None`] for one that is a key or
+/// inside one, whose values have no path; where it starts, and whether a node
+/// of it came yet.
+struct Open {
+    path: Option<String>,
+    start: Marker,
+    started: bool,
+    kind: Kind,
+}
+
+/// What an open collection is.
+enum Kind {
+    /// A mapping: its keys so far, the key of the value that comes next, and
+    /// whether the next node is a key.
+    Mapping {
+        keys: Vec<String>,
+        key: Option<String>,
+        key_next: bool,
+    },
+    /// A sequence: the index of the item that comes next.
+    Sequence { index: usize },
+}
+
+impl Reader {
+    /// The JSON path of the node that starts now at `mark`, [`None`] for a
+    /// key and for a node without a path. A key that is a scalar, `scalar`,
+    /// is the key of the value after it, and is named when its mapping holds
+    /// it already. The first node of a collection marks where the collection
+    /// starts.
+    fn node(&mut self, scalar: Option<&str>, mark: Marker) -> Option<String> {
+        let Some(open) = self.open.last_mut() else {
+            return Some(String::new());
+        };
+        let first = !open.started;
+        open.started = true;
+        let mut twice = None;
+        let path = match &mut open.kind {
+            Kind::Mapping {
+                keys,
+                key,
+                key_next,
+            } => {
+                let is_key = *key_next;
+                *key_next = !is_key;
+                if is_key {
+                    if let Some(text) = scalar.filter(|text| *text != "<<") {
+                        if keys.iter().any(|known| known == text) {
+                            twice = Some(text.to_owned());
+                        } else {
+                            keys.push(text.to_owned());
+                        }
+                    }
+                    *key = scalar.map(str::to_owned);
+                    None
+                } else {
+                    key.take().and_then(|key| {
+                        open.path
+                            .as_ref()
+                            .map(|path| format!("{path}/{}", schemas::escaped(&key)))
+                    })
+                }
+            }
+            Kind::Sequence { index } => {
+                let at = open.path.as_ref().map(|path| format!("{path}/{index}"));
+                *index += 1;
+                at
+            }
+        };
+        if first {
+            let collection = open.path.clone();
+            self.mark(collection, mark);
+        }
+        if let Some(text) = twice {
+            self.found.push(Finding {
+                position: Some(place(mark)),
+                message: format!(
+                    "the key \"{text}\" stands twice in this mapping: a mapping holds each key \
+                     once"
+                ),
+            });
+        }
+        path
+    }
+
+    /// Writes where the node at `path` starts; a node without a path has no
+    /// place.
+    fn mark(&mut self, path: Option<String>, mark: Marker) {
+        if let (Some(path), Some(places)) = (path, self.documents.last_mut()) {
+            places.entry(path).or_insert_with(|| place(mark));
+        }
+    }
+
+    /// Opens a collection at `path` that starts at `mark`.
+    fn open(&mut self, path: Option<String>, mark: Marker, kind: Kind) {
+        self.open.push(Open {
+            path,
+            start: mark,
+            started: false,
+            kind,
+        });
+    }
+}
+
+impl MarkedEventReceiver for Reader {
+    fn on_event(&mut self, event: Event, mark: Marker) {
+        match event {
+            Event::DocumentStart => self.documents.push(BTreeMap::new()),
+            Event::Scalar(text, ..) => {
+                let path = self.node(Some(&text), mark);
+                self.mark(path, mark);
+            }
+            Event::Alias(_) => {
+                let path = self.node(None, mark);
+                self.mark(path, mark);
+            }
+            Event::MappingStart(..) => {
+                let path = self.node(None, mark);
+                let kind = Kind::Mapping {
+                    keys: Vec::new(),
+                    key: None,
+                    key_next: true,
+                };
+                self.open(path, mark, kind);
+            }
+            Event::SequenceStart(..) => {
+                let path = self.node(None, mark);
+                self.open(path, mark, Kind::Sequence { index: 0 });
+            }
+            Event::MappingEnd | Event::SequenceEnd => {
+                if let Some(open) = self.open.pop()
+                    && !open.started
+                {
+                    self.mark(open.path, open.start);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Whether a file is a workflow: directly under `.github/workflows`, with the
@@ -180,9 +460,9 @@ pub fn findings(bytes: &[u8]) -> Vec<Finding> {
         Ok(text) => text,
         Err(finding) => return vec![finding],
     };
-    let mut keys = Keys::default();
-    let parsed = Parser::new_from_str(text).load(&mut keys, true);
-    let mut found = keys.found;
+    let mut reader = Reader::default();
+    let parsed = Parser::new_from_str(text).load(&mut reader, true);
+    let mut found = reader.found;
     if let Err(error) = parsed {
         found.push(broken(text, &error));
     }
@@ -217,85 +497,6 @@ fn broken(text: &str, error: &ScanError) -> Finding {
 /// columns from 0.
 fn place(mark: Marker) -> (usize, usize) {
     (mark.line(), mark.col() + 1)
-}
-
-/// The key a mapping holds more than once, read off the parser's events.
-///
-/// Keys are compared by their text, so `1` and `"1"` are the same key, and
-/// `true` and `True` are not. Only a key that is a scalar is compared. The
-/// merge key `<<` may stand several times: each brings in another mapping.
-#[derive(Default)]
-struct Keys {
-    /// The collections that are open, the innermost last.
-    open: Vec<Collection>,
-    found: Vec<Finding>,
-}
-
-/// An open collection.
-enum Collection {
-    /// A mapping: its keys so far, and whether its next node is a key.
-    Mapping {
-        keys: Vec<String>,
-        key_next: bool,
-    },
-    Sequence,
-}
-
-impl Keys {
-    /// Whether the node that starts now is a key of the open mapping.
-    fn is_key(&mut self) -> bool {
-        match self.open.last_mut() {
-            Some(Collection::Mapping { key_next, .. }) => {
-                let key = *key_next;
-                *key_next = !key;
-                key
-            }
-            Some(Collection::Sequence) | None => false,
-        }
-    }
-}
-
-impl MarkedEventReceiver for Keys {
-    fn on_event(&mut self, event: Event, mark: Marker) {
-        match event {
-            Event::Scalar(text, ..) => {
-                if self.is_key()
-                    && text != "<<"
-                    && let Some(Collection::Mapping { keys, .. }) = self.open.last_mut()
-                {
-                    if keys.contains(&text) {
-                        self.found.push(Finding {
-                            position: Some(place(mark)),
-                            message: format!(
-                                "the key \"{text}\" stands twice in this mapping: a mapping \
-                                 holds each key once"
-                            ),
-                        });
-                    } else {
-                        keys.push(text);
-                    }
-                }
-            }
-            Event::Alias(_) => {
-                self.is_key();
-            }
-            Event::MappingStart(..) => {
-                self.is_key();
-                self.open.push(Collection::Mapping {
-                    keys: Vec::new(),
-                    key_next: true,
-                });
-            }
-            Event::SequenceStart(..) => {
-                self.is_key();
-                self.open.push(Collection::Sequence);
-            }
-            Event::MappingEnd | Event::SequenceEnd => {
-                self.open.pop();
-            }
-            _ => {}
-        }
-    }
 }
 
 /// actionlint over the workflows: the domain validator for GitHub Actions.
@@ -371,50 +572,38 @@ fn schema(session: &mut Session<'_, '_, '_>, dependabot: &str, bytes: &[u8]) -> 
     found.is_empty()
 }
 
-/// What a YAML file breaks of a JSON Schema: one finding for each error the
-/// validator reports, at the path of the value it is about. The file's first
-/// document is held against it, with every merge key `<<` applied, as YAML
-/// 1.1 defines the key. A file whose loading fails is one finding at the
-/// place where it does, such as a key that the file writes twice in two
-/// ways YAML reads as one, `true` and `True`; and a schema that is no JSON
-/// Schema the validator can use is one finding that says so.
+/// What a YAML file breaks of a JSON Schema the tool compiles in: one
+/// finding for each error the validator reports, at the path of the value it
+/// is about and at its place where the parser marks it. The file's first
+/// document is held against it, read as every YAML file held against a
+/// schema is read, and held as [`schemas::hold_against`] holds it. A file
+/// whose loading fails is one finding at the place where it does, such as a
+/// key that the file writes twice in two ways YAML reads as one, `true` and
+/// `True`; and a schema that is no JSON Schema the validator can use is one
+/// finding that says so.
 #[must_use]
 pub fn schema_findings(schema: &str, bytes: &[u8]) -> Vec<Finding> {
-    let validator = serde_json::from_str(schema)
-        .map_err(|error| format!("the schema does not read: {error}"))
-        .and_then(|schema: serde_json::Value| {
-            jsonschema::validator_for(&schema)
-                .map_err(|error| format!("the schema cannot be used: {error}"))
-        });
-    let validator = match validator {
-        Ok(validator) => validator,
-        Err(message) => {
-            return vec![Finding {
-                position: None,
-                message,
-            }];
-        }
+    let one = |message: String| {
+        vec![Finding {
+            position: None,
+            message,
+        }]
+    };
+    let schema: serde_json::Value = match serde_json::from_str(schema) {
+        Ok(schema) => schema,
+        Err(error) => return one(format!("the schema does not read: {error}")),
     };
     let text = match super::utf8(bytes, "YAML") {
         Ok(text) => text,
         Err(finding) => return vec![finding],
     };
-    let documents = match YamlLoader::load_from_str(text) {
+    let mut documents = match documents(text) {
         Ok(documents) => documents,
-        Err(error) => return vec![broken(text, &error)],
+        Err(finding) => return vec![finding],
     };
-    let instance = documents
-        .first()
-        .map_or(serde_json::Value::Null, |document| {
-            crate::rules::json(&merged(document))
-        });
-    validator
-        .iter_errors(&instance)
-        .map(|error| Finding {
-            position: None,
-            message: format!("{}: {error}", json_path(error.instance_path())),
-        })
-        .collect()
+    documents.truncate(1);
+    schemas::hold_against(&schema, &documents)
+        .unwrap_or_else(|message| one(format!("the schema cannot be used: {message}")))
 }
 
 /// `yaml` with every merge key `<<` applied, as YAML 1.1 defines the key: the

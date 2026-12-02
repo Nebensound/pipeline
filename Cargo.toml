@@ -60,9 +60,10 @@ include = [
 # itself goes through curl, so no HTTP or TLS library is linked. roxmltree
 # reads the report of the tests the Python check runs. schemars derives the
 # JSON Schema of the declaration. jsonschema validates the Dependabot
-# configuration in the YAML check against the schema the tool compiles in;
-# without its default features it fetches no schema over HTTP or from a file,
-# so it links no HTTP or TLS library either. html5ever parses the files of the
+# configuration in the YAML check against the schema the tool compiles in, and
+# a YAML or JSON file against the schema it names; without its default features
+# it fetches no schema over HTTP or from a file, so it links no HTTP or TLS
+# library either, and only the tool's resolver hands it documents. html5ever parses the files of the
 # HTML check by the HTML standard, as a browser does, so that the tool reads the
 # page rules off the document itself.
 # getrandom draws the token of each stretch in which the runner of GitHub
@@ -191,6 +192,10 @@ required-features = ["program"]
 
 [[test]]
 name              = "run_python"
+required-features = ["program"]
+
+[[test]]
+name              = "run_schemas"
 required-features = ["program"]
 
 [[test]]

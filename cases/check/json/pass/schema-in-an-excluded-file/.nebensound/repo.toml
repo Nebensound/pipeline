@@ -1,0 +1,11 @@
+# A schema in a folder an [[exclude]] entry takes out: the files that name it,
+# by its path and by its `$id`, are held against it, and the excluded files
+# themselves are held against nothing; `broken.json` names a schema that does
+# not exist.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[[exclude]]
+path   = "schemas"
+reason = "vendored schemas, kept as they were written"

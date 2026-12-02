@@ -1,15 +1,22 @@
 //! The JSON check: every `.json`, `.jsonc` and `.geojson` file parses and is
 //! formatted the way Prettier writes it; every JSON lockfile parses, and so
-//! does `.prettierrc.json5`, which is formatted as well.
+//! does `.prettierrc.json5`, which is formatted as well. A file that names its
+//! schema by a string `$schema` at its top level matches that one
+//! ([`schemas`]), unless it is a linter's configuration.
 //!
-//! Whether a file parses is the tool's own judgement: `serde_json` reads
+//! Whether a file parses, and whether it matches its schema, is the tool's
+//! own judgement: `serde_json` reads
 //! strict JSON and `jsonc-parser` JSON with comments, and JSON5 as the tool's
 //! reader of Prettier's configuration reads it, both linked into the tool.
 //! Only the format check starts a program, Prettier.
 
+use std::sync::Arc;
+
 use jsonc_parser::ParseOptions;
 use serde::de::IgnoredAny;
+use serde_json::Value;
 
+use super::schemas::{self, Schemas};
 use super::{BOM, Session, Tool, has_extension, is_lockfile};
 use crate::linter_config::prettier::JSON5;
 
@@ -51,9 +58,14 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
 /// Every file parses: strict JSON, JSONC for a `.jsonc` file, or JSON5 for a
 /// `.json5` file. A finding names the file, and the line and column where the
 /// parser stopped.
+///
+/// A file that parses and names its schema is held against it.
 fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
     let mut passed = true;
     let mut commented = 0;
+    // The schema files of the repository, collected the first time a file
+    // needs them.
+    let mut schemas = None;
     for file in files {
         let jsonc = has_extension(file, "jsonc");
         commented += usize::from(jsonc);
@@ -71,6 +83,8 @@ fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
         if let Some(finding) = finding {
             session.finding(file, &finding);
             passed = false;
+        } else if !schemas::is_configuration(session.context.register, file) {
+            passed &= held(session, &mut schemas, file, &bytes);
         }
     }
     session.log.line(&format!(
@@ -78,6 +92,36 @@ fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
         files.len()
     ));
     passed
+}
+
+/// A file that parses against the schema it names: whether it passed. A file
+/// whose text cannot hold a `$schema` ([`schemas::may_name`]) is not parsed
+/// again, such as a large lockfile, and one that is a link or lies behind one
+/// is not held.
+fn held(
+    session: &mut Session<'_, '_, '_>,
+    schemas: &mut Option<Arc<Schemas>>,
+    file: &str,
+    bytes: &[u8],
+) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    if !schemas::may_name(&text) || schemas::linked(session, file) {
+        return true;
+    }
+    let document = schemas::json_document(text.trim_start_matches(BOM));
+    let Some(reference) = document
+        .value
+        .get("$schema")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return true;
+    };
+    let schemas = match schemas {
+        Some(schemas) => Arc::clone(schemas),
+        None => Arc::clone(schemas.insert(schemas::collect(session))),
+    };
+    schemas::report(session, &schemas, file, &reference, &[document])
 }
 
 /// Strict JSON: no comments, no trailing commas, and exactly one value. An

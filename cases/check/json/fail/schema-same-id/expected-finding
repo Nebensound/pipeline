@@ -1,0 +1,1 @@
+::error file=item.json::the `$id` https://example.org/schemas/item.json is carried by more than one file, schemas/a.json, schemas/b.json: *

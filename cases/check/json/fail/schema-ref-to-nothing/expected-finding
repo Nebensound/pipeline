@@ -1,0 +1,1 @@
+::error file=item.json::the schema schemas/item.json cannot be used: *no file of the repository carries https://example.org/nothing.json as its `$id`, and the tool fetches nothing

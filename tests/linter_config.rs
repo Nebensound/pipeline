@@ -651,6 +651,17 @@ fn the_value_of_a_rule_is_handed_over_as_written() {
 }
 
 #[test]
+fn a_float_of_yaml_that_is_not_finite_is_handed_over_as_written() {
+    let (infinite, problems) = handed(&[(".markdownlint.yaml", "MD013:\n  line_length: .inf\n")]);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(infinite.rules[0].1["line_length"], json!(".inf"));
+    // A key that is a mapping is written out as YAML shows it, its own keys
+    // that are no text as well.
+    let (keyed, _) = handed(&[(".markdownlint.yaml", "MD013:\n  ? {1: x}\n  : y\n")]);
+    assert_eq!(keyed.rules[0].1[r#"{"1":"x"}"#], json!("y"));
+}
+
+#[test]
 fn a_file_of_yaml_that_does_not_read_or_has_a_key_that_is_no_text_is_named() {
     let (_, problems) = handed(&[(".markdownlint.yaml", "MD041: [\n")]);
     assert!(
