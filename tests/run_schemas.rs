@@ -14,8 +14,8 @@ use std::sync::Arc;
 use nebensound_repo::Register;
 use nebensound_repo::run::Finding;
 use nebensound_repo::run::schemas::{
-    BACKTRACK_LIMIT, Document, Held, Schemas, is_configuration, json_document, may_name, uncarried,
-    yaml_reference,
+    BACKTRACK_LIMIT, Document, Held, Schemas, carried, is_configuration, json_document, may_name,
+    uncarried, yaml_reference,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -81,6 +81,10 @@ fn collect(root: &Path, folder: &Path, files: &mut Vec<String>) {
             .unwrap()
             .to_string_lossy()
             .into_owned();
+        // Git tracks nothing under `.git` and no file it was not given.
+        if relative == ".git" || relative.contains("untracked") {
+            continue;
+        }
         files.push(relative);
         if path.is_dir() && !path.is_symlink() {
             collect(root, &path, files);
@@ -208,7 +212,9 @@ fn a_ref_that_resolves_to_nothing_is_a_finding() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
         found[0].starts_with("the schema missing.json cannot be used: ")
-            && found[0].contains("the schema file gone.json cannot be read: "),
+            && found[0].contains(
+                "the schema file gone.json is not a file of the repository, and is not read"
+            ),
         "{found:?}"
     );
 }
@@ -226,7 +232,10 @@ fn a_schema_file_that_cannot_be_used_is_a_finding() {
         assert_eq!(found.len(), 1, "{found:?}");
         found[0].clone()
     };
-    assert!(one("../missing.json").starts_with("the schema file missing.json cannot be read: "));
+    assert_eq!(
+        one("../missing.json"),
+        "the schema file missing.json is not a file of the repository, and is not read"
+    );
     assert!(one("../folder.json").starts_with("the schema file folder.json cannot be read: "));
     assert!(one("../text.json").starts_with("the schema file text.json is no JSON: "));
     assert!(one("../wrong.json").starts_with("the schema wrong.json cannot be used: "));
@@ -303,10 +312,10 @@ fn links_are_not_followed_inside_the_repository_or_out_of_it() {
         one("../inner.json"),
         "the schema file inner.json goes through the link inner.json, and links are not followed"
     );
+    // Git tracks the link, not the files behind it.
     assert_eq!(
         one("../linked/main.json"),
-        "the schema file linked/main.json goes through the link linked, and links are not \
-         followed"
+        "the schema file linked/main.json is not a file of the repository, and is not read"
     );
     // A `$ref` that reaches a link is refused the same way.
     assert!(
@@ -499,7 +508,15 @@ fn a_yaml_file_names_its_schema_in_a_comment_before_its_first_key() {
         Some("s.json")
     );
     assert_eq!(
+        yaml_reference("--- # the first document\n# yaml-language-server: $schema=s.json\n"),
+        Some("s.json")
+    );
+    assert_eq!(
         yaml_reference("--- a\n# yaml-language-server: $schema=s.json\n"),
+        None
+    );
+    assert_eq!(
+        yaml_reference("---#x\n# yaml-language-server: $schema=s.json\n"),
         None
     );
     assert_eq!(yaml_reference("# yaml-language-server: other\n"), None);
@@ -525,22 +542,22 @@ fn a_json_document_is_read_with_the_place_of_each_value() {
     assert_eq!(
         places,
         [
-            ("$", (2, 1)),
-            ("$.a", (2, 7)),
-            ("$.a[0]", (2, 8)),
-            ("$.a[1]", (2, 11)),
-            ("$.a[2]", (2, 16)),
-            ("$.a[3]", (2, 22)),
-            ("$.b", (3, 7)),
-            ("$.b.c", (3, 13)),
-            ("$.d", (3, 24)),
-            ("$.e", (3, 33)),
+            ("", (2, 1)),
+            ("/a", (2, 7)),
+            ("/a/0", (2, 8)),
+            ("/a/1", (2, 11)),
+            ("/a/2", (2, 16)),
+            ("/a/3", (2, 22)),
+            ("/b", (3, 7)),
+            ("/b/c", (3, 13)),
+            ("/d", (3, 24)),
+            ("/e", (3, 33)),
         ]
     );
     assert_eq!(json_document("not json"), Document::default());
     // A long line costs one pass: the places of 100,000 values.
     let long = format!("[{}0]", "0,".repeat(100_000));
-    assert_eq!(json_document(&long).places["$[100000]"], (1, 200_002));
+    assert_eq!(json_document(&long).places["/100000"], (1, 200_002));
 }
 
 #[test]
@@ -584,4 +601,109 @@ fn a_linter_configuration_is_judged_by_its_reader() {
     for file in ["data.json", "markdownlint.json", "a.prettierrc"] {
         assert!(!is_configuration(&register, file), "{file}");
     }
+}
+
+#[test]
+fn a_schema_is_a_file_git_tracks() {
+    let repo = Repo::new(&[
+        (".git/config", "[core]\n"),
+        ("untracked.json", "{}"),
+        ("in/a.json", "{}"),
+    ]);
+    for (reference, path) in [
+        ("../.git/config", ".git/config"),
+        ("../untracked.json", "untracked.json"),
+    ] {
+        assert_eq!(
+            repo.found("in/a.json", reference, "{}"),
+            [format!(
+                "the schema file {path} is not a file of the repository, and is not read"
+            )]
+        );
+    }
+}
+
+#[test]
+fn a_file_address_is_a_path_and_never_an_id() {
+    let repo = Repo::new(&[("schemas/item.json", r#"{"type": "object"}"#)]);
+    let address = format!("file://{}/schemas/item.json", repo.root().display());
+    // A file that carries the address of another file as its `$id` does not
+    // stand in for it, and one outside the repository stays outside.
+    let outside = format!("file://{}/outside.json", repo.outer.display());
+    fs::write(
+        repo.root().join("impostor.json"),
+        format!(r#"{{"$id": "{address}", "type": "string"}}"#),
+    )
+    .unwrap();
+    fs::write(
+        repo.root().join("door.json"),
+        format!(r#"{{"$id": "{outside}"}}"#),
+    )
+    .unwrap();
+    assert_eq!(repo.schemas().ids(), 0);
+    assert_eq!(
+        repo.found("a.json", "schemas/item.json", "[]"),
+        ["1:1 $: [] is not of type \"object\""]
+    );
+    assert_eq!(
+        repo.found("a.json", &outside, "{}"),
+        [format!(
+            "the schema {outside} lies outside the repository and is not read"
+        )]
+    );
+}
+
+#[test]
+fn a_whole_number_is_carried_exactly_and_a_float_as_the_nearest_double() {
+    assert_eq!(
+        carried("18446744073709551615"),
+        Some(json!(18_446_744_073_709_551_615_u64))
+    );
+    assert_eq!(carried("-9223372036854775808"), Some(json!(i64::MIN)));
+    assert_eq!(carried("+12"), Some(json!(12)));
+    assert_eq!(carried("18446744073709551616"), None);
+    assert_eq!(carried("-9223372036854775809"), None);
+    // Written with a fraction or an exponent, a number is a float, and a
+    // finding only where it is not finite.
+    assert_eq!(
+        carried("18446744073709551617.0"),
+        Some(json!(18_446_744_073_709_551_616.0))
+    );
+    assert_eq!(carried("1e2"), Some(json!(100.0)));
+    assert_eq!(carried("1e999"), None);
+    assert_eq!(carried(".inf"), None);
+}
+
+#[test]
+fn a_schema_many_files_name_is_prepared_once() {
+    let repo = Repo::new(&[
+        ("s.json", r#"{"type": "object"}"#),
+        ("wrong.json", r#"{"type": 1}"#),
+    ]);
+    let schemas = repo.schemas();
+    for file in ["a.json", "b.json", "c.json"] {
+        for reference in ["s.json", "wrong.json", "https://example.org/nowhere.json"] {
+            let _ = schemas.hold(file, reference, &[json_document("{}")]);
+        }
+    }
+    assert_eq!(schemas.preparations(), 3);
+}
+
+#[test]
+fn the_place_of_a_value_is_found_by_its_exact_path() {
+    let repo = Repo::new(&[(
+        "s.json",
+        r#"{"properties": {"a.b": {"type": "integer"}, "a/c": {"type": "integer"}}}"#,
+    )]);
+    assert_eq!(
+        repo.found(
+            "v.json",
+            "s.json",
+            r#"{"a": {"b": 1}, "a.b": "bad", "a/c": "x"}"#
+        ),
+        [
+            "1:24 $.a.b: \"bad\" is not of type \"integer\"",
+            "1:38 $.a/c: \"x\" is not of type \"integer\"",
+        ]
+    );
 }

@@ -96,7 +96,8 @@ fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
 
 /// A file that parses against the schema it names: whether it passed. A file
 /// whose text cannot hold a `$schema` ([`schemas::may_name`]) is not parsed
-/// again, such as a large lockfile.
+/// again, such as a large lockfile, and one that is a link or lies behind one
+/// is not held.
 fn held(
     session: &mut Session<'_, '_, '_>,
     schemas: &mut Option<Arc<Schemas>>,
@@ -104,7 +105,7 @@ fn held(
     bytes: &[u8],
 ) -> bool {
     let text = String::from_utf8_lossy(bytes);
-    if !schemas::may_name(&text) {
+    if !schemas::may_name(&text) || schemas::linked(session, file) {
         return true;
     }
     let document = schemas::json_document(text.trim_start_matches(BOM));

@@ -16,7 +16,6 @@ use std::fmt::Write as _;
 
 use jsonschema::paths::{Location, LocationSegment};
 use serde::Deserialize;
-use serde_json::Number;
 use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser};
 use yaml_rust2::scanner::{Marker, ScanError};
 use yaml_rust2::yaml::Hash;
@@ -136,7 +135,8 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     // is named already, and there is nothing to hold against the schema.
     let mut configuration = None;
     // Every other file that parses and names its schema, with that
-    // reference; a linter's configuration is judged by its reader.
+    // reference; a linter's configuration is judged by its reader, and a file
+    // that is a link or lies behind one is not held.
     let mut naming = Vec::new();
     for file in &all {
         let Some(bytes) = session.contents(file) else {
@@ -154,7 +154,9 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
         } else if !schemas::is_configuration(session.context.register, file) {
             let text = String::from_utf8_lossy(&bytes);
             let text = text.trim_start_matches(super::BOM);
-            if let Some(reference) = schemas::yaml_reference(text) {
+            if let Some(reference) = schemas::yaml_reference(text)
+                && !schemas::linked(session, file)
+            {
                 naming.push((*file, reference.to_owned(), text.to_owned()));
             }
         }
@@ -198,12 +200,11 @@ fn documents(text: &str) -> Result<Vec<Document>, Finding> {
     let mut documents: Vec<Document> = loaded
         .iter()
         .map(|document| {
-            let document = merged(document);
             let places = places.next().unwrap_or_default();
             let mut uncarried = Vec::new();
-            numbers(&document, "$", &places, &mut uncarried);
+            let value = carry(&merged(document), "$", "", &places, &mut uncarried);
             Document {
-                value: crate::rules::json(&document),
+                value,
                 places,
                 uncarried,
             }
@@ -215,42 +216,66 @@ fn documents(text: &str) -> Result<Vec<Document>, Finding> {
     Ok(documents)
 }
 
-/// Every number of `yaml`, at `path`, that the tool cannot carry, such as
-/// `.inf` or `1e999`, as a finding at its place.
-fn numbers(
+/// `yaml`, at `path` as it is shown and at `pointer`, as the JSON value it
+/// stands for, the way [`crate::rules::json`] reads it, with every number
+/// carried as [`schemas::carried`] carries it; one the tool cannot carry is
+/// a finding at its place, written into `found`. A key that is not text is
+/// written out as YAML would show it.
+fn carry(
     yaml: &Yaml,
     path: &str,
+    pointer: &str,
     places: &BTreeMap<String, (usize, usize)>,
     found: &mut Vec<Finding>,
-) {
+) -> serde_json::Value {
     match yaml {
-        Yaml::Hash(hash) => {
-            for (key, value) in hash {
-                let key = match key {
-                    Yaml::String(name) => name.clone(),
-                    other => crate::rules::json(other).to_string(),
-                };
-                numbers(value, &format!("{path}.{key}"), places, found);
-            }
-        }
-        Yaml::Array(items) => {
-            for (index, item) in items.iter().enumerate() {
-                numbers(item, &format!("{path}[{index}]"), places, found);
-            }
-        }
-        Yaml::Real(written) if yaml.as_f64().and_then(Number::from_f64).is_none() => {
+        Yaml::Hash(hash) => serde_json::Value::Object(
+            hash.iter()
+                .map(|(key, value)| {
+                    let key = match key {
+                        Yaml::String(name) => name.clone(),
+                        other => crate::rules::json(other).to_string(),
+                    };
+                    let value = carry(
+                        value,
+                        &format!("{path}.{key}"),
+                        &format!("{pointer}/{}", schemas::escaped(&key)),
+                        places,
+                        found,
+                    );
+                    (key, value)
+                })
+                .collect(),
+        ),
+        Yaml::Array(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    carry(
+                        item,
+                        &format!("{path}[{index}]"),
+                        &format!("{pointer}/{index}"),
+                        places,
+                        found,
+                    )
+                })
+                .collect(),
+        ),
+        Yaml::Real(written) => schemas::carried(written).unwrap_or_else(|| {
             found.push(Finding {
-                position: places.get(path).copied(),
+                position: places.get(pointer).copied(),
                 message: format!("{path}: {}", schemas::uncarried(written)),
             });
-        }
-        _ => {}
+            serde_json::Value::Null
+        }),
+        other => crate::rules::json(other),
     }
 }
 
 /// What the parser's events tell of a YAML file: every key a mapping holds
 /// more than once, and where each value of each document starts, by its
-/// JSON path.
+/// exact path, a JSON Pointer.
 ///
 /// Keys are compared by their text, so `1` and `"1"` are the same key, and
 /// `true` and `True` are not. Only a key that is a scalar is compared. The
@@ -267,11 +292,11 @@ struct Reader {
     found: Vec<Finding>,
 }
 
-/// An open collection: its JSON path, empty for one that is a key or inside
-/// one, whose values have no path; where it starts, and whether a node of it
-/// came yet.
+/// An open collection: its JSON Pointer, [`None`] for one that is a key or
+/// inside one, whose values have no path; where it starts, and whether a node
+/// of it came yet.
 struct Open {
-    path: String,
+    path: Option<String>,
     start: Marker,
     started: bool,
     kind: Kind,
@@ -298,7 +323,7 @@ impl Reader {
     /// starts.
     fn node(&mut self, scalar: Option<&str>, mark: Marker) -> Option<String> {
         let Some(open) = self.open.last_mut() else {
-            return Some("$".to_owned());
+            return Some(String::new());
         };
         let first = !open.started;
         open.started = true;
@@ -322,20 +347,22 @@ impl Reader {
                     *key = scalar.map(str::to_owned);
                     None
                 } else {
-                    key.take()
-                        .filter(|_| !open.path.is_empty())
-                        .map(|key| format!("{}.{key}", open.path))
+                    key.take().and_then(|key| {
+                        open.path
+                            .as_ref()
+                            .map(|path| format!("{path}/{}", schemas::escaped(&key)))
+                    })
                 }
             }
             Kind::Sequence { index } => {
-                let at = format!("{}[{index}]", open.path);
+                let at = open.path.as_ref().map(|path| format!("{path}/{index}"));
                 *index += 1;
-                (!open.path.is_empty()).then_some(at)
+                at
             }
         };
         if first {
             let collection = open.path.clone();
-            self.mark(Some(collection), mark);
+            self.mark(collection, mark);
         }
         if let Some(text) = twice {
             self.found.push(Finding {
@@ -352,10 +379,7 @@ impl Reader {
     /// Writes where the node at `path` starts; a node without a path has no
     /// place.
     fn mark(&mut self, path: Option<String>, mark: Marker) {
-        if let (Some(path), Some(places)) = (
-            path.filter(|path| !path.is_empty()),
-            self.documents.last_mut(),
-        ) {
+        if let (Some(path), Some(places)) = (path, self.documents.last_mut()) {
             places.entry(path).or_insert_with(|| place(mark));
         }
     }
@@ -363,7 +387,7 @@ impl Reader {
     /// Opens a collection at `path` that starts at `mark`.
     fn open(&mut self, path: Option<String>, mark: Marker, kind: Kind) {
         self.open.push(Open {
-            path: path.unwrap_or_default(),
+            path,
             start: mark,
             started: false,
             kind,
@@ -400,7 +424,7 @@ impl MarkedEventReceiver for Reader {
                 if let Some(open) = self.open.pop()
                     && !open.started
                 {
-                    self.mark(Some(open.path), open.start);
+                    self.mark(open.path, open.start);
                 }
             }
             _ => {}

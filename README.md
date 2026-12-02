@@ -684,7 +684,8 @@ names it ([`unread-configuration`](docs/declaration.md#unread-configuration)).
   [the schema a file names](#the-schema-a-file-names). Each document of the
   file is held against it, with merge keys `<<` applied as for the Dependabot
   configuration; a finding about a document of several names it, such as
-  `document 2, $.name: …`. A document marker `---` and directives such as
+  `document 2, $.name: …`. A document marker `---`, also with a comment behind
+  it, and directives such as
   `%YAML 1.2` before the comment are passed over, and so are a byte order mark
   and line ends written as CRLF. A linter's configuration the tool reads, such as
   `.markdownlint.yaml` or `.prettierrc`, is judged by its reader, and its
@@ -705,10 +706,15 @@ and so does every `$ref` in the schema:
   that leaves the repository, in whatever spelling (`..`, an encoded
   `..%2F`, an absolute path, a `file:` address), is a finding decided from the
   path alone: nothing outside the repository is touched, not even to see
-  whether it exists.
+  whether it exists. A schema is a file Git tracks: a path that is none, such
+  as a file under `.git` or one a step of the job left behind, is a finding
+  and is not opened.
 - Links are not followed. A reference whose path is a symbolic link or goes
   through one is a finding that says so, inside the repository or out of it,
-  and a `.json` file that is a link is no source of a `$id`.
+  and a `.json` file that is a link is no source of a `$id`. A file that is
+  itself a link, or lies behind one, is not held against a schema, and the
+  log says so in one line; what it points to is held under its own path,
+  where that is a file of the repository.
 - A URL is the `.json` file of the repository that carries it as the `$id` at
   its top level, or the meta-schema of a JSON Schema draft the tool carries
   (draft 4, 6, 7, 2019-09 and 2020-12). The `.json` files of the repository
@@ -716,7 +722,8 @@ and so does every `$ref` in the schema:
   holds `"$schema"`, `"$id"` or a `\u` escape are parsed for it, so a large
   lockfile costs nothing more. When two files carry the `$id` a file names,
   that file gets a finding that names both; two files with one `$id` that
-  nothing names are no finding.
+  nothing names are no finding. A `file:` address is a path, as above, and
+  never looked up among the `$id`s.
 - A URL nothing resolves is not fetched. The file gets a warning that it was
   not held against that schema, and no other finding; a copy of the schema in
   the repository, a `.json` file with that `$id`, holds the file against it.
@@ -726,17 +733,23 @@ schema without one; patterns are ECMA-262 regular expressions, lookahead
 included. What fails the check, each finding on the file that names the schema:
 a schema file that is missing, unreadable or no usable JSON Schema; a `$ref`
 that resolves to nothing, a URL nothing resolves among them; a reference to a
-part of a schema file (`#/…`), since a file names a whole one; a value the
-tool cannot carry, such as a number outside the range it represents, at its
-place, since the file is never held with another value in its stead; and a
-value that breaks the schema, named by its JSON path with the validator's
-message, at its line and column where the parser marks the value, an empty
-list or mapping included. A value a merge key brings in or an alias stands for
+part of a schema file (`#/…`), since a file names a whole one; a number the
+tool cannot carry, at its place, since the file is never held with another
+value in its stead; and a value that breaks the schema, named by its JSON path
+with the validator's message, at its line and column where the parser marks
+the value, an empty list or mapping included. A whole number, written without
+fraction and exponent, is carried exactly as a 64-bit integer, in YAML as in
+JSON, and one outside that range is a finding; a number written with a
+fraction or an exponent is a floating-point number, as every reader of JSON
+takes it, and a finding only where it is not finite. The place of a value is
+found by its exact path, so a key with a dot in its name is not taken for a
+nested one. A value a merge key brings in or an alias stands for
 has no place of its own and is named by its path alone. A pattern the engine
 gives up on, after 1,000,000 steps of backtracking for one value, is a finding
 that names the pattern and where it stands, not a run that hangs, also when
 it stands in a schema reached through a `$ref`. The work of the check grows
-with the size of the files and not faster.
+with the size of the files and not faster: a schema many files name is
+prepared once per run of a check.
 
 `.github/dependabot.yml` is held against the Dependabot schema and
 `.nebensound/repo.toml` against the declaration's, whatever the file names. An

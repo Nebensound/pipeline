@@ -3411,3 +3411,77 @@ fn a_json_file_is_held_against_the_schema_it_names() {
     assert!(!text.contains("nested.json against"), "{text}");
     assert!(!text.contains("::error file=same-"), "{text}");
 }
+
+#[test]
+fn a_yaml_file_carries_its_numbers_exactly_and_is_placed_by_exact_paths() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file(
+            "schemas/exact.json",
+            r#"{"properties": {"n": {"const": 18446744073709551614}, "a.b": {"type": "integer"}}}"#,
+        )
+        .file(
+            "exact.yaml",
+            "# yaml-language-server: $schema=schemas/exact.json\nn: 18446744073709551615\na:\n  \
+             b: 1\na.b: bad\n",
+        )
+        .file(
+            "large.yaml",
+            "--- # the first document\n# yaml-language-server: $schema=schemas/exact.json\nn: \
+             123456789012345678901234567890\nf: 18446744073709551617.0\n",
+        );
+    let (code, text) = fixture.run(Check::Yaml, &["exact.yaml", "large.yaml"], true);
+    assert_eq!(code, 1, "{text}");
+    for line in [
+        // Carried as the integer it is, not as the nearest double, which
+        // would equal the constant.
+        "::error file=exact.yaml,line=2,col=4::$.n: 18446744073709551614 was expected",
+        // At the value whose key holds a dot, not at the nested one.
+        "::error file=exact.yaml,line=5,col=6::$.a.b: \"bad\" is not of type \"integer\"",
+        // A whole number outside 64 bits is a finding; one written with a
+        // fraction is a float and none.
+        "::error file=large.yaml,line=3,col=4::$.n: the number 123456789012345678901234567890 \
+         lies outside what the tool can carry, so the file is not held against its schema with \
+         another value in its stead",
+        "large.yaml against its schema schemas/exact.json: 1 finding(s).",
+    ] {
+        has(&text, line);
+    }
+}
+
+#[test]
+fn a_file_that_is_a_link_is_not_held_against_a_schema() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file("schemas/object.json", r#"{"type": "object"}"#)
+        .file(
+            "items/list.yaml",
+            "# yaml-language-server: $schema=../schemas/object.json\n- 1\n",
+        )
+        .file("schemas/text.json", r#"{"type": "string"}"#)
+        .file(
+            "items/list.json",
+            "{\"$schema\": \"../schemas/text.json\"}\n",
+        );
+    let root = fixture.root();
+    std::os::unix::fs::symlink(root.join("items/list.yaml"), root.join("linked.yaml")).unwrap();
+    std::os::unix::fs::symlink(root.join("items"), root.join("folder")).unwrap();
+    for (check, file) in [
+        (Check::Yaml, "linked.yaml"),
+        (Check::Json, "folder/list.json"),
+    ] {
+        let (code, text) = fixture.run(check, &[file], true);
+        assert_eq!(code, 0, "{text}");
+        assert!(
+            text.lines().any(
+                |line| line.starts_with(&format!("{file} goes through the link "))
+                    && line
+                        .ends_with(", so it is not held against a schema: links are not followed.")
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("::error"), "{text}");
+    }
+}
