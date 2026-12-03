@@ -253,7 +253,7 @@ fn a_dev_dependency_counts_only_where_it_names_a_version() {
     let app = "[package]\nname = \"app\"\ndescription = \"An app.\"\nlicense = \"MIT\"\n\n\
                [dev-dependencies]\nlocal = { path = \"../local\" }\nhelper = { workspace = \
                true }\nversioned = { workspace = true }\npinned = { path = \"../pinned\", \
-               version = \"2\" }\n";
+               version = \"2\" }\ntool = { path = \"../tool\" }\nlib = { path = \"../lib\" }\n";
     let found = found(
         DECLARATION,
         &[
@@ -274,5 +274,29 @@ fn a_dev_dependency_counts_only_where_it_names_a_version() {
                 .unwrap()
         })
         .collect();
-    assert_eq!(named, ["versioned", "pinned"], "{found:?}");
+    // `local` points at no unit and `helper` at none either, so Cargo leaves
+    // them out; `tool` is a unit the version writer gives a version, which
+    // does not publish to crates.io; `lib` publishes there itself, as in the
+    // layout of a proc-macro crate.
+    assert_eq!(named, ["versioned", "pinned", "tool"], "{found:?}");
+}
+
+#[test]
+fn the_layout_of_a_proc_macro_crate_passes() {
+    // app requires lib, and lib tests itself with app, by path alone; both
+    // go to crates.io.
+    let app = "[package]\nname = \"app\"\ndescription = \"An app.\"\nlicense = \"MIT\"\n\n\
+               [dependencies]\nlib = { path = \"../lib\" }\n";
+    let lib = format!("{LIB}\n[dev-dependencies]\napp = {{ path = \"../app\" }}\n");
+    assert_eq!(
+        found(
+            DECLARATION,
+            &[
+                ("Cargo.toml", ROOT),
+                ("app/Cargo.toml", app),
+                ("lib/Cargo.toml", &lib)
+            ]
+        ),
+        Vec::<String>::new()
+    );
 }

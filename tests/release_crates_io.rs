@@ -68,6 +68,10 @@ struct State {
     listed_cksum: Option<String>,
     /// The warnings an upload is answered with.
     warnings: Option<Value>,
+    /// How many uploads go through before every further one is refused.
+    refuse_after: Option<usize>,
+    /// How many uploads went through.
+    taken: usize,
     /// The status the index answers with once a crate went up, and how many
     /// times it does so.
     after_upload: Option<(u16, usize)>,
@@ -163,6 +167,8 @@ impl Double {
                     interval: Duration::ZERO,
                 },
                 scratch: std::env::temp_dir(),
+                uploads_within: release::crates_io::UPLOADS_WITHIN,
+                clock: release::crates_io::Clock::default(),
             },
         }
     }
@@ -242,6 +248,13 @@ fn route(state: &mut State, method: &str, path: &str, body: &[u8]) -> (u16, Stri
         let header: Value = serde_json::from_slice(&body[4..4 + json]).unwrap();
         let file = &body[8 + json..];
         assert_eq!(length(4 + json), file.len());
+        if state.refuse_after.is_some_and(|after| state.taken >= after) {
+            return (
+                400,
+                json!({ "errors": [{ "detail": "refused by the test" }] }).to_string(),
+            );
+        }
+        state.taken += 1;
         state.uploaded = true;
         if state.lists_uploads {
             let cksum = state.listed_cksum.clone().unwrap_or_else(|| sha256(file));
@@ -475,8 +488,8 @@ fn the_crates_go_up_in_the_order_they_require_each_other_between_the_drafts_and_
             "POST /github/repos/acme/crates/git/refs".to_owned(),
             "POST /github/repos/acme/crates/releases".to_owned(),
             "PUT /api/api/v1/crates/new".to_owned(),
-            "GET /index/3/l/lib".to_owned(),
             "PUT /api/api/v1/crates/new".to_owned(),
+            "GET /index/3/l/lib".to_owned(),
             "GET /index/3/a/app".to_owned(),
             "PATCH /github/repos/acme/crates/releases/1".to_owned(),
             "GET /github/repos/acme/crates/releases/1".to_owned(),
@@ -1290,8 +1303,8 @@ fn an_index_that_lists_another_checksum_or_nothing_fails_after_the_upload() {
     assert_eq!(
         errors(&text),
         [
-            "the index of crates.io does not list lib 1.0.0 within 0 seconds. The upload went \
-             through; a re-run ends green once the index lists it."
+            "the index of crates.io does not list lib 1.0.0 within 0 seconds. The uploads went \
+             through; a re-run ends green once the index lists them."
         ]
     );
     let looks = double
@@ -1441,9 +1454,9 @@ fn an_index_that_fails_while_requirements_are_held_or_after_the_upload_fails_the
     assert_eq!(
         errors(&text),
         [
-            "the index of crates.io does not list lib 1.0.0 within 0 seconds, and its last \
-             answer failed: The index of crates.io refused GET 3/l/lib with 503: down. The \
-             upload went through; a re-run ends green once the index lists it."
+            "the index of crates.io does not list lib 1.0.0 within 0 seconds, and an answer \
+             failed: The index of crates.io refused GET 3/l/lib with 503: down. The uploads went \
+             through; a re-run ends green once the index lists them."
         ]
     );
     assert!(!double.calls().iter().any(|call| call.starts_with("PATCH")));
@@ -1502,4 +1515,145 @@ fn branch_policies_that_cannot_be_read_fail_the_stage() {
           with 500: broken"
         ]
     );
+}
+
+/// Whether the index of the double lists every crate of `crates` with the
+/// checksum of its bytes.
+fn lists(double: &Double, crates: &[(&str, &[u8])]) -> bool {
+    crates.iter().all(|(name, bytes)| {
+        double.state().index.get(*name).is_some_and(|lines| {
+            lines
+                .iter()
+                .any(|line| line["vers"] == "1.0.0" && line["cksum"] == sha256(bytes))
+        })
+    })
+}
+
+/// How many times the double was asked to take a crate.
+fn puts(double: &Double) -> usize {
+    double
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("PUT"))
+        .count()
+}
+
+#[test]
+fn all_crates_go_up_before_the_one_wait_for_the_index() {
+    let double = Double::new();
+    double.state().lists_uploads = false;
+    let handed = Handed::new();
+    let (units, _, _) = two(&handed);
+
+    let (text, code) = stage(&units, &double.settings(&handed));
+
+    assert_eq!(code, 1, "{text}");
+    let calls = double.calls();
+    let first_put = calls
+        .iter()
+        .position(|call| call.starts_with("PUT"))
+        .unwrap();
+    assert_eq!(calls[first_put + 1], "PUT /api/api/v1/crates/new");
+    assert_eq!(
+        errors(&text),
+        [
+            "the index of crates.io does not list lib 1.0.0, app 1.0.0 within 0 seconds. The \
+             uploads went through; a re-run ends green once the index lists them."
+        ]
+    );
+}
+
+#[test]
+fn no_upload_starts_once_the_time_for_uploads_has_passed() {
+    let double = Double::new();
+    let handed = Handed::new();
+    let (units, lib, app) = two(&handed);
+    let mut settings = double.settings(&handed);
+    // The stage begins at nought, the first upload starts at 15 minutes, the
+    // second would start at 30.
+    settings.crates_io.clock = crates_io::Clock::stepping(Duration::from_mins(15));
+
+    let (text, code) = stage(&units, &settings);
+
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(puts(&double), 1);
+    assert_eq!(
+        errors(&text),
+        [
+            "app 1.0.0 is not uploaded: 30 minutes have passed since the stage began, and it \
+             starts no upload after 25, since the token of Trusted Publishing lives 30 minutes. \
+             What went up stands; a re-run takes up from there."
+        ]
+    );
+    assert!(!double.calls().iter().any(|call| call.starts_with("PATCH")));
+
+    // The re-run, with a new token and a new clock, uploads only what is
+    // missing and ends green with both in the index.
+    let (text, code) = stage(&units, &double.settings(&handed));
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(puts(&double), 2);
+    assert!(lists(&double, &[("lib", &lib), ("app", &app)]));
+}
+
+#[test]
+fn a_re_run_after_a_refused_upload_takes_up_from_there() {
+    let double = Double::new();
+    let handed = Handed::new();
+    let (units, lib, app) = two(&handed);
+    // The first upload goes through, the second is refused.
+    double.state().refuse_after = Some(1);
+
+    let (text, code) = stage(&units, &double.settings(&handed));
+
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(puts(&double), 2);
+    assert!(!lists(&double, &[("app", &app)]));
+
+    double.state().refuse_after = None;
+    let (text, code) = stage(&units, &double.settings(&handed));
+    assert_eq!(code, 0, "{text}");
+    // lib is on crates.io already: only app goes up again.
+    assert_eq!(puts(&double), 3);
+    assert!(text.contains("component lib: crates.io holds lib 1.0.0 with the same checksum"));
+    assert!(lists(&double, &[("lib", &lib), ("app", &app)]));
+}
+
+#[test]
+fn a_re_run_after_the_wait_ran_out_uploads_nothing_twice() {
+    let double = Double::new();
+    double.state().lists_uploads = false;
+    let handed = Handed::new();
+    let (units, lib, app) = two(&handed);
+
+    let (text, code) = stage(&units, &double.settings(&handed));
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(puts(&double), 2);
+
+    // The index catches up: the re-run finds both there and uploads nothing.
+    double.holds("lib", "1.0.0", &sha256(&lib), false);
+    double.holds("app", "1.0.0", &sha256(&app), false);
+    let (text, code) = stage(&units, &double.settings(&handed));
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(puts(&double), 2);
+
+    // While it has not caught up, a re-run does not end green: crates.io
+    // refuses the version it took already.
+    let double = Double::new();
+    double.state().lists_uploads = false;
+    let (text, _) = stage(&units, &double.settings(&handed));
+    assert!(!errors(&text).is_empty(), "{text}");
+    double.state().refuse_after = Some(0);
+    let (text, code) = stage(&units, &double.settings(&handed));
+    assert_eq!(code, 1, "{text}");
+}
+
+#[test]
+fn the_clock_of_the_computer_runs_from_its_first_reading() {
+    let clock = crates_io::Clock::default();
+    let first = clock.elapsed();
+    assert!(first < Duration::from_secs(1));
+    assert!(clock.elapsed() >= first);
+    let stepping = crates_io::Clock::stepping(Duration::from_mins(1));
+    assert_eq!(stepping.elapsed(), Duration::ZERO);
+    assert_eq!(stepping.elapsed(), Duration::from_mins(1));
 }

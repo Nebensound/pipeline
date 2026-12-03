@@ -298,8 +298,10 @@ and builds nothing from source: every step of the job may ask for its OIDC
 token, which in that environment is what crates.io accepts. Where no verified
 binary exists for the run, such as on a pin on a commit between two releases,
 the step that gets the tool fails, naming why, before anything is written.
-The job's limit of 120 minutes leaves room for ten crates at their longest
-(see [the tool](tool.md#the-publish-target-cratesio)).
+The job's limit of 30 minutes is the life of the token, whatever the run
+publishes: the stage uploads all crates first and waits once for the index
+afterwards, and starts no upload once 25 minutes have passed (see
+[the tool](tool.md#the-publish-target-cratesio)).
 
 Every unit the history gives a version of the pushed commit, that is, every
 unit the pushed commit touches, gets its records: a tag on the pushed commit,

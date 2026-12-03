@@ -44,7 +44,7 @@ pub struct Service<'a> {
 }
 
 /// How long curl may take to connect, in seconds.
-pub const CONNECT_TIMEOUT: u64 = 30;
+pub const CONNECT_TIMEOUT: u64 = 15;
 
 /// The names of the loopback address of the computer that an address may
 /// carry as its host.

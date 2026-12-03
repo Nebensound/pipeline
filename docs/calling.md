@@ -174,10 +174,10 @@ once, by hand:
    name, where there is none, as on a pin on a commit between two releases.
 
 The crate in a run's artifact has to be the unit's: its name is the
-`package.name` of the unit's `Cargo.toml`, spelt as crates.io holds it. One
-run uploads up to ten crates within the job's limit of time at their
-longest; a run with more can be cut off, and its re-run takes up from where it
-stopped.
+`package.name` of the unit's `Cargo.toml`, spelt as crates.io holds it. The
+job `Publish` has a limit of 30 minutes, the life of the token of Trusted
+Publishing, and starts no upload once 25 minutes have passed: a run that
+stops there has uploaded what it could, and its re-run takes up from there.
 
 A long-lived token for crates.io is no longer needed once every crate of an
 organization is published through this target. Revoke it then, on crates.io

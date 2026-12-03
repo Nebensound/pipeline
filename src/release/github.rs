@@ -110,9 +110,12 @@ pub enum Deployable {
     Named(Vec<(String, String)>),
 }
 
-/// How long a call of GitHub may take at most, in seconds: an archive of a
-/// release goes up in one.
-const MAX_TIME: u64 = 600;
+/// How long a call of GitHub may take at most, in seconds.
+pub const CALL_TIME: u64 = 60;
+
+/// How long the upload of an archive to a release may take at most, in
+/// seconds.
+pub const UPLOAD_TIME: u64 = 600;
 
 /// How many releases one page of the list holds: the most GitHub gives.
 const PAGE: usize = 100;
@@ -368,7 +371,11 @@ impl GitHub {
             search_path: &self.search_path,
             protocols: &self.protocols,
             headers: &headers,
-            max_time: MAX_TIME,
+            max_time: if matches!(body, Body::File(_)) {
+                UPLOAD_TIME
+            } else {
+                CALL_TIME
+            },
         };
         let (status, answer) = curl::request(&service, method, url, path, body)?;
         if status == 404 && missing {

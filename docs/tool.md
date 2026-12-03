@@ -460,8 +460,8 @@ unit:
    a digest as well), and so does any
    call that fails here: no release is published then. Other assets of the
    draft are left as they are. Then the crates of `crates.io`, each uploaded
-   after every crate of the run it requires, and each listed by the index of
-   crates.io with the checksum of its file before the next goes up.
+   after every crate of the run it requires, and then one wait for the index
+   of crates.io to list all of them with the checksums of their files.
 6. Every draft published, with `prerelease: false` and the mark of the latest
    release in the same call. A published release that is not immutable gets a
    warning.
@@ -578,21 +578,28 @@ Then, between the drafts and the publishing of the releases, every crate goes
 up, each after every crate of the run it requires. One that crates.io holds
 with the same checksum already is left as it is, with a warning where it is
 yanked. An upload counts only on a plain success: another status, or a
-success whose answer carries `errors`, fails it by the first `detail`. After an
-upload the tool asks the index (`index.crates.io`, the path by the length of
-the name: `1/<n>`, `2/<n>`, `3/<first>/<n>`, `<two>/<two>/<n>`) every ten
-seconds for five minutes, until it lists the version with the SHA-256 of the
-file as its `cksum`; an answer that can pass (no connection, a status of the
-5xx kind) is one more attempt of that wait. Another checksum, another refusal,
-or no entry in that time fails the stage, and a re-run ends green once the
-index lists it. A failed upload ends the stage; what went up before stands.
+success whose answer carries `errors`, fails it by the first `detail`. All
+crates of the run go up first, one after the other, without waiting for the
+index in between: crates.io asks of a dependency only that its crate exists.
+Then the tool waits once for the index (`index.crates.io`, the path by the
+length of the name: `1/<n>`, `2/<n>`, `3/<first>/<n>`, `<two>/<two>/<n>`) to
+list every one of them with the SHA-256 of its file as its `cksum`, asking
+every ten seconds for five minutes; an answer that can pass (no connection, a
+status of the 5xx kind) is one more attempt of that wait. Another checksum,
+another refusal, or a crate not listed in that time fails the stage, and a
+re-run ends green once the index lists them. A failed upload ends the stage;
+what went up before stands, and a re-run uploads only what is missing.
 
-Every request has a limit of time: curl connects within 30 seconds, a request
-of the index ends within 30 seconds, the publish call within 300, and a call of
-GitHub within 600. A request that runs out fails, named. So one crate takes
-at most about eleven minutes, and the 120 minutes of the job `Publish` leave
-room for ten crates at their longest in one run; a run with more can be cut
-off, and its re-run takes up from where it stopped.
+The token of Trusted Publishing lives 30 minutes, and only the uploads need
+it. So the stage starts no upload once 25 minutes have passed since it began:
+it fails by name, what went up stands, and a re-run takes up from there. The
+job `Publish` has a limit of 30 minutes, the life of the token, whatever the
+run publishes; nothing in it needs longer, and no number of crates is
+promised. Every request has a limit of time: curl connects within 15 seconds,
+a request of the index ends within 30 seconds, the publish call (crates.io
+takes a crate of at most 10 MiB) within 120, a call of GitHub within 60, and
+the upload of an archive to a release within 600. A request that runs out
+fails, named.
 
 ## The calls of a workflow run
 

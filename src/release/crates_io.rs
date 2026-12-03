@@ -35,15 +35,19 @@
 //!   only its crate has to be one crates.io knows.
 //!
 //! Then, between the drafts and the publishing of the releases, every crate is
-//! uploaded in that order. Only a plain success counts: a refusal, or a
-//! success that carries errors, fails the upload. The stage then waits a
-//! bounded time ([`Wait`]) for the index to list the version with the SHA-256
-//! of the file as its `cksum`; an answer of the index that can pass (none at
-//! all, or a status of the 5xx kind) counts as one more attempt. Every request
-//! has a limit of time ([`INDEX_TIME`], [`UPLOAD_TIME`]). An upload that fails
-//! ends the stage; what went up before stands, and a re-run takes up from
-//! there.
+//! uploaded in that order, one after the other, without waiting for the index
+//! in between: crates.io asks of a dependency only that its crate exists.
+//! Only a plain success counts: a refusal, or a success that carries errors,
+//! fails the upload. The token lives 30 minutes, so no upload starts once
+//! [`UPLOADS_WITHIN`] has passed since the stage began. Then the stage waits
+//! once, a bounded time ([`Wait`]), for the index to list every crate with the
+//! SHA-256 of its file as its `cksum`; an answer of the index that can pass
+//! (none at all, or a status of the 5xx kind) counts as one more attempt.
+//! Every request has a limit of time ([`INDEX_TIME`], [`UPLOAD_TIME`]). An
+//! upload that fails ends the stage; what went up before stands, and a re-run
+//! takes up from there.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -107,9 +111,9 @@ impl Wait {
 /// How long a request of the index may take at most, in seconds.
 pub const INDEX_TIME: u64 = 30;
 
-/// How long the publish call may take at most, in seconds: long enough for
-/// the largest crate the stage reads.
-pub const UPLOAD_TIME: u64 = 300;
+/// How long the publish call may take at most, in seconds: crates.io takes a
+/// crate of at most 10 MiB.
+pub const UPLOAD_TIME: u64 = 120;
 
 /// How to reach crates.io.
 #[derive(Clone, PartialEq, Eq)]
@@ -126,7 +130,52 @@ pub struct Registry {
     pub wait: Wait,
     /// Where the body of an upload is written, in a folder of its own.
     pub scratch: PathBuf,
+    /// How long after the stage began an upload may still start.
+    pub uploads_within: Duration,
+    /// The clock the stage reads that time on.
+    pub clock: Clock,
 }
+
+/// The time since the stage began: the clock of the computer, or, for a
+/// test, one that moves on by a fixed step at every reading.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Clock {
+    /// The step of a test's clock; [`None`] for the computer's.
+    step: Option<Duration>,
+    /// How often it was read.
+    readings: Cell<u32>,
+    /// When it was first read, on the computer's clock.
+    began: Cell<Option<Instant>>,
+}
+
+impl Clock {
+    /// A clock that moves on by `step` at every reading, the first reading
+    /// at nought.
+    #[must_use]
+    pub fn stepping(step: Duration) -> Self {
+        Self {
+            step: Some(step),
+            ..Self::default()
+        }
+    }
+
+    /// The time since the first reading, which starts it.
+    pub fn elapsed(&self) -> Duration {
+        let readings = self.readings.get();
+        self.readings.set(readings.saturating_add(1));
+        if let Some(step) = self.step {
+            return step.saturating_mul(readings);
+        }
+        let began = self.began.get().unwrap_or_else(Instant::now);
+        self.began.set(Some(began));
+        began.elapsed()
+    }
+}
+
+/// How long after the stage began an upload may still start in a run: the
+/// token of Trusted Publishing lives 30 minutes, and an upload takes at most
+/// [`UPLOAD_TIME`].
+pub const UPLOADS_WITHIN: Duration = Duration::from_mins(25);
 
 impl std::fmt::Debug for Registry {
     // The token is shown as stars, so that no `{:?}` puts it in a log.
@@ -138,6 +187,8 @@ impl std::fmt::Debug for Registry {
             .field("search_path", &self.search_path)
             .field("wait", &self.wait)
             .field("scratch", &self.scratch)
+            .field("uploads_within", &self.uploads_within)
+            .field("clock", &self.clock)
             .finish()
     }
 }
@@ -711,13 +762,18 @@ fn required(uploads: &[Upload], index: &mut Index<'_>) -> Result<Vec<String>, St
     Ok(problems)
 }
 
-/// Uploads a crate, or leaves it when crates.io holds it already, and waits
-/// for the index to list it with the checksum of its file.
+/// Uploads a crate, or leaves it when crates.io holds it already. The index
+/// is not waited for here: crates.io asks of a dependency only that its crate
+/// exists, and [`listed`] waits once for every crate of the run.
+///
+/// No upload starts once [`Registry::uploads_within`] has passed since the
+/// stage began, read on [`Registry::clock`]: the token of Trusted Publishing
+/// lives 30 minutes, and an upload that starts later could outlive it.
 ///
 /// # Errors
 ///
-/// Returns a sentence when the upload fails, or the index does not list the
-/// version with that checksum in the time [`Wait`] gives.
+/// Returns a sentence when the time for uploads has passed or the upload
+/// fails.
 pub(super) fn upload(
     registry: &Registry,
     upload: &Upload,
@@ -739,6 +795,16 @@ pub(super) fn upload(
         }
         return Ok(());
     }
+    let elapsed = registry.clock.elapsed();
+    if elapsed >= registry.uploads_within {
+        return Err(format!(
+            "{name} {version} is not uploaded: {} minutes have passed since the stage began, and \
+             it starts no upload after {}, since the token of Trusted Publishing lives 30 \
+             minutes. What went up stands; a re-run takes up from there.",
+            elapsed.as_secs() / 60,
+            registry.uploads_within.as_secs() / 60
+        ));
+    }
     // The body goes to curl as a file, in a folder of the stage's own that
     // goes when the upload is done; it holds no token.
     let body = crate_file::body(&upload.header, &upload.krate.bytes);
@@ -758,44 +824,83 @@ pub(super) fn upload(
         "{label}: uploaded {name} {version} to crates.io, sha256:{}.",
         upload.krate.sha256
     ));
-    let wanted = plain(Version::parse(version).unwrap_or(Version::new(0, 0, 0)));
+    Ok(())
+}
+
+/// Waits once, a bounded time ([`Wait`]), for the index to list every crate
+/// the run uploaded with the checksum of its file. An answer that can pass
+/// counts as one more attempt of the wait.
+///
+/// # Errors
+///
+/// Returns a sentence when the index lists one with another checksum,
+/// refuses a call, or does not list every one in the time [`Wait`] gives.
+pub(super) fn listed(
+    registry: &Registry,
+    uploads: &[Upload],
+    report: &mut Report<'_, '_>,
+) -> Result<(), String> {
+    let mut pending: Vec<&Upload> = uploads
+        .iter()
+        .filter(|upload| upload.state == State::New)
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
     let started = Instant::now();
-    let mut failed: Option<String>;
+    let mut failed: Option<String> = None;
     loop {
-        match registry.versions(name) {
-            Ok(listed) => {
-                failed = None;
-                let listed = listed.unwrap_or_default();
-                if let Some(entry) = listed.iter().find(|each| each.version == wanted) {
-                    if entry.cksum == upload.krate.sha256 {
-                        report.say(&format!(
-                            "{label}: published {name} {version} on crates.io, and its index \
-                             lists the checksum of the file."
-                        ));
-                        return Ok(());
+        let mut left = Vec::new();
+        for upload in pending {
+            let name = &upload.krate.name;
+            let version = &upload.krate.version;
+            let wanted = plain(Version::parse(version).unwrap_or(Version::new(0, 0, 0)));
+            match registry.versions(name) {
+                Ok(listed) => {
+                    let listed = listed.unwrap_or_default();
+                    match listed.iter().find(|each| each.version == wanted) {
+                        Some(entry) if entry.cksum == upload.krate.sha256 => report.say(&format!(
+                            "{}: published {name} {version} on crates.io, and its index lists \
+                             the checksum of the file.",
+                            upload.label
+                        )),
+                        Some(entry) => {
+                            return Err(format!(
+                                "the index of crates.io lists {name} {version} with the checksum \
+                                 {}, and the file uploaded has {}",
+                                entry.cksum, upload.krate.sha256
+                            ));
+                        }
+                        None => left.push(upload),
                     }
-                    return Err(format!(
-                        "the index of crates.io lists {name} {version} with the checksum {}, and \
-                         the file uploaded has {}",
-                        entry.cksum, upload.krate.sha256
-                    ));
                 }
+                Err(error) if error.passing => {
+                    failed = Some(error.message);
+                    left.push(upload);
+                }
+                Err(error) => return Err(error.message),
             }
-            // One that can pass counts as one more attempt of the wait.
-            Err(error) if error.passing => failed = Some(error.message),
-            Err(error) => return Err(error.message),
+        }
+        pending = left;
+        if pending.is_empty() {
+            return Ok(());
         }
         if started.elapsed() >= registry.wait.within {
             break;
         }
         thread::sleep(registry.wait.interval);
     }
+    let missing: Vec<String> = pending
+        .iter()
+        .map(|upload| format!("{} {}", upload.krate.name, upload.krate.version))
+        .collect();
     let last = failed.map_or_else(String::new, |message| {
-        format!(", and its last answer failed: {message}")
+        format!(", and an answer failed: {message}")
     });
     Err(format!(
-        "the index of crates.io does not list {name} {version} within {} seconds{last}. The \
-         upload went through; a re-run ends green once the index lists it.",
+        "the index of crates.io does not list {} within {} seconds{last}. The uploads went \
+         through; a re-run ends green once the index lists them.",
+        missing.join(", "),
         registry.wait.within.as_secs()
     ))
 }

@@ -208,6 +208,8 @@ impl Double {
                 search_path: std::env::var_os("PATH").unwrap_or_default(),
                 wait: release::crates_io::Wait::RUN,
                 scratch: std::env::temp_dir(),
+                uploads_within: release::crates_io::UPLOADS_WITHIN,
+                clock: release::crates_io::Clock::default(),
             },
         }
     }
@@ -2597,6 +2599,8 @@ fn the_settings_come_from_the_variables_of_a_run() {
                 search_path: OsString::from("/usr/bin"),
                 wait: release::crates_io::Wait::RUN,
                 scratch: std::env::temp_dir(),
+                uploads_within: release::crates_io::UPLOADS_WITHIN,
+                clock: release::crates_io::Clock::default(),
             },
         }
     );

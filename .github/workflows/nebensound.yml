@@ -372,11 +372,10 @@ jobs:
       && needs.declare.result == 'success'
       && needs.check.result == 'success' }}
     runs-on: ubuntu-latest
-    # Room for the uploads of ten crates at their longest: each may take five
-    # minutes to go up and five more until the index lists it (see the
-    # reference of the tool). A run with more can be cut off, and its re-run
-    # takes up from where it stopped.
-    timeout-minutes: 120
+    # The life of the token of Trusted Publishing, whatever the run publishes:
+    # the stage starts no upload after 25 minutes, and nothing in the job
+    # needs longer.
+    timeout-minutes: 30
     environment: ${{ needs.declare.outputs.crates-io == 'true' && 'stable' || '' }}
     permissions:
       contents: write

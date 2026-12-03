@@ -8,8 +8,8 @@
 //! - [`Rule::UnpublishedPathDependency`]: every package it requires by path,
 //!   those taken from the workspace with `workspace = true` included, is a
 //!   unit that publishes to crates.io itself; a dev-dependency counts only
-//!   where it names a version, since Cargo leaves one without a version out
-//!   of the package. crates.io holds no other package, and such a unit is held to the
+//!   where it ends up in the package: where it names a version, or points at
+//!   a unit the version writer `cargo` gives one. Cargo leaves any other out. crates.io holds no other package, and such a unit is held to the
 //!   same rule, so the requirement is followed through;
 //! - [`Rule::IncompleteCrateMetadata`]: its package has a `description`, and a
 //!   `license` or a `license-file`, also taken from the workspace;
@@ -34,6 +34,9 @@ pub const CRATES_IO: &str = "crates.io";
 
 /// The name Cargo gives crates.io in a package's `publish`.
 const CARGO_NAME: &str = "crates-io";
+
+/// The version writer that gives a unit's package its version.
+const CARGO_WRITER: &str = "cargo";
 
 /// The table of a manifest that lists the dependencies of its tests.
 const DEV: &str = "dev-dependencies";
@@ -70,6 +73,18 @@ pub fn findings(analysis: &Analysis, read: &Read<'_>) -> Vec<Finding> {
                 .targets()
                 .iter()
                 .any(|target| target.as_str() == CRATES_IO)
+        })
+        .map(|unit| &unit.path)
+        .collect();
+    // The units the version writer `cargo` gives a version.
+    let writes: Vec<&RelativePath> = analysis
+        .units
+        .iter()
+        .filter(|unit| {
+            unit.pipeline
+                .version
+                .iter()
+                .any(|name| name.as_str() == CARGO_WRITER)
         })
         .map(|unit| &unit.path)
         .collect();
@@ -110,7 +125,7 @@ pub fn findings(analysis: &Analysis, read: &Read<'_>) -> Vec<Finding> {
                 .into_iter()
                 .map(at),
         );
-        let needs = needs(manifest, &unit.path, &shared, &root);
+        let needs = needs(manifest, &unit.path, &shared, &root, &writes);
         for (key, needed) in needs {
             if publishing.contains(&&needed) {
                 continue;
@@ -212,6 +227,7 @@ fn needs(
     folder: &RelativePath,
     shared: &DocumentMut,
     root: &RelativePath,
+    writes: &[&RelativePath],
 ) -> Vec<(String, RelativePath)> {
     let mut tables: Vec<(&str, &dyn TableLike)> = DEPENDENCIES
         .iter()
@@ -242,17 +258,19 @@ fn needs(
             };
             let from = if inherited { root } else { folder };
             let written = entry.and_then(|entry| entry.get("path"));
-            // A dev-dependency by path without a version is none of the
-            // crate's: Cargo leaves it out of the package.
-            let versioned = dependency.get("version").is_some()
-                || entry.and_then(|entry| entry.get("version")).is_some();
-            if kind == DEV && !versioned {
-                continue;
-            }
-            if let Some(path) = written
+            let Some(path) = written
                 .and_then(Item::as_str)
                 .and_then(|path| resolve(from, path))
-            {
+            else {
+                continue;
+            };
+            // A dev-dependency by path ends up in the package only with a
+            // version: one it names, or one the version writer gives the unit
+            // it points at. Cargo leaves any other out.
+            let versioned = dependency.get("version").is_some()
+                || entry.and_then(|entry| entry.get("version")).is_some()
+                || writes.contains(&&path);
+            if kind != DEV || versioned {
                 found.push((key.to_owned(), path));
             }
         }

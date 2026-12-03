@@ -162,6 +162,8 @@ impl Settings {
             search_path: search_path.clone(),
             wait: crates_io::Wait::RUN,
             scratch: std::env::temp_dir(),
+            uploads_within: crates_io::UPLOADS_WITHIN,
+            clock: crates_io::Clock::default(),
         };
         Ok(Self {
             github: GitHub {
@@ -329,6 +331,9 @@ pub fn run(
         crates,
         folder: settings.assets.as_deref(),
     };
+    // The clock starts with the stage: no upload starts once the time
+    // for uploads has passed since now.
+    settings.crates_io.clock.elapsed();
     let code = stage(versions, &handed, records, settings, &mut report);
     let Some(path) = &settings.summary else {
         return code;
@@ -628,6 +633,7 @@ fn write(
     for upload in targets.uploads {
         crates_io::upload(targets.registry, upload, report)?;
     }
+    crates_io::listed(targets.registry, targets.uploads, report)?;
 
     if drafts.is_empty() {
         report.line("No release is left to publish.");
