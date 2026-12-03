@@ -123,6 +123,15 @@ pub enum Rule {
     /// a unit the pull request does not touch, and no tag records that unit's
     /// current version.
     UnreleasedRequirement,
+    /// A package that goes to crates.io requires by path a package that does
+    /// not go there.
+    UnpublishedPathDependency,
+    /// A package that goes to crates.io without a description, or without a
+    /// license and a license file.
+    IncompleteCrateMetadata,
+    /// A package that goes to crates.io, and whose Cargo `publish` excludes
+    /// crates.io.
+    UnpublishableCrate,
     /// A file a tool's own setting takes out, and no exclusion does.
     UnexcusedIgnore,
     /// A tool's setting that takes files out, and that phase 0 cannot read.
@@ -199,6 +208,9 @@ impl Rule {
             Self::ExhaustedVersion => "exhausted-version",
             Self::ConflictingTag => "conflicting-tag",
             Self::UnreleasedRequirement => "unreleased-requirement",
+            Self::UnpublishedPathDependency => "unpublished-path-dependency",
+            Self::IncompleteCrateMetadata => "incomplete-crate-metadata",
+            Self::UnpublishableCrate => "unpublishable-crate",
             Self::UnexcusedIgnore => "unexcused-ignore",
             Self::UnreadableIgnoreFile => "unreadable-ignore-file",
             Self::UnreadConfiguration => "unread-configuration",

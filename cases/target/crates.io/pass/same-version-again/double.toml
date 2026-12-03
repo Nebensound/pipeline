@@ -1,0 +1,10 @@
+# The environment stable, limited to the branch main.
+[environment]
+branches = ["main"]
+
+[[crate]]
+name = "case-lib"
+
+[[crate.versions]]
+vers  = "1.0.0"
+cksum = "artifact"

@@ -30,6 +30,12 @@ outputs:
       each with the name of its job, its runner and the depth of its checkout.
       Empty when phase 0 or the versions found errors.
     value: ${{ steps.phase0.outputs.builds }}
+  crates-io:
+    description: >-
+      Whether the run publishes to crates.io: `true` when a unit that
+      publishes there gets a version of the run that is a full release, else
+      `false`. Empty when phase 0 or the versions found errors.
+    value: ${{ steps.phase0.outputs.crates-io }}
 
 runs:
   using: composite

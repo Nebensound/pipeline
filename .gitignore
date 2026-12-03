@@ -1,6 +1,8 @@
 # Build output. Unanchored, so that a Cargo project below the root is caught as
-# well and not only one at the root.
+# well and not only one at the root. The folder of the test cases of the
+# publish targets is no build output; what Cargo builds inside a case is.
 target/
+!/cases/target/
 **/*.rs.bk
 *.pdb
 

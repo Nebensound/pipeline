@@ -126,7 +126,8 @@ fn phase_0_passes_and_hands_on_the_entries_of_the_checks_and_of_the_builds() {
     assert_eq!(code, 0, "{text}");
     let outputs = files.outputs();
     let names: Vec<&str> = outputs.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["entries", "builds"]);
+    assert_eq!(names, ["entries", "builds", "crates-io"]);
+    assert_eq!(outputs[2].1, "false");
     let builds: Value = serde_json::from_str(&outputs[1].1).unwrap();
     assert_eq!(
         builds,
@@ -245,6 +246,57 @@ fn a_scheduled_run_and_a_run_by_hand_on_main_resolve_and_build_as_a_push_to_main
     let (outputs, summary) = on("workflow_dispatch", "refs/heads/feature");
     assert_eq!(outputs[1], ("builds".to_owned(), "[]".to_owned()));
     assert!(summary.contains("`feature`"), "{summary}");
+}
+
+/// [`repository`] with its component `app` publishing to crates.io.
+fn publishing() -> Git {
+    let git = Git::new();
+    git.write(&[
+        (
+            ".nebensound/repo.toml",
+            "[repo]\naudience = \"public\"\npipeline = \"none\"\n\n[component.app]\npath = \
+             \"app\"\npipeline = { version = [\"cargo\"], check = [\"rust\"], build = \
+             \"cargo-package\", publish = [\"crates.io\"] }\n",
+        ),
+        ("README.md", "# x\n"),
+        (
+            "app/Cargo.toml",
+            "[package]\nname = \"app\"\ndescription = \"An app.\"\nlicense = \"MIT\"\n",
+        ),
+        ("app/Cargo.lock", "version = 4\n"),
+        ("app/README.md", "# app\n"),
+        ("app/src/lib.rs", "//! app\n"),
+    ]);
+    git.commit("feat: start");
+    git
+}
+
+#[test]
+fn the_run_says_whether_it_publishes_to_crates_io() {
+    let on = |git: &Git, event: &str, reference: &str| {
+        let files = Files::new();
+        let (text, code) = declare(
+            git,
+            &files,
+            &[
+                ("NEBENSOUND_VISIBILITY", "public"),
+                ("NEBENSOUND_EVENT", event),
+                ("NEBENSOUND_REF", reference),
+            ],
+        );
+        assert_eq!(code, 0, "{text}");
+        files.outputs()[2].clone()
+    };
+    let git = publishing();
+    let wanted = |value: &str| ("crates-io".to_owned(), value.to_owned());
+    assert_eq!(on(&git, "push", "refs/heads/main"), wanted("true"));
+    // A push to a pre-branch resolves no version, so nothing goes up.
+    assert_eq!(on(&git, "push", "refs/heads/pre-x"), wanted("false"));
+    // A repository that publishes nothing there.
+    assert_eq!(
+        on(&repository(), "push", "refs/heads/main"),
+        wanted("false")
+    );
 }
 
 #[test]
@@ -414,6 +466,7 @@ fn a_change_of_the_audience_that_cannot_be_named_in_the_summary_fails() {
             entries: &json!([]),
             builds: &json!([]),
             excluded: &[],
+            crates_io: false,
         },
         &run,
         &variables,

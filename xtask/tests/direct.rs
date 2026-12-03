@@ -192,7 +192,7 @@ fn the_cases_of_a_check_run_through_the_tool() {
         "    | check --name=case --default-branch=main --visibility=public GITHUB_ACTIONS=true\n",
         "  > nebensound-repo run json -- .\n",
         "    | run json -- .\n",
-        "Every check, version writer and build holds to its test cases.\n",
+        "Every check, version writer, build and publish target holds to its test cases.\n",
     ] {
         assert!(out.contains(line), "{line}\n{out}");
     }
@@ -320,7 +320,9 @@ fn when_every_case_holds_nothing_is_reported() {
         "{out}"
     );
     assert!(
-        out.ends_with("Every check, version writer and build holds to its test cases.\n"),
+        out.ends_with(
+            "Every check, version writer, build and publish target holds to its test cases.\n"
+        ),
         "{out}"
     );
 

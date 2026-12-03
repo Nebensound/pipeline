@@ -60,6 +60,7 @@ pub mod path;
 pub mod pattern;
 pub mod plan;
 pub mod programs;
+pub mod publishable;
 pub mod reference;
 pub mod register;
 #[cfg(feature = "program")]
@@ -1517,9 +1518,11 @@ fn release_stage(
     settings.assets = assets.map(std::path::Path::to_path_buf);
     let records = repository.records()?;
     let declared = release::assets::declared(analysis, central);
+    let crates = release::assets::declared_for(analysis, central, release::crates_io::TARGET);
     Ok(release::run(
         &analysis.versions,
         &declared,
+        &crates,
         &records,
         &settings,
         out,
@@ -1632,6 +1635,7 @@ fn declare(
         central.register(),
         run.off_main.is_some(),
     ));
+    let crates_io = run.off_main.is_none() && declare::publishes_to_crates_io(&plan);
     Ok(
         if declare::hand_on(
             &declare::Handed {
@@ -1639,6 +1643,7 @@ fn declare(
                 entries: &entries,
                 builds: &builds,
                 excluded: &excluded,
+                crates_io,
             },
             &run,
             context.variables,

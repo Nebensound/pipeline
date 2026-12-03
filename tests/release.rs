@@ -201,6 +201,14 @@ impl Double {
             },
             summary,
             assets: None,
+            crates_io: release::Registry {
+                api: "http://127.0.0.1:9/crates.io".to_owned(),
+                index: "http://127.0.0.1:9/index".to_owned(),
+                token: None,
+                search_path: std::env::var_os("PATH").unwrap_or_default(),
+                wait: release::crates_io::Wait::RUN,
+                scratch: std::env::temp_dir(),
+            },
         }
     }
 }
@@ -460,6 +468,7 @@ fn stage_in(git: &Git, settings: &Settings, workflow: bool) -> (String, u8) {
     let code = release::run(
         &analysis.versions,
         &declared,
+        &[],
         &records,
         settings,
         &mut console,
@@ -2541,6 +2550,14 @@ fn the_settings_come_from_the_variables_of_a_run() {
             },
             summary: Some(PathBuf::from("/tmp/summary")),
             assets: None,
+            crates_io: release::Registry {
+                api: "https://crates.io".to_owned(),
+                index: "https://index.crates.io".to_owned(),
+                token: None,
+                search_path: OsString::from("/usr/bin"),
+                wait: release::crates_io::Wait::RUN,
+                scratch: std::env::temp_dir(),
+            },
         }
     );
 
@@ -2551,6 +2568,54 @@ fn the_settings_come_from_the_variables_of_a_run() {
         .collect();
     let settings = Settings::read(&variables(&without), OsString::new()).expect("the settings");
     assert_eq!(settings.summary, None);
+}
+
+#[test]
+fn the_settings_of_crates_io_come_from_the_variables_of_a_run() {
+    let mut pairs = RUN.to_vec();
+    pairs.extend([
+        ("CRATES_IO_TOKEN", "crates-io-token"),
+        ("NEBENSOUND_CRATES_IO_API", "http://127.0.0.1:4711/"),
+        ("NEBENSOUND_CRATES_IO_INDEX", "http://localhost:4711/index"),
+        ("GITHUB_API_URL", "http://[::1]:4711"),
+    ]);
+    let settings = Settings::read(&variables(&pairs), OsString::new()).expect("the settings");
+
+    assert_eq!(settings.crates_io.token.as_deref(), Some("crates-io-token"));
+    assert_eq!(settings.crates_io.api, "http://127.0.0.1:4711");
+    assert_eq!(settings.crates_io.index, "http://localhost:4711/index");
+    // Plain HTTP only to the loopback address, where nothing travels over a
+    // network.
+    assert_eq!(settings.github.protocols, "=http");
+    for (address, protocols) in [
+        ("http://127.0.0.1:1", "=http"),
+        ("http://localhost:1", "=http"),
+        ("http://[::1]:1", "=http"),
+        ("http://127.0.0.1.example:1", "=https"),
+        ("http://example.org", "=https"),
+        ("https://crates.io", "=https"),
+    ] {
+        assert_eq!(release::curl::protocols(address), protocols, "{address}");
+    }
+
+    let mut broken = RUN.to_vec();
+    broken.push(("CRATES_IO_TOKEN", "a\nb"));
+    assert_eq!(
+        Settings::read(&variables(&broken), OsString::new()).expect_err("refused"),
+        "CRATES_IO_TOKEN holds a control character"
+    );
+    let mut broken = RUN.to_vec();
+    broken.push(("NEBENSOUND_CRATES_IO_INDEX", "a\tb"));
+    assert_eq!(
+        Settings::read(&variables(&broken), OsString::new()).expect_err("refused"),
+        "NEBENSOUND_CRATES_IO_INDEX holds a control character"
+    );
+    let mut broken = RUN.to_vec();
+    broken.push(("NEBENSOUND_CRATES_IO_API", "a\tb"));
+    assert_eq!(
+        Settings::read(&variables(&broken), OsString::new()).expect_err("refused"),
+        "NEBENSOUND_CRATES_IO_API holds a control character"
+    );
 }
 
 #[test]

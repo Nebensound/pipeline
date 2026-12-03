@@ -1,0 +1,628 @@
+//! The publish target `crates.io`: the `.crate` file a unit's build handed on,
+//! uploaded to crates.io with the registry's publish call, by the tool itself.
+//!
+//! Nothing is packaged here and no toolchain runs: the file is the one the
+//! build `cargo-package` packaged and tested in a job without a token, and the
+//! stage reads it as data ([`super::crate_file`]). The token is a short-lived
+//! one that Trusted Publishing gives the job `Publish`; it reaches the stage as
+//! the variable [`TOKEN`] and curl on its standard input, never a command
+//! line.
+//!
+//! Before anything is written, for every unit to release that publishes here
+//! (`prepare`):
+//!
+//! - a pre-release is not uploaded, and the stage says so: crates.io receives
+//!   full releases from `main` only;
+//! - the artifact of its build is there, of this version and this commit, and
+//!   holds a crate of this version (unless its release is published already:
+//!   then it takes nothing, as with `release-assets`);
+//! - the token is there;
+//! - the environment [`ENVIRONMENT`] is limited to the branch `main` and
+//!   nothing else, which binds a publication that cannot be taken back to a
+//!   reviewed branch;
+//! - crates.io knows the crate, since Trusted Publishing cannot create one;
+//! - its version is above every version crates.io holds, yanked ones
+//!   included, unless crates.io holds this very version with the same
+//!   checksum, as after an earlier attempt;
+//! - every version it requires of a dependency exists on crates.io, or is
+//!   uploaded earlier in the same run: a unit goes after every unit it
+//!   requires.
+//!
+//! Then, between the drafts and the publishing of the releases, every crate is
+//! uploaded in that order, and the stage waits a bounded time
+//! ([`Wait`]) for the index to list the version with the SHA-256 of the file
+//! as its `cksum`. An upload that fails ends the stage; what went up before
+//! stands, and a re-run takes up from there.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
+
+use semver::{Version, VersionReq};
+use serde_json::Value;
+
+use super::crate_file::{self, Crate};
+use super::curl::{self, Body, Service};
+use super::github::{Deployable, refused};
+use super::{Declared, GitHub, Planned, Report, assets, published};
+use crate::build::cargo_package::encoded;
+
+/// The publish target this module is, as the register names it.
+pub const TARGET: &str = crate::publishable::CRATES_IO;
+
+/// Where the registry's web API answers.
+pub const API: &str = "https://crates.io";
+
+/// Where the sparse index of crates.io answers.
+pub const INDEX: &str = "https://index.crates.io";
+
+/// The variable that names another address of the web API, for a double of
+/// it in a test.
+pub const API_VARIABLE: &str = "NEBENSOUND_CRATES_IO_API";
+
+/// The variable that names another address of the sparse index, for a double
+/// of it in a test.
+pub const INDEX_VARIABLE: &str = "NEBENSOUND_CRATES_IO_INDEX";
+
+/// The variable the token of the run reaches the stage in.
+pub const TOKEN: &str = "CRATES_IO_TOKEN";
+
+/// The environment the job `Publish` runs in when it publishes to crates.io.
+pub const ENVIRONMENT: &str = "stable";
+
+/// The one branch the environment may admit.
+pub const BRANCH: &str = "main";
+
+/// How long the stage waits for the index after an upload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wait {
+    /// How often it asks the index.
+    pub attempts: u32,
+    /// How long it waits before each attempt but the first.
+    pub interval: Duration,
+}
+
+impl Wait {
+    /// What a run waits: up to five minutes, asking every ten seconds.
+    pub const RUN: Self = Self {
+        attempts: 31,
+        interval: Duration::from_secs(10),
+    };
+}
+
+/// How to reach crates.io.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registry {
+    /// The address of the web API, without a slash at the end.
+    pub api: String,
+    /// The address of the sparse index, without a slash at the end.
+    pub index: String,
+    /// The token of the run; [`None`] when the run holds none.
+    pub token: Option<String>,
+    /// Where curl is looked for: the `PATH`.
+    pub search_path: OsString,
+    /// How long to wait for the index after an upload.
+    pub wait: Wait,
+    /// Where the body of an upload is written, in a folder of its own.
+    pub scratch: PathBuf,
+}
+
+/// A version crates.io holds, as its index lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    /// The version.
+    pub version: Version,
+    /// The SHA-256 of its file.
+    pub cksum: String,
+    /// Whether it is yanked.
+    pub yanked: bool,
+}
+
+/// The path of a crate's file in the sparse index: by the length of its name,
+/// in small letters, `1/<n>`, `2/<n>`, `3/<first>/<n>`, else
+/// `<two>/<two>/<n>`.
+#[must_use]
+pub fn index_path(name: &str) -> String {
+    let name = name.to_lowercase();
+    let chars: Vec<char> = name.chars().collect();
+    let part = |range: std::ops::Range<usize>| encoded(&chars[range].iter().collect::<String>());
+    let file = encoded(&name);
+    match chars.len() {
+        1 => format!("1/{file}"),
+        2 => format!("2/{file}"),
+        3 => format!("3/{}/{file}", part(0..1)),
+        _ => format!("{}/{}/{file}", part(0..2), part(2..4)),
+    }
+}
+
+/// A version with its build metadata dropped, which crates.io does not tell
+/// versions apart by.
+fn plain(mut version: Version) -> Version {
+    version.build = semver::BuildMetadata::EMPTY;
+    version
+}
+
+impl Registry {
+    /// The versions crates.io holds of the crate, from its index; [`None`]
+    /// when crates.io does not know the crate.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when the call fails.
+    pub fn versions(&self, name: &str) -> Result<Option<Vec<Listed>>, String> {
+        let path = index_path(name);
+        let url = format!("{}/{path}", self.index);
+        let headers = ["Cache-Control: no-cache".to_owned()];
+        let service = Service {
+            name: "The index of crates.io",
+            search_path: &self.search_path,
+            protocols: curl::protocols(&self.index),
+            headers: &headers,
+        };
+        let (status, answer) = curl::request(&service, "GET", &url, &path, &Body::None)?;
+        if matches!(status, 404 | 410 | 451) {
+            return Ok(None);
+        }
+        if !(200..300).contains(&status) {
+            return Err(refused(service.name, "GET", &path, status, &answer));
+        }
+        Ok(Some(
+            answer
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter_map(|entry| {
+                    Some(Listed {
+                        version: plain(Version::parse(entry["vers"].as_str()?).ok()?),
+                        cksum: entry["cksum"].as_str()?.to_owned(),
+                        yanked: entry["yanked"].as_bool().unwrap_or(false),
+                    })
+                })
+                .collect(),
+        ))
+    }
+
+    /// Uploads the body of a publish call, which lies in `file`, and returns
+    /// the warnings crates.io answers with.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when the call fails, crates.io refuses it, or the
+    /// run holds no token.
+    pub fn upload(&self, file: &Path) -> Result<Vec<String>, String> {
+        let path = "api/v1/crates/new";
+        let token = self
+            .token
+            .as_deref()
+            .ok_or_else(|| format!("the run holds no token for crates.io in {TOKEN}"))?;
+        let headers = [
+            "Accept: application/json".to_owned(),
+            format!("Authorization: {token}"),
+        ];
+        let service = Service {
+            name: "crates.io",
+            search_path: &self.search_path,
+            protocols: curl::protocols(&self.api),
+            headers: &headers,
+        };
+        let url = format!("{}/{path}", self.api);
+        let (status, answer) = curl::request(&service, "PUT", &url, path, &Body::File(file))?;
+        if !(200..300).contains(&status) {
+            return Err(refused(service.name, "PUT", path, status, &answer));
+        }
+        let answer: Value = serde_json::from_str(&answer).unwrap_or(Value::Null);
+        Ok(["invalid_categories", "invalid_badges", "other"]
+            .iter()
+            .flat_map(|kind| {
+                answer["warnings"][kind]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .filter_map(|warning| warning.as_str().map(ToOwned::to_owned))
+            .collect())
+    }
+}
+
+/// What the stage does with a crate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    /// Upload it.
+    New,
+    /// crates.io holds this version with the same checksum already.
+    There {
+        /// Whether it is yanked.
+        yanked: bool,
+    },
+}
+
+/// A crate of the run, held against crates.io and ready to go up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Upload {
+    /// The label of its unit, for what the stage says.
+    pub label: String,
+    /// The crate.
+    pub krate: Crate,
+    /// The header of the publish call.
+    pub header: Value,
+    /// What the stage does with it.
+    pub state: State,
+}
+
+/// What `prepare` works with.
+pub struct Given<'a> {
+    /// The units that publish to crates.io.
+    pub declared: &'a [Declared],
+    /// Where the artifacts of the run's builds lie.
+    pub folder: Option<&'a Path>,
+    /// The commit pushed.
+    pub head: &'a str,
+    /// GitHub, for the environment and the releases.
+    pub github: &'a GitHub,
+    /// crates.io.
+    pub registry: &'a Registry,
+}
+
+/// Holds every unit to release that publishes to crates.io against what its
+/// upload needs, writing nothing: the crates to upload, in the order they go
+/// up, or [`None`] when something stands in the way, each reason named.
+///
+/// # Errors
+///
+/// Returns a sentence when a call fails.
+pub(super) fn prepare(
+    releases: &[&Planned],
+    given: &Given<'_>,
+    report: &mut Report<'_, '_>,
+) -> Result<Option<Vec<Upload>>, String> {
+    let mut problems = Vec::new();
+    let mut read = Vec::new();
+    let mut refusals = Vec::new();
+    for unit in releases {
+        let Some(declared) = given.declared.iter().find(|each| each.name == unit.name) else {
+            continue;
+        };
+        let label = unit.name.to_string();
+        let version = unit.version.to_string();
+        if unit.version.is_pre() {
+            report.say(&format!(
+                "{label}: {version} is a pre-release, and crates.io receives full releases from \
+                 main only, so it is not uploaded."
+            ));
+            continue;
+        }
+        // The build `cargo-package` has no targets, so its one artifact holds
+        // one file: the crate.
+        let found =
+            assets::found(given.folder, declared, &version, given.head).and_then(|archives| {
+                archives
+                    .iter()
+                    .map(|archive| crate_file::read(&archive.file, &version))
+                    .collect::<Result<Vec<Crate>, String>>()
+                    .map_err(|problem| vec![problem])
+            });
+        match found {
+            Ok(crates) => read.extend(crates.into_iter().map(|krate| (label.clone(), krate))),
+            Err(found) => refusals.push((*unit, found)),
+        }
+    }
+    if !refusals.is_empty() {
+        let existing = given.github.releases()?;
+        for (unit, found) in refusals {
+            let label = &unit.name;
+            if published(&existing, &unit.tag) {
+                report.line(&format!(
+                    "{label}: the release {} is published already, so nothing goes to crates.io.",
+                    unit.tag
+                ));
+                continue;
+            }
+            problems.extend(
+                found
+                    .into_iter()
+                    .map(|problem| format!("{label}: {problem}")),
+            );
+        }
+    }
+    if read.is_empty() && problems.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    if given.registry.token.is_none() {
+        problems.push(format!(
+            "The run holds no token for crates.io: {TOKEN} is empty. The job Publish gets one \
+             through Trusted Publishing when Declare says that the run publishes to crates.io, \
+             and nothing is uploaded without it."
+        ));
+    }
+    if let Some(problem) = environment(given.github)? {
+        problems.push(problem);
+    }
+    let mut index = Index {
+        registry: given.registry,
+        known: BTreeMap::new(),
+    };
+    let mut uploads = Vec::new();
+    for (label, krate) in read {
+        match held(&label, &krate, &mut index)? {
+            Ok(state) => match crate_file::metadata(&krate) {
+                Ok(header) => uploads.push(Upload {
+                    label,
+                    krate,
+                    header,
+                    state,
+                }),
+                Err(problem) => problems.push(format!("{label}: {problem}.")),
+            },
+            Err(problem) => problems.push(problem),
+        }
+    }
+    let uploads = ordered(uploads);
+    problems.extend(required(&uploads, &mut index)?);
+    if problems.is_empty() {
+        for upload in &uploads {
+            let what = match upload.state {
+                State::New => "goes up to crates.io",
+                State::There { .. } => "is on crates.io already",
+            };
+            report.line(&format!(
+                "{}: the crate {} {} {what}.",
+                upload.label, upload.krate.name, upload.krate.version
+            ));
+        }
+        return Ok(Some(uploads));
+    }
+    for problem in problems {
+        report.error(&problem);
+    }
+    Ok(None)
+}
+
+/// Why the environment [`ENVIRONMENT`] does not bind the job to `main`, if it
+/// does not.
+fn environment(github: &GitHub) -> Result<Option<String>, String> {
+    let why = match github.deployable(ENVIRONMENT)? {
+        Deployable::Named(named)
+            if named
+                .iter()
+                .map(|(name, kind)| (name.as_str(), kind.as_str()))
+                .eq([(BRANCH, "branch")]) =>
+        {
+            return Ok(None);
+        }
+        Deployable::Missing => "does not exist".to_owned(),
+        Deployable::Every => "is open to every branch".to_owned(),
+        Deployable::Protected => "is limited to the protected branches, and which branches \
+                                  those are the job cannot see"
+            .to_owned(),
+        Deployable::Named(named) => {
+            let mut listed = String::new();
+            for (index, (name, kind)) in named.iter().enumerate() {
+                let joint = if index == 0 { "" } else { ", " };
+                let _ = write!(listed, "{joint}the {kind} {name}");
+            }
+            if listed.is_empty() {
+                listed.push_str("nothing");
+            }
+            format!("admits {listed}")
+        }
+    };
+    Ok(Some(format!(
+        "The environment {ENVIRONMENT} of {} {why}. A publication on crates.io cannot be taken \
+         back, so the job that holds its token runs only in an environment limited to the \
+         branch {BRANCH} and nothing else: set its deployment branches to selected branches, \
+         with {BRANCH} alone.",
+        github.repository
+    )))
+}
+
+/// The versions crates.io holds of each crate asked for, each asked once.
+struct Index<'a> {
+    registry: &'a Registry,
+    known: BTreeMap<String, Option<Vec<Listed>>>,
+}
+
+impl Index<'_> {
+    fn of(&mut self, name: &str) -> Result<Option<&[Listed]>, String> {
+        if !self.known.contains_key(name) {
+            let versions = self.registry.versions(name)?;
+            self.known.insert(name.to_owned(), versions);
+        }
+        Ok(self.known.get(name).and_then(Option::as_deref))
+    }
+}
+
+/// What the stage does with a crate, against the versions crates.io holds of
+/// it; the reason when it may not go up. The outer error is a call that
+/// failed.
+fn held(
+    label: &str,
+    krate: &Crate,
+    index: &mut Index<'_>,
+) -> Result<Result<State, String>, String> {
+    let name = &krate.name;
+    let wanted = &krate.version;
+    let Some(listed) = index.of(name)? else {
+        return Ok(Err(format!(
+            "{label}: crates.io does not know the crate {name}, and Trusted Publishing cannot \
+             create a crate. Publish its first version by hand, then set up Trusted Publishing \
+             for it, as the reference describes."
+        )));
+    };
+    // The crate's own version is no pre-release here, and the manifest named
+    // it: it reads.
+    let version = plain(Version::parse(wanted).unwrap_or(Version::new(0, 0, 0)));
+    if let Some(same) = listed.iter().find(|each| each.version == version) {
+        return Ok(if same.cksum == krate.sha256 {
+            Ok(State::There {
+                yanked: same.yanked,
+            })
+        } else {
+            Err(format!(
+                "{label}: crates.io holds {name} {wanted} already, with the checksum {}, and the \
+                 crate of this run has {}. A version on crates.io cannot be replaced.",
+                same.cksum, krate.sha256
+            ))
+        });
+    }
+    let highest = listed.iter().map(|each| &each.version).max();
+    if let Some(highest) = highest.filter(|highest| **highest > version) {
+        return Ok(Err(format!(
+            "{label}: crates.io holds {name} {highest}, and this run would upload {wanted}, \
+             which is lower. Raise minimum-version of {label} above {highest}, so that its \
+             versions count on from there."
+        )));
+    }
+    Ok(Ok(State::New))
+}
+
+/// The uploads in the order they go up: each after every crate of the run it
+/// requires, otherwise in the order given. A cycle leaves the rest in the
+/// order given, and [`required`] names what it misses.
+fn ordered(mut left: Vec<Upload>) -> Vec<Upload> {
+    let mut done: Vec<Upload> = Vec::new();
+    while !left.is_empty() {
+        let ready = left.iter().position(|upload| {
+            let needs = crate_file::dependencies(&upload.krate.manifest).unwrap_or_default();
+            !needs.iter().any(|need| {
+                need.registry.is_none()
+                    && left.iter().any(|other| {
+                        other.krate.name == need.name && other.krate.name != upload.krate.name
+                    })
+            })
+        });
+        done.push(left.remove(ready.unwrap_or(0)));
+    }
+    done
+}
+
+/// Every requirement of a crate that goes up which neither crates.io nor a
+/// crate uploaded before it in the same run meets, one sentence each.
+fn required(uploads: &[Upload], index: &mut Index<'_>) -> Result<Vec<String>, String> {
+    let mut problems = Vec::new();
+    for (place, upload) in uploads.iter().enumerate() {
+        if upload.state != State::New {
+            continue;
+        }
+        let label = &upload.label;
+        let needs = crate_file::dependencies(&upload.krate.manifest).unwrap_or_default();
+        for need in needs {
+            let name = &need.name;
+            let requirement = &need.requirement;
+            if let Some(registry) = &need.registry {
+                problems.push(format!(
+                    "{label}: the crate {} requires {name} from the registry {registry}, and a \
+                     crate on crates.io requires only crates on crates.io.",
+                    upload.krate.name
+                ));
+                continue;
+            }
+            let Ok(req) = VersionReq::parse(requirement) else {
+                problems.push(format!(
+                    "{label}: the crate {} requires {name} at {requirement}, which is no version \
+                     requirement.",
+                    upload.krate.name
+                ));
+                continue;
+            };
+            let earlier = uploads[..place].iter().any(|before| {
+                before.krate.name == *name
+                    && Version::parse(&before.krate.version)
+                        .is_ok_and(|version| req.matches(&version))
+            });
+            if earlier {
+                continue;
+            }
+            let met = index.of(name)?.is_some_and(|listed| {
+                listed
+                    .iter()
+                    .any(|each| !each.yanked && req.matches(&each.version))
+            });
+            if !met {
+                problems.push(format!(
+                    "{label}: the crate {} requires {name} at {requirement}, and neither \
+                     crates.io holds such a version nor does this run upload one before it.",
+                    upload.krate.name
+                ));
+            }
+        }
+    }
+    Ok(problems)
+}
+
+/// Uploads a crate, or leaves it when crates.io holds it already, and waits
+/// for the index to list it with the checksum of its file.
+///
+/// # Errors
+///
+/// Returns a sentence when the upload fails, or the index does not list the
+/// version with that checksum in the time [`Wait`] gives.
+pub(super) fn upload(
+    registry: &Registry,
+    upload: &Upload,
+    report: &mut Report<'_, '_>,
+) -> Result<(), String> {
+    let label = &upload.label;
+    let name = &upload.krate.name;
+    let version = &upload.krate.version;
+    if let State::There { yanked } = upload.state {
+        report.say(&format!(
+            "{label}: crates.io holds {name} {version} with the same checksum already."
+        ));
+        if yanked {
+            report.warning(&format!(
+                "crates.io holds {name} {version} with the same checksum, and it is yanked: \
+                 nobody gets it as a new dependency. Unyank it on crates.io if that was not \
+                 meant."
+            ));
+        }
+        return Ok(());
+    }
+    // The body goes to curl as a file, in a folder of the stage's own that
+    // goes when the upload is done; it holds no token.
+    let body = crate_file::body(&upload.header, &upload.krate.bytes);
+    let (_folder, file) = tempfile::tempdir_in(&registry.scratch)
+        .and_then(|folder| {
+            let file = folder.path().join("body");
+            std::fs::write(&file, body).map(|()| (folder, file))
+        })
+        .map_err(|error| format!("the upload of {name} {version} cannot be written: {error}"))?;
+    let warnings = registry.upload(&file)?;
+    for warning in warnings {
+        report.warning(&format!(
+            "crates.io warns about {name} {version}: {warning}"
+        ));
+    }
+    report.line(&format!(
+        "{label}: uploaded {name} {version} to crates.io, sha256:{}.",
+        upload.krate.sha256
+    ));
+    let wanted = plain(Version::parse(version).unwrap_or(Version::new(0, 0, 0)));
+    for attempt in 0..registry.wait.attempts {
+        if attempt > 0 {
+            thread::sleep(registry.wait.interval);
+        }
+        let listed = registry.versions(name)?.unwrap_or_default();
+        if let Some(entry) = listed.iter().find(|each| each.version == wanted) {
+            if entry.cksum == upload.krate.sha256 {
+                report.say(&format!(
+                    "{label}: published {name} {version} on crates.io, and its index lists the \
+                     checksum of the file."
+                ));
+                return Ok(());
+            }
+            return Err(format!(
+                "the index of crates.io lists {name} {version} with the checksum {}, and the \
+                 file uploaded has {}",
+                entry.cksum, upload.krate.sha256
+            ));
+        }
+    }
+    Err(format!(
+        "the index of crates.io does not list {name} {version} after {} attempts {} seconds \
+         apart. The upload went through; a re-run ends green once the index lists it.",
+        registry.wait.attempts,
+        registry.wait.interval.as_secs()
+    ))
+}

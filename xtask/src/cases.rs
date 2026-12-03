@@ -31,7 +31,7 @@
 //! expects has to stand outside such a stretch, and a line a case forbids
 //! counts only outside one.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -50,6 +50,8 @@ pub enum Owner {
     Version(String),
     /// A build.
     Build(String),
+    /// A publish target.
+    Target(String),
 }
 
 impl Owner {
@@ -61,6 +63,7 @@ impl Owner {
             Self::Check(_) => "check",
             Self::Version(_) => "version",
             Self::Build(_) => "build",
+            Self::Target(_) => "target",
         }
     }
 
@@ -68,16 +71,19 @@ impl Owner {
     #[must_use]
     pub fn name(&self) -> &str {
         match self {
-            Self::Check(name) | Self::Version(name) | Self::Build(name) => name,
+            Self::Check(name) | Self::Version(name) | Self::Build(name) | Self::Target(name) => {
+                name
+            }
         }
     }
 
     /// How the owner is named in a message: `check <name>`, `version writer
-    /// <name>` or `build <name>`.
+    /// <name>`, `build <name>` or `publish target <name>`.
     #[must_use]
     pub fn label(&self) -> String {
         let what = match self {
             Self::Version(_) => "version writer",
+            Self::Target(_) => "publish target",
             other => other.category(),
         };
         format!("{what} {}", self.name())
@@ -92,7 +98,7 @@ impl Owner {
 }
 
 /// The call of the tool that writes the versions of a version writer.
-fn writer_call(writer: &str) -> Result<&'static [&'static str], Error> {
+pub(crate) fn writer_call(writer: &str) -> Result<&'static [&'static str], Error> {
     match writer {
         "cargo" => Ok(&["write-versions"]),
         other => Err(Error::new(format!(
@@ -641,10 +647,11 @@ pub fn set_up(
     out: &mut dyn Write,
 ) -> Option<String> {
     // A version writer calls no program of the register: what it runs is the
-    // tool alone.
+    // tool alone. Nor does a publish target: the tool carries it out, and the
+    // build its cases take the artifact of, `cargo-package`, calls none.
     let name = match owner {
         Owner::Check(name) | Owner::Build(name) => name.as_str(),
-        Owner::Version(_) => return None,
+        Owner::Version(_) | Owner::Target(_) => return None,
     };
     let label = owner.label();
     say(out, &format!("::group::{label}, the programs it calls\n"));
@@ -718,6 +725,14 @@ fn through_the_tool(
     // stopped stretch: the plan is what it printed, without the lines that
     // stop and resume the processing.
     let plan = printed(&tool(bench, (&workspace, &runner), &["plan"], out)?.1).join("\n");
+    if let Owner::Target(target) = owner {
+        let at = crate::target::At {
+            bench,
+            workspace: &workspace,
+            runner: &runner,
+        };
+        return crate::target::run(&at, target, case, &plan, out);
+    }
     let runs = match tool_runs(owner, &plan)? {
         Ok(runs) => runs,
         Err(never) => return Ok(Some(never)),
@@ -783,7 +798,8 @@ fn tool_runs(owner: &Owner, plan: &str) -> Result<Result<Vec<ToolRun>, String>, 
                 .collect();
             vec![(Vec::new(), args)]
         }
-        Owner::Build(build) => {
+        // A publish target runs through `crate::target`, never here.
+        Owner::Build(build) | Owner::Target(build) => {
             let units = builds(plan, build)?;
             if units.is_empty() {
                 return Ok(Err(format!(
@@ -811,10 +827,21 @@ fn tool_runs(owner: &Owner, plan: &str) -> Result<Result<Vec<ToolRun>, String>, 
 /// a workflow run whose temporary folder (`RUNNER_TEMP`) is `temp`, the
 /// case's own, so that what a build leaves there for the step after it goes
 /// with the case: whether it succeeded, and every line it printed.
-fn tool(
+pub(crate) fn tool(
     bench: Direct<'_>,
     (workspace, temp): (&Path, &Path),
     args: &[&str],
+    out: &mut dyn Write,
+) -> Result<(bool, Vec<String>), Error> {
+    tool_with(bench, (workspace, temp), args, &[], out)
+}
+
+/// [`tool`] with these variables beside those of the run.
+pub(crate) fn tool_with(
+    bench: Direct<'_>,
+    (workspace, temp): (&Path, &Path),
+    args: &[&str],
+    variables: &[(&str, &OsStr)],
     out: &mut dyn Write,
 ) -> Result<(bool, Vec<String>), Error> {
     say(out, &format!("  > nebensound-repo {}\n", args.join(" ")));
@@ -828,6 +855,7 @@ fn tool(
         .env("CI", "true")
         .env("GITHUB_ACTIONS", "true")
         .env("RUNNER_TEMP", temp)
+        .envs(variables.iter().copied())
         .current_dir(workspace);
     process::stream(command, out)
 }
@@ -849,8 +877,8 @@ fn fresh(scratch: &Path, git: &OsString, case: &Case) -> Result<(TempDir, PathBu
 }
 
 /// Copies a case into a fresh Git repository, with everything but its
-/// [`FINDING`] and [`FORBIDDEN`] committed, and makes the directory the tool
-/// takes for `RUNNER_TEMP`.
+/// [`FINDING`], [`FORBIDDEN`] and [`crate::double::DOUBLE`] committed, and
+/// makes the directory the tool takes for `RUNNER_TEMP`.
 fn prepare(git: &OsString, case: &Path, workspace: &Path, runner: &Path) -> Result<(), Error> {
     let os = |text: &str| OsString::from(text);
     let git = |args: &[&str]| {
@@ -872,6 +900,7 @@ fn prepare(git: &OsString, case: &Path, workspace: &Path, runner: &Path) -> Resu
             ".",
             &format!(":(exclude){FINDING}"),
             &format!(":(exclude){FORBIDDEN}"),
+            &format!(":(exclude){}", crate::double::DOUBLE),
         ]),
         git(&[
             "-c",

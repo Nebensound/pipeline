@@ -438,6 +438,11 @@ unit:
    run's artifacts expired (the builds keep them for 7 days) leaves it as it
    is. A draft left behind still needs them.
 
+   For every unit to release that publishes to `crates.io`, the same holds of
+   the artifact of its build `cargo-package`, which holds the crate, and then
+   everything else an upload needs, still before anything is written (see
+   [The publish target `crates.io`](#the-publish-target-cratesio)).
+
 4. For every unit to release the tag, unless it stands on the commit already,
    and the release as a draft titled `<unit> <version>` (the repository by its
    name), with the notes GitHub generates against the previous record, the
@@ -454,7 +459,9 @@ unit:
    that name, uploaded and with that digest, fails the call (an answer without
    a digest as well), and so does any
    call that fails here: no release is published then. Other assets of the
-   draft are left as they are.
+   draft are left as they are. Then the crates of `crates.io`, each uploaded
+   after every crate of the run it requires, and each listed by the index of
+   crates.io with the checksum of its file before the next goes up.
 6. Every draft published, with `prerelease: false` and the mark of the latest
    release in the same call. A published release that is not immutable gets a
    warning.
@@ -465,9 +472,15 @@ read from a tag.
 
 It reads from the variables of the run `GITHUB_REPOSITORY` (`owner/name`),
 `GITHUB_API_URL`, `GITHUB_TOKEN`, the token that may write, which the workflow
-hands to this one step, and `GITHUB_STEP_SUMMARY`, the file the summary goes
-to. Without one of the first three the call is wrong (exit code `2`). Phase 0
-errors release nothing.
+hands to this one step, `GITHUB_STEP_SUMMARY`, the file the summary goes
+to, and `CRATES_IO_TOKEN`, the token of Trusted Publishing, which the workflow
+hands only to a run that publishes to crates.io. Without one of the first three
+the call is wrong (exit code `2`), and so it is with a control character in
+any of them. Phase 0 errors release nothing. The addresses of crates.io stand
+in the tool, `https://crates.io` for the web API and `https://index.crates.io`
+for the sparse index; `NEBENSOUND_CRATES_IO_API` and
+`NEBENSOUND_CRATES_IO_INDEX` name others, which only the test cases do, for a
+double of them.
 
 It talks to the API through curl, as `setup` downloads: the tool links no HTTP
 or TLS library. curl is called as `curl --disable --config -` and reads the
@@ -475,10 +488,75 @@ whole request, the token's header among it, from its standard input, so the
 token stands on no command line a process list shows and in no log. An archive
 is uploaded the same way, curl reading the file named in its configuration, to
 the address GitHub gives the draft for its assets (`upload_url`). A request
-may use HTTPS only. Every call is made once: a failed call fails the stage, and
+may use HTTPS only, or plain HTTP to the loopback address of the computer
+(`127.0.0.1`, `localhost`, `[::1]`), where nothing travels over a network and
+only a double of a service in a test answers. Every call is made once: a failed call fails the stage, and
 a re-run takes up what it left. Everything goes into the log, a finding as an
 annotation in a workflow run, and the summary of the run lists every unit with
 what it got.
+
+### The publish target `crates.io`
+
+A unit that publishes to `crates.io` has the crate its build `cargo-package`
+packaged and tested uploaded by the tool itself, with the registry's publish
+call (`PUT /api/v1/crates/new`): the length of a JSON header as a
+little-endian 32-bit number, the header, the length of the file the same way,
+and the file as it is. Nothing is packaged, no toolchain runs, and Cargo is not
+started: `cargo publish` packages again, in the repository's tree, where files
+of the repository name programs for Cargo to start.
+
+The `.crate` file is data. The tool reads it itself, gzip and then tar, in
+memory, and unpacks nothing to disk. It refuses, by name and before anything is
+written, a file larger than 64 MiB, one that unpacks to more than 512 MiB, a
+manifest or readme larger than 10 MiB, what is no gzip-compressed tar, an
+entry that is no plain file (a link, a folder), an entry outside
+`<name>-<version>/` or whose path is absolute or holds an empty part, `.`,
+`..`, a control character or what is no UTF-8, two entries of one path, a
+missing `<name>-<version>/Cargo.toml`, one that is no TOML or names another
+package or version, and a readme the manifest names that the file does not
+hold or that is no UTF-8.
+
+The JSON header holds every field Cargo's reference of the registry web API
+lists (`name`, `vers`, `deps`, `features`, `authors`, `description`,
+`documentation`, `homepage`, `readme`, `readme_file`, `keywords`,
+`categories`, `license`, `license_file`, `repository`, `badges`, `links`,
+`rust_version`), filled from the `Cargo.toml` inside the file, and the readme
+is the text of the file that manifest names, read from inside the crate.
+crates.io reads every field but the name, the version and the readme from
+that manifest itself, and refuses a name or a version that differs from it.
+
+Before anything is written, for every unit to release that publishes there:
+
+- a pre-release is not uploaded, and the summary says so: crates.io receives
+  full releases from `main` only;
+- the artifact is there and of this version and commit, and holds a crate of
+  this version, as above; a unit whose release is published already takes
+  nothing;
+- the run holds the token (`CRATES_IO_TOKEN`);
+- the environment `stable` is limited to the branch `main` and nothing else:
+  the tool reads it with `GET /repos/<owner>/<name>/environments/stable` and,
+  for selected branches, its `deployment-branch-policies`, with the token of
+  the run (`actions: read`). An environment that does not exist, one open to
+  every branch, one limited to the protected branches (which branches those
+  are the tool cannot see from there), and one whose policies are anything
+  but the one branch `main` stop the stage;
+- crates.io knows the crate: Trusted Publishing cannot create one;
+- the version is above every version the index of crates.io lists, yanked
+  ones included, or is that very version with the same checksum, as after an
+  earlier attempt; a lower one names `minimum-version`, the way out;
+- every dependency of the crate that a manifest names is on crates.io in a
+  version its requirement accepts and that is not yanked, or is a crate of
+  this run that goes up earlier; one from another registry is refused.
+
+Then, between the drafts and the publishing of the releases, every crate goes
+up, each after every crate of the run it requires. One that crates.io holds
+with the same checksum already is left as it is, with a warning where it is
+yanked. After an upload the tool asks the index (`index.crates.io`, the path
+by the length of the name: `1/<n>`, `2/<n>`, `3/<first>/<n>`,
+`<two>/<two>/<n>`) up to 31 times, ten seconds apart, until it lists the
+version with the SHA-256 of the file as its `cksum`; another checksum, or none
+in that time, fails the stage, and a re-run ends green once the index lists
+it. A failed upload ends the stage; what went up before stands.
 
 ## The calls of a workflow run
 
@@ -514,8 +592,11 @@ findings as annotations in a workflow run and as lines elsewhere.
   matrices: the entries of the checks and the entries of the builds, each of
   which runs `job` with its entry (see
   [The entries of the checks](#the-entries-of-the-checks)). They are its
-  outputs `entries` and `builds`, one line of JSON each; the plan stays in the
-  log. With errors of phase 0 or of the versions nothing is handed on.
+  outputs `entries` and `builds`, one line of JSON each, beside `crates-io`:
+  `true` when a unit that publishes to crates.io gets a version of the run
+  that is a full release, else `false`, which decides whether `Publish` runs in
+  the environment `stable` and gets a token for crates.io. The plan stays in
+  the log. With errors of phase 0 or of the versions nothing is handed on.
 - **`gather --declare <result> --checks <result> --builds <result> --planned <json>`**
   turns the results GitHub gives the jobs (`success`, `failure`, `cancelled`,
   `skipped`) into the one result a ruleset can require. It passes only when the

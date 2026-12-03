@@ -1,0 +1,2 @@
+# The first version goes up by hand.
+::error::the repository: crates.io does not know the crate case-lib, and Trusted Publishing cannot create a crate. *

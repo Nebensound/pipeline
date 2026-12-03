@@ -54,6 +54,13 @@ pub struct Declared {
 /// the order of the plan.
 #[must_use]
 pub fn declared(analysis: &Analysis, central: &Central) -> Vec<Declared> {
+    declared_for(analysis, central, TARGET)
+}
+
+/// Every unit that publishes to `target` and whose build the plan starts, in
+/// the order of the plan.
+#[must_use]
+pub fn declared_for(analysis: &Analysis, central: &Central, target: &str) -> Vec<Declared> {
     let plan = plan::plan(analysis, central);
     plan.units
         .iter()
@@ -69,7 +76,7 @@ pub fn declared(analysis: &Analysis, central: &Central) -> Vec<Declared> {
                         && versioned
                             .targets
                             .iter()
-                            .any(|target| target.as_str() == TARGET)
+                            .any(|named| named.as_str() == target)
                 })
                 .then(|| Declared {
                     name: unit.name.clone(),

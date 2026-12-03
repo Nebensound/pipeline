@@ -1,5 +1,7 @@
-# target/ holds generated copies of files that are formatted here anyway.
-exclude = ["**/target/**"]
+# target/ holds generated copies of files that are formatted here anyway: at the
+# root, and in a test case that ran Cargo. cases/target/ holds the test cases of
+# the publish targets, which are formatted here.
+exclude = ["target/**", "xtask/target/**", "cases/*/*/*/*/**/target/**"]
 
 [formatting]
 align_entries = true

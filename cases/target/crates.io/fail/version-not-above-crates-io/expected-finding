@@ -1,0 +1,1 @@
+::error::the repository: crates.io holds case-lib 2.0.0, and this run would upload 1.0.0, which is lower. Raise minimum-version of the repository above 2.0.0*

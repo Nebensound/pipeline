@@ -202,7 +202,7 @@ one job asks for more:
 | `Check <check> (<unit>)` for an executing check, `Check xtask` | `contents: read`, set on the job               | Yes: the Rust check, the Python check and `cargo xtask check --all`. The jobs of the Rust check and `Check xtask` save the Cargo cache they restored, which only the same entry restores again. |
 | `Build repository`, `Build component`                          | `contents: read`, set on the job               | Yes: the builds compile the code, start what they built and build images, a build with targets in one job per target. They start only when every job of the checks passed.                      |
 | `Check`                                                        | read                                           | No. It gets the tool and gathers results.                                                                                                                                                       |
-| `Publish`                                                      | `contents: write`, after a push to `main` only | No. It runs the tool, fetched or built without the cache, with Git and curl, and gh, which only reads, to verify a fetched tool; it uploads the builds' archives and starts none.               |
+| `Publish`                                                      | `contents: write`, after a push to `main` only | No. It runs the tool, fetched or built without the cache, with Git and curl, and gh, which only reads, to verify a fetched tool; it uploads the builds' archives and crates and starts none.    |
 
 The table holds for a caller, which pins the workflow. In this repository the
 gate calls the workflow at its own commit, so on a pull request every job runs
@@ -227,7 +227,19 @@ fails the job.
 
 So on `main` today, no job that runs code of the repository holds a token that
 can write, and the one job that can write runs only after a push to `main`, when
-the change has been merged and every check has passed. Every checkout of the
+the change has been merged and every check has passed.
+
+That job also asks for `id-token: write` and `actions: read`. When the run
+publishes to crates.io, it runs in the environment `stable`, and a third-party
+action, `rust-lang/crates-io-auth-action`, pinned to a full commit SHA,
+exchanges the job's OIDC token for a token of Trusted Publishing that
+crates.io accepts for 30 minutes and that the action revokes when the job
+ends. crates.io ignores the branch and the event of the token, so what binds
+an upload to `main` is the environment: the crate's configuration on crates.io
+names it, and the tool refuses to upload unless the repository limits it to
+`main` and nothing else. The token reaches only the step that runs the tool,
+which reads the crate as data and starts nothing of it, and no step of the job
+installs a toolchain or starts Cargo. Every checkout of the
 workflow leaves no credentials behind (`persist-credentials: false`). The caller
 grants more permissions than any job asks for, so that later parts need no
 change in every repository (see [Calling the workflow](calling.md#permissions));

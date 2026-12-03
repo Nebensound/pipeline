@@ -478,6 +478,7 @@ impl Repository {
         let read = self.reader();
         let mut found = ignored::findings(&analysis, central.register(), &read);
         found.extend(lockfiles::findings(&analysis, central.register(), &read));
+        found.extend(crate::publishable::findings(&analysis, &read));
         found.extend(linter_config::findings(
             &analysis,
             central.register(),

@@ -29,6 +29,11 @@ fn an_owner_names_itself_and_the_folder_of_its_cases() {
             "build docker",
             "cases/build/docker",
         ),
+        (
+            Owner::Target("crates.io".to_owned()),
+            "publish target crates.io",
+            "cases/target/crates.io",
+        ),
     ] {
         assert_eq!(owner.label(), label);
         assert_eq!(owner.cases(root), root.join(folder));

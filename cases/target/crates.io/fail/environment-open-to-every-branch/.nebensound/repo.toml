@@ -1,0 +1,6 @@
+# The environment stable admits every branch, so a branch other than main
+# could get a token: nothing is written.
+[repo]
+audience        = "public"
+pipeline        = "rust-library-public"
+minimum-version = "1.0.0"
