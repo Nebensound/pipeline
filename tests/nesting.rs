@@ -194,7 +194,10 @@ fn a_yaml_file_broken_before_it_is_that_deep_gets_the_parser_s_error() {
         format!("[a]]{}", "[".repeat(DEEP)),
         format!("{{a: b: c}} {}", "[".repeat(DEEP)),
     ] {
-        assert!(nesting::yaml(&text).is_ok(), "{text:.20}");
+        let counted = nesting::yaml(&text)
+            .err()
+            .map(|error| error.info().to_owned());
+        assert_ne!(counted, Some(nesting::refused()), "{text:.20}");
         let found = yaml::findings(text.as_bytes());
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(
@@ -207,6 +210,69 @@ fn a_yaml_file_broken_before_it_is_that_deep_gets_the_parser_s_error() {
             "{found:?}"
         );
     }
+}
+
+#[test]
+fn a_yaml_file_broken_only_after_its_128th_collection_gets_the_finding() {
+    let text = format!("{}]", flow(200));
+    assert_eq!(yaml::findings(text.as_bytes()), [refused((1, LIMIT))]);
+}
+
+#[test]
+fn a_line_past_the_scanner_s_own_limit_broken_before_the_128th_gets_its_error() {
+    // The scanner stops at the 256th flow collection before the parser sees
+    // the first; the text before that holds the error the parser names.
+    let alias = format!("[*nope, {}]", flow(300));
+    let found = yaml::findings(alias.as_bytes());
+    assert_eq!(
+        found,
+        [Finding {
+            position: Some((1, 2)),
+            message: "not valid YAML: the alias \"*nope\" names no anchor declared before it \
+                      in its document"
+                .to_owned(),
+        }]
+    );
+    let anchors = format!("&a &b {}", flow(300));
+    let found = yaml::findings(anchors.as_bytes());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].message.starts_with("not valid YAML: ")
+            && !found[0].message.contains("recursion limit"),
+        "{found:?}"
+    );
+    assert_eq!(
+        found[0].position.map(|(line, _)| line),
+        Some(1),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_json_file_the_reader_cannot_read_gets_its_error_wherever_it_lies() {
+    // Broken after the 128th collection: the reader's error, in each reader.
+    let after = format!("{} x", flow(200));
+    let strict = json::strict_finding(after.as_bytes()).unwrap();
+    assert_eq!(strict.position, Some((1, 402)), "{strict:?}");
+    assert!(strict.message.starts_with("not valid JSON: "), "{strict:?}");
+    for found in [
+        json::commented_finding(after.as_bytes()),
+        json::json5_finding(after.as_bytes()),
+    ] {
+        let found = found.unwrap();
+        assert_eq!(found.position, Some((1, 402)), "{found:?}");
+        assert!(found.message.starts_with("not valid JSON"), "{found:?}");
+    }
+    let unclosed = "[".repeat(300);
+    let found = json::commented_finding(unclosed.as_bytes()).unwrap();
+    assert_eq!(found.position, Some((1, 301)), "{found:?}");
+    assert!(found.message.starts_with("not valid JSONC: "), "{found:?}");
+    // Past the parser's own limit, 512, it stops there first: the finding.
+    let past = "[".repeat(600);
+    assert_eq!(
+        json::commented_finding(past.as_bytes()),
+        Some(refused((1, LIMIT)))
+    );
 }
 
 #[test]

@@ -140,7 +140,8 @@ fn held(
 /// The reader reads the file in a loop of its own, without its limit on
 /// nesting, so a file it reads is then counted ([`nesting::json`]): one that
 /// opens [`nesting::LIMIT`] collections inside one another is that finding,
-/// at the place of the last. A file it stops at is its error.
+/// at the place of the last. A file it stops at is its error, wherever in
+/// the file that lies.
 #[must_use]
 pub fn strict_finding(bytes: &[u8]) -> Option<super::Finding> {
     let bytes = bytes.strip_prefix(BOM.as_bytes()).unwrap_or(bytes);
@@ -188,8 +189,9 @@ pub fn json5_finding(bytes: &[u8]) -> Option<super::Finding> {
 
 /// The `format` that `options` read, holding exactly one value. [`None`] when
 /// the file is that. A file that opens [`nesting::LIMIT`] collections inside
-/// one another is that finding, at the place of the last, unless it is
-/// broken before that ([`nesting::read_jsonc`]).
+/// one another is that finding, at the place of the last; one the parser
+/// cannot read for another reason gets the parser's error, wherever it lies,
+/// unless the parser stops at its own limit first ([`nesting::read_jsonc`]).
 fn lenient_finding(bytes: &[u8], options: &ParseOptions, format: &str) -> Option<super::Finding> {
     let text = match super::utf8(bytes, format) {
         Ok(text) => text,

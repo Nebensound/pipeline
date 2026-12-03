@@ -418,9 +418,13 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
 - Every file holds at most 127 lists or objects inside one another. A file
   that opens a 128th inside them, an empty one as well, is one finding,
   `128 collections inside one another, and the tool reads at most 127`, at
-  the line and column where it opens the 128th, and nothing of it is used. That is where `serde_json` refuses by default. A file that is
-  broken before it opens the 128th gets the parser's error instead. The
-  check reads a strict JSON file without building its value, which
+  the line and column where it opens the 128th, and nothing of it is used.
+  That is where `serde_json` refuses by default. The finding is for a file
+  that is well-formed and too deep: a file the parser cannot read for
+  another reason gets the parser's error instead, wherever in the file that
+  error lies, also after the 128th. Only a `.jsonc` or `.prettierrc.json5`
+  file deeper than the JSONC parser's own limit, 512, gets this finding
+  whatever follows, since the parser stops there. The check reads a strict JSON file without building its value, which
   `serde_json` does without its limit, so the tool counts the lists and
   objects of a file that parses itself, on its bytes; a `.jsonc` or
   `.prettierrc.json5` file it counts on the tokens once the JSONC parser has
@@ -699,8 +703,10 @@ names it ([`unread-configuration`](docs/declaration.md#unread-configuration)).
   [`unread-configuration`](docs/declaration.md#unread-configuration)).
 - Every file holds at most 127 collections inside one another, as in
   [`json`](#json): a file that opens a 128th inside them is the same one
-  finding, at the line and column where it opens it, and one broken before
-  that gets the parser's error. Block and flow collections count alike, and
+  finding, at the line and column where it opens it. The tool counts while
+  it reads, so a file broken before its 128th collection gets the parser's
+  error, and one broken only after it gets this finding. Block and flow
+  collections count alike, and
   so does the value an alias stands for, with as many collections as the
   node its anchor names, at the place of the alias. The tool counts them on
   the parser's events before it builds a value of the file, so neither

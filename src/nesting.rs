@@ -17,8 +17,11 @@
 //! its own far above this one, and then counted on the scanner's tokens
 //! ([`read_jsonc`]). The strict JSON the JSON check reads without building a
 //! value, which `serde_json` does without its limit, is counted on its bytes
-//! once it parses ([`json`]). A file that is broken before it opens the
-//! collection that passes the limit gets the reader's error.
+//! once it parses ([`json`]). A JSON file its reader cannot read for another
+//! reason gets the reader's error, wherever in the file that error lies,
+//! unless the reader stops at its own limit first; a YAML file is counted
+//! while it is read, so one broken before the collection that reaches the
+//! limit gets the reader's error, and one broken only after it the refusal.
 
 use std::collections::BTreeMap;
 
@@ -52,13 +55,15 @@ pub fn refused() -> String {
 /// collection or the alias that passes the limit, whose text is
 /// [`refused`].
 ///
-/// A text that does not parse is counted up to where the parser stops; a
-/// text broken before it passes the limit stays below it, and the reader
-/// that loads it names the error.
+/// A text that does not parse is counted up to where the parser stops: one
+/// broken before it reaches the limit stays below it, and the reader that
+/// loads it names the error; one broken only after it is refused.
 ///
 /// # Errors
 ///
-/// Where the text passes the limit.
+/// Where the text reaches the limit; or, on a line the scanner stops at for
+/// its own limit on flow collections, the error the text before that place
+/// holds, which the parser would have named.
 pub fn yaml(text: &str) -> Result<(), ScanError> {
     match counted(text) {
         Err(error) if error.info() == refused() => Err(error),
@@ -66,14 +71,11 @@ pub fn yaml(text: &str) -> Result<(), ScanError> {
         // one another, and looks ahead along a line for a key before it hands
         // the parser a token: on a line that opens more, it stops before the
         // parser sees the first. The text before where it stopped opens them
-        // all, so it passes this limit and shows where, unless it is broken
-        // before that.
+        // all, so it reaches this limit and shows where, unless it is broken
+        // before that: then its error is the one the parser would have named.
         Err(error) if error.info() == FLOW_LIMIT => {
             let before: String = text.chars().take(error.marker().index()).collect();
             counted(&before)
-                .err()
-                .filter(|deep| deep.info() == refused())
-                .map_or(Ok(()), Err)
         }
         _ => Ok(()),
     }
@@ -255,8 +257,9 @@ impl std::fmt::Display for Unread {
 /// inside one another, where it stops without running out of stack. A text
 /// it reads, or stops at for that limit, is then counted on the scanner's
 /// tokens, so that the refusal stands where the text reaches this limit. A
-/// text it stops at for anything else is broken before it is that deep, and
-/// the parser's error is why it is not read.
+/// text it stops at for anything else gets the parser's error, wherever in
+/// the text that error lies, also after the place where it reaches this
+/// limit.
 ///
 /// # Errors
 ///
