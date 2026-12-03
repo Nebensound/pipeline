@@ -247,10 +247,14 @@ itself, and it follows a link there to wherever it points. lychee opens the
 target of a local link with a fragment, such as `[x](out.md#heading)`, to look
 for the heading, and asks whether the target of a local link exists. actionlint
 opens the metadata of a local action (`uses: ./x` reads `x/action.yml`) and a
-local reusable workflow, and finds `.github/actionlint.yaml` itself. Taplo's
-formatter finds `taplo.toml` at the root, and dockerfmt reads `.editorconfig`.
-Phase 0 failing every tracked link that leaves the repository changes that
-([#279](https://github.com/Nebensound/pipeline/issues/279)).
+local reusable workflow, and finds `.github/actionlint.yaml` itself.
+`taplo lint` loads the schema a TOML file names in its first line
+(`#:schema <address>`) and every `$ref` of that schema. Taplo's formatter finds
+`taplo.toml` at the root, and dockerfmt reads `.editorconfig`. Phase 0 failing
+every tracked link that leaves the repository changes that
+([#279](https://github.com/Nebensound/pipeline/issues/279)). lychee and `taplo lint` also open a file that a checked
+file names by an absolute address (`file:///…`), which needs no link
+([#280](https://github.com/Nebensound/pipeline/issues/280)).
 
 Every job of the checks gets the tool the same way `Declare` does
 ([`.github/actions/tool`](.github/actions/tool)): the verified binary of the

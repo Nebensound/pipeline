@@ -1,6 +1,7 @@
 //! The pruning of the Cargo cache after an entry: what a folder Cargo built
-//! into keeps for the next run. It works on the folders Cargo built into
-//! after the executing Rust check, never on a file a reading check reads.
+//! into keeps for the next run. It runs only after an executing entry, the
+//! Rust check or the xtask, which runs code of the repository anyway, and
+//! reads the repository's `Cargo.lock` as Cargo does, through any link.
 
 use std::collections::BTreeSet;
 use std::fs;

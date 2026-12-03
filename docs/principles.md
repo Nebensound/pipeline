@@ -268,7 +268,10 @@ yet, it says so.
   program it starts can come to a file by itself and follow a link there to a
   file outside the repository: lychee to the target of a local link with a
   fragment, actionlint to the metadata of a local action or a local reusable
-  workflow: #279.
+  workflow, `taplo lint` to the schema a TOML file names (`#:schema`) and its
+  `$ref`s, Taplo's formatter to `taplo.toml`, dockerfmt to `.editorconfig`:
+  #279. lychee and `taplo lint` also open a file that a checked file names by
+  an absolute address (`file:///…`), which needs no link: #280.
 - **The source of actionlint**, whose upstream stands still, and the growing
   list of its messages the YAML check drops (rules 4 and 5): #169.
 - **The programs the tool may start.** The rule in

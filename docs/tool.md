@@ -1044,10 +1044,13 @@ cache open a file no other way. That covers what the tool reads and hands on,
 not what a program it starts opens by itself, which follows a link: lychee the
 target of a local link with a fragment (`[x](out.md#heading)`), and whether the
 target of a local link exists; actionlint the metadata of a local action and a
-local reusable workflow, and `.github/actionlint.yaml`; Taplo's formatter
-`taplo.toml`; dockerfmt `.editorconfig`
-([#279](https://github.com/Nebensound/pipeline/issues/279)). A repository with errors
-gets nothing checked. It starts the programs the register names for the check,
+local reusable workflow, and `.github/actionlint.yaml`; `taplo lint` the schema
+a TOML file names in its first line (`#:schema <address>`) and every `$ref` of
+it; Taplo's formatter `taplo.toml`; dockerfmt `.editorconfig`
+([#279](https://github.com/Nebensound/pipeline/issues/279)). lychee and `taplo lint` also
+open a file that a checked file names by an absolute address (`file:///…`),
+which needs no link ([#280](https://github.com/Nebensound/pipeline/issues/280)). A repository with
+errors gets nothing checked. It starts the programs the register names for the check,
 found as [for the other calls](#for-the-other-calls), with the flags that set
 their own ignore mechanisms aside, at the repository root, where the
 repository keeps their configuration. It installs nothing: a program that is
