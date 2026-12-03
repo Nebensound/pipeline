@@ -2,11 +2,12 @@
 //! repository leads somewhere.
 
 use std::ffi::OsString;
-use std::fs;
+use std::io;
 use std::path::Path;
 
-use super::{Entry, Session, Tool};
+use super::{Entry, Session, Tool, by_name};
 use crate::lychee_config;
+use crate::repository::{NotRead, read_plain};
 
 /// The configuration the tool writes for lychee, in the folder of what the
 /// programs are handed.
@@ -58,17 +59,16 @@ impl Handed {
 /// lychee would take the first it finds where it starts, `lychee.toml`, else
 /// a lychee table in `Cargo.toml`, `pyproject.toml` or `package.json`. Where
 /// the repository has no `lychee.toml`, the one written sets nothing beyond
-/// `.lycheeignore`. A linked `lychee.toml` phase 0 refuses already, and the
-/// link check reads it as none. `.lycheeignore` is read only as a regular
-/// file: phase 0 does not judge it, and a link could point out of the
-/// repository.
+/// `.lycheeignore`. Either is read only as a regular file of the repository
+/// ([`crate::repository::plain_file`]): one that is a link fails the check by
+/// name, since a link could point out of the repository.
 ///
 /// The files are the ones the check covers less those `exclude_path` takes
 /// out, matched against the path from the root as phase 0 matches it.
 pub(super) fn hand_over(session: &mut Session<'_, '_, '_>) -> Option<Handed> {
     let root = session.context.root;
-    let config = read(session, &root.join(CONFIG), CONFIG, false)?;
-    let ignore = read(session, &root.join(".lycheeignore"), ".lycheeignore", true)?;
+    let config = read(session, CONFIG)?;
+    let ignore = read(session, ".lycheeignore")?;
     let handed = match lychee_config::hand_over(&config, &ignore) {
         Ok(handed) => handed,
         Err(reasons) => {
@@ -95,36 +95,29 @@ pub(super) fn hand_over(session: &mut Session<'_, '_, '_>) -> Option<Handed> {
     })
 }
 
-/// A file at the root as text, empty where there is none or, unless `strict`,
-/// where it is no regular file; [`None`] with a finding where it cannot be
-/// read, or where it is there but no regular file and `strict` holds.
-fn read(
-    session: &mut Session<'_, '_, '_>,
-    path: &Path,
-    name: &str,
-    strict: bool,
-) -> Option<String> {
-    let Ok(metadata) = fs::symlink_metadata(path) else {
-        return Some(String::new());
-    };
-    if !metadata.is_file() {
-        if !strict {
-            return Some(String::new());
-        }
-        session.log.error(
-            Some(name),
-            None,
-            "is a link or no regular file; the link check reads it only as it stands in the \
-             repository",
-        );
-        return None;
-    }
-    match fs::read_to_string(path) {
+/// A file at the root as text, empty where there is none; [`None`] with a
+/// finding where it cannot be read, or where it is there and
+/// [`crate::repository::plain_file`] refuses it: the link check reads it by
+/// name, so it is never taken as absent.
+fn read(session: &mut Session<'_, '_, '_>, name: &str) -> Option<String> {
+    let read = read_plain(session.context.root, name).and_then(|bytes| {
+        String::from_utf8(bytes).map_err(|_| {
+            NotRead::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "stream did not contain valid UTF-8",
+            ))
+        })
+    });
+    match read {
         Ok(text) => Some(text),
-        Err(error) => {
-            session
-                .log
-                .error(Some(name), None, &format!("cannot be read: {error}"));
+        Err(NotRead::Io(error)) if error.kind() == io::ErrorKind::NotFound => Some(String::new()),
+        Err(unread) => {
+            let message = if unread.refused() {
+                by_name(&unread)
+            } else {
+                format!("cannot be read: {unread}")
+            };
+            session.log.error(Some(name), None, &message);
             None
         }
     }
@@ -284,7 +277,7 @@ pub(super) fn check(
     command.current_dir(folder).args(&args);
     let ran = session.capture(command, "lychee");
     session.log.lines(&ran.text);
-    let report = fs::read_to_string(report).unwrap_or_default();
+    let report = super::written::text(&report).unwrap_or_default();
     session.log.lines(&report);
     let prefix = format!("{}/", lychee_root(session.context.root));
     for link in broken(&report) {

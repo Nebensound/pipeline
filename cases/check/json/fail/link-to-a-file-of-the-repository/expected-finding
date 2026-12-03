@@ -1,0 +1,4 @@
+# The file a link points to is checked once, under its own path.
+::error file=data.json,line=1,col=22::not valid JSON: key must be a string
+# The link itself is left out with a line in the log, and is no finding.
+linked.json is left out: it lies behind a link, or is one.*

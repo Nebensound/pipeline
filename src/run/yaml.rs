@@ -137,8 +137,7 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     let mut configuration = None;
     // Every other file that parses and names its schema or is assigned one,
     // with the reference it names and the schemas the declaration assigns; a
-    // linter's configuration is judged by its reader, and a file that is a
-    // link or lies behind one is not held.
+    // linter's configuration is judged by its reader.
     let mut naming = Vec::new();
     for file in &all {
         let Some(bytes) = session.contents(file) else {
@@ -152,18 +151,14 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
         if !found.is_empty() {
             parsed = false;
         } else if Some(*file) == dependabot {
-            // A link is not followed, so a configuration behind one is not
-            // held against the schema either.
-            if !schemas::linked(session, file) {
-                configuration = Some(bytes);
-            }
+            configuration = Some(bytes);
         } else if !schemas::is_configuration(session.context.register, file) {
             let text = String::from_utf8_lossy(&bytes);
             let text = text.trim_start_matches(super::BOM);
             let reference = schemas::yaml_reference(text).map(str::to_owned);
             let assigned =
                 schemas::assigned(session.context.assigned, session.context.register, file);
-            if (reference.is_some() || !assigned.is_empty()) && !schemas::linked(session, file) {
+            if reference.is_some() || !assigned.is_empty() {
                 naming.push((*file, reference, assigned, text.to_owned()));
             }
         }

@@ -1028,7 +1028,18 @@ GitHub Actions, so the result can differ from the gate's, which is the one that
 counts.` A workflow run's log does not get that line.
 
 It takes exactly the files `files` names for the check and the unit, and a
-pair the plan does not start is refused, as there. A repository with errors
+pair the plan does not start is refused, as there. A reading check opens a
+file of the repository only through one function,
+[`plain_file`](../src/repository.rs), the one the preparing job reads the
+declaration with: it refuses a path that is a symbolic link, lies behind one,
+or is no regular file. A file of the list it refuses is left out, with a line
+`<file> is left out: <why>` in the log, and is no finding; a file the check
+reads by name (`lychee.toml`, `.lycheeignore`, `.hadolint.yaml` or
+`.hadolint.yml`, a linter's configuration the tool reads) fails the check with
+a finding on it, and is never taken as absent. What a program writes into the
+folder of what `run` hands the programs is read back through
+[`src/run/written.rs`](../src/run/written.rs), and a test holds that the
+sources of the reading checks open a file no other way. A repository with errors
 gets nothing checked. It starts the programs the register names for the check,
 found as [for the other calls](#for-the-other-calls), with the flags that set
 their own ignore mechanisms aside, at the repository root, where the

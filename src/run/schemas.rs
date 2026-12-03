@@ -20,8 +20,9 @@
 //!   draft. An `[[exclude]]` entry takes a file out of being checked, not out
 //!   of being read, so an excluded file is a schema all the same.
 //!
-//! A file that is itself a link, or lies behind one, is not held. A schema
-//! many files name is prepared once per run of a check. A number is carried
+//! A file that is itself a link, or lies behind one, is not read by the
+//! check at all ([`crate::run()`]), so it is not held either. A schema many
+//! files name is prepared once per run of a check. A number is carried
 //! as [`carried`] carries it, and the place of a value is found by its JSON
 //! Pointer.
 //!
@@ -42,7 +43,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -58,9 +58,10 @@ use serde_json::{Value, json};
 use super::yaml::json_path;
 use super::{BOM, Finding, Session, has_extension};
 use crate::Register;
-pub use crate::assigned::{is_configuration, link_in};
+pub use crate::assigned::is_configuration;
 use crate::model::Assignment;
 use crate::path::RelativePath;
+use crate::repository::{NotRead, read_plain};
 
 /// How many steps of backtracking the pattern engine takes for one match
 /// before it gives up. A match it gives up on is a finding that names the
@@ -150,10 +151,8 @@ impl Schemas {
         let files: BTreeSet<String> = files.into_iter().map(str::to_owned).collect();
         let mut by_id: BTreeMap<String, Vec<(String, Value)>> = BTreeMap::new();
         for file in files.iter().filter(|file| has_extension(file, "json")) {
-            let found = link_in(root, file)
-                .is_none()
-                .then(|| fs::read(root.join(file)).ok())
-                .flatten()
+            let found = read_plain(root, file)
+                .ok()
                 .filter(|bytes| may_name(&String::from_utf8_lossy(bytes)))
                 .and_then(|bytes| serde_json::from_slice::<Value>(without_bom(&bytes)).ok())
                 .and_then(|value| Some((identifier(&value)?, value)));
@@ -404,13 +403,14 @@ impl Schemas {
                 "is not a file of the repository, and is not read".to_owned(),
             ));
         }
-        if let Some(link) = link_in(&self.root, path) {
-            return Err(problem(format!(
-                "goes through the link {link}, and links are not followed"
-            )));
-        }
-        let bytes = fs::read(self.root.join(path))
-            .map_err(|error| problem(format!("cannot be read: {error}")))?;
+        let bytes = read_plain(&self.root, path).map_err(|unread| {
+            problem(match unread {
+                NotRead::Link(link) => {
+                    format!("goes through the link {link}, and links are not followed")
+                }
+                other => format!("cannot be read: {other}"),
+            })
+        })?;
         serde_json::from_slice(without_bom(&bytes))
             .map_err(|error| problem(format!("is no JSON: {error}")))
     }
@@ -797,21 +797,6 @@ pub(super) fn collect(session: &mut Session<'_, '_, '_>) -> Arc<Schemas> {
         schemas.ids()
     ));
     Arc::new(schemas)
-}
-
-/// Whether `file` is a link or lies behind one, which says so in the log: it
-/// is not held against a schema, since links are not followed. What it
-/// points to is held under its own path, where that is a file of the
-/// repository.
-pub(super) fn linked(session: &mut Session<'_, '_, '_>, file: &str) -> bool {
-    let link = link_in(session.context.root, file);
-    if let Some(link) = &link {
-        session.log.line(&format!(
-            "{file} goes through the link {link}, so it is not held against a schema: links are \
-             not followed."
-        ));
-    }
-    link.is_some()
 }
 
 /// The schema files the declaration assigns to `file`, a path from the

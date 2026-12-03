@@ -3,7 +3,7 @@
 //! lead somewhere.
 
 use std::collections::BTreeSet;
-use std::fs;
+
 use std::path::Path;
 
 use serde::Deserialize;
@@ -162,7 +162,7 @@ fn markdownlint_run(
         .env("RESULTS", temp.join(RESULTS));
     let ran = session.capture(command, "markdownlint");
     session.log.lines(&ran.text);
-    let results = fs::read_to_string(temp.join(RESULTS)).unwrap_or_default();
+    let results = super::written::text(&temp.join(RESULTS)).unwrap_or_default();
     let results: Results = match serde_json::from_str(&results) {
         Ok(results) => results,
         Err(error) => {
