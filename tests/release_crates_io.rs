@@ -27,6 +27,7 @@ use nebensound_repo::console::Console;
 use nebensound_repo::history::Tag;
 use nebensound_repo::names::ComponentName;
 use nebensound_repo::path::RelativePath;
+use nebensound_repo::release::crate_file;
 use nebensound_repo::release::crates_io::{self, Registry, Wait};
 use nebensound_repo::release::{self, Declared, GitHub, Settings};
 use nebensound_repo::repository::Records;
@@ -403,6 +404,7 @@ fn declared(name: &str) -> Declared {
         produces: "crate".to_owned(),
         targets: Vec::new(),
         package: Some(name.to_owned()),
+        limit: Some(crate_file::Limits::RUN.file),
     }
 }
 
@@ -478,6 +480,7 @@ fn the_crates_go_up_in_the_order_they_require_each_other_between_the_drafts_and_
     assert_eq!(
         calls,
         [
+            "GET /github/repos/acme/crates/releases?per_page=100&page=1".to_owned(),
             environment.to_owned(),
             format!("{environment}/deployment-branch-policies?per_page=100&page=1"),
             "GET /index/3/a/app".to_owned(),
@@ -1656,4 +1659,89 @@ fn the_clock_of_the_computer_runs_from_its_first_reading() {
     let stepping = crates_io::Clock::stepping(Duration::from_mins(1));
     assert_eq!(stepping.elapsed(), Duration::ZERO);
     assert_eq!(stepping.elapsed(), Duration::from_mins(1));
+}
+
+#[test]
+fn a_unit_whose_release_is_published_asks_nothing_of_crates_io() {
+    let double = Double::new();
+    let handed = Handed::new();
+    let (units, _, _) = two(&handed);
+    for (id, tag) in [(1, "app-v1.0.0"), (2, "lib-v1.0.0")] {
+        double.state().releases.push(json!({
+            "id": id, "tag_name": tag, "draft": false, "upload_url": "x",
+        }));
+    }
+    let mut settings = double.settings(&handed);
+    settings.crates_io.token = None;
+
+    // The re-run of a finished run: its artifacts are still there, it holds
+    // no token, and it ends green without asking crates.io anything.
+    let (text, code) = stage(&units, &settings);
+
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        double
+            .calls()
+            .iter()
+            .all(|call| call == "GET /github/repos/acme/crates/releases?per_page=100&page=1"),
+        "{:?}",
+        double.calls()
+    );
+    assert!(text.contains(
+        "component lib: the release lib-v1.0.0 is published already, so nothing goes to crates.io."
+    ));
+}
+
+#[test]
+fn a_unit_whose_release_is_a_draft_goes_the_whole_way() {
+    let double = Double::new();
+    let handed = Handed::new();
+    let lib = handed.krate("lib", "lib", "1.0.0", "");
+    double.state().releases.push(json!({
+        "id": 1, "tag_name": "lib-v1.0.0", "draft": true, "upload_url": "x",
+        "html_url": "https://github.example/1", "immutable": true,
+    }));
+
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(puts(&double), 1);
+    assert!(lists(&double, &[("lib", &lib)]));
+    assert!(
+        double
+            .calls()
+            .iter()
+            .any(|call| call == "PATCH /github/repos/acme/crates/releases/1")
+    );
+}
+
+#[test]
+fn an_oversized_crate_is_refused_before_it_is_read() {
+    let double = Double::new();
+    let handed = Handed::new();
+    handed.file("lib", "1.0.0", "lib-1.0.0.crate", b"");
+    let file = handed
+        .path()
+        .join(format!("crate-lib@1.0.0@{HEAD}"))
+        .join("lib-1.0.0.crate");
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_len(crate_file::Limits::RUN.file + 1)
+        .unwrap();
+
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        errors(&text),
+        [format!(
+            "component lib: the archive {} is {} bytes, more than the {} it may be",
+            file.display(),
+            crate_file::Limits::RUN.file + 1,
+            crate_file::Limits::RUN.file
+        )
+        .as_str()]
+    );
 }

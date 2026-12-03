@@ -691,3 +691,14 @@ fn renamed_entries_special_kinds_and_absurd_sizes_are_refused() {
             .contains("is no TOML")
     );
 }
+
+#[test]
+fn a_backslash_in_a_path_is_refused() {
+    let mut entries = vec![file("case-lib-1.2.3/sub\\..\\Cargo.toml", "x")];
+    entries.extend(good());
+    assert_eq!(
+        refused(&entries),
+        "the crate holds \"case-lib-1.2.3/sub\\\\..\\\\Cargo.toml\", whose path holds a \
+         backslash, which a reader could take for a separator"
+    );
+}

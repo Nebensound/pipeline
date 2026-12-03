@@ -525,7 +525,7 @@ the first, data after the end of the archive other than the zeros that pad
 it, an entry that is no plain file (a link, a folder, a PAX global header, a
 sparse file), an entry outside `<name>-<version>/` or whose path, renamed by a
 long-name or PAX header or not, is absolute or holds an empty part, `.`, `..`,
-a control character or what is no UTF-8, two entries of one path, two
+a backslash, a control character or what is no UTF-8, two entries of one path, two
 manifests at the root whatever their capitals (`Cargo.toml` and
 `cargo.toml`), a missing `<name>-<version>/Cargo.toml`, one that is no TOML or
 names another package or version, and a readme the manifest names that the
@@ -544,9 +544,13 @@ Before anything is written, for every unit to release that publishes there:
 
 - a pre-release is not uploaded, and the summary says so: crates.io receives
   full releases from `main` only;
-- the artifact is there and of this version and commit, and holds a crate of
-  this version, as above; a unit whose release is published already takes
-  nothing;
+- a unit whose release is published already takes nothing from crates.io
+  and asks nothing of it, whether its artifact is still there or not: no
+  token, no environment, no call of the index. A release is published only
+  after its crate is in the index with its checksum, so a re-run of a finished
+  run ends green without a token;
+- the artifact is there and of this version and commit, no larger than 64 MiB
+  (refused before it is read), and holds a crate of this version, as above;
 - the crate is the unit's: its name, in the name of the file and in the
   manifest inside it, is the `package.name` of the unit's `Cargo.toml` at the
   commit of the run, read as data (no Cargo runs);

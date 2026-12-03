@@ -56,6 +56,9 @@ pub struct Declared {
     /// ([`super::crates_io::with_packages`]); [`None`] where that was not
     /// read or names none.
     pub package: Option<String>,
+    /// The largest archive it takes, in bytes, refused before it is read;
+    /// [`None`] for no bound.
+    pub limit: Option<u64>,
 }
 
 /// Every unit that publishes to [`TARGET`] and whose build the plan starts, in
@@ -93,6 +96,7 @@ pub fn declared_for(analysis: &Analysis, central: &Central, target: &str) -> Vec
                     produces: entry.produces.to_string(),
                     targets: entry.targets.keys().cloned().collect(),
                     package: None,
+                    limit: None,
                 })
         })
         .collect()
@@ -208,7 +212,7 @@ pub fn found(
                 unit.build
             ));
         } else {
-            match archive(name, path, *kind, target) {
+            match archive(name, path, *kind, target, unit.limit) {
                 Ok(found) => archives.push((target, found)),
                 Err(problem) => problems.push(problem),
             }
@@ -271,6 +275,7 @@ fn archive(
     path: &Path,
     kind: Option<fs::FileType>,
     target: Option<&str>,
+    limit: Option<u64>,
 ) -> Result<Archive, String> {
     let not_one = |what: &str| {
         format!(
@@ -305,6 +310,16 @@ fn archive(
         return Err(format!(
             "the artifact {name} holds {asset}, whose name does not name {target}"
         ));
+    }
+    // Refused before it is read through, where the target bounds it.
+    if let Some(limit) = limit {
+        let size = fs::metadata(file).map_or(0, |metadata| metadata.len());
+        if size > limit {
+            return Err(format!(
+                "the archive {} is {size} bytes, more than the {limit} it may be",
+                file.display()
+            ));
+        }
     }
     let sha256 = streamed_sha256(file)
         .map_err(|error| format!("the archive {} cannot be read: {error}", file.display()))?;

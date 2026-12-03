@@ -13,9 +13,11 @@
 //!
 //! - a pre-release is not uploaded, and the stage says so: crates.io receives
 //!   full releases from `main` only;
+//! - a unit whose release is published already takes nothing from crates.io
+//!   and asks nothing of it: a release is published only after its crate is
+//!   in the index with its checksum;
 //! - the artifact of its build is there, of this version and this commit, and
-//!   holds a crate of this version (unless its release is published already:
-//!   then it takes nothing, as with `release-assets`), whose name is the
+//!   holds a crate of this version, whose name is the
 //!   `package.name` of the unit's `Cargo.toml` at the commit ([`with_packages`])
 //!   and a valid name of a crate;
 //! - the token is there;
@@ -354,13 +356,15 @@ impl Registry {
 /// `Cargo.toml` at the commit at hand, read as data through `read` (no Cargo
 /// runs): the name its crate has to carry. A manifest that cannot be read, is
 /// no TOML or names no package leaves it [`None`], and the stage refuses the
-/// crate by name.
+/// crate by name. Each takes a crate no larger than the [`crate_file::Limits`]
+/// of a run allow, refused before it is read.
 #[must_use]
 pub fn with_packages(
     mut units: Vec<Declared>,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<Declared> {
     for unit in &mut units {
+        unit.limit = Some(crate_file::Limits::RUN.file);
         unit.package = read(&unit.path.join("Cargo.toml").to_string())
             .and_then(|text| text.parse::<toml::Table>().ok())
             .and_then(|manifest| {
@@ -427,42 +431,45 @@ pub(super) fn prepare(
 ) -> Result<Option<Vec<Upload>>, String> {
     let mut problems = Vec::new();
     let mut read = Vec::new();
-    let mut refusals = Vec::new();
+    let mut publishing = Vec::new();
     for unit in releases {
         let Some(declared) = given.declared.iter().find(|each| each.name == unit.name) else {
             continue;
         };
-        let label = unit.name.to_string();
-        let version = unit.version.to_string();
         if unit.version.is_pre() {
             report.say(&format!(
-                "{label}: {version} is a pre-release, and crates.io receives full releases from \
-                 main only, so it is not uploaded."
+                "{}: {} is a pre-release, and crates.io receives full releases from main only, \
+                 so it is not uploaded.",
+                unit.name, unit.version
             ));
             continue;
         }
-        let owned = crates_of(declared, &version, given);
-        match owned {
-            Ok(crates) => read.extend(crates.into_iter().map(|krate| (label.clone(), krate))),
-            Err(found) => refusals.push((*unit, found)),
-        }
+        publishing.push((*unit, declared));
     }
-    if !refusals.is_empty() {
-        let existing = given.github.releases()?;
-        for (unit, found) in refusals {
-            let label = &unit.name;
-            if published(&existing, &unit.tag) {
-                report.line(&format!(
-                    "{label}: the release {} is published already, so nothing goes to crates.io.",
-                    unit.tag
-                ));
-                continue;
-            }
-            problems.extend(
+    // A release is published only after its crate is in the index with its
+    // checksum, so a unit whose release is published takes nothing from
+    // crates.io and asks nothing of it.
+    let existing = if publishing.is_empty() {
+        Vec::new()
+    } else {
+        given.github.releases()?
+    };
+    for (unit, declared) in publishing {
+        let label = unit.name.to_string();
+        if published(&existing, &unit.tag) {
+            report.line(&format!(
+                "{label}: the release {} is published already, so nothing goes to crates.io.",
+                unit.tag
+            ));
+            continue;
+        }
+        match crates_of(declared, &unit.version.to_string(), given) {
+            Ok(crates) => read.extend(crates.into_iter().map(|krate| (label.clone(), krate))),
+            Err(found) => problems.extend(
                 found
                     .into_iter()
                     .map(|problem| format!("{label}: {problem}")),
-            );
+            ),
         }
     }
     if read.is_empty() && problems.is_empty() {

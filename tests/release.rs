@@ -2222,6 +2222,7 @@ fn the_units_that_take_archives_are_those_that_publish_them_and_build() {
             produces: "executable".to_owned(),
             targets: TARGETS.iter().map(|target| (*target).to_owned()).collect(),
             package: None,
+            limit: None,
         }]
     );
     assert!(declared(QUIET, &[]).is_empty());
@@ -2241,6 +2242,7 @@ fn a_build_without_targets_hands_on_one_archive() {
         produces: "document".to_owned(),
         targets: Vec::new(),
         package: None,
+        limit: None,
     };
     let handed = Handed::new();
     let folder = handed.path();

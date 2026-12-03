@@ -16,7 +16,8 @@
 //! - it is no gzip-compressed tar;
 //! - an entry is no plain file: a link, a folder or anything else;
 //! - an entry lies outside `<name>-<version>/`, or its path is absolute, holds
-//!   an empty part, `.`, `..` or a control character, or is no UTF-8;
+//!   an empty part, `.`, `..`, a backslash or a control character, or is no
+//!   UTF-8;
 //! - two entries carry the same path, or two entries at the root are named
 //!   `Cargo.toml` in any capitals;
 //! - data follows the end of the archive (other than the zeros that pad it),
@@ -205,6 +206,13 @@ fn walk(
         let raw = entry.path_bytes().into_owned();
         let path = String::from_utf8(raw)
             .map_err(|_| "holds an entry whose path is no UTF-8".to_owned())?;
+        // A reader on Windows takes a backslash for a separator.
+        if path.contains('\\') {
+            return Err(format!(
+                "holds {path:?}, whose path holds a backslash, which a reader could take for a \
+                 separator"
+            ));
+        }
         let kind = entry.header().entry_type();
         if kind.is_symlink() || kind.is_hard_link() {
             return Err(format!("holds {path:?}, which is a link"));
