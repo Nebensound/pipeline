@@ -1166,3 +1166,25 @@ fn the_kinds_say_what_they_take() {
         BTreeMap::new()
     );
 }
+
+#[test]
+fn a_file_nested_deeper_than_the_tool_reads_is_not_read() {
+    let deep = 100_000;
+    let nested = format!(
+        "{{\"overrides\": {}{}}}",
+        "[".repeat(deep),
+        "]".repeat(deep)
+    );
+    for file in [".prettierrc.json", ".prettierrc.json5", ".prettierrc.yaml"] {
+        let (handed, problems) = handed(&[(file, &nested)]);
+
+        assert!(handed.file.is_none(), "{file}");
+        assert_eq!(problems.len(), 1, "{file}: {problems:?}");
+        assert!(
+            problems[0]
+                .message
+                .contains("128 collections inside one another, and the tool reads at most 127"),
+            "{file}: {problems:?}"
+        );
+    }
+}

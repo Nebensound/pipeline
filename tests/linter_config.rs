@@ -686,3 +686,29 @@ fn only_a_value_of_json_reads_as_a_written_value() {
 
     assert!(error.to_string().contains("a value of JSON"), "{error}");
 }
+
+#[test]
+fn a_file_nested_deeper_than_the_tool_reads_hands_nothing_over() {
+    let deep = 100_000;
+    for (file, source) in [
+        (
+            ".markdownlint.json",
+            format!("{{\"MD013\": {}{}}}", "[".repeat(deep), "]".repeat(deep)),
+        ),
+        (
+            ".markdownlint.yaml",
+            format!("MD013: {}{}\n", "[".repeat(deep), "]".repeat(deep)),
+        ),
+    ] {
+        let (handed, problems) = handed(&[(file, &source)]);
+
+        assert!(handed.rules.is_empty(), "{file}");
+        assert!(
+            messages(&problems)[0].starts_with(&format!(
+                "{file}: cannot be read, so nothing of it is handed to markdownlint: 128 \
+                 collections inside one another, and the tool reads at most 127"
+            )),
+            "{problems:?}"
+        );
+    }
+}

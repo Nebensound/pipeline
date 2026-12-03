@@ -199,6 +199,10 @@ name              = "run_schemas"
 required-features = ["program"]
 
 [[test]]
+name              = "nesting"
+required-features = ["program"]
+
+[[test]]
 name              = "setup"
 required-features = ["program"]
 

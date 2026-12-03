@@ -644,3 +644,20 @@ fn a_policy_dependabot_would_not_take_does_not_read() {
     let error = Central::parse(BUILTIN_REGISTER, "[repo\n").expect_err("no TOML");
     assert!(matches!(error, CentralError::Defaults(_)), "{error}");
 }
+
+#[test]
+fn a_configuration_nested_deeper_than_the_tool_reads_cannot_be_read() {
+    let deep = 100_000;
+    let nested = format!("updates: {}{}\n", "[".repeat(deep), "]".repeat(deep));
+
+    let found = findings_for(&[(".github/dependabot.yml", Ok(&nested))]);
+
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].message.contains(
+            "cannot be read (128 collections inside one another, and the tool reads at most 127 at"
+        ),
+        "{}",
+        found[0]
+    );
+}

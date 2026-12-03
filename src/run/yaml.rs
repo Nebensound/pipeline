@@ -17,13 +17,14 @@ use std::fmt::Write as _;
 
 use jsonschema::paths::{Location, LocationSegment};
 use serde::Deserialize;
+use yaml_rust2::Yaml;
 use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser};
 use yaml_rust2::scanner::{Marker, ScanError};
 use yaml_rust2::yaml::Hash;
-use yaml_rust2::{Yaml, YamlLoader};
 
 use super::schemas::{self, Document};
 use super::{Finding, Session, Tool};
+use crate::nesting;
 use crate::setup::find;
 
 /// The schema the Dependabot configuration is held against: the
@@ -200,9 +201,10 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
 /// A value a merge key brings in, or an alias stands for, has no place of
 /// its own: a finding about it names the file and the JSON path alone.
 fn documents(text: &str) -> Result<Vec<Document>, Finding> {
-    let loaded = YamlLoader::load_from_str(text).map_err(|error| broken(text, &error))?;
+    let loaded = nesting::load_yaml(text).map_err(|error| broken(text, &error))?;
     let mut reader = Reader::default();
-    // The text parses: the loader just read it.
+    // The text parses and stays within the limit on nesting: the loader just
+    // read it.
     let _ = Parser::new_from_str(text).load(&mut reader, true);
     let mut places = reader.documents.into_iter();
     let mut documents: Vec<Document> = loaded
@@ -458,6 +460,10 @@ pub fn is_workflow(file: &str) -> bool {
 /// syntax error or an alias that names no anchor declared before it in its
 /// document. Empty when the file is valid YAML. A file of several documents
 /// is read whole.
+///
+/// A file that opens [`nesting::LIMIT`] collections inside one another is
+/// that one finding, at the place of the last, counted before the parser
+/// reads the file by recursion; one broken before that is its error.
 #[must_use]
 pub fn findings(bytes: &[u8]) -> Vec<Finding> {
     let text = match super::utf8(bytes, "YAML") {
@@ -465,7 +471,8 @@ pub fn findings(bytes: &[u8]) -> Vec<Finding> {
         Err(finding) => return vec![finding],
     };
     let mut reader = Reader::default();
-    let parsed = Parser::new_from_str(text).load(&mut reader, true);
+    let parsed =
+        nesting::yaml(text).and_then(|()| Parser::new_from_str(text).load(&mut reader, true));
     let mut found = reader.found;
     if let Err(error) = parsed {
         found.push(broken(text, &error));
@@ -474,10 +481,15 @@ pub fn findings(bytes: &[u8]) -> Vec<Finding> {
 }
 
 /// The finding of an error that stopped the parser in `text`, at its line
-/// and column. An alias that names no anchor is named.
+/// and column. An alias that names no anchor is named, and a file that opens
+/// [`nesting::LIMIT`] collections inside one another is valid YAML the tool
+/// does not read.
 fn broken(text: &str, error: &ScanError) -> Finding {
     let mark = *error.marker();
-    let message = if error.info() == "while parsing node, found unknown anchor" {
+    let refused = nesting::refused();
+    let message = if error.info() == refused {
+        refused
+    } else if error.info() == "while parsing node, found unknown anchor" {
         // The parser counts its places in characters.
         let alias: String = text
             .chars()

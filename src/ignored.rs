@@ -80,6 +80,7 @@ use crate::Analysis;
 use crate::annotate::Coverage;
 use crate::finding::{Finding, Rule};
 use crate::lychee_config;
+use crate::nesting;
 use crate::path::RelativePath;
 use crate::register::Register;
 use crate::ruff_config::{self, Next};
@@ -89,7 +90,7 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use regex::RegexSet;
 use serde::Deserialize;
 use toml::Value;
-use yaml_rust2::{Yaml, YamlLoader};
+use yaml_rust2::Yaml;
 
 /// A tool a building block runs that has a way of its own to leave files out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -676,14 +677,13 @@ fn markdownlint(ignores: Vec<String>, base: &RelativePath) -> Result<Option<Matc
 
 fn markdownlint_jsonc(source: &str, base: &RelativePath) -> Result<Option<Matcher>, String> {
     let options: Markdownlint =
-        jsonc_parser::parse_to_serde_value(source, &jsonc_parser::ParseOptions::default())
-            .map_err(text)?;
+        nesting::read_jsonc_as(source, &jsonc_parser::ParseOptions::default()).map_err(text)?;
     markdownlint(options.ignores, base)
 }
 
 /// The first document of a YAML file; an empty file is an empty mapping.
 fn yaml(source: &str) -> Result<Yaml, String> {
-    let documents = YamlLoader::load_from_str(source).map_err(text)?;
+    let documents = nesting::load_yaml(source).map_err(text)?;
     Ok(documents.into_iter().next().unwrap_or(Yaml::BadValue))
 }
 
@@ -992,8 +992,7 @@ fn pyright_paths(entries: Option<Vec<String>>) -> Result<Option<Globs>, String> 
 
 fn pyright_json(source: &str, base: &RelativePath) -> Result<Option<Matcher>, String> {
     let config: Option<Pyright> =
-        jsonc_parser::parse_to_serde_value(source, &jsonc_parser::ParseOptions::default())
-            .map_err(text)?;
+        nesting::read_jsonc_as(source, &jsonc_parser::ParseOptions::default()).map_err(text)?;
     config.map_or(Ok(None), |config| pyright(config, base))
 }
 

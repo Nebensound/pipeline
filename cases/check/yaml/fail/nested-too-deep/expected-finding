@@ -1,0 +1,5 @@
+::error file=block.yaml,line=1,col=255::128 collections inside one another, and the tool reads at most 127
+::error file=duplicate-key.yaml,line=2,col=1::the key "name" stands twice in this mapping: a mapping holds each key once
+::error file=flow.yaml,line=1,col=128::128 collections inside one another, and the tool reads at most 127
+::error file=one-level-too-deep.yaml,line=1,col=255::128 collections inside one another, and the tool reads at most 127
+::error file=through-an-alias.yaml,line=2,col=31::128 collections inside one another, and the tool reads at most 127
