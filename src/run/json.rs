@@ -20,7 +20,7 @@ use serde_json::Value;
 use super::schemas::{self, Schemas};
 use super::{BOM, Session, Tool, has_extension, is_lockfile};
 use crate::linter_config::prettier::JSON5;
-use crate::nesting;
+use crate::nesting::{self, Unread};
 
 /// What the JSONC parser accepts beyond strict JSON, as jsonc.org defines
 /// JSONC: `//` and `/* */` comments, and trailing commas, which the
@@ -138,9 +138,9 @@ fn held(
 /// document either. [`None`] when the file is that.
 ///
 /// The reader reads the file in a loop of its own, without its limit on
-/// nesting, so a file it reads is then counted ([`nesting::json`]): one
-/// nested deeper than [`nesting::LIMIT`] levels is that finding, at the place
-/// where the limit is passed.
+/// nesting, so a file it reads is then counted ([`nesting::json`]): one that
+/// opens [`nesting::LIMIT`] collections inside one another is that finding,
+/// at the place of the last. A file it stops at is its error.
 #[must_use]
 pub fn strict_finding(bytes: &[u8]) -> Option<super::Finding> {
     let bytes = bytes.strip_prefix(BOM.as_bytes()).unwrap_or(bytes);
@@ -187,20 +187,15 @@ pub fn json5_finding(bytes: &[u8]) -> Option<super::Finding> {
 }
 
 /// The `format` that `options` read, holding exactly one value. [`None`] when
-/// the file is that. A file nested deeper than [`nesting::LIMIT`] levels is
-/// that finding, counted before the file is parsed.
+/// the file is that. A file that opens [`nesting::LIMIT`] collections inside
+/// one another is that finding, at the place of the last, unless it is
+/// broken before that ([`nesting::read_jsonc`]).
 fn lenient_finding(bytes: &[u8], options: &ParseOptions, format: &str) -> Option<super::Finding> {
     let text = match super::utf8(bytes, format) {
         Ok(text) => text,
         Err(finding) => return Some(finding),
     };
-    if let Err(deep) = nesting::jsonc(text, options) {
-        return Some(super::Finding {
-            position: Some((deep.line, deep.column)),
-            message: nesting::refused(),
-        });
-    }
-    match jsonc_parser::parse_to_value(text, options) {
+    match nesting::read_jsonc(text, options) {
         Ok(Some(_)) => None,
         Ok(None) => Some(super::Finding {
             position: None,
@@ -208,7 +203,11 @@ fn lenient_finding(bytes: &[u8], options: &ParseOptions, format: &str) -> Option
                 "not valid {format}: the file holds no value, a {format} document is exactly one"
             ),
         }),
-        Err(error) => Some(super::Finding {
+        Err(Unread::TooDeep(deep)) => Some(super::Finding {
+            position: Some((deep.line, deep.column)),
+            message: nesting::refused(),
+        }),
+        Err(Unread::Broken(error)) => Some(super::Finding {
             position: Some((error.line_display(), error.column_display())),
             message: format!("not valid {format}: {}", error.kind()),
         }),

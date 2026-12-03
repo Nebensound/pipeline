@@ -705,8 +705,8 @@ fn a_file_nested_deeper_than_the_tool_reads_hands_nothing_over() {
         assert!(handed.rules.is_empty(), "{file}");
         assert!(
             messages(&problems)[0].starts_with(&format!(
-                "{file}: cannot be read, so nothing of it is handed to markdownlint: nested \
-                 deeper than 128 levels, the most the tool reads"
+                "{file}: cannot be read, so nothing of it is handed to markdownlint: 128 \
+                 collections inside one another, and the tool reads at most 127"
             )),
             "{problems:?}"
         );

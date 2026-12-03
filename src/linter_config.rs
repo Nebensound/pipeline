@@ -207,11 +207,8 @@ impl<'de> Visitor<'de> for WrittenVisitor {
 /// Where the file does not read, with the parser's words.
 pub(crate) fn parse(format: Format, source: &str) -> Result<Written, String> {
     match format {
-        Format::Jsonc => {
-            let read = jsonc_parser::ParseOptions::default();
-            nesting::jsonc(source, &read).map_err(|deep| deep.to_string())?;
-            jsonc_parser::parse_to_serde_value(source, &read).map_err(|error| error.to_string())
-        }
+        Format::Jsonc => nesting::read_jsonc_as(source, &jsonc_parser::ParseOptions::default())
+            .map_err(|unread| unread.to_string()),
         Format::Yaml | Format::Script => {
             let documents = nesting::load_yaml(source).map_err(|error| error.to_string())?;
             Ok(documents

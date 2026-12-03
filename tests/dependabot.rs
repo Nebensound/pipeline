@@ -654,9 +654,9 @@ fn a_configuration_nested_deeper_than_the_tool_reads_cannot_be_read() {
 
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
-        found[0]
-            .message
-            .contains("cannot be read (nested deeper than 128 levels, the most the tool reads at"),
+        found[0].message.contains(
+            "cannot be read (128 collections inside one another, and the tool reads at most 127 at"
+        ),
         "{}",
         found[0]
     );

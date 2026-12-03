@@ -1,52 +1,60 @@
-//! How deep a value of YAML or JSON that the tool reads may be nested: one
-//! limit, [`LIMIT`], for every file of the repository the tool reads as YAML
-//! or JSON, held while the file is read and before a value of it is built.
+//! How many collections a file of YAML or JSON that the tool reads may hold
+//! inside one another: one limit, [`LIMIT`], for every file of the
+//! repository the tool reads as YAML or JSON, held while the file is read.
 //!
 //! The files of a pull request nobody has reviewed yet are hostile input. The
 //! readers the tool links build a value by recursion, and the tool walks it
 //! by recursion too (to JSON, through merge keys, for the places of its
 //! values), and so does dropping it. A file nested deep enough would run each
-//! of them out of stack. Behind the limit, every such walk meets a value of
-//! at most [`LIMIT`] levels.
+//! of them out of stack. Behind the limit, every such walk meets at most 127
+//! collections inside one another.
 //!
 //! The limit is the one `serde_json` holds by default, and it stays switched
 //! on: where the tool reads strict JSON into a value, the reader refuses such
 //! a file by itself. YAML is counted on the parser's events, which it hands
-//! out one by one, before the loader, which recurses, reads the file; JSON
-//! with comments and JSON5 on the tokens of the scanner, before the parser,
-//! which recurses as well and holds a limit of its own far above this one;
-//! and the strict JSON the JSON check reads without building a value, which
-//! `serde_json` does without its limit, on its bytes ([`json`]).
+//! out one by one, before the loader, which recurses, reads the file. JSON
+//! with comments and JSON5 is parsed first, by a parser that holds a limit of
+//! its own far above this one, and then counted on the scanner's tokens
+//! ([`read_jsonc`]). The strict JSON the JSON check reads without building a
+//! value, which `serde_json` does without its limit, is counted on its bytes
+//! once it parses ([`json`]). A file that is broken before it opens the
+//! collection that passes the limit gets the reader's error.
 
 use std::collections::BTreeMap;
 
+use jsonc_parser::errors::{ParseError, ParseErrorKind};
 use jsonc_parser::tokens::Token;
-use jsonc_parser::{ParseOptions, Scanner, ScannerOptions};
+use jsonc_parser::{JsonValue, ParseOptions, Scanner, ScannerOptions};
+use serde::de::DeserializeOwned;
 use yaml_rust2::parser::{Event, Parser};
 use yaml_rust2::scanner::{Marker, ScanError};
 use yaml_rust2::{Yaml, YamlLoader};
 
-/// The most levels a value may lie deep: the document is the first level,
-/// and each collection puts what it holds one level deeper. So a file may
-/// nest at most 127 collections inside one another, and the 128th is
-/// refused where it starts, even an empty one, as `serde_json` refuses it.
+/// How many collections (lists or mappings, arrays or objects) inside one
+/// another a file is refused at: 127 may lie inside one another, and a file
+/// that opens a 128th inside them is refused where it opens, an empty one as
+/// well, as `serde_json` refuses it by default.
 pub const LIMIT: usize = 128;
 
-/// What the tool says of a file nested deeper than [`LIMIT`] levels, at the
-/// place where the limit is passed.
+/// What the tool says of a file that opens [`LIMIT`] collections inside one
+/// another, at the place where it opens the last of them.
 #[must_use]
 pub fn refused() -> String {
-    format!("nested deeper than {LIMIT} levels, the most the tool reads")
+    format!(
+        "{LIMIT} collections inside one another, and the tool reads at most {}",
+        LIMIT - 1
+    )
 }
 
-/// Whether a YAML text stays within [`LIMIT`]: block and flow collections
+/// Whether a YAML text stays below [`LIMIT`]: block and flow collections
 /// count alike, and so does the value an alias stands for, as deep as the
 /// node its anchor names. The refusal is an error at the place of the
 /// collection or the alias that passes the limit, whose text is
 /// [`refused`].
 ///
-/// A text that does not parse stays within the limit up to where the parser
-/// stops; the reader that loads it names the error.
+/// A text that does not parse is counted up to where the parser stops; a
+/// text broken before it passes the limit stays below it, and the reader
+/// that loads it names the error.
 ///
 /// # Errors
 ///
@@ -58,13 +66,14 @@ pub fn yaml(text: &str) -> Result<(), ScanError> {
         // one another, and looks ahead along a line for a key before it hands
         // the parser a token: on a line that opens more, it stops before the
         // parser sees the first. The text before where it stopped opens them
-        // all, so it passes this limit, and shows where.
+        // all, so it passes this limit and shows where, unless it is broken
+        // before that.
         Err(error) if error.info() == FLOW_LIMIT => {
             let before: String = text.chars().take(error.marker().index()).collect();
-            Err(counted(&before)
+            counted(&before)
                 .err()
                 .filter(|deep| deep.info() == refused())
-                .unwrap_or(ScanError::new_string(*error.marker(), refused())))
+                .map_or(Ok(()), Err)
         }
         _ => Ok(()),
     }
@@ -75,7 +84,7 @@ pub fn yaml(text: &str) -> Result<(), ScanError> {
 const FLOW_LIMIT: &str = "recursion limit exceeded";
 
 /// The collections of a YAML text counted on the parser's events, one by
-/// one: the refusal where they pass [`LIMIT`], or the error the parser stops
+/// one: the refusal where they reach [`LIMIT`], or the error the parser stops
 /// at.
 fn counted(text: &str) -> Result<(), ScanError> {
     let mut parser = Parser::new_from_str(text);
@@ -125,7 +134,7 @@ fn counted(text: &str) -> Result<(), ScanError> {
 }
 
 /// The refusal of `depth` collections inside one another, at `mark`, where
-/// they are more than [`LIMIT`] allows.
+/// they reach [`LIMIT`].
 fn too_deep(depth: usize, mark: Marker) -> Result<(), ScanError> {
     if depth < LIMIT {
         Ok(())
@@ -135,7 +144,7 @@ fn too_deep(depth: usize, mark: Marker) -> Result<(), ScanError> {
 }
 
 /// Every document of a YAML text, as `yaml-rust2` loads it, once the text
-/// stays within [`LIMIT`] ([`yaml`]).
+/// stays below [`LIMIT`] ([`yaml`]).
 ///
 /// # Errors
 ///
@@ -145,11 +154,15 @@ pub fn load_yaml(text: &str) -> Result<Vec<Yaml>, ScanError> {
     YamlLoader::load_from_str(text)
 }
 
-/// Whether a text of strict JSON stays within [`LIMIT`], counted on its
+/// Whether a text of strict JSON stays below [`LIMIT`], counted on its
 /// bytes: every `[` and `{` outside a string. The reader of strict JSON reads
 /// it in a loop of its own, without its limit, so the count is the tool's;
 /// it is meant for a text that reader read, and counts its columns in bytes,
 /// as that reader does.
+///
+/// It counts bytes, not the tokens of the scanner [`read_jsonc`] counts on,
+/// since that scanner reads text only, and the reader of strict JSON passes
+/// a string that holds bytes that are no UTF-8.
 ///
 /// # Errors
 ///
@@ -192,14 +205,15 @@ pub fn json(bytes: &[u8]) -> Result<(), TooDeep> {
     Ok(())
 }
 
-/// Where a JSON value nested deeper than [`LIMIT`] levels starts in a text
-/// read with `options`, as line and column from 1. Every reader of the tool
-/// that takes comments or JSON5 counts with it before it parses.
+/// Where a text of JSON opens the collection that reaches [`LIMIT`], as line
+/// and column from 1. The column counts as the reader of the text counts it
+/// for its own errors: in bytes for strict JSON ([`json`]), in characters for
+/// JSON with comments and JSON5 ([`read_jsonc`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooDeep {
     /// The line, from 1.
     pub line: usize,
-    /// The column, from 1, in characters.
+    /// The column, from 1.
     pub column: usize,
 }
 
@@ -215,15 +229,70 @@ impl std::fmt::Display for TooDeep {
     }
 }
 
-/// Whether a text of JSON with comments or of JSON5, read with `options`,
-/// stays within [`LIMIT`], counted on the scanner's tokens. A text the
-/// scanner stops at stays within the limit up to there; the parser names
-/// the error.
+/// Why a text of JSON with comments or of JSON5 is not read.
+#[derive(Debug)]
+pub enum Unread {
+    /// It reaches [`LIMIT`], at this place.
+    TooDeep(TooDeep),
+    /// It is broken before that: the parser's error.
+    Broken(ParseError),
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooDeep(deep) => deep.fmt(formatter),
+            Self::Broken(error) => error.fmt(formatter),
+        }
+    }
+}
+
+/// The value of a text of JSON with comments or of JSON5, read with
+/// `options`, once it stays below [`LIMIT`]; [`None`] for a text that holds
+/// none.
+///
+/// The parser reads first, and holds a limit of its own, 512 collections
+/// inside one another, where it stops without running out of stack. A text
+/// it reads, or stops at for that limit, is then counted on the scanner's
+/// tokens, so that the refusal stands where the text reaches this limit. A
+/// text it stops at for anything else is broken before it is that deep, and
+/// the parser's error is why it is not read.
 ///
 /// # Errors
 ///
-/// The place of the collection that passes the limit.
-pub fn jsonc(text: &str, options: &ParseOptions) -> Result<(), TooDeep> {
+/// The place where the text reaches the limit, or the parser's error.
+pub fn read_jsonc<'t>(
+    text: &'t str,
+    options: &ParseOptions,
+) -> Result<Option<JsonValue<'t>>, Unread> {
+    match jsonc_parser::parse_to_value(text, options) {
+        Ok(value) => counted_jsonc(text, options)
+            .map(|()| value)
+            .map_err(Unread::TooDeep),
+        Err(error) if matches!(error.kind(), ParseErrorKind::NestingDepthExceeded) => {
+            Err(counted_jsonc(text, options)
+                .err()
+                .map_or(Unread::Broken(error), Unread::TooDeep))
+        }
+        Err(error) => Err(Unread::Broken(error)),
+    }
+}
+
+/// The value of a text of JSON with comments or of JSON5, read with
+/// `options` into `T` once [`read_jsonc`] reads it.
+///
+/// # Errors
+///
+/// The place where the text reaches the limit, or the parser's error, also
+/// for a value that is no `T`.
+pub fn read_jsonc_as<T: DeserializeOwned>(text: &str, options: &ParseOptions) -> Result<T, Unread> {
+    read_jsonc(text, options)?;
+    jsonc_parser::parse_to_serde_value(text, options).map_err(Unread::Broken)
+}
+
+/// Whether a text the parser of JSON with comments read, or stopped at for
+/// its own limit, stays below [`LIMIT`], counted on the scanner's tokens.
+fn counted_jsonc(text: &str, options: &ParseOptions) -> Result<(), TooDeep> {
     let mut scanner = Scanner::new(
         text,
         &ScannerOptions {

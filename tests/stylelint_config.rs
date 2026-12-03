@@ -1244,7 +1244,7 @@ fn a_file_nested_deeper_than_the_tool_reads_is_not_read() {
         (".stylelintrc.json", "recursion limit exceeded"),
         (
             ".stylelintrc.yaml",
-            "nested deeper than 128 levels, the most the tool reads",
+            "128 collections inside one another, and the tool reads at most 127",
         ),
     ] {
         let (handed, problems) = configured(&[(file, &nested)]);

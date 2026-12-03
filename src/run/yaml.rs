@@ -461,9 +461,9 @@ pub fn is_workflow(file: &str) -> bool {
 /// document. Empty when the file is valid YAML. A file of several documents
 /// is read whole.
 ///
-/// A file nested deeper than [`nesting::LIMIT`] levels is that one finding,
-/// at the place where the limit is passed, counted before the parser reads
-/// the file by recursion.
+/// A file that opens [`nesting::LIMIT`] collections inside one another is
+/// that one finding, at the place of the last, counted before the parser
+/// reads the file by recursion; one broken before that is its error.
 #[must_use]
 pub fn findings(bytes: &[u8]) -> Vec<Finding> {
     let text = match super::utf8(bytes, "YAML") {
@@ -481,8 +481,9 @@ pub fn findings(bytes: &[u8]) -> Vec<Finding> {
 }
 
 /// The finding of an error that stopped the parser in `text`, at its line
-/// and column. An alias that names no anchor is named, and a file nested
-/// deeper than [`nesting::LIMIT`] levels is valid YAML the tool does not read.
+/// and column. An alias that names no anchor is named, and a file that opens
+/// [`nesting::LIMIT`] collections inside one another is valid YAML the tool
+/// does not read.
 fn broken(text: &str, error: &ScanError) -> Finding {
     let mark = *error.marker();
     let refused = nesting::refused();

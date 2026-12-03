@@ -1,8 +1,8 @@
-//! The one limit on how deep a YAML or a JSON value the tool reads may be
-//! nested: held by the YAML and the JSON check, and by every other reader of
-//! the tool, on files far deeper than any real one, without running out of
-//! stack. The tests run on the test threads' stack, which is smaller than the
-//! program's.
+//! The one limit on how many collections a YAML or a JSON file the tool
+//! reads may hold inside one another: held by the YAML and the JSON check,
+//! and by every other reader of the tool, on files far deeper than any real
+//! one, without running out of stack. The tests run on the test threads'
+//! stack, which is smaller than the program's.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -57,7 +57,7 @@ fn the_limit_is_the_one_serde_json_holds() {
     );
     assert_eq!(
         nesting::refused(),
-        "nested deeper than 128 levels, the most the tool reads"
+        "128 collections inside one another, and the tool reads at most 127"
     );
 }
 
@@ -186,6 +186,30 @@ fn a_yaml_file_that_does_not_parse_is_named_by_the_parser_within_the_limit() {
 }
 
 #[test]
+fn a_yaml_file_broken_before_it_is_that_deep_gets_the_parser_s_error() {
+    for text in [
+        // In a block, and on a line the scanner reads ahead along, past its
+        // own limit of 255 flow collections.
+        format!("a: b: c\n{}", block(DEEP)),
+        format!("[a]]{}", "[".repeat(DEEP)),
+        format!("{{a: b: c}} {}", "[".repeat(DEEP)),
+    ] {
+        assert!(nesting::yaml(&text).is_ok(), "{text:.20}");
+        let found = yaml::findings(text.as_bytes());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].message.starts_with("not valid YAML: "),
+            "{found:?}"
+        );
+        assert_eq!(
+            found[0].position.map(|(line, _)| line),
+            Some(1),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
 fn a_json_file_as_deep_as_the_limit_allows_is_read_and_one_level_deeper_is_refused() {
     let text = flow(LIMIT - 1);
     assert_eq!(json::strict_finding(text.as_bytes()), None);
@@ -234,31 +258,66 @@ fn a_json_file_nested_far_too_deep_is_one_finding_and_no_crash() {
 }
 
 #[test]
-fn brackets_in_a_string_or_a_comment_and_a_text_the_scanner_stops_at_are_not_counted() {
-    let options = jsonc_parser::ParseOptions::default();
+fn brackets_in_a_string_or_a_comment_are_not_counted() {
     let quoted = format!(
         "[\"{}\", // {}\n /* {} */ 1]",
         flow(DEEP),
         flow(DEEP),
         flow(DEEP)
     );
-    assert_eq!(nesting::jsonc(&quoted, &options), Ok(()));
+    let options = jsonc_parser::ParseOptions::default();
+    assert!(nesting::read_jsonc(&quoted, &options).is_ok());
     assert_eq!(json::commented_finding(quoted.as_bytes()), None);
-    // The scanner stops at `#` before the limit: the parser names it.
-    let stopped = format!("{}#{}", "[".repeat(10), "[".repeat(DEEP));
-    assert_eq!(nesting::jsonc(&stopped, &options), Ok(()));
-    let found = json::commented_finding(stopped.as_bytes()).unwrap();
-    assert!(found.message.starts_with("not valid JSONC: "), "{found:?}");
-    // A closing bracket too many is the parser's to name, not the count's.
-    assert_eq!(nesting::jsonc("]]", &options), Ok(()));
 }
 
 #[test]
-fn a_refusal_of_json_with_comments_names_its_place() {
+fn json_with_comments_broken_before_it_is_that_deep_gets_the_parser_s_error() {
+    // Closers that do not match: the parser stops at the first `}`.
+    let mismatched = "[[}".repeat(130);
+    for found in [
+        json::commented_finding(mismatched.as_bytes()),
+        json::json5_finding(mismatched.as_bytes()),
+    ] {
+        let found = found.unwrap();
+        assert_eq!(found.position, Some((1, 3)), "{found:?}");
+        assert!(found.message.starts_with("not valid JSON"), "{found:?}");
+    }
+    // A value that is none, and a character no token starts with.
+    for (text, place) in [
+        (format!("[x{}", flow(DEEP)), (1, 2)),
+        (format!("{}#{}", "[".repeat(10), "[".repeat(DEEP)), (1, 11)),
+    ] {
+        let found = json::commented_finding(text.as_bytes()).unwrap();
+        assert_eq!(found.position, Some(place), "{found:?}");
+        assert!(found.message.starts_with("not valid JSONC: "), "{found:?}");
+    }
+}
+
+#[test]
+fn json_with_comments_is_counted_after_the_parser_read_it_or_stopped_at_its_own_limit() {
+    let options = jsonc_parser::ParseOptions::default();
+    // The parser reads 512 collections inside one another and stops at the
+    // 513th, without running out of stack; either way the refusal stands at
+    // the 128th.
+    for depth in [512, 513] {
+        let error = nesting::read_jsonc(&flow(depth), &options).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "128 collections inside one another, and the tool reads at most 127 on line 1 \
+             column 128"
+        );
+    }
+    let broken = nesting::read_jsonc("[", &options).unwrap_err();
+    assert!(matches!(broken, nesting::Unread::Broken(_)), "{broken:?}");
+    assert!(broken.to_string().contains("line 1"), "{broken}");
+}
+
+#[test]
+fn a_refusal_of_json_names_its_place() {
     let deep = TooDeep { line: 3, column: 7 };
     assert_eq!(
         deep.to_string(),
-        "nested deeper than 128 levels, the most the tool reads on line 3 column 7"
+        "128 collections inside one another, and the tool reads at most 127 on line 3 column 7"
     );
 }
 
@@ -298,7 +357,7 @@ fn pyright_s_configuration_nested_too_deep_is_not_read() {
         .expect_err("too deep");
     assert_eq!(
         error,
-        "Pyright's configuration cannot be read: nested deeper than 128 levels, the most the \
-         tool reads on line 1 column 128"
+        "Pyright's configuration cannot be read: 128 collections inside one another, and the \
+         tool reads at most 127 on line 1 column 128"
     );
 }

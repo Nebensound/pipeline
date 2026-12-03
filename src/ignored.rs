@@ -676,9 +676,8 @@ fn markdownlint(ignores: Vec<String>, base: &RelativePath) -> Result<Option<Matc
 }
 
 fn markdownlint_jsonc(source: &str, base: &RelativePath) -> Result<Option<Matcher>, String> {
-    let read = jsonc_parser::ParseOptions::default();
-    nesting::jsonc(source, &read).map_err(text)?;
-    let options: Markdownlint = jsonc_parser::parse_to_serde_value(source, &read).map_err(text)?;
+    let options: Markdownlint =
+        nesting::read_jsonc_as(source, &jsonc_parser::ParseOptions::default()).map_err(text)?;
     markdownlint(options.ignores, base)
 }
 
@@ -992,10 +991,8 @@ fn pyright_paths(entries: Option<Vec<String>>) -> Result<Option<Globs>, String> 
 }
 
 fn pyright_json(source: &str, base: &RelativePath) -> Result<Option<Matcher>, String> {
-    let read = jsonc_parser::ParseOptions::default();
-    nesting::jsonc(source, &read).map_err(text)?;
     let config: Option<Pyright> =
-        jsonc_parser::parse_to_serde_value(source, &read).map_err(text)?;
+        nesting::read_jsonc_as(source, &jsonc_parser::ParseOptions::default()).map_err(text)?;
     config.map_or(Ok(None), |config| pyright(config, base))
 }
 

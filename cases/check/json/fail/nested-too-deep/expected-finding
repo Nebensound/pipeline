@@ -1,4 +1,4 @@
-::error file=deep.json,line=1,col=128::nested deeper than 128 levels, the most the tool reads
-::error file=one-level-too-deep.json,line=1,col=128::nested deeper than 128 levels, the most the tool reads
-::error file=one-level-too-deep.jsonc,line=2,col=128::nested deeper than 128 levels, the most the tool reads
+::error file=deep.json,line=1,col=128::128 collections inside one another, and the tool reads at most 127
+::error file=one-level-too-deep.json,line=1,col=128::128 collections inside one another, and the tool reads at most 127
+::error file=one-level-too-deep.jsonc,line=2,col=128::128 collections inside one another, and the tool reads at most 127
 ::error file=two-values.json::not valid JSON: the file holds 2 values, a JSON document is exactly one

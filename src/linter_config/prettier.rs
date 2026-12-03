@@ -651,11 +651,10 @@ pub(crate) const JSON5: ParseOptions = ParseOptions {
 /// keeps each number as written, so one too large for a double, such as
 /// `1e999`, is read as JavaScript reads it, as `Infinity`.
 fn from_json(source: &str, options: &ParseOptions) -> Result<Data, String> {
-    nesting::jsonc(source, options).map_err(|deep| deep.to_string())?;
-    match jsonc_parser::parse_to_value(source, options) {
+    match nesting::read_jsonc(source, options) {
         Ok(Some(value)) => Ok(json_data(value)),
         Ok(None) => Err("it holds no value".to_owned()),
-        Err(error) => Err(error.to_string()),
+        Err(unread) => Err(unread.to_string()),
     }
 }
 

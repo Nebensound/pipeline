@@ -1183,7 +1183,7 @@ fn a_file_nested_deeper_than_the_tool_reads_is_not_read() {
         assert!(
             problems[0]
                 .message
-                .contains("nested deeper than 128 levels, the most the tool reads"),
+                .contains("128 collections inside one another, and the tool reads at most 127"),
             "{file}: {problems:?}"
         );
     }

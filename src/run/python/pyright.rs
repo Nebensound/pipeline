@@ -87,11 +87,8 @@ fn configuration(paths: &Paths) -> Option<PathBuf> {
 /// What keeps the settings from being read, or that they are no table.
 pub fn settings(path: &Path, source: &str) -> Result<Map<String, Value>, String> {
     let value: Value = if path.extension().is_some_and(|ending| ending == "json") {
-        let read = jsonc_parser::ParseOptions::default();
-        crate::nesting::jsonc(source, &read)
-            .map_err(|deep| format!("Pyright's configuration cannot be read: {deep}"))?;
-        jsonc_parser::parse_to_serde_value(source, &read)
-            .map_err(|error| format!("Pyright's configuration cannot be read: {error}"))?
+        crate::nesting::read_jsonc_as(source, &jsonc_parser::ParseOptions::default())
+            .map_err(|unread| format!("Pyright's configuration cannot be read: {unread}"))?
     } else {
         let table: toml::Table = toml::from_str(source)
             .map_err(|error| format!("Pyright's configuration cannot be read: {error}"))?;

@@ -626,8 +626,9 @@ pub fn yaml_reference(text: &str) -> Option<&str> {
 
 /// A JSON or a JSONC file that parses, as one [`Document`]: the value,
 /// where each value of it starts, and every number the tool cannot carry.
-/// A file nested deeper than [`crate::nesting::LIMIT`] levels is read as one
-/// that does not parse, before its syntax tree is built.
+/// A file that opens [`crate::nesting::LIMIT`] collections inside one
+/// another is read as one that does not parse, before its syntax tree is
+/// built.
 #[must_use]
 pub fn json_document(text: &str) -> Document {
     let mut walk = Walk {
@@ -639,9 +640,9 @@ pub fn json_document(text: &str) -> Document {
         },
         document: Document::default(),
     };
-    if let Some(node) = crate::nesting::jsonc(text, &super::json::JSONC)
+    if let Some(node) = crate::nesting::read_jsonc(text, &super::json::JSONC)
         .ok()
-        .and_then(|()| {
+        .and_then(|_| {
             jsonc_parser::parse_to_ast(
                 text,
                 &jsonc_parser::CollectOptions::default(),

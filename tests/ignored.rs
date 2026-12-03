@@ -2055,7 +2055,7 @@ fn a_configuration_nested_deeper_than_the_tool_reads_is_reported() {
         assert!(
             found.iter().any(|finding| finding
                 .message
-                .contains("nested deeper than 128 levels, the most the tool reads")),
+                .contains("128 collections inside one another, and the tool reads at most 127")),
             "{found:?}"
         );
     }
