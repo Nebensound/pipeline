@@ -480,7 +480,10 @@ any of them. Phase 0 errors release nothing. The addresses of crates.io stand
 in the tool, `https://crates.io` for the web API and `https://index.crates.io`
 for the sparse index; `NEBENSOUND_CRATES_IO_API` and
 `NEBENSOUND_CRATES_IO_INDEX` name others, which only the test cases do, for a
-double of them.
+double of them. Each accepts a loopback address of the computer with a port
+and nothing else; any other value stops the call by name (exit code `2`)
+before anything is read or written, so that no setting of a run can send the
+token to another host.
 
 It talks to the API through curl, as `setup` downloads: the tool links no HTTP
 or TLS library. curl is called as `curl --disable --config -` and reads the
@@ -488,9 +491,13 @@ whole request, the token's header among it, from its standard input, so the
 token stands on no command line a process list shows and in no log. An archive
 is uploaded the same way, curl reading the file named in its configuration, to
 the address GitHub gives the draft for its assets (`upload_url`). A request
-may use HTTPS only, or plain HTTP to the loopback address of the computer
-(`127.0.0.1`, `localhost`, `[::1]`), where nothing travels over a network and
-only a double of a service in a test answers. Every call is made once: a failed call fails the stage, and
+may use HTTPS only, or plain HTTP to a loopback address of the computer, read
+as a whole: `http://`, a host among `127.0.0.1`, `localhost` and `[::1]` with
+nothing before it, a port, and at most a path, with no query, fragment or
+white space, so that nothing before or after the host can name another one
+(`http://127.0.0.1:80@registry.example` names `registry.example`). There
+nothing travels over a network, and only a double of a service in a test
+answers. Every call is made once: a failed call fails the stage, and
 a re-run takes up what it left. Everything goes into the log, a finding as an
 annotation in a workflow run, and the summary of the run lists every unit with
 what it got.
@@ -505,16 +512,24 @@ and the file as it is. Nothing is packaged, no toolchain runs, and Cargo is not
 started: `cargo publish` packages again, in the repository's tree, where files
 of the repository name programs for Cargo to start.
 
-The `.crate` file is data. The tool reads it itself, gzip and then tar, in
-memory, and unpacks nothing to disk. It refuses, by name and before anything is
+The `.crate` file is data, and hostile input: the build that made it ran code
+of the repository. The tool reads it itself, gzip and then tar, in memory,
+with a bound before anything loads it whole, from its first byte to its last,
+and unpacks nothing to disk. It refuses, by name and before anything is
 written, a file larger than 64 MiB, one that unpacks to more than 512 MiB, a
-manifest or readme larger than 10 MiB, what is no gzip-compressed tar, an
-entry that is no plain file (a link, a folder), an entry outside
-`<name>-<version>/` or whose path is absolute or holds an empty part, `.`,
-`..`, a control character or what is no UTF-8, two entries of one path, a
-missing `<name>-<version>/Cargo.toml`, one that is no TOML or names another
-package or version, and a readme the manifest names that the file does not
-hold or that is no UTF-8.
+manifest or readme larger than 10 MiB, a file whose name is no
+`<name>-<version>.crate` with a valid name of a crate (an ASCII letter, then
+at most 63 ASCII letters, digits, `-` and `_`), what is no gzip-compressed
+tar, a compressed stream that is cut off, a second compressed stream after
+the first, data after the end of the archive other than the zeros that pad
+it, an entry that is no plain file (a link, a folder, a PAX global header, a
+sparse file), an entry outside `<name>-<version>/` or whose path, renamed by a
+long-name or PAX header or not, is absolute or holds an empty part, `.`, `..`,
+a control character or what is no UTF-8, two entries of one path, two
+manifests at the root whatever their capitals (`Cargo.toml` and
+`cargo.toml`), a missing `<name>-<version>/Cargo.toml`, one that is no TOML or
+names another package or version, and a readme the manifest names that the
+file does not hold or that is no UTF-8.
 
 The JSON header holds every field Cargo's reference of the registry web API
 lists (`name`, `vers`, `deps`, `features`, `authors`, `description`,
@@ -532,6 +547,9 @@ Before anything is written, for every unit to release that publishes there:
 - the artifact is there and of this version and commit, and holds a crate of
   this version, as above; a unit whose release is published already takes
   nothing;
+- the crate is the unit's: its name, in the name of the file and in the
+  manifest inside it, is the `package.name` of the unit's `Cargo.toml` at the
+  commit of the run, read as data (no Cargo runs);
 - the run holds the token (`CRATES_IO_TOKEN`);
 - the environment `stable` is limited to the branch `main` and nothing else:
   the tool reads it with `GET /repos/<owner>/<name>/environments/stable` and,
@@ -540,23 +558,41 @@ Before anything is written, for every unit to release that publishes there:
   every branch, one limited to the protected branches (which branches those
   are the tool cannot see from there), and one whose policies are anything
   but the one branch `main` stop the stage;
-- crates.io knows the crate: Trusted Publishing cannot create one;
+- crates.io knows the crate, under exactly its name, letter for letter (the
+  `name` of the lines of its index): Trusted Publishing cannot create one,
+  and crates.io refuses a crate whose name differs from the one it holds;
 - the version is above every version the index of crates.io lists, yanked
   ones included, or is that very version with the same checksum, as after an
-  earlier attempt; a lower one names `minimum-version`, the way out;
-- every dependency of the crate that a manifest names is on crates.io in a
-  version its requirement accepts and that is not yanked, or is a crate of
-  this run that goes up earlier; one from another registry is refused.
+  earlier attempt; a lower one names `minimum-version`, the way out. The index
+  is read whole: a line of it without `name`, a `vers` that reads as a
+  version, `cksum` and `yanked` fails the stage by name, since a version left
+  out could be the highest;
+- every normal and build dependency of the crate is on crates.io in a version
+  its requirement accepts and that is not yanked, or is a crate of this run
+  that goes up earlier and is not yanked; one from another registry is
+  refused. A dev-dependency neither orders the uploads nor needs its version
+  to exist, since nothing that uses the crate resolves it; its crate has to be
+  one crates.io knows, or crates.io refuses the upload.
 
 Then, between the drafts and the publishing of the releases, every crate goes
 up, each after every crate of the run it requires. One that crates.io holds
 with the same checksum already is left as it is, with a warning where it is
-yanked. After an upload the tool asks the index (`index.crates.io`, the path
-by the length of the name: `1/<n>`, `2/<n>`, `3/<first>/<n>`,
-`<two>/<two>/<n>`) up to 31 times, ten seconds apart, until it lists the
-version with the SHA-256 of the file as its `cksum`; another checksum, or none
-in that time, fails the stage, and a re-run ends green once the index lists
-it. A failed upload ends the stage; what went up before stands.
+yanked. An upload counts only on a plain success: another status, or a
+success whose answer carries `errors`, fails it by the first `detail`. After an
+upload the tool asks the index (`index.crates.io`, the path by the length of
+the name: `1/<n>`, `2/<n>`, `3/<first>/<n>`, `<two>/<two>/<n>`) every ten
+seconds for five minutes, until it lists the version with the SHA-256 of the
+file as its `cksum`; an answer that can pass (no connection, a status of the
+5xx kind) is one more attempt of that wait. Another checksum, another refusal,
+or no entry in that time fails the stage, and a re-run ends green once the
+index lists it. A failed upload ends the stage; what went up before stands.
+
+Every request has a limit of time: curl connects within 30 seconds, a request
+of the index ends within 30 seconds, the publish call within 300, and a call of
+GitHub within 600. A request that runs out fails, named. So one crate takes
+at most about eleven minutes, and the 120 minutes of the job `Publish` leave
+room for ten crates at their longest in one run; a run with more can be cut
+off, and its re-run takes up from where it stopped.
 
 ## The calls of a workflow run
 
@@ -573,6 +609,8 @@ findings as annotations in a workflow run and as lines elsewhere.
 | `NEBENSOUND_NAME`, `NEBENSOUND_DEFAULT_BRANCH`, `NEBENSOUND_VISIBILITY` | What the event says of the repository.                                                                                                                                                                           |
 | `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`                                  | Set by the runner: where the outputs and the summary go.                                                                                                                                                         |
 | `GITHUB_API_URL`, `GITHUB_REPOSITORY`, `GITHUB_TOKEN`                   | For `declare` to ask GitHub for the visibility when the event names none.                                                                                                                                        |
+| `CRATES_IO_TOKEN`                                                       | For `release`: the token of Trusted Publishing, which `Publish` hands on only in a run that publishes to crates.io.                                                                                              |
+| `NEBENSOUND_CRATES_IO_API`, `NEBENSOUND_CRATES_IO_INDEX`                | For `release`, in the test cases only: a double of crates.io, a loopback address with a port; anything else stops the call.                                                                                      |
 | `PATH`, `HOME` (`XDG_CACHE_HOME`, `LOCALAPPDATA`)                       | Where `run`, `build` and `job` find programs, and where `job` keeps the pinned ones.                                                                                                                             |
 
 - **`declare`** runs phase 0 as `check` does, with the name, the default branch

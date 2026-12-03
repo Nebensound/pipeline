@@ -38,17 +38,52 @@ pub struct Service<'a> {
     pub protocols: &'a str,
     /// The headers of every request, each as `Name: value`.
     pub headers: &'a [String],
+    /// How long a request may take at most, in seconds, the transfer
+    /// included.
+    pub max_time: u64,
+}
+
+/// How long curl may take to connect, in seconds.
+pub const CONNECT_TIMEOUT: u64 = 30;
+
+/// The names of the loopback address of the computer that an address may
+/// carry as its host.
+const LOOPBACK: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+
+/// Whether `address` is a loopback address of the computer with a port, read
+/// as a whole: `http://` or `https://`, a host among `127.0.0.1`,
+/// `localhost` and `[::1]` with nothing before it, a port of digits, and at
+/// most a path after it, with no query, no fragment and no white space. So
+/// nothing before or after the host can name another one, as
+/// `http://127.0.0.1:80@registry.example` names `registry.example`.
+#[must_use]
+pub fn loopback(address: &str) -> bool {
+    let Some(rest) = address
+        .strip_prefix("http://")
+        .or_else(|| address.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let (authority, path) = rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
+    let clean = !path.contains(['?', '#', '\\', '@']) && !address.chars().any(char::is_whitespace);
+    let Some((host, port)) = authority.rsplit_once(':') else {
+        return false;
+    };
+    clean
+        && LOOPBACK.contains(&host)
+        && !port.is_empty()
+        && port.parse::<u16>().is_ok_and(|port| port > 0)
+        && port.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// The protocols a request to `address` may use, in the form curl's
-/// `--proto` takes: HTTPS, and plain HTTP only to the loopback address of the
-/// computer, where nothing travels over a network. A run reaches every
-/// service over HTTPS; a double of one in a test answers on the loopback
-/// address.
+/// `--proto` takes: HTTPS, and plain HTTP only to a loopback address of the
+/// computer ([`loopback`]), where nothing travels over a network. A run
+/// reaches every service over HTTPS; a double of one in a test answers on the
+/// loopback address.
 #[must_use]
 pub fn protocols(address: &str) -> &'static str {
-    let loopback = ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"];
-    if loopback.iter().any(|start| address.starts_with(start)) {
+    if address.starts_with("http://") && loopback(address) {
         "=http"
     } else {
         "=https"
@@ -119,6 +154,9 @@ fn config(service: &Service<'_>, method: &str, url: &str, body: &Body<'_>) -> St
     }
     // No round trip to ask whether a large body may follow.
     lines.push(format!("header = {}", quoted("Expect:")));
+    // A request that hangs fails, named, instead of holding the job.
+    lines.push(format!("connect-timeout = {CONNECT_TIMEOUT}"));
+    lines.push(format!("max-time = {}", service.max_time));
     lines.push(format!("write-out = {}", quoted("\n%{http_code}")));
     match body {
         Body::None => {}

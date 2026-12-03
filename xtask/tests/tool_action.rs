@@ -112,6 +112,7 @@ struct Case {
     remaining: &'static str,
     asset: bool,
     verifies: bool,
+    source_build: &'static str,
 }
 
 impl Case {
@@ -130,6 +131,7 @@ impl Case {
             remaining: "4999",
             asset: true,
             verifies: true,
+            source_build: "true",
         }
     }
 
@@ -187,6 +189,7 @@ impl Case {
             .env("GH_TOKEN", "a token")
             .env("COMMIT", self.commit)
             .env("REPOSITORY", self.repository)
+            .env("SOURCE_BUILD", self.source_build)
             .env("FAKE_LOG", &log)
             .env("FAKE_TAGS", &self.tags)
             .env("FAKE_GIT_FAILS", if self.git_fails { "yes" } else { "" })
@@ -522,4 +525,34 @@ fn the_step_fetches_exactly_the_targets_of_the_build_cargo_release() {
         named, targets,
         "the step and the register name other targets"
     );
+}
+
+#[test]
+fn a_job_that_may_build_nothing_fails_where_it_would_build_from_source() {
+    let outcome = Case {
+        tags: format!("{OTHER}\trefs/tags/v0.0.79\n"),
+        source_build: "false",
+        ..Case::released()
+    }
+    .run();
+    assert!(!outcome.success, "{outcome:#?}");
+    assert!(
+        outcome.printed.lines().any(|line| line
+            == format!(
+                "::error title=No verified tool::the commit {COMMIT} carries no release of \
+                 Nebensound/pipeline, and this job runs only a verified binary of a release of \
+                 the pipeline and builds nothing from source"
+            )),
+        "{outcome:#?}"
+    );
+    assert!(!outcome.printed.contains("::warning"), "{outcome:#?}");
+    assert!(!outcome.outputs.contains("fetched="), "{outcome:#?}");
+
+    // Where the verified binary is there, nothing changes.
+    Case {
+        source_build: "false",
+        ..Case::released()
+    }
+    .run()
+    .fetched("x86_64-unknown-linux-musl");
 }

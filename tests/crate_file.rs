@@ -259,13 +259,22 @@ fn a_file_not_named_for_the_version_is_refused() {
         "case-lib-1.2.4.crate",
         "case-lib-1.2.3.tar.gz",
         "-1.2.3.crate",
+        "a b%2F..-1.2.3.crate",
+        "1lib-1.2.3.crate",
+        "x.y-1.2.3.crate",
     ] {
         let (_dir, path) = written(name, b"");
         assert_eq!(
             crate_file::read(&path, "1.2.3").unwrap_err(),
-            format!("the artifact holds {name}, and a crate of 1.2.3 is named <name>-1.2.3.crate")
+            format!(
+                "the artifact holds {name}, and a crate of 1.2.3 is named <name>-1.2.3.crate, its \
+                 name an ASCII letter and then at most 63 ASCII letters, digits, `-` and `_`"
+            )
         );
     }
+    assert!(crate_file::valid_name(&"a".repeat(64)));
+    assert!(!crate_file::valid_name(&"a".repeat(65)));
+    assert!(crate_file::valid_name("A_b-9"));
 }
 
 #[test]
@@ -515,4 +524,170 @@ fn nothing_is_written_beside_the_crate() {
         .collect();
     assert_eq!(names, ["case-lib-1.2.3.crate"]);
     assert!(!Path::new("case-lib-1.2.3").exists());
+}
+
+/// The gzip of these bytes as they are.
+fn gzipped(bytes: &[u8]) -> Vec<u8> {
+    let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+    gz.write_all(bytes).unwrap();
+    gz.finish().unwrap()
+}
+
+/// The tar of these entries, uncompressed.
+fn tarred(entries: &[(Header, Vec<u8>)]) -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    for (header, data) in entries {
+        builder.append(header, data.as_slice()).unwrap();
+    }
+    builder.into_inner().unwrap()
+}
+
+#[test]
+fn a_second_manifest_in_other_capitals_is_refused() {
+    let mut entries = good();
+    entries.push(file("case-lib-1.2.3/cargo.toml", MANIFEST));
+    assert_eq!(
+        refused(&entries),
+        "the crate holds two manifests, case-lib-1.2.3/Cargo.toml and case-lib-1.2.3/cargo.toml, \
+         which a reader could take differently"
+    );
+    // One deeper down is a file like any other.
+    let mut entries = good();
+    entries.push(file("case-lib-1.2.3/sub/cargo.toml", ""));
+    let (_dir, path) = written("case-lib-1.2.3.crate", &packed(&entries));
+    assert!(crate_file::read(&path, "1.2.3").is_ok());
+}
+
+#[test]
+fn the_file_is_read_to_its_last_byte() {
+    // Data after the end of the archive.
+    let mut tar = tarred(&good());
+    tar.extend_from_slice(b"hidden");
+    let (_dir, path) = written("case-lib-1.2.3.crate", &gzipped(&tar));
+    assert_eq!(
+        crate_file::read(&path, "1.2.3").unwrap_err(),
+        format!(
+            "the crate {} holds data after the end of its archive",
+            path.display()
+        )
+    );
+    // Zeros that pad it are no data.
+    let mut tar = tarred(&good());
+    tar.extend_from_slice(&[0; 10240]);
+    let (_dir, path) = written("case-lib-1.2.3.crate", &gzipped(&tar));
+    assert!(crate_file::read(&path, "1.2.3").is_ok());
+
+    // A second compressed stream, with a whole second crate in it.
+    let mut bytes = packed(&good());
+    bytes.extend_from_slice(&packed(&[file("case-lib-1.2.3/Cargo.toml", "evil = 1\n")]));
+    let (_dir, path) = written("case-lib-1.2.3.crate", &bytes);
+    assert_eq!(
+        crate_file::read(&path, "1.2.3").unwrap_err(),
+        format!(
+            "the crate {} holds a second compressed stream after its first",
+            path.display()
+        )
+    );
+    // Garbage after the stream as well.
+    let mut bytes = packed(&good());
+    bytes.extend_from_slice(b"x");
+    let (_dir, path) = written("case-lib-1.2.3.crate", &bytes);
+    assert!(
+        crate_file::read(&path, "1.2.3")
+            .unwrap_err()
+            .contains("second compressed stream")
+    );
+
+    // A stream whose trailer is cut off.
+    let mut bytes = packed(&good());
+    bytes.truncate(bytes.len() - 4);
+    let (_dir, path) = written("case-lib-1.2.3.crate", &bytes);
+    let problem = crate_file::read(&path, "1.2.3").unwrap_err();
+    assert!(
+        problem.contains("cannot be read as a gzip-compressed tar"),
+        "{problem}"
+    );
+
+    // Unpacked past the limit only after the end of the archive.
+    let mut tar = tarred(&good());
+    tar.extend_from_slice(&vec![0; 20_000]);
+    let (_dir, path) = written("case-lib-1.2.3.crate", &gzipped(&tar));
+    let small = Limits {
+        file: 1 << 20,
+        unpacked: tar.len() as u64 - 15_000,
+        text: 1 << 20,
+    };
+    let problem = crate_file::read_within(&path, "1.2.3", small).unwrap_err();
+    assert!(problem.contains("it is larger than"), "{problem}");
+}
+
+#[test]
+fn renamed_entries_special_kinds_and_absurd_sizes_are_refused() {
+    // A GNU long name that leads out of the folder of the crate.
+    let mut builder = tar::Builder::new(Vec::new());
+    let long = format!("case-lib-1.2.3/{}/../../../evil", "a".repeat(120));
+    let mut header = Header::new_gnu();
+    header.set_size(1);
+    header.set_mode(0o644);
+    builder.append_data(&mut header, &long, &b"x"[..]).unwrap();
+    for (header, data) in good() {
+        builder.append(&header, data.as_slice()).unwrap();
+    }
+    let (_dir, path) = written(
+        "case-lib-1.2.3.crate",
+        &gzipped(&builder.into_inner().unwrap()),
+    );
+    let problem = crate_file::read(&path, "1.2.3").unwrap_err();
+    assert!(
+        problem.contains("does not lie inside case-lib-1.2.3/"),
+        "{problem}"
+    );
+
+    // A PAX header that renames the next entry out of the folder.
+    let record = "29 path=case-lib-1.2.3/../ev\n";
+    assert_eq!(record.len(), 29);
+    let mut entries = vec![entry(b"PaxHeader", EntryType::XHeader, record.as_bytes())];
+    entries.push(file("case-lib-1.2.3/README.md", "x"));
+    entries.extend(good());
+    let problem = refused(&entries);
+    assert!(
+        problem.contains("does not lie inside case-lib-1.2.3/"),
+        "{problem}"
+    );
+
+    // A PAX global header and a GNU sparse entry are no plain files.
+    for kind in [EntryType::XGlobalHeader, EntryType::GNUSparse] {
+        let mut entries = vec![entry(b"case-lib-1.2.3/odd", kind, b"")];
+        entries.extend(good());
+        let problem = refused(&entries);
+        assert!(
+            problem.contains("which is no plain file") || problem.contains("cannot be read"),
+            "{kind:?}: {problem}"
+        );
+    }
+
+    // A size field far beyond what follows.
+    let (mut header, _) = file("case-lib-1.2.3/big", "");
+    header.set_size(u64::MAX / 2);
+    header.set_cksum();
+    let mut tar = header.as_bytes().to_vec();
+    tar.extend_from_slice(&[0; 1024]);
+    let (_dir, path) = written("case-lib-1.2.3.crate", &gzipped(&tar));
+    let problem = crate_file::read(&path, "1.2.3").unwrap_err();
+    assert!(
+        problem.contains("cannot be read as a gzip-compressed tar"),
+        "{problem}"
+    );
+
+    // A manifest with a key twice is no TOML.
+    let twice = format!("{MANIFEST}\n[package]\nname = \"x\"\n");
+    let (_dir, path) = written(
+        "case-lib-1.2.3.crate",
+        &packed(&[file("case-lib-1.2.3/Cargo.toml", &twice)]),
+    );
+    assert!(
+        crate_file::read(&path, "1.2.3")
+            .unwrap_err()
+            .contains("is no TOML")
+    );
 }

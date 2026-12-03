@@ -1094,9 +1094,11 @@ there is held to it.
 
 Error. A unit publishes to `crates.io`, and its package requires by path a
 package that no unit publishing to `crates.io` holds: through
-`[dependencies]`, `[dev-dependencies]` or `[build-dependencies]`, also per
-platform, or through `workspace = true` from the `[workspace.dependencies]` of
-its workspace. crates.io holds no other package, and would refuse the upload
+`[dependencies]` or `[build-dependencies]`, also per platform, or through
+`workspace = true` from the `[workspace.dependencies]` of its workspace, and
+through `[dev-dependencies]` where the entry names a version (its own or the
+workspace's). A dev-dependency by path without a version is none of the
+crate's: Cargo leaves it out of the package. crates.io holds no other package, and would refuse the upload
 after the merge. Every unit that publishes there is held to the same rule, so
 what it requires is followed through. Let the required unit publish to
 `crates.io` as well, or drop the dependency. The finding stands at the

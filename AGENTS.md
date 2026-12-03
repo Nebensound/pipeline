@@ -59,16 +59,16 @@ the issue that changes it, or says that none exists yet.
 - A check, a build, a version writer or a publish target that does not exist
   yet fails by name instead of being left out. A missing one reports nothing
   and leaves a pull request without a signal.
-- A check, a build and a version writer arrive with their test cases, in a
-  folder of their own named after the register's category: at least one
-  passing and one failing case under `cases/<category>/<name>/pass/` and
-  `cases/<category>/<name>/fail/`, such as `cases/check/json/` or
-  `cases/build/docker/`. Each failing case names the finding it must produce
+- A check, a build, a version writer and a publish target arrive with their
+  test cases, in a folder of their own named after the register's category:
+  at least one passing and one failing case under
+  `cases/<category>/<name>/pass/` and `cases/<category>/<name>/fail/`, such as
+  `cases/check/json/`, `cases/build/docker/` or `cases/target/crates.io/`. Each failing case names the finding it must produce
   (see
   [the README](README.md#test-cases-of-the-checks-the-builds-and-the-version-writers)).
   The gate runs them on every pull request through `cargo xtask check --all`,
-  never through `cargo test`, so the cases are the proof that a check, a build
-  or a version writer works; a run linked once in the pull request that adds
+  never through `cargo test`, so the cases are the proof that a check, a
+  build, a version writer or a publish target works; a run linked once in the pull request that adds
   it is not needed. A change to what one of them finds changes its cases with
   it.
 

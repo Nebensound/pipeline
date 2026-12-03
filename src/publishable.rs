@@ -6,9 +6,10 @@
 //! target `crates.io` to what the upload needs, on the pull request already:
 //!
 //! - [`Rule::UnpublishedPathDependency`]: every package it requires by path,
-//!   the dependencies of its tests and those taken from the workspace with
-//!   `workspace = true` included, is a unit that publishes to crates.io
-//!   itself. crates.io holds no other package, and such a unit is held to the
+//!   those taken from the workspace with `workspace = true` included, is a
+//!   unit that publishes to crates.io itself; a dev-dependency counts only
+//!   where it names a version, since Cargo leaves one without a version out
+//!   of the package. crates.io holds no other package, and such a unit is held to the
 //!   same rule, so the requirement is followed through;
 //! - [`Rule::IncompleteCrateMetadata`]: its package has a `description`, and a
 //!   `license` or a `license-file`, also taken from the workspace;
@@ -33,6 +34,9 @@ pub const CRATES_IO: &str = "crates.io";
 
 /// The name Cargo gives crates.io in a package's `publish`.
 const CARGO_NAME: &str = "crates-io";
+
+/// The table of a manifest that lists the dependencies of its tests.
+const DEV: &str = "dev-dependencies";
 
 /// The tables of a manifest that list dependencies.
 const DEPENDENCIES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
@@ -209,17 +213,15 @@ fn needs(
     shared: &DocumentMut,
     root: &RelativePath,
 ) -> Vec<(String, RelativePath)> {
-    let mut tables: Vec<&dyn TableLike> = DEPENDENCIES
+    let mut tables: Vec<(&str, &dyn TableLike)> = DEPENDENCIES
         .iter()
-        .filter_map(|kind| manifest.get(kind).and_then(Item::as_table_like))
+        .filter_map(|kind| Some((*kind, manifest.get(kind).and_then(Item::as_table_like)?)))
         .collect();
     if let Some(platforms) = manifest.get("target").and_then(Item::as_table_like) {
         for (_, platform) in platforms.iter() {
-            tables.extend(
-                DEPENDENCIES
-                    .iter()
-                    .filter_map(|kind| platform.get(kind).and_then(Item::as_table_like)),
-            );
+            tables.extend(DEPENDENCIES.iter().filter_map(|kind| {
+                Some((*kind, platform.get(kind).and_then(Item::as_table_like)?))
+            }));
         }
     }
     let workspace = shared
@@ -227,22 +229,26 @@ fn needs(
         .and_then(|workspace| workspace.get("dependencies"))
         .and_then(Item::as_table_like);
     let mut found = Vec::new();
-    for table in tables {
+    for (kind, table) in tables {
         for (key, dependency) in table.iter() {
             let Some(dependency) = dependency.as_table_like() else {
                 continue;
             };
             let inherited = dependency.get("workspace").and_then(Item::as_bool) == Some(true);
-            let (from, written) = if inherited {
-                (
-                    root,
-                    workspace
-                        .and_then(|shared| shared.get(key))
-                        .and_then(|entry| entry.get("path")),
-                )
+            let entry = if inherited {
+                workspace.and_then(|shared| shared.get(key))
             } else {
-                (folder, dependency.get("path"))
+                table.get(key)
             };
+            let from = if inherited { root } else { folder };
+            let written = entry.and_then(|entry| entry.get("path"));
+            // A dev-dependency by path without a version is none of the
+            // crate's: Cargo leaves it out of the package.
+            let versioned = dependency.get("version").is_some()
+                || entry.and_then(|entry| entry.get("version")).is_some();
+            if kind == DEV && !versioned {
+                continue;
+            }
             if let Some(path) = written
                 .and_then(Item::as_str)
                 .and_then(|path| resolve(from, path))

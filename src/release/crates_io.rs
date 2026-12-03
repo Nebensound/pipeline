@@ -15,31 +15,41 @@
 //!   full releases from `main` only;
 //! - the artifact of its build is there, of this version and this commit, and
 //!   holds a crate of this version (unless its release is published already:
-//!   then it takes nothing, as with `release-assets`);
+//!   then it takes nothing, as with `release-assets`), whose name is the
+//!   `package.name` of the unit's `Cargo.toml` at the commit ([`with_packages`])
+//!   and a valid name of a crate;
 //! - the token is there;
 //! - the environment [`ENVIRONMENT`] is limited to the branch `main` and
 //!   nothing else, which binds a publication that cannot be taken back to a
 //!   reviewed branch;
-//! - crates.io knows the crate, since Trusted Publishing cannot create one;
+//! - crates.io knows the crate, since Trusted Publishing cannot create one,
+//!   under exactly its name, letter for letter;
 //! - its version is above every version crates.io holds, yanked ones
 //!   included, unless crates.io holds this very version with the same
-//!   checksum, as after an earlier attempt;
-//! - every version it requires of a dependency exists on crates.io, or is
-//!   uploaded earlier in the same run: a unit goes after every unit it
-//!   requires.
+//!   checksum, as after an earlier attempt; the index is read whole, and a
+//!   line of it that does not read fails the stage;
+//! - every version it requires of a normal or a build dependency exists on
+//!   crates.io and is not yanked, or is uploaded earlier in the same run: a
+//!   unit goes after every unit it requires. A dev-dependency neither orders
+//!   nor needs its version, since nothing that uses the crate resolves it;
+//!   only its crate has to be one crates.io knows.
 //!
 //! Then, between the drafts and the publishing of the releases, every crate is
-//! uploaded in that order, and the stage waits a bounded time
-//! ([`Wait`]) for the index to list the version with the SHA-256 of the file
-//! as its `cksum`. An upload that fails ends the stage; what went up before
-//! stands, and a re-run takes up from there.
+//! uploaded in that order. Only a plain success counts: a refusal, or a
+//! success that carries errors, fails the upload. The stage then waits a
+//! bounded time ([`Wait`]) for the index to list the version with the SHA-256
+//! of the file as its `cksum`; an answer of the index that can pass (none at
+//! all, or a status of the 5xx kind) counts as one more attempt. Every request
+//! has a limit of time ([`INDEX_TIME`], [`UPLOAD_TIME`]). An upload that fails
+//! ends the stage; what went up before stands, and a re-run takes up from
+//! there.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use semver::{Version, VersionReq};
 use serde_json::Value;
@@ -79,22 +89,30 @@ pub const BRANCH: &str = "main";
 /// How long the stage waits for the index after an upload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Wait {
-    /// How often it asks the index.
-    pub attempts: u32,
-    /// How long it waits before each attempt but the first.
+    /// How long it goes on asking: after this, the attempt under way is the
+    /// last.
+    pub within: Duration,
+    /// How long it waits between two attempts.
     pub interval: Duration,
 }
 
 impl Wait {
-    /// What a run waits: up to five minutes, asking every ten seconds.
+    /// What a run waits: five minutes, asking every ten seconds.
     pub const RUN: Self = Self {
-        attempts: 31,
+        within: Duration::from_secs(300),
         interval: Duration::from_secs(10),
     };
 }
 
+/// How long a request of the index may take at most, in seconds.
+pub const INDEX_TIME: u64 = 30;
+
+/// How long the publish call may take at most, in seconds: long enough for
+/// the largest crate the stage reads.
+pub const UPLOAD_TIME: u64 = 300;
+
 /// How to reach crates.io.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Registry {
     /// The address of the web API, without a slash at the end.
     pub api: String,
@@ -110,9 +128,34 @@ pub struct Registry {
     pub scratch: PathBuf,
 }
 
+impl std::fmt::Debug for Registry {
+    // The token is shown as stars, so that no `{:?}` puts it in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Registry")
+            .field("api", &self.api)
+            .field("index", &self.index)
+            .field("token", &self.token.as_ref().map(|_| "***"))
+            .field("search_path", &self.search_path)
+            .field("wait", &self.wait)
+            .field("scratch", &self.scratch)
+            .finish()
+    }
+}
+
+/// Why the index could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexError {
+    /// What went wrong, in a sentence.
+    pub message: String,
+    /// Whether it can pass: no answer at all, or a status of the 5xx kind.
+    pub passing: bool,
+}
+
 /// A version crates.io holds, as its index lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
+    /// The name of the crate, spelt as crates.io holds it.
+    pub name: String,
     /// The version.
     pub version: Version,
     /// The SHA-256 of its file.
@@ -151,8 +194,10 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// Returns a sentence when the call fails.
-    pub fn versions(&self, name: &str) -> Result<Option<Vec<Listed>>, String> {
+    /// Returns why the call failed, or why a line of the answer does not
+    /// read: the index is read whole, since a version left out could be the
+    /// highest.
+    pub fn versions(&self, name: &str) -> Result<Option<Vec<Listed>>, IndexError> {
         let path = index_path(name);
         let url = format!("{}/{path}", self.index);
         let headers = ["Cache-Control: no-cache".to_owned()];
@@ -161,27 +206,48 @@ impl Registry {
             search_path: &self.search_path,
             protocols: curl::protocols(&self.index),
             headers: &headers,
+            max_time: INDEX_TIME,
         };
-        let (status, answer) = curl::request(&service, "GET", &url, &path, &Body::None)?;
+        let (status, answer) =
+            curl::request(&service, "GET", &url, &path, &Body::None).map_err(|message| {
+                IndexError {
+                    message,
+                    passing: true,
+                }
+            })?;
         if matches!(status, 404 | 410 | 451) {
             return Ok(None);
         }
         if !(200..300).contains(&status) {
-            return Err(refused(service.name, "GET", &path, status, &answer));
+            return Err(IndexError {
+                message: refused(service.name, "GET", &path, status, &answer),
+                passing: status >= 500,
+            });
         }
-        Ok(Some(
-            answer
-                .lines()
-                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .filter_map(|entry| {
-                    Some(Listed {
-                        version: plain(Version::parse(entry["vers"].as_str()?).ok()?),
-                        cksum: entry["cksum"].as_str()?.to_owned(),
-                        yanked: entry["yanked"].as_bool().unwrap_or(false),
-                    })
+        let mut listed = Vec::new();
+        for line in answer.lines().filter(|line| !line.trim().is_empty()) {
+            let entry = serde_json::from_str::<Value>(line).ok();
+            let read = entry.as_ref().and_then(|entry| {
+                Some(Listed {
+                    name: entry["name"].as_str()?.to_owned(),
+                    version: plain(Version::parse(entry["vers"].as_str()?).ok()?),
+                    cksum: entry["cksum"].as_str()?.to_owned(),
+                    yanked: entry["yanked"].as_bool()?,
                 })
-                .collect(),
-        ))
+            });
+            let Some(read) = read else {
+                return Err(IndexError {
+                    message: format!(
+                        "the index of crates.io answered GET {path} with a line that is no \
+                         entry of a version (`name`, `vers`, `cksum`, `yanked`): {}",
+                        line.chars().take(200).collect::<String>()
+                    ),
+                    passing: false,
+                });
+            };
+            listed.push(read);
+        }
+        Ok(Some(listed))
     }
 
     /// Uploads the body of a publish call, which lies in `file`, and returns
@@ -206,13 +272,20 @@ impl Registry {
             search_path: &self.search_path,
             protocols: curl::protocols(&self.api),
             headers: &headers,
+            max_time: UPLOAD_TIME,
         };
         let url = format!("{}/{path}", self.api);
         let (status, answer) = curl::request(&service, "PUT", &url, path, &Body::File(file))?;
-        if !(200..300).contains(&status) {
+        let parsed: Value = serde_json::from_str(&answer).unwrap_or(Value::Null);
+        // Only a plain success counts: Cargo's reference lets a registry
+        // answer a success that carries errors, and that is none.
+        let errors = parsed["errors"]
+            .as_array()
+            .is_some_and(|errors| !errors.is_empty());
+        if !(200..300).contains(&status) || errors {
             return Err(refused(service.name, "PUT", path, status, &answer));
         }
-        let answer: Value = serde_json::from_str(&answer).unwrap_or(Value::Null);
+        let answer = parsed;
         Ok(["invalid_categories", "invalid_badges", "other"]
             .iter()
             .flat_map(|kind| {
@@ -224,6 +297,30 @@ impl Registry {
             .filter_map(|warning| warning.as_str().map(ToOwned::to_owned))
             .collect())
     }
+}
+
+/// The units that publish to crates.io, each with the `package.name` of its
+/// `Cargo.toml` at the commit at hand, read as data through `read` (no Cargo
+/// runs): the name its crate has to carry. A manifest that cannot be read, is
+/// no TOML or names no package leaves it [`None`], and the stage refuses the
+/// crate by name.
+#[must_use]
+pub fn with_packages(
+    mut units: Vec<Declared>,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Vec<Declared> {
+    for unit in &mut units {
+        unit.package = read(&unit.path.join("Cargo.toml").to_string())
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .and_then(|manifest| {
+                manifest
+                    .get("package")?
+                    .get("name")?
+                    .as_str()
+                    .map(ToOwned::to_owned)
+            });
+    }
+    units
 }
 
 /// What the stage does with a crate.
@@ -293,17 +390,8 @@ pub(super) fn prepare(
             ));
             continue;
         }
-        // The build `cargo-package` has no targets, so its one artifact holds
-        // one file: the crate.
-        let found =
-            assets::found(given.folder, declared, &version, given.head).and_then(|archives| {
-                archives
-                    .iter()
-                    .map(|archive| crate_file::read(&archive.file, &version))
-                    .collect::<Result<Vec<Crate>, String>>()
-                    .map_err(|problem| vec![problem])
-            });
-        match found {
+        let owned = crates_of(declared, &version, given);
+        match owned {
             Ok(crates) => read.extend(crates.into_iter().map(|krate| (label.clone(), krate))),
             Err(found) => refusals.push((*unit, found)),
         }
@@ -379,6 +467,47 @@ pub(super) fn prepare(
     Ok(None)
 }
 
+/// The crates in the artifact of the unit `declared` for `version`, each read
+/// and held to the unit's package; else every reason they are not its.
+fn crates_of(
+    declared: &Declared,
+    version: &str,
+    given: &Given<'_>,
+) -> Result<Vec<Crate>, Vec<String>> {
+    // The build `cargo-package` has no targets, so its one artifact holds
+    // one file: the crate.
+    let found = assets::found(given.folder, declared, version, given.head).and_then(|archives| {
+        archives
+            .iter()
+            .map(|archive| crate_file::read(&archive.file, version))
+            .collect::<Result<Vec<Crate>, String>>()
+            .map_err(|problem| vec![problem])
+    });
+    found.and_then(|crates| {
+        let wrong: Vec<String> = crates
+            .iter()
+            .filter(|krate| declared.package.as_deref() != Some(krate.name.as_str()))
+            .map(|krate| match &declared.package {
+                Some(package) => format!(
+                    "the artifact holds the crate {}, and the package of the unit at {} is \
+                     {package}",
+                    krate.name, declared.path
+                ),
+                None => format!(
+                    "the artifact holds the crate {}, and the Cargo.toml of the unit at {} \
+                     names no package at the commit of the run",
+                    krate.name, declared.path
+                ),
+            })
+            .collect();
+        if wrong.is_empty() {
+            Ok(crates)
+        } else {
+            Err(wrong)
+        }
+    })
+}
+
 /// Why the environment [`ENVIRONMENT`] does not bind the job to `main`, if it
 /// does not.
 fn environment(github: &GitHub) -> Result<Option<String>, String> {
@@ -426,7 +555,10 @@ struct Index<'a> {
 impl Index<'_> {
     fn of(&mut self, name: &str) -> Result<Option<&[Listed]>, String> {
         if !self.known.contains_key(name) {
-            let versions = self.registry.versions(name)?;
+            let versions = self
+                .registry
+                .versions(name)
+                .map_err(|error| error.message)?;
             self.known.insert(name.to_owned(), versions);
         }
         Ok(self.known.get(name).and_then(Option::as_deref))
@@ -450,6 +582,13 @@ fn held(
              for it, as the reference describes."
         )));
     };
+    if let Some(held) = listed.iter().find(|each| each.name != *name) {
+        return Ok(Err(format!(
+            "{label}: crates.io holds the crate as {}, and the crate of this run is named {name}; \
+             crates.io takes a crate only under the name it holds, letter for letter.",
+            held.name
+        )));
+    }
     // The crate's own version is no pre-release here, and the manifest named
     // it: it reads.
     let version = plain(Version::parse(wanted).unwrap_or(Version::new(0, 0, 0)));
@@ -477,6 +616,13 @@ fn held(
     Ok(Ok(State::New))
 }
 
+/// The dependencies that require a version: normal and build dependencies.
+/// A dev-dependency requires none, since nothing that uses the crate
+/// resolves it.
+fn requires(need: &crate_file::Dependency) -> bool {
+    need.kind != "dev"
+}
+
 /// The uploads in the order they go up: each after every crate of the run it
 /// requires, otherwise in the order given. A cycle leaves the rest in the
 /// order given, and [`required`] names what it misses.
@@ -486,7 +632,8 @@ fn ordered(mut left: Vec<Upload>) -> Vec<Upload> {
         let ready = left.iter().position(|upload| {
             let needs = crate_file::dependencies(&upload.krate.manifest).unwrap_or_default();
             !needs.iter().any(|need| {
-                need.registry.is_none()
+                requires(need)
+                    && need.registry.is_none()
                     && left.iter().any(|other| {
                         other.krate.name == need.name && other.krate.name != upload.krate.name
                     })
@@ -498,7 +645,9 @@ fn ordered(mut left: Vec<Upload>) -> Vec<Upload> {
 }
 
 /// Every requirement of a crate that goes up which neither crates.io nor a
-/// crate uploaded before it in the same run meets, one sentence each.
+/// crate uploaded before it in the same run meets, one sentence each. A
+/// yanked version meets none. A dev-dependency only has to be a crate
+/// crates.io knows: crates.io refuses the upload otherwise.
 fn required(uploads: &[Upload], index: &mut Index<'_>) -> Result<Vec<String>, String> {
     let mut problems = Vec::new();
     for (place, upload) in uploads.iter().enumerate() {
@@ -518,6 +667,16 @@ fn required(uploads: &[Upload], index: &mut Index<'_>) -> Result<Vec<String>, St
                 ));
                 continue;
             }
+            if !requires(&need) {
+                if index.of(name)?.is_none() {
+                    problems.push(format!(
+                        "{label}: the crate {} requires {name} for its tests, a crate \
+                         crates.io does not know; crates.io refuses the upload.",
+                        upload.krate.name
+                    ));
+                }
+                continue;
+            }
             let Ok(req) = VersionReq::parse(requirement) else {
                 problems.push(format!(
                     "{label}: the crate {} requires {name} at {requirement}, which is no version \
@@ -528,6 +687,7 @@ fn required(uploads: &[Upload], index: &mut Index<'_>) -> Result<Vec<String>, St
             };
             let earlier = uploads[..place].iter().any(|before| {
                 before.krate.name == *name
+                    && before.state != (State::There { yanked: true })
                     && Version::parse(&before.krate.version)
                         .is_ok_and(|version| req.matches(&version))
             });
@@ -599,30 +759,43 @@ pub(super) fn upload(
         upload.krate.sha256
     ));
     let wanted = plain(Version::parse(version).unwrap_or(Version::new(0, 0, 0)));
-    for attempt in 0..registry.wait.attempts {
-        if attempt > 0 {
-            thread::sleep(registry.wait.interval);
-        }
-        let listed = registry.versions(name)?.unwrap_or_default();
-        if let Some(entry) = listed.iter().find(|each| each.version == wanted) {
-            if entry.cksum == upload.krate.sha256 {
-                report.say(&format!(
-                    "{label}: published {name} {version} on crates.io, and its index lists the \
-                     checksum of the file."
-                ));
-                return Ok(());
+    let started = Instant::now();
+    let mut failed: Option<String>;
+    loop {
+        match registry.versions(name) {
+            Ok(listed) => {
+                failed = None;
+                let listed = listed.unwrap_or_default();
+                if let Some(entry) = listed.iter().find(|each| each.version == wanted) {
+                    if entry.cksum == upload.krate.sha256 {
+                        report.say(&format!(
+                            "{label}: published {name} {version} on crates.io, and its index \
+                             lists the checksum of the file."
+                        ));
+                        return Ok(());
+                    }
+                    return Err(format!(
+                        "the index of crates.io lists {name} {version} with the checksum {}, and \
+                         the file uploaded has {}",
+                        entry.cksum, upload.krate.sha256
+                    ));
+                }
             }
-            return Err(format!(
-                "the index of crates.io lists {name} {version} with the checksum {}, and the \
-                 file uploaded has {}",
-                entry.cksum, upload.krate.sha256
-            ));
+            // One that can pass counts as one more attempt of the wait.
+            Err(error) if error.passing => failed = Some(error.message),
+            Err(error) => return Err(error.message),
         }
+        if started.elapsed() >= registry.wait.within {
+            break;
+        }
+        thread::sleep(registry.wait.interval);
     }
+    let last = failed.map_or_else(String::new, |message| {
+        format!(", and its last answer failed: {message}")
+    });
     Err(format!(
-        "the index of crates.io does not list {name} {version} after {} attempts {} seconds \
-         apart. The upload went through; a re-run ends green once the index lists it.",
-        registry.wait.attempts,
-        registry.wait.interval.as_secs()
+        "the index of crates.io does not list {name} {version} within {} seconds{last}. The \
+         upload went through; a re-run ends green once the index lists it.",
+        registry.wait.within.as_secs()
     ))
 }

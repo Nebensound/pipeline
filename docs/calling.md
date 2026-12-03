@@ -169,6 +169,15 @@ once, by hand:
 4. **"Trusted publishing only"** in the crate's settings on crates.io,
    recommended: crates.io then refuses every upload with a token of a person,
    so the crate goes up only through this job.
+5. **A pin on a release.** In a run that publishes to crates.io, `Publish`
+   runs only the verified binary of the pipeline's release and fails, by
+   name, where there is none, as on a pin on a commit between two releases.
+
+The crate in a run's artifact has to be the unit's: its name is the
+`package.name` of the unit's `Cargo.toml`, spelt as crates.io holds it. One
+run uploads up to ten crates within the job's limit of time at their
+longest; a run with more can be cut off, and its re-run takes up from where it
+stopped.
 
 A long-lived token for crates.io is no longer needed once every crate of an
 organization is published through this target. Revoke it then, on crates.io

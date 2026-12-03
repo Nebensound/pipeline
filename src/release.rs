@@ -97,15 +97,17 @@ impl Settings {
     /// which may be missing; the addresses of crates.io are the tool's own
     /// ([`crates_io::API`], [`crates_io::INDEX`]), unless
     /// `NEBENSOUND_CRATES_IO_API` and `NEBENSOUND_CRATES_IO_INDEX` name a
-    /// double of them. A request may use HTTPS only, and plain HTTP to the
-    /// loopback address alone ([`curl::protocols`]). The folder of the
+    /// double of them, each a loopback address of the computer with a port
+    /// ([`curl::loopback`]) and nothing else. A request may use HTTPS only,
+    /// and plain HTTP to a loopback address alone ([`curl::protocols`]). The folder of the
     /// artifacts is not a variable: the call names it.
     ///
     /// # Errors
     ///
     /// Returns a sentence naming the variable that is missing, empty, holds a
-    /// control character, or does not name a repository as `owner/name`. It
-    /// never repeats the token.
+    /// control character, does not name a repository as `owner/name`, or
+    /// names an address of crates.io that is no loopback address. It never
+    /// repeats a token.
     pub fn read(
         variable: &dyn Fn(&str) -> Option<String>,
         search_path: OsString,
@@ -137,11 +139,21 @@ impl Settings {
                 .map(|value| required(name).map(|_| value))
                 .transpose()
         };
+        // Another address of crates.io is a double's, on the loopback address
+        // of the computer, and nothing else: no setting of a run can send the
+        // token to another host.
         let address = |name: &str, default: &str| -> Result<String, String> {
-            Ok(optional(name)?
-                .unwrap_or_else(|| default.to_owned())
-                .trim_end_matches('/')
-                .to_owned())
+            let Some(given) = optional(name)? else {
+                return Ok(default.to_owned());
+            };
+            if !curl::loopback(&given) {
+                return Err(format!(
+                    "{name} is {given:?}, and it may name only a loopback address of the \
+                     computer with a port, such as http://127.0.0.1:4711, for a double of \
+                     crates.io in a test"
+                ));
+            }
+            Ok(given.trim_end_matches('/').to_owned())
         };
         let crates_io = Registry {
             api: address(crates_io::API_VARIABLE, crates_io::API)?,

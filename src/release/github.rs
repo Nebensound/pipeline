@@ -20,7 +20,7 @@ use super::curl::{self, Body, Service};
 use crate::build::cargo_package::encoded;
 
 /// What a call of the API needs: the repository and how to reach it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GitHub {
     /// The address of the API, without a slash at the end, such as
     /// `https://api.github.com`.
@@ -35,6 +35,19 @@ pub struct GitHub {
     /// The protocols a request may use, in the form curl's `--proto` takes:
     /// `=https` in a run.
     pub protocols: String,
+}
+
+impl std::fmt::Debug for GitHub {
+    // The token is shown as stars, so that no `{:?}` puts it in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitHub")
+            .field("api", &self.api)
+            .field("repository", &self.repository)
+            .field("token", &"***")
+            .field("search_path", &self.search_path)
+            .field("protocols", &self.protocols)
+            .finish()
+    }
 }
 
 /// A release as the list of the repository's releases names it.
@@ -96,6 +109,10 @@ pub enum Deployable {
     /// `branch` or `tag`.
     Named(Vec<(String, String)>),
 }
+
+/// How long a call of GitHub may take at most, in seconds: an archive of a
+/// release goes up in one.
+const MAX_TIME: u64 = 600;
 
 /// How many releases one page of the list holds: the most GitHub gives.
 const PAGE: usize = 100;
@@ -351,6 +368,7 @@ impl GitHub {
             search_path: &self.search_path,
             protocols: &self.protocols,
             headers: &headers,
+            max_time: MAX_TIME,
         };
         let (status, answer) = curl::request(&service, method, url, path, body)?;
         if status == 404 && missing {

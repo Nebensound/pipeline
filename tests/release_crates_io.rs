@@ -68,8 +68,9 @@ struct State {
     listed_cksum: Option<String>,
     /// The warnings an upload is answered with.
     warnings: Option<Value>,
-    /// Whether the index refuses every call once a crate went up.
-    index_fails_after_upload: bool,
+    /// The status the index answers with once a crate went up, and how many
+    /// times it does so.
+    after_upload: Option<(u16, usize)>,
     uploaded: bool,
     requests: Vec<Request>,
     /// Answers given instead of the double's own, by method and path.
@@ -158,7 +159,7 @@ impl Double {
                 token: Some(TOKEN.to_owned()),
                 search_path: path,
                 wait: Wait {
-                    attempts: 2,
+                    within: Duration::ZERO,
                     interval: Duration::ZERO,
                 },
                 scratch: std::env::temp_dir(),
@@ -215,8 +216,12 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
 /// The double's own answer.
 fn route(state: &mut State, method: &str, path: &str, body: &[u8]) -> (u16, String) {
     if let Some(file) = path.strip_prefix("/index/") {
-        if state.uploaded && state.index_fails_after_upload {
-            return (503, "down".to_owned());
+        if state.uploaded
+            && let Some((status, times)) = state.after_upload
+            && times > 0
+        {
+            state.after_upload = Some((status, times - 1));
+            return (status, "down".to_owned());
         }
         let name = file.rsplit('/').next().unwrap_or_default();
         return match state.index.get(name) {
@@ -384,6 +389,7 @@ fn declared(name: &str) -> Declared {
         build: "cargo-package".to_owned(),
         produces: "crate".to_owned(),
         targets: Vec::new(),
+        package: Some(name.to_owned()),
     }
 }
 
@@ -493,6 +499,17 @@ fn the_crates_go_up_in_the_order_they_require_each_other_between_the_drafts_and_
         assert_eq!(&request.body[8 + json..], bytes.as_slice());
     }
     assert!(!text.contains(TOKEN), "{text}");
+    // Each token goes to its own host alone.
+    for request in double.requests() {
+        let authorization = request.authorization.as_deref();
+        if request.path.starts_with("/index/") {
+            assert_eq!(authorization, None, "{request:?}");
+        } else if request.method == "PUT" {
+            assert_eq!(authorization, Some(TOKEN), "{request:?}");
+        } else {
+            assert_eq!(authorization, Some("Bearer github-token"), "{request:?}");
+        }
+    }
     assert!(
         text.contains("component lib: the crate lib 1.0.0 goes up to crates.io."),
         "{text}"
@@ -909,6 +926,75 @@ fn a_requirement_neither_crates_io_nor_the_run_meets_stops_everything() {
 }
 
 #[test]
+fn a_dev_dependency_neither_orders_nor_needs_its_version() {
+    // The layout of a proc-macro crate: app requires lib, and lib tests
+    // itself with app, at the new version of the run.
+    let double = Double::new();
+    let handed = Handed::new();
+    handed.krate(
+        "lib",
+        "lib",
+        "2.0.0",
+        "[dev-dependencies.app]\nversion = \"2.0.0\"\n",
+    );
+    handed.krate(
+        "app",
+        "app",
+        "2.0.0",
+        "[dependencies.lib]\nversion = \"2.0.0\"\n",
+    );
+
+    let (text, code) = stage(
+        &[unit("app", "2.0.0"), unit("lib", "2.0.0")],
+        &double.settings(&handed),
+    );
+
+    assert_eq!(code, 0, "{text}");
+    let puts: Vec<String> = double
+        .requests()
+        .iter()
+        .filter(|request| request.method == "PUT")
+        .map(|request| {
+            let json = u32::from_le_bytes(request.body[..4].try_into().unwrap()) as usize;
+            let header: Value = serde_json::from_slice(&request.body[4..4 + json]).unwrap();
+            header["name"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(puts, ["lib", "app"]);
+
+    // An index that cannot be asked about it fails the stage.
+    let double = Double::new();
+    double.answer("GET", "/index/2/he", 500, "broken");
+    let handed = Handed::new();
+    handed.krate("lib", "lib", "1.0.0", "[dev-dependencies]\nhe = \"1\"\n");
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        errors(&text),
+        ["The index of crates.io refused GET 2/he with 500: broken"]
+    );
+
+    // Its crate must still be one crates.io knows.
+    let double = Double::new();
+    let handed = Handed::new();
+    handed.krate(
+        "lib",
+        "lib",
+        "1.0.0",
+        "[dev-dependencies]\nhelper = \"1\"\n",
+    );
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        errors(&text),
+        [
+            "component lib: the crate lib requires helper for its tests, a crate crates.io does \
+             not know; crates.io refuses the upload."
+        ]
+    );
+}
+
+#[test]
 fn crates_that_require_each_other_in_a_cycle_are_named() {
     let double = Double::new();
     let handed = Handed::new();
@@ -916,7 +1002,7 @@ fn crates_that_require_each_other_in_a_cycle_are_named() {
         "lib",
         "lib",
         "1.0.0",
-        "[dev-dependencies.app]\nversion = \"1.0.0\"\n",
+        "[build-dependencies.app]\nversion = \"1.0.0\"\n",
     );
     handed.krate(
         "app",
@@ -938,6 +1024,164 @@ fn crates_that_require_each_other_in_a_cycle_are_named() {
              such a version nor does this run upload one before it."
         ]
     );
+}
+
+#[test]
+fn a_yanked_version_meets_no_requirement_also_on_a_resumed_run() {
+    let double = Double::new();
+    let handed = Handed::new();
+    let lib = handed.krate("lib", "lib", "1.0.0", "");
+    handed.krate(
+        "app",
+        "app",
+        "1.0.0",
+        "[dependencies.lib]\nversion = \"1.0.0\"\n",
+    );
+    double.holds("lib", "1.0.0", &sha256(&lib), true);
+
+    let (text, code) = stage(
+        &[unit("lib", "1.0.0"), unit("app", "1.0.0")],
+        &double.settings(&handed),
+    );
+
+    assert_eq!(code, 1, "{text}");
+    assert!(!wrote(&double.calls()));
+    assert_eq!(
+        errors(&text),
+        [
+            "component app: the crate app requires lib at 1.0.0, and neither crates.io holds \
+             such a version nor does this run upload one before it."
+        ]
+    );
+}
+
+#[test]
+fn the_crate_is_the_one_of_its_unit() {
+    let run = |declared: Declared, double: &Double, handed: &Handed| {
+        let mut out = Vec::new();
+        let mut console = Console::new(&mut out, true);
+        let code = release::run(
+            &[unit("lib", "1.0.0")],
+            &[],
+            &[declared],
+            &records(&[]),
+            &double.settings(handed),
+            &mut console,
+        );
+        let code = console.end(code);
+        (String::from_utf8(out).unwrap(), code)
+    };
+    // The artifact of lib carries the crate of another package.
+    let double = Double::new();
+    let handed = Handed::new();
+    handed.file(
+        "lib",
+        "1.0.0",
+        "app-1.0.0.crate",
+        &packed("app", "1.0.0", &manifest("app", "1.0.0", "")),
+    );
+    let (text, code) = run(declared("lib"), &double, &handed);
+    assert_eq!(code, 1, "{text}");
+    assert!(!wrote(&double.calls()));
+    assert_eq!(
+        errors(&text),
+        [
+            "component lib: the artifact holds the crate app, and the package of the unit at lib is lib"
+        ]
+    );
+    // The manifest of the unit names no package.
+    let mut unnamed = declared("lib");
+    unnamed.package = None;
+    let handed = Handed::new();
+    handed.krate("lib", "lib", "1.0.0", "");
+    let (text, code) = run(unnamed, &double, &handed);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        errors(&text),
+        [
+            "component lib: the artifact holds the crate lib, and the Cargo.toml of the unit at \
+             lib names no package at the commit of the run"
+        ]
+    );
+    // crates.io holds the crate under another spelling.
+    let double = Double::new();
+    double.state().index.insert(
+        "lib".to_owned(),
+        vec![json!({ "name": "Lib", "vers": "0.1.0", "cksum": "0", "yanked": false })],
+    );
+    let handed = Handed::new();
+    handed.krate("lib", "lib", "1.0.0", "");
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        errors(&text),
+        [
+            "component lib: crates.io holds the crate as Lib, and the crate of this run is named \
+             lib; crates.io takes a crate only under the name it holds, letter for letter."
+        ]
+    );
+}
+
+#[test]
+fn the_packages_are_read_off_the_manifests_of_the_units() {
+    let units = vec![
+        declared("lib"),
+        declared("app"),
+        declared("bad"),
+        declared("none"),
+    ];
+    let files: BTreeMap<&str, &str> = BTreeMap::from([
+        ("lib/Cargo.toml", "[package]\nname = \"lib-crate\"\n"),
+        ("app/Cargo.toml", "[workspace]\n"),
+        ("bad/Cargo.toml", "[package"),
+        ("none/Cargo.toml", "[package]\nversion = \"1.0.0\"\n"),
+    ]);
+    let read = |path: &str| files.get(path).map(|text| (*text).to_owned());
+    let found: Vec<Option<String>> = crates_io::with_packages(units, &read)
+        .into_iter()
+        .map(|unit| unit.package)
+        .collect();
+    assert_eq!(found, [Some("lib-crate".to_owned()), None, None, None]);
+}
+
+#[test]
+fn an_upload_answered_with_errors_is_no_upload() {
+    let double = Double::new();
+    double.answer(
+        "PUT",
+        "/api/api/v1/crates/new",
+        200,
+        "{\"errors\": [{\"detail\": \"the crate is refused\"}]}",
+    );
+    let handed = Handed::new();
+    handed.krate("lib", "lib", "1.0.0", "");
+
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        errors(&text),
+        ["crates.io refused PUT api/v1/crates/new with 200: the crate is refused"]
+    );
+    let empty = Double::new();
+    empty.answer("PUT", "/api/api/v1/crates/new", 200, "{\"errors\": []}");
+    let handed = Handed::new();
+    handed.krate("lib", "lib", "1.0.0", "");
+    let (text, _) = stage(&[unit("lib", "1.0.0")], &empty.settings(&handed));
+    assert!(text.contains("uploaded lib 1.0.0 to crates.io"), "{text}");
+}
+
+#[test]
+fn no_token_is_shown_by_debug() {
+    let double = Double::new();
+    let settings = double.settings(&Handed::new());
+    let shown = format!("{settings:?}");
+    assert!(!shown.contains(TOKEN), "{shown}");
+    assert!(!shown.contains("github-token"), "{shown}");
+    assert!(shown.contains("\"***\""), "{shown}");
+    let mut without = settings.crates_io.clone();
+    without.token = None;
+    assert!(format!("{without:?}").contains("token: None"));
 }
 
 #[test]
@@ -1046,8 +1290,8 @@ fn an_index_that_lists_another_checksum_or_nothing_fails_after_the_upload() {
     assert_eq!(
         errors(&text),
         [
-            "the index of crates.io does not list lib 1.0.0 after 2 attempts 0 seconds apart. \
-             The upload went through; a re-run ends green once the index lists it."
+            "the index of crates.io does not list lib 1.0.0 within 0 seconds. The upload went \
+             through; a re-run ends green once the index lists it."
         ]
     );
     let looks = double
@@ -1055,7 +1299,7 @@ fn an_index_that_lists_another_checksum_or_nothing_fails_after_the_upload() {
         .iter()
         .filter(|call| *call == "GET /index/3/l/lib")
         .count();
-    assert_eq!(looks, 3);
+    assert_eq!(looks, 2);
 }
 
 #[test]
@@ -1071,22 +1315,38 @@ fn an_index_that_refuses_or_answers_nonsense_is_named() {
         ["The index of crates.io refused GET 3/l/lib with 500: broken"]
     );
 
-    // Lines that are no entry are passed over: the crate is known, with no
-    // version, and goes up.
-    let double = Double::new();
-    double.answer(
-        "GET",
-        "/index/3/l/lib",
-        200,
-        "no json\n{}\n{\"vers\": \"x\"}\n{\"vers\": \"0.1.0\"}\n",
-    );
-    let handed = Handed::new();
-    handed.krate("lib", "lib", "1.0.0", "");
-    let (text, _) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
-    assert!(
-        text.contains("the crate lib 1.0.0 goes up to crates.io"),
-        "{text}"
-    );
+    // A line that is no entry fails the stage: a version left out could be
+    // the highest.
+    for line in [
+        "no json",
+        "{}",
+        "{\"name\": \"lib\", \"vers\": \"x\", \"cksum\": \"0\", \"yanked\": false}",
+        "{\"name\": \"lib\", \"vers\": \"0.1.0\", \"yanked\": false}",
+        "{\"name\": \"lib\", \"cksum\": \"0\", \"yanked\": false}",
+        "{\"name\": \"lib\", \"vers\": \"0.1.0\", \"cksum\": \"0\"}",
+    ] {
+        let double = Double::new();
+        double.answer(
+            "GET",
+            "/index/3/l/lib",
+            200,
+            &format!("{{\"name\": \"lib\", \"vers\": \"0.2.0\", \"cksum\": \"0\", \"yanked\": false}}\n\n{line}\n"),
+        );
+        let handed = Handed::new();
+        handed.krate("lib", "lib", "1.0.0", "");
+        let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+        assert_eq!(code, 1, "{text}");
+        assert_eq!(
+            errors(&text),
+            [format!(
+                "the index of crates.io answered GET 3/l/lib with a line that is no entry of a \
+                 version (`name`, `vers`, `cksum`, `yanked`): {line}"
+            )
+            .as_str()],
+            "{line}"
+        );
+        assert!(!wrote(&double.calls()));
+    }
 }
 
 #[test]
@@ -1171,17 +1431,55 @@ fn an_index_that_fails_while_requirements_are_held_or_after_the_upload_fails_the
     );
     assert!(!wrote(&double.calls()));
 
+    // An answer that can pass is one more attempt of the wait.
     let double = Double::new();
-    double.state().index_fails_after_upload = true;
+    double.state().after_upload = Some((503, 1000));
     let handed = Handed::new();
     handed.krate("lib", "lib", "1.0.0", "");
     let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
     assert_eq!(code, 1, "{text}");
     assert_eq!(
         errors(&text),
-        ["The index of crates.io refused GET 3/l/lib with 503: down"]
+        [
+            "the index of crates.io does not list lib 1.0.0 within 0 seconds, and its last \
+             answer failed: The index of crates.io refused GET 3/l/lib with 503: down. The \
+             upload went through; a re-run ends green once the index lists it."
+        ]
     );
     assert!(!double.calls().iter().any(|call| call.starts_with("PATCH")));
+
+    // One that cannot fails at once.
+    let double = Double::new();
+    double.state().after_upload = Some((400, 1));
+    let handed = Handed::new();
+    handed.krate("lib", "lib", "1.0.0", "");
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        errors(&text),
+        ["The index of crates.io refused GET 3/l/lib with 400: down"]
+    );
+}
+
+#[test]
+fn an_error_that_passes_during_the_wait_is_tried_again() {
+    let double = Double::new();
+    double.state().after_upload = Some((502, 2));
+    let handed = Handed::new();
+    handed.krate("lib", "lib", "1.0.0", "");
+    let mut settings = double.settings(&handed);
+    settings.crates_io.wait = Wait {
+        within: Duration::from_secs(30),
+        interval: Duration::ZERO,
+    };
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &settings);
+    assert_eq!(code, 0, "{text}");
+    let looks = double
+        .calls()
+        .iter()
+        .filter(|call| *call == "GET /index/3/l/lib")
+        .count();
+    assert_eq!(looks, 4, "{text}");
 }
 
 #[test]

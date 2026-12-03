@@ -239,7 +239,10 @@ an upload to `main` is the environment: the crate's configuration on crates.io
 names it, and the tool refuses to upload unless the repository limits it to
 `main` and nothing else. The token reaches only the step that runs the tool,
 which reads the crate as data and starts nothing of it, and no step of the job
-installs a toolchain or starts Cargo. Every checkout of the
+installs a toolchain or starts Cargo: every step may ask for the job's OIDC
+token, so in such a run the tool is the verified binary of the pipeline's
+release and nothing is built from source; where there is none, the job fails
+before anything is written. Every checkout of the
 workflow leaves no credentials behind (`persist-credentials: false`). The caller
 grants more permissions than any job asks for, so that later parts need no
 change in every repository (see [Calling the workflow](calling.md#permissions));

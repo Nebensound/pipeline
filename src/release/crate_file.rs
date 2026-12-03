@@ -10,12 +10,17 @@
 //! Cargo packages stops the stage, named ([`read`]):
 //!
 //! - the file, what it unpacks to, or a file read from it, the manifest or the
-//!   readme, is larger than the [`Limits`] allow;
+//!   readme, is larger than the [`Limits`] allow; the file is read with that
+//!   bound, and the stream to its last byte;
+//! - its name is no name of a crate ([`valid_name`]);
 //! - it is no gzip-compressed tar;
 //! - an entry is no plain file: a link, a folder or anything else;
 //! - an entry lies outside `<name>-<version>/`, or its path is absolute, holds
 //!   an empty part, `.`, `..` or a control character, or is no UTF-8;
-//! - two entries carry the same path;
+//! - two entries carry the same path, or two entries at the root are named
+//!   `Cargo.toml` in any capitals;
+//! - data follows the end of the archive (other than the zeros that pad it),
+//!   the compressed stream is cut off, or a second one follows it;
 //! - there is no `<name>-<version>/Cargo.toml`, or it is no TOML, or its
 //!   package carries another name or version;
 //! - the readme the manifest names is not in the file, or is no UTF-8.
@@ -24,7 +29,7 @@ use std::collections::BTreeSet;
 use std::io::{self, Read};
 use std::path::Path;
 
-use flate2::read::GzDecoder;
+use flate2::bufread::GzDecoder;
 use serde_json::{Map, Value, json};
 use toml::Table;
 
@@ -99,11 +104,12 @@ pub fn read_within(file: &Path, version: &str, limits: Limits) -> Result<Crate, 
     let name = base
         .strip_suffix(".crate")
         .and_then(|stem| stem.strip_suffix(&format!("-{version}")))
-        .filter(|name| !name.is_empty())
+        .filter(|name| valid_name(name))
         .ok_or_else(|| {
             format!(
                 "the artifact holds {base}, and a crate of {version} is named \
-                 <name>-{version}.crate"
+                 <name>-{version}.crate, its name an ASCII letter and then at most 63 ASCII \
+                 letters, digits, `-` and `_`"
             )
         })?;
     let bytes = bounded_file(file, limits.file)?;
@@ -192,6 +198,7 @@ fn walk(
     let mut archive = tar::Archive::new(unpacked);
     let unreadable = |error: io::Error| format!("cannot be read as a gzip-compressed tar: {error}");
     let mut seen = BTreeSet::new();
+    let mut manifests = Vec::new();
     // Entries are only refused once reading has begun, which it has not.
     for entry in archive.entries().into_iter().flatten() {
         let mut entry = entry.map_err(unreadable)?;
@@ -222,9 +229,51 @@ fn walk(
         if !seen.insert(path.clone()) {
             return Err(format!("holds {path:?} twice"));
         }
+        // crates.io takes every entry at the root named so, in any capitals,
+        // for a manifest.
+        if parts.len() == 2 && parts[1].eq_ignore_ascii_case(MANIFEST) {
+            manifests.push(path.clone());
+            if manifests.len() > 1 {
+                return Err(format!(
+                    "holds two manifests, {}, which a reader could take differently",
+                    manifests.join(" and ")
+                ));
+            }
+        }
         visit(&path, &mut entry)?;
     }
+    // To the last byte: the end of the archive is followed by nothing but the
+    // zeros that pad it, the compressed stream ends whole, and nothing follows
+    // it, so no reader finds more than the tool read.
+    let mut unpacked = archive.into_inner();
+    let mut rest = [0_u8; 8192];
+    loop {
+        let read = unpacked.read(&mut rest).map_err(unreadable)?;
+        if read == 0 {
+            break;
+        }
+        if rest[..read].iter().any(|byte| *byte != 0) {
+            return Err("holds data after the end of its archive".to_owned());
+        }
+    }
+    if !unpacked.inner.into_inner().is_empty() {
+        return Err("holds a second compressed stream after its first".to_owned());
+    }
     Ok(())
+}
+
+/// Whether `name` is the name of a crate as crates.io takes it: an ASCII
+/// letter, then ASCII letters, digits, `-` and `_`, 64 characters at most.
+#[must_use]
+pub fn valid_name(name: &str) -> bool {
+    name.len() <= 64
+        && name
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic())
+        && name
+            .chars()
+            .all(|each| each.is_ascii_alphanumeric() || each == '-' || each == '_')
 }
 
 /// The text of an entry, no more than `limit` bytes of it.

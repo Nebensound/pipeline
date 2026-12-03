@@ -242,3 +242,37 @@ fn a_package_without_a_name_is_named_as_unnamed() {
         "incomplete-crate-metadata"
     );
 }
+
+#[test]
+fn a_dev_dependency_counts_only_where_it_names_a_version() {
+    let root = ROOT.replace(
+        "tool = { path = \"tool\" }",
+        "tool = { path = \"tool\" }\nhelper = { path = \"helper\" }\nversioned = { path = \
+         \"versioned\", version = \"1\" }",
+    );
+    let app = "[package]\nname = \"app\"\ndescription = \"An app.\"\nlicense = \"MIT\"\n\n\
+               [dev-dependencies]\nlocal = { path = \"../local\" }\nhelper = { workspace = \
+               true }\nversioned = { workspace = true }\npinned = { path = \"../pinned\", \
+               version = \"2\" }\n";
+    let found = found(
+        DECLARATION,
+        &[
+            ("Cargo.toml", &root),
+            ("app/Cargo.toml", app),
+            ("lib/Cargo.toml", LIB),
+        ],
+    );
+    let named: Vec<&str> = found
+        .iter()
+        .map(|finding| {
+            finding
+                .split("requires ")
+                .nth(1)
+                .unwrap()
+                .split(' ')
+                .next()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(named, ["versioned", "pinned"], "{found:?}");
+}

@@ -1518,7 +1518,10 @@ fn release_stage(
     settings.assets = assets.map(std::path::Path::to_path_buf);
     let records = repository.records()?;
     let declared = release::assets::declared(analysis, central);
-    let crates = release::assets::declared_for(analysis, central, release::crates_io::TARGET);
+    let crates = release::crates_io::with_packages(
+        release::assets::declared_for(analysis, central, release::crates_io::TARGET),
+        &|path| repository.read(path).ok(),
+    );
     Ok(release::run(
         &analysis.versions,
         &declared,

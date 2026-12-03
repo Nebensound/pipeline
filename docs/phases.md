@@ -292,7 +292,14 @@ GitHub creates no environment in a repository that publishes nothing there. A
 job that names an environment the repository does not have makes GitHub
 create it, open to every branch, and the tool then refuses to upload (see
 below). Where the environment requires reviewers, the whole job waits for
-them, the tags and releases of the run included.
+them, the tags and releases of the run included. In a run that publishes to
+crates.io the job runs only the verified binary of the pipeline's release
+and builds nothing from source: every step of the job may ask for its OIDC
+token, which in that environment is what crates.io accepts. Where no verified
+binary exists for the run, such as on a pin on a commit between two releases,
+the step that gets the tool fails, naming why, before anything is written.
+The job's limit of 120 minutes leaves room for ten crates at their longest
+(see [the tool](tool.md#the-publish-target-cratesio)).
 
 Every unit the history gives a version of the pushed commit, that is, every
 unit the pushed commit touches, gets its records: a tag on the pushed commit,
@@ -339,9 +346,10 @@ works in this order:
    `crates.io`, it holds the same of the crate its build handed on and reads
    the crate as data, and then what an upload needs: the run holds the token,
    the environment `stable` is limited to `main` and nothing else, crates.io
-   knows the crate, the version is above every version crates.io holds, and
-   every version the crate requires is on crates.io or goes up earlier in the
-   same run ([the tool](tool.md#the-publish-target-cratesio)). A pre-release
+   knows the crate under its name, the crate is the one of the unit's package,
+   the version is above every version crates.io holds, and every version the
+   crate requires is on crates.io or goes up earlier in the same run
+   ([the tool](tool.md#the-publish-target-cratesio)). A pre-release
    is not uploaded, and the summary says so.
 2. **Create the tags and the drafts.** For each unit, the tag on the pushed
    commit, a lightweight one, and the release as a draft, titled
@@ -409,9 +417,10 @@ SHA, which exchanges the job's OIDC token for a token of Trusted Publishing
 that crates.io accepts for 30 minutes and revokes it in its post step when the
 job ends. That token reaches only the step that calls the tool, as
 `CRATES_IO_TOKEN`, and the tool hands it to curl the same way. No step of
-Publish installs a toolchain or starts Cargo: the crate is the file the build
-packaged and tested, and Cargo, run in the repository's tree, would obey files
-of the repository that name programs to start.
+Publish installs a toolchain or starts Cargo in such a run: the crate is the
+file the build packaged and tested, Cargo, run in the repository's tree, would
+obey files of the repository that name programs to start, and the tool is the
+verified binary of the release.
 
 ## Check names
 
