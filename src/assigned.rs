@@ -31,6 +31,7 @@ use crate::path::RelativePath;
 use crate::pattern::Pattern;
 use crate::register::Register;
 use crate::report::shown;
+use crate::repository::{NotRead, plain_file};
 use crate::tree::Tree;
 
 /// The checks that hold a file against an assigned schema.
@@ -198,14 +199,16 @@ pub fn findings(declaration: &Declaration, central: &Central, tree: &Tree) -> Ve
 
 /// An error for every `[[schema]]` entry whose schema, a file Git tracks, is
 /// a link or lies behind one, in the repository at `root`: links are not
-/// followed, so the check would not read it.
+/// followed ([`plain_file`]), so the check would not read it.
 #[must_use]
 pub fn linked(declaration: &Declaration, tree: &Tree, root: &Path) -> Vec<Finding> {
     entries(declaration)
         .into_iter()
         .filter(|(_, schema)| tree.files().any(|file| file == *schema))
         .filter_map(|(path, schema)| {
-            let link = link_in(root, &schema.to_string())?;
+            let Err(NotRead::Link(link)) = plain_file(root, &schema.to_string()) else {
+                return None;
+            };
             Some(Finding::error(
                 Rule::MissingSchema,
                 format!(
@@ -218,20 +221,4 @@ pub fn linked(declaration: &Declaration, tree: &Tree, root: &Path) -> Vec<Findin
             ))
         })
         .collect()
-}
-
-/// The first part of `path`, from `root`, that is a symbolic link, if any:
-/// links are not followed, wherever they point.
-#[must_use]
-pub fn link_in(root: &Path, path: &str) -> Option<String> {
-    let mut at = root.to_path_buf();
-    let mut shown = std::path::PathBuf::new();
-    for part in Path::new(path).components() {
-        at.push(part);
-        shown.push(part);
-        if std::fs::symlink_metadata(&at).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-            return Some(shown.to_string_lossy().into_owned());
-        }
-    }
-    None
 }

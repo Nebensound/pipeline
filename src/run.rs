@@ -8,7 +8,13 @@
 //! ([`python`](mod@python)). Each goes its own way. What follows holds for the
 //! others.
 //!
-//! The files are those `files` names for the check and the unit. The programs
+//! The files are those `files` names for the check and the unit. A reading
+//! check reads a file of the repository only through
+//! [`crate::repository::plain_file`], which refuses a symbolic link: a file of
+//! the list it refuses is left out with a line in the log (`plain_files`),
+//! and a file the check reads by name fails the check (`Session::named`).
+//! What a program writes into the tool's own folder is read back through
+//! `written`. The programs
 //! are those the register names for the check, found the way
 //! [`locate`](crate::setup::find::locate) finds them: the pinned copy in the
 //! tool's folder first, the one on the computer otherwise. Two of them are
@@ -57,17 +63,15 @@ pub mod python;
 pub mod rust;
 pub mod schemas;
 pub mod toml;
+mod written;
 pub mod yaml;
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
-use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
-
-use tempfile::TempDir;
 
 use crate::Register;
 use crate::console::Console;
@@ -79,7 +83,7 @@ use crate::packages::Excluded;
 use crate::path::RelativePath;
 use crate::programs::Installer;
 use crate::report::shown;
-use crate::repository::Repository;
+use crate::repository::{Repository, open_plain, plain_file, read_plain};
 use crate::setup::Environment;
 use crate::setup::find;
 use crate::setup::install::search_path_with;
@@ -238,15 +242,25 @@ pub fn run(
 ) -> u8 {
     let mut log = Log { console: out };
     let noun = check.noun();
+    let listed = files.len();
+    let files = if matches!(
+        crate::entry::placed(context.register, check.name()),
+        crate::entry::Placed::Reading(_)
+    ) {
+        plain_files(context.root, files, &mut log)
+    } else {
+        files.to_vec()
+    };
     if files.is_empty() {
+        let read = if listed > 0 { " that is read" } else { "" };
         log.line(&format!(
-            "No {noun} below '{}'; there is nothing to check.",
+            "No {noun} below '{}'{read}; there is nothing to check.",
             shown(&unit.to_string())
         ));
         return 0;
     }
     log.line(&format!("{} {noun}(s) to check:", files.len()));
-    for file in files {
+    for file in &files {
         log.line(&shown(&file.to_string()));
     }
     let mut session = Session {
@@ -268,6 +282,43 @@ pub fn run(
         Check::Yaml => yaml::run(&mut session),
     };
     u8::from(!passed)
+}
+
+/// The files of a reading check it reads: every one [`plain_file`] lets through.
+/// One it refuses, a link, one behind a link or no regular file, is left out
+/// with a line in the log that names it, and is no finding: what a link
+/// points to is checked under its own path, where that is a file of the
+/// repository. One the file system cannot say anything about stays, and the
+/// check names why it cannot be read.
+fn plain_files<'f>(
+    root: &Path,
+    files: &[&'f RelativePath],
+    log: &mut Log<'_, '_>,
+) -> Vec<&'f RelativePath> {
+    let mut kept = Vec::with_capacity(files.len());
+    for file in files {
+        match plain_file(root, &file.to_string()) {
+            Err(refused) if refused.refused() => log.line(&left_out(&file.to_string(), &refused)),
+            _ => kept.push(*file),
+        }
+    }
+    kept
+}
+
+/// The line in the log for a file of the repository [`plain_file`] refuses
+/// and that is left out of what is read: of the files of a reading check, or
+/// of those the key of a Cargo cache is made from.
+#[must_use]
+pub fn left_out(file: &str, refused: &crate::repository::NotRead) -> String {
+    format!("{} is left out: {refused}", shown(file))
+}
+
+/// The finding on a file a check reads by name, such as a linter's
+/// configuration, that [`plain_file`] refuses.
+fn by_name(refused: &crate::repository::NotRead) -> String {
+    format!(
+        "the check reads it by name, so it is not taken as absent, and it is not read: {refused}"
+    )
 }
 
 /// Where the output goes, and how a finding is written there: text, such as
@@ -569,7 +620,7 @@ struct Session<'a, 'o, 'c> {
     /// The files, as paths from the repository root.
     files: Vec<String>,
     /// The folder of what the programs are handed, once it is made.
-    temp: Option<TempDir>,
+    temp: Option<written::Folder>,
     log: Log<'o, 'c>,
 }
 
@@ -578,25 +629,10 @@ impl Session<'_, '_, '_> {
     /// `entries` gives for its path in it, and returns where it is; or writes
     /// why it cannot be made.
     fn folder(&mut self, entries: impl FnOnce(&Path) -> Vec<Entry>) -> Option<PathBuf> {
-        let made = tempfile::Builder::new()
-            .prefix("nebensound-repo-run-")
-            .tempdir_in(self.context.temp)
-            .and_then(|dir| {
-                entries(dir.path())
-                    .iter()
-                    .try_for_each(|(name, content)| {
-                        let path = dir.path().join(name);
-                        match content {
-                            Some(content) => fs::write(path, content),
-                            None => fs::create_dir(path),
-                        }
-                    })
-                    .map(|()| dir)
-            });
-        match made {
-            Ok(dir) => {
-                let path = dir.path().to_path_buf();
-                self.temp = Some(dir);
+        match written::Folder::make(self.context.temp, entries) {
+            Ok(folder) => {
+                let path = folder.path().to_path_buf();
+                self.temp = Some(folder);
                 Some(path)
             }
             Err(error) => {
@@ -749,7 +785,7 @@ impl Session<'_, '_, '_> {
         let mut command = self.command(&tool.executable, &tool.search_path);
         command.args(args);
         if let Some(file) = input {
-            match File::open(self.context.root.join(file)) {
+            match open_plain(self.context.root, file) {
                 Ok(file) => {
                     command.stdin(file);
                 }
@@ -788,8 +824,8 @@ impl Session<'_, '_, '_> {
     /// prints is text like any program's, and the tool writes each finding it
     /// hands over, after that text. A line that does not read as a finding is
     /// written as a finding of its own and fails the check.
-    fn handed(&mut self, findings: &Path, what: &str) -> bool {
-        let text = match fs::read_to_string(findings) {
+    fn handed(&mut self, what: &str) -> bool {
+        let text = match self.back(FINDINGS) {
             Ok(text) => text,
             Err(error) => {
                 self.log.error(
@@ -836,7 +872,7 @@ impl Session<'_, '_, '_> {
     /// What a file of the repository holds, or [`None`] after a finding that
     /// says why it cannot be read.
     fn contents(&mut self, file: &str) -> Option<Vec<u8>> {
-        match fs::read(self.context.root.join(file)) {
+        match read_plain(self.context.root, file) {
             Ok(bytes) => Some(bytes),
             Err(error) => {
                 self.log
@@ -855,9 +891,56 @@ impl Session<'_, '_, '_> {
         self.log.error(Some(file), position, &finding.message);
     }
 
-    /// Whether a path from the repository root is a file.
+    /// The file `name` a program or a script wrote into the folder of what
+    /// the programs are handed, as text: an error where there is no such
+    /// folder or file.
+    fn back(&self, name: &'static str) -> std::io::Result<String> {
+        self.temp
+            .as_ref()
+            .ok_or(std::io::Error::from(std::io::ErrorKind::NotFound))
+            .and_then(|folder| folder.text(name))
+    }
+
+    /// [`Self::back`] as bytes.
+    fn back_bytes(&self, name: &'static str) -> std::io::Result<Vec<u8>> {
+        self.temp
+            .as_ref()
+            .ok_or(std::io::Error::from(std::io::ErrorKind::NotFound))
+            .and_then(|folder| folder.bytes(name))
+    }
+
+    /// Whether a path from the repository root is a file of the
+    /// repository, as [`plain_file`] holds it.
     fn is_file(&self, path: &str) -> bool {
-        self.context.root.join(path).is_file()
+        plain_file(self.context.root, path).is_ok()
+    }
+
+    /// The first of these files at the repository root that is there, by its
+    /// name, [`None`] where none of them is, or an error after a finding on
+    /// one [`plain_file`] refuses: a configuration a check reads by name is
+    /// never taken as absent, since a check that went on without it would
+    /// pass with rules nobody chose.
+    fn named(&mut self, names: &[&'static str]) -> Result<Option<&'static str>, ()> {
+        for name in names {
+            match plain_file(self.context.root, name) {
+                Ok(_) => return Ok(Some(name)),
+                Err(refused) if refused.refused() => {
+                    self.log.error(Some(name), None, &by_name(&refused));
+                    return Err(());
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(None)
+    }
+
+    /// What a file of the repository holds, as text, or nothing when it
+    /// cannot be read: for a part that only quotes from a file another part
+    /// has read or names already.
+    fn text(&self, file: &str) -> String {
+        read_plain(self.context.root, file)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default()
     }
 
     /// Prettier over these files: they are formatted the way it writes them.

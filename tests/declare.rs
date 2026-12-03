@@ -190,6 +190,33 @@ fn phase_0_passes_and_hands_on_the_entries_of_the_checks_and_of_the_builds() {
     assert!(text.contains(&table), "{text}");
 }
 
+/// A Cargo file of the key of the cache that is a link is not read: the log
+/// names it, and phase 0 hands on its entries all the same.
+#[cfg(unix)]
+#[test]
+fn a_cargo_file_of_the_key_that_is_a_link_is_left_out_with_a_line() {
+    let git = repository();
+    git.write(&[("xtask/Cargo.toml", "[package]\nname = \"xtask\"\n")]);
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("config.toml"), "[build]\n").unwrap();
+    fs::create_dir_all(git.path().join(".cargo")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("config.toml"),
+        git.path().join(".cargo/config.toml"),
+    )
+    .unwrap();
+    git.commit("feat: an xtask");
+    let files = Files::new();
+    let (text, code) = declare(&git, &files, &[("NEBENSOUND_VISIBILITY", "public")]);
+    assert!(
+        text.lines().any(|line| line
+            == ".cargo/config.toml is left out: it is a symbolic link or lies behind one, and \
+                only a file as it stands in the repository is read; a link could point out of it"),
+        "{text}"
+    );
+    assert_eq!(code, 0, "{text}");
+}
+
 #[test]
 fn a_scheduled_run_and_a_run_by_hand_on_main_resolve_and_build_as_a_push_to_main() {
     let git = repository();

@@ -1028,8 +1028,29 @@ GitHub Actions, so the result can differ from the gate's, which is the one that
 counts.` A workflow run's log does not get that line.
 
 It takes exactly the files `files` names for the check and the unit, and a
-pair the plan does not start is refused, as there. A repository with errors
-gets nothing checked. It starts the programs the register names for the check,
+pair the plan does not start is refused, as there. A reading check opens a
+file of the repository only through one function,
+[`plain_file`](../src/repository.rs), the one the preparing job reads the
+declaration with: it refuses a path that is a symbolic link, lies behind one,
+or is no regular file. A file of the list it refuses is left out, with a line
+`<file> is left out: <why>` in the log, and is no finding; a file the check
+reads by name (`lychee.toml`, `.lycheeignore`, `.hadolint.yaml` or
+`.hadolint.yml`, a linter's configuration the tool reads) fails the check with
+a finding on it, and is never taken as absent. What a program writes into the
+folder of what `run` hands the programs is read back through
+[`src/run/written.rs`](../src/run/written.rs), by a name the tool fixes, and a
+test holds that the sources of the reading checks and of the key of the Cargo
+cache open a file no other way. That covers what the tool reads and hands on,
+not what a program it starts opens by itself, which follows a link: lychee the
+target of a local link with a fragment (`[x](out.md#heading)`), and whether the
+target of a local link exists; actionlint the metadata of a local action and a
+local reusable workflow, and `.github/actionlint.yaml`; `taplo lint` the schema
+a TOML file names in its first line (`#:schema <address>`) and every `$ref` of
+it; Taplo's formatter `taplo.toml`; dockerfmt `.editorconfig`
+([#279](https://github.com/Nebensound/pipeline/issues/279)). lychee and `taplo lint` also
+open a file that a checked file names by an absolute address (`file:///…`),
+which needs no link ([#280](https://github.com/Nebensound/pipeline/issues/280)). A repository with
+errors gets nothing checked. It starts the programs the register names for the check,
 found as [for the other calls](#for-the-other-calls), with the flags that set
 their own ignore mechanisms aside, at the repository root, where the
 repository keeps their configuration. It installs nothing: a program that is

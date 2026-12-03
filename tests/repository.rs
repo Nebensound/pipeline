@@ -149,7 +149,7 @@ fn a_declaration_that_is_not_a_regular_file() {
         .declaration()
         .expect_err("a folder is not a declaration");
 
-    assert!(error.to_string().contains("not a regular file"), "{error}");
+    assert!(error.to_string().contains("no regular file"), "{error}");
 }
 
 #[cfg(unix)]
@@ -170,7 +170,9 @@ fn a_declaration_that_points_somewhere_else_is_refused() {
         .expect_err("a link is not a declaration");
 
     assert!(
-        error.to_string().contains("behind a link, or is one"),
+        error
+            .to_string()
+            .contains("is a symbolic link or lies behind one"),
         "{error}"
     );
 }
@@ -189,7 +191,9 @@ fn a_declaration_in_a_linked_folder_is_refused() {
         .expect_err("a linked folder holds no declaration of this repository");
 
     assert!(
-        error.to_string().contains("behind a link, or is one"),
+        error
+            .to_string()
+            .contains("is a symbolic link or lies behind one"),
         "{error}"
     );
 }
@@ -388,4 +392,43 @@ fn a_schema_entry_whose_schema_lies_behind_a_link_fails_phase_0() {
             through("linked/rule.json", "linked")
         ]
     );
+}
+
+/// The one place every reading of a file of the repository goes through: it
+/// opens a regular file, and refuses a link, a path behind one, and a folder,
+/// naming the first part that is a link.
+#[cfg(unix)]
+#[test]
+fn a_file_is_read_only_as_it_stands_in_the_repository() {
+    use nebensound_repo::repository::{NotRead, open_plain, plain_file, read_plain};
+
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("secret"), "outside\n").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("plain.txt"), "inside\n").unwrap();
+    fs::create_dir(root.join("folder")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("secret"), root.join("file")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join("linked")).unwrap();
+
+    assert_eq!(read_plain(root, "plain.txt").unwrap(), b"inside\n");
+    assert!(open_plain(root, "plain.txt").is_ok());
+    for (path, link) in [("file", "file"), ("linked/secret", "linked")] {
+        for refused in [
+            plain_file(root, path).map(|_| ()),
+            read_plain(root, path).map(|_| ()),
+            open_plain(root, path).map(|_| ()),
+        ] {
+            let Err(NotRead::Link(found)) = refused else {
+                panic!("{path} is read through a link");
+            };
+            assert_eq!(found, link);
+        }
+    }
+    let folder = open_plain(root, "folder").unwrap_err();
+    assert!(matches!(folder, NotRead::NotRegular), "{folder}");
+    assert!(folder.refused());
+    let missing = open_plain(root, "missing").unwrap_err();
+    assert!(!missing.refused(), "{missing}");
+    assert_eq!(missing.into_io().kind(), std::io::ErrorKind::NotFound);
 }

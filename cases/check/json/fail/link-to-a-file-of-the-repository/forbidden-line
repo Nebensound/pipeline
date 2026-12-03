@@ -1,0 +1,2 @@
+# A link is not read, so nothing is found in it.
+::error file=linked.json*

@@ -622,6 +622,7 @@ fn every_kind_of_json_finding_is_reported() {
         "empty.jsonc",
         "folder.json",
         "latin.jsonc",
+        "locked.json",
         "loose.json5",
         "quoted.jsonc",
         "two.json",
@@ -636,8 +637,11 @@ fn every_kind_of_json_finding_is_reported() {
         .file("quoted.jsonc", "{ 'name': \"fixture\" }\n")
         .file("two.json", "{} {}\n")
         .file("unformatted.json", "{}\n")
-        .file("unreadable.geojson", "{}\n");
+        .file("unreadable.geojson", "{}\n")
+        .file("locked.json", "{}\n");
     fs::write(fixture.root().join("latin.jsonc"), b"\"caf\xe9\"\n").unwrap();
+    let locked = fixture.root().join("locked.json");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     let (code, text) = fixture.run(Check::Json, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
@@ -656,13 +660,20 @@ fn every_kind_of_json_finding_is_reported() {
          (1:1)",
         "::error file=loose.json5,line=2,col=7::not valid JSON5: Expected comma",
         "9 file(s) parsed, 3 of them as JSONC.",
+        // A folder is no file of the repository; it is left out.
+        "folder.json is left out: it is no regular file, and only a file as it stands in the \
+         repository is read; a device or a pipe could never end",
     ] {
         has(&text, line);
     }
-    assert!(
-        text.contains("::error file=folder.json::cannot be read: "),
-        "{text}"
-    );
+    assert!(!text.contains("::error file=folder.json"), "{text}");
+    if fs::read(&locked).is_err() {
+        // Whoever can read every file reads this one too.
+        assert!(
+            text.contains("::error file=locked.json::cannot be read: "),
+            "{text}"
+        );
+    }
     // Not a file: no finding on it.
     assert!(!text.contains("::error file=Code style"), "{text}");
 
@@ -1038,6 +1049,16 @@ fn a_file_that_cannot_be_read_is_a_finding() {
         text.contains("::error file=lychee.toml::cannot be read: "),
         "{text}"
     );
+
+    // Nor one that is no text.
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(&config, b"x = '\xe9'\n").unwrap();
+    let (code, text) = fixture.run(Check::Markdown, &["README.md"], true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=lychee.toml::cannot be read: stream did not contain valid UTF-8",
+    );
 }
 
 #[test]
@@ -1112,8 +1133,6 @@ fn every_kind_of_markdown_finding_is_reported() {
     for file in files {
         fixture.file(file, "# x\n");
     }
-    // A linked configuration counts as none.
-    std::os::unix::fs::symlink("elsewhere.toml", fixture.root().join("lychee.toml")).unwrap();
     let (code, text) = fixture.run(Check::Markdown, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
@@ -1293,8 +1312,9 @@ fn a_lycheeignore_is_read_only_as_it_stands_in_the_repository() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=.lycheeignore::is a link or no regular file; the link check reads it only \
-         as it stands in the repository",
+        "::error file=.lycheeignore::the check reads it by name, so it is not taken as absent, \
+         and it is not read: it is a symbolic link or lies behind one, and only a file as it \
+         stands in the repository is read; a link could point out of it",
     );
     assert!(!text.contains("lychee --"), "{text}");
 
@@ -1382,6 +1402,7 @@ fn every_kind_of_yaml_finding_is_reported() {
         .file("duplicate.yaml", "name: a\nname: b\n")
         .file("alias.yaml", "a: *x\n")
         .file("folder.yaml/inside", "")
+        .file("locked.yaml", "a: 1\n")
         .file("unformatted.yml", "a: 1\n");
     let files = [
         ".github/dependabot.yaml",
@@ -1389,8 +1410,11 @@ fn every_kind_of_yaml_finding_is_reported() {
         "alias.yaml",
         "duplicate.yaml",
         "folder.yaml",
+        "locked.yaml",
         "unformatted.yml",
     ];
+    let locked = fixture.root().join("locked.yaml");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     let (code, text) = fixture.run(Check::Yaml, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
@@ -1410,10 +1434,18 @@ fn every_kind_of_yaml_finding_is_reported() {
     ] {
         has(&text, line);
     }
-    assert!(
-        text.contains("::error file=folder.yaml::cannot be read: "),
-        "{text}"
+    has(
+        &text,
+        "folder.yaml is left out: it is no regular file, and only a file as it stands in the \
+         repository is read; a device or a pipe could never end",
     );
+    if fs::read(&locked).is_err() {
+        // Whoever can read every file reads this one too.
+        assert!(
+            text.contains("::error file=locked.yaml::cannot be read: "),
+            "{text}"
+        );
+    }
 
     // Elsewhere a finding is a line.
     let (_, text) = fixture.run(Check::Yaml, &["duplicate.yaml"], false);
@@ -1454,9 +1486,12 @@ fn a_dependabot_configuration_that_does_not_parse_is_not_held_against_the_schema
     assert!(!text.contains("against the Dependabot schema"), "{text}");
 
     // Nor is one that cannot be read.
-    let dir = fixture.root().join(".github/dependabot.yml");
-    fs::remove_file(&dir).unwrap();
-    fs::create_dir(&dir).unwrap();
+    let file = fixture.root().join(".github/dependabot.yml");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&file).is_ok() {
+        // Whoever can read every file reads this one too.
+        return;
+    }
     let (code, text) = fixture.run(Check::Yaml, &[".github/dependabot.yml"], true);
     assert_eq!(code, 1, "{text}");
     assert!(
@@ -3045,6 +3080,7 @@ fn every_kind_of_html_finding_is_reported() {
         "bare.html",
         "broken.html",
         "folder.html",
+        "locked.html",
         "unformatted.html",
         "unreadable.htm",
     ];
@@ -3054,6 +3090,8 @@ fn every_kind_of_html_finding_is_reported() {
     fixture.file("bare.html", BARE);
     fs::remove_file(fixture.root().join("folder.html")).unwrap();
     fs::create_dir(fixture.root().join("folder.html")).unwrap();
+    let locked = fixture.root().join("locked.html");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     let (code, text) = fixture.run(Check::Html, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
@@ -3075,10 +3113,18 @@ fn every_kind_of_html_finding_is_reported() {
     ] {
         has(&text, line);
     }
-    assert!(
-        text.contains("::error file=folder.html::cannot be read: "),
-        "{text}"
+    has(
+        &text,
+        "folder.html is left out: it is no regular file, and only a file as it stands in the \
+         repository is read; a device or a pipe could never end",
     );
+    if fs::read(&locked).is_err() {
+        // Whoever can read every file reads this one too.
+        assert!(
+            text.contains("::error file=locked.html::cannot be read: "),
+            "{text}"
+        );
+    }
 
     // A fragment is no page, and passes the page rules.
     let (code, text) = fixture.run(Check::Html, &["broken.html"], true);
@@ -3460,7 +3506,7 @@ fn a_yaml_file_carries_its_numbers_exactly_and_is_placed_by_exact_paths() {
 }
 
 #[test]
-fn a_file_that_is_a_link_is_not_held_against_a_schema() {
+fn a_file_that_is_a_link_is_not_read() {
     let fixture = Fixture::new();
     fixture
         .everything()
@@ -3493,16 +3539,136 @@ fn a_file_that_is_a_link_is_not_held_against_a_schema() {
     ] {
         let (code, text) = fixture.run(check, &[file], true);
         assert_eq!(code, 0, "{text}");
+        has(&text, &format!("{file} is left out: {LINK}"));
         assert!(
-            text.lines().any(
-                |line| line.starts_with(&format!("{file} goes through the link "))
-                    && line
-                        .ends_with(", so it is not held against a schema: links are not followed.")
-            ),
+            text.contains(" that is read; there is nothing to check."),
             "{text}"
         );
         assert!(!text.contains("::error"), "{text}");
     }
+}
+
+/// Why a file that is a link, or lies behind one, is not read.
+const LINK: &str = "it is a symbolic link or lies behind one, and only a file as it stands in the \
+                    repository is read; a link could point out of it";
+
+/// A file outside the repository that would fail every check that read it.
+fn outside(fixture: &Fixture) -> PathBuf {
+    let outside = fixture.base.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("broken.json"), "{ broken\n").unwrap();
+    fs::write(outside.join("broken.toml"), "unformatted = 1\n").unwrap();
+    outside
+}
+
+#[test]
+fn a_link_out_of_the_repository_is_read_by_no_reading_check() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file("good.json", "{}\n")
+        .file("good.toml", "a = 1\n");
+    let outside = outside(&fixture);
+    let root = fixture.root();
+    std::os::unix::fs::symlink(outside.join("broken.json"), root.join("out.json")).unwrap();
+    std::os::unix::fs::symlink(outside.join("broken.toml"), root.join("out.toml")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("folder")).unwrap();
+    // The tool's own parser reads none of them, and Prettier, which it
+    // starts, is handed none of them.
+    let (code, text) = fixture.run(
+        Check::Json,
+        &["folder/broken.json", "good.json", "out.json"],
+        true,
+    );
+    assert_eq!(code, 0, "{text}");
+    has(&text, &format!("folder/broken.json is left out: {LINK}"));
+    has(&text, &format!("out.json is left out: {LINK}"));
+    has(&text, "1 JSON file(s) to check:");
+    has(&text, "1 file(s) parsed, 0 of them as JSONC.");
+    let prettier = text
+        .lines()
+        .find(|line| line.starts_with("prettier "))
+        .unwrap();
+    assert!(prettier.ends_with(" -- good.json"), "{prettier}");
+    assert!(!text.contains("::error"), "{text}");
+    // Nor is Taplo, which reads a file on its standard input.
+    let (code, text) = fixture.run(
+        Check::Toml,
+        &["folder/broken.toml", "good.toml", "out.toml"],
+        true,
+    );
+    assert_eq!(code, 0, "{text}");
+    has(&text, &format!("out.toml is left out: {LINK}"));
+    assert!(!text.contains("ERROR operation failed"), "{text}");
+    assert!(!text.contains("::error"), "{text}");
+}
+
+#[test]
+fn a_link_to_a_file_of_the_repository_changes_no_result() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file("a.json", "{ \"name\": \"fixture\", }\n");
+    std::os::unix::fs::symlink("a.json", fixture.root().join("b.json")).unwrap();
+    let findings = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| line.starts_with("::"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let (alone, text) = fixture.run(Check::Json, &["a.json"], true);
+    let expected = findings(&text);
+    let (code, text) = fixture.run(Check::Json, &["a.json", "b.json"], true);
+    assert_eq!((alone, code), (1, 1), "{text}");
+    // The target is checked once, under its own path, and the link not.
+    assert_eq!(findings(&text), expected, "{text}");
+    has(&text, &format!("b.json is left out: {LINK}"));
+}
+
+#[test]
+fn a_configuration_a_check_reads_by_name_fails_by_name_when_it_is_a_link() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file("README.md", "# x\n")
+        .file("latest.dockerfile", "FROM scratch\n")
+        .file("a.json", "{}\n");
+    let outside = outside(&fixture);
+    let root = fixture.root();
+    let link =
+        |at: &str| std::os::unix::fs::symlink(outside.join("broken.json"), root.join(at)).unwrap();
+    // lychee's configuration, which the link check reads by name.
+    link("lychee.toml");
+    let (code, text) = fixture.run(Check::Markdown, &["README.md"], true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        &format!(
+            "::error file=lychee.toml::the check reads it by name, so it is not taken as absent, \
+             and it is not read: {LINK}"
+        ),
+    );
+    assert!(!text.contains("lychee --"), "{text}");
+    // Hadolint's, which it is handed by name.
+    link(".hadolint.yaml");
+    let (code, text) = fixture.run(Check::Dockerfile, &["latest.dockerfile"], true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        &format!(
+            "::error file=.hadolint.yaml::the check reads it by name, so it is not taken as \
+             absent, and it is not read: {LINK}"
+        ),
+    );
+    assert!(!text.contains("hadolint --"), "{text}");
+    // Prettier's, which the tool reads as data.
+    link(".prettierrc.json");
+    let (code, text) = fixture.run(Check::Json, &["a.json"], true);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(&format!("::error file=.prettierrc.json::cannot be read, so nothing of it is handed to Prettier: {LINK}")),
+        "{text}"
+    );
 }
 
 /// A declaration that assigns the schemas of the tests below.
@@ -3702,4 +3868,92 @@ fn a_file_that_carries_the_address_of_a_draft_as_its_id_does_not_stand_in_for_th
         )),
         "{text}"
     );
+}
+
+/// What opens a file, or asks the file system about one, in Rust's standard
+/// library: a reading check does neither but through the one place.
+const OPENING: &[&str] = &[
+    "fs::read",
+    "read_to_string",
+    "File::open",
+    "OpenOptions",
+    "read_dir",
+    "metadata(",
+    ".is_file()",
+    ".is_dir()",
+    ".exists()",
+    "read_link",
+    "copy(",
+    "canonicalize",
+];
+
+/// Every `.rs` file at `path`, a file or a folder, with the folders below
+/// it.
+fn sources(path: &Path) -> Vec<PathBuf> {
+    if path.is_file() {
+        return vec![path.to_path_buf()];
+    }
+    let mut found = Vec::new();
+    for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+        found.extend(sources(&entry.path()));
+    }
+    found
+}
+
+/// The reading checks open a file of the repository only through the one
+/// place, `repository::plain_file`, which refuses a link: their sources,
+/// those of the readers of a configuration they call, and `entry.rs`, which
+/// reads the files the key of a Cargo cache is made from, hold no other way
+/// to open a file or to ask about one. The executing checks, named by the
+/// register, run code of the repository anyway, and so does the pruning of
+/// the cache after one (`entry/prune.rs`). `run/written.rs` makes the tool's
+/// own folder and reads back from it by a name the tool fixes, a
+/// `&'static str`, so no path of the repository can reach a read there.
+#[test]
+fn the_reading_checks_open_a_file_only_through_the_one_place() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let register = Register::builtin().expect("the register");
+    let executing: Vec<PathBuf> = register
+        .check
+        .iter()
+        .filter(|(_, check)| check.kind == Some(nebensound_repo::register::Side::Executing))
+        .flat_map(|(name, _)| {
+            let name = name.as_str();
+            [
+                src.join("run").join(format!("{name}.rs")),
+                src.join("run").join(name),
+            ]
+        })
+        .collect();
+    assert!(executing.iter().any(|path| path.ends_with("run/rust.rs")));
+    let mut files: Vec<PathBuf> = [
+        "run.rs",
+        "run",
+        "linter_config.rs",
+        "linter_config",
+        "lychee_config.rs",
+        "assigned.rs",
+        "entry.rs",
+    ]
+    .iter()
+    .flat_map(|path| sources(&src.join(path)))
+    .filter(|file| !executing.iter().any(|left| file.starts_with(left)))
+    .filter(|file| !file.ends_with("run/written.rs"))
+    .collect();
+    files.sort();
+    assert!(files.len() > 10, "{files:?}");
+    let mut found = Vec::new();
+    for file in &files {
+        let text = fs::read_to_string(file).expect("a source");
+        for (number, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            if OPENING.iter().any(|way| code.contains(way)) {
+                found.push(format!("{}:{}: {code}", file.display(), number + 1));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }

@@ -22,7 +22,8 @@
 //! rules hold, and they contradict no other tool of the pipeline. The
 //! repository's `.hadolint.yaml` or `.hadolint.yml` at its root, and only
 //! there, is handed over with `--config`; without one, an empty configuration
-//! is. So Hadolint reads none of a user's own files, which
+//! is. One that is a link or no regular file fails the check by name and is
+//! never taken as absent. So Hadolint reads none of a user's own files, which
 //! it would look for in the home folder, and no `HADOLINT_*` variable: they are
 //! taken out of its environment.
 //!
@@ -253,9 +254,7 @@ fn formatted(session: &mut Session<'_, '_, '_>, dockerfmt: &Tool, files: &[Strin
                     line: Some(number),
                     reason,
                 }) => {
-                    let text = std::fs::read(session.context.root.join(file))
-                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                        .unwrap_or_default();
+                    let text = session.text(file);
                     let keyword = instruction(&text, &number)
                         .map(|keyword| format!("{keyword} "))
                         .unwrap_or_default();
@@ -324,10 +323,7 @@ fn configuration(
     hadolint: &Tool,
     temp: &Path,
 ) -> Option<(OsString, String, usize)> {
-    let own = CONFIGURATIONS
-        .iter()
-        .copied()
-        .find(|name| session.is_file(name));
+    let own = session.named(CONFIGURATIONS).ok()?;
     let config: OsString = if let Some(own) = own {
         session
             .log
@@ -429,7 +425,8 @@ fn linted(
         };
         session.log.lines(&String::from_utf8_lossy(&output.stdout));
         session.log.lines(&String::from_utf8_lossy(&output.stderr));
-        let findings = std::fs::read(&report)
+        let findings = session
+            .back_bytes("report")
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
         let Some(Value::Array(findings)) = findings else {

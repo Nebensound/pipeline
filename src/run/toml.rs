@@ -146,7 +146,7 @@ fn lint(
     let mut args: Vec<OsString> = vec!["lint".into(), "--no-auto-config".into()];
     let schema = if file == DECLARATION {
         Some("nebensound-declaration.json")
-    } else if name_of(file) == "Cargo.toml" && !directive(&read(session, file)) {
+    } else if name_of(file) == "Cargo.toml" && !directive(&session.text(file)) {
         Some("cargo.json")
     } else {
         None
@@ -167,14 +167,6 @@ fn lint(
         report(session, file, &ran.text, "fails taplo lint");
     }
     ran.success
-}
-
-/// A file of the repository as text, or nothing when it cannot be read: then
-/// Taplo, which reads it next, says why.
-fn read(session: &Session<'_, '_, '_>, file: &str) -> String {
-    std::fs::read(session.context.root.join(file))
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .unwrap_or_default()
 }
 
 /// Whether the comments before the first key or table hold a `#:schema`

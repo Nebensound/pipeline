@@ -207,5 +207,5 @@ fn stylelint_run(session: &mut Session<'_, '_, '_>, stylelint: &Tool, temp: &Pat
         .env("FINDINGS", temp.join(super::FINDINGS));
     let ran = session.capture(command, "Stylelint");
     session.log.lines(&ran.text);
-    session.handed(&temp.join(super::FINDINGS), "Stylelint") && ran.success
+    session.handed("Stylelint") && ran.success
 }

@@ -33,6 +33,113 @@ const EMPTY_BLOBS: [&[u8]; 2] = [
     b"473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
 ];
 
+/// Why a file of the repository is not read: [`plain_file`] refused it, or the
+/// file system could not say what it is or could not read it.
+#[derive(Debug)]
+pub enum NotRead {
+    /// The path goes through a symbolic link: the first part of it, from the
+    /// root, that is one. The link may be the file itself.
+    Link(String),
+    /// It is no regular file: a folder, a device or a pipe.
+    NotRegular,
+    /// The file system could not say what it is, or could not read it: it is
+    /// not there, or may not be read.
+    Io(io::Error),
+}
+
+impl NotRead {
+    /// Whether [`plain_file`] refused it, as a link or as no regular file, rather
+    /// than the file system failing.
+    #[must_use]
+    pub fn refused(&self) -> bool {
+        !matches!(self, Self::Io(_))
+    }
+
+    /// The same as the error of a read, for a reader that reports one.
+    #[must_use]
+    pub fn into_io(self) -> io::Error {
+        match self {
+            Self::Io(error) => error,
+            refused => io::Error::other(refused.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Display for NotRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Link(_) => f.write_str(
+                "it is a symbolic link or lies behind one, and only a file as it stands in the \
+                 repository is read; a link could point out of it",
+            ),
+            Self::NotRegular => f.write_str(
+                "it is no regular file, and only a file as it stands in the repository is read; \
+                 a device or a pipe could never end",
+            ),
+            Self::Io(error) => error.fmt(f),
+        }
+    }
+}
+
+/// Where the file `relative`, a path from `root` with `/` between its parts,
+/// lies, once every entry on the way is known to be no symbolic link and the
+/// file itself a regular one. It is the one test these reads of a file of the
+/// repository pass: `Repository::read` and `Repository::read_bytes`, with
+/// which phase 0 reads the declaration and the settings it holds against it,
+/// the reads of the reading checks ([`crate::run()`]), and the read of the
+/// files the key of a Cargo cache is made from ([`crate::entry::left_out`]).
+/// What a program the tool starts opens by itself is not one of them.
+///
+/// `symlink_metadata` asks about each entry on the way itself rather than
+/// what it may point at, every folder as well as the file. The pull request
+/// chooses what the repository holds, and a link, of the file or of a folder
+/// before it, could otherwise aim the read outside the checkout, or at a
+/// device or a pipe that never ends.
+///
+/// # Errors
+///
+/// Returns [`NotRead::Link`] with the first part that is a link,
+/// [`NotRead::NotRegular`] for a path that ends in no regular file, and
+/// [`NotRead::Io`] where the file system cannot say, such as for a path that
+/// is not there.
+pub fn plain_file(root: &Path, relative: &str) -> Result<PathBuf, NotRead> {
+    let mut path = root.to_path_buf();
+    let mut regular = false;
+    for (index, segment) in relative.split('/').enumerate() {
+        path.push(segment);
+        let entry = fs::symlink_metadata(&path).map_err(NotRead::Io)?;
+        if entry.is_symlink() {
+            let parts: Vec<&str> = relative.split('/').take(index + 1).collect();
+            return Err(NotRead::Link(parts.join("/")));
+        }
+        regular = entry.is_file();
+    }
+    if !regular {
+        return Err(NotRead::NotRegular);
+    }
+    Ok(path)
+}
+
+/// What the file `relative` under `root` holds, read once [`plain_file`] has
+/// let it through.
+///
+/// # Errors
+///
+/// Returns why [`plain_file`] refused it, or why it could not be read.
+pub fn read_plain(root: &Path, relative: &str) -> Result<Vec<u8>, NotRead> {
+    fs::read(plain_file(root, relative)?).map_err(NotRead::Io)
+}
+
+/// The file `relative` under `root`, opened for reading once [`plain_file`]
+/// has let it through: for a program that reads it on its standard input.
+///
+/// # Errors
+///
+/// Returns why [`plain_file`] refused it, or why it could not be opened.
+pub fn open_plain(root: &Path, relative: &str) -> Result<fs::File, NotRead> {
+    plain_file(root, relative).and_then(|path| fs::File::open(path).map_err(NotRead::Io))
+}
+
 /// [`DECLARATION`] as a path in the repository.
 fn declaration_path() -> RelativePath {
     RelativePath::root().join(".nebensound").join("repo.toml")
@@ -304,13 +411,10 @@ impl Repository {
 
     /// A file as it stands in the repository, and only that: the declaration,
     /// a tool's setting that phase 0 holds against it, or a manifest a version
-    /// writer changes.
-    ///
-    /// `symlink_metadata` asks about each entry on the way itself rather than
-    /// what it may point at, every folder as well as the file. The pull
-    /// request chooses the paths of a setting (`ignore-from-file`, `extends`),
-    /// and a link, of the file or of a folder before it, could otherwise aim
-    /// the read outside the checkout, or at a device that never ends.
+    /// writer changes. It is read once [`plain_file`] has let it through: the pull
+    /// request chooses the paths of a setting (`ignore-from-file`,
+    /// `extends`), and a link could otherwise aim the read outside the
+    /// checkout.
     pub(crate) fn read(&self, relative: &str) -> io::Result<String> {
         fs::read_to_string(self.checked(relative)?)
     }
@@ -331,29 +435,10 @@ impl Repository {
             .and_then(|path| fs::write(path, text))
     }
 
-    /// Where a file of the repository lies, once every entry on the way is
-    /// known to be no link and the file itself a regular one.
+    /// Where a file of the repository lies, once [`plain_file`] has let it
+    /// through.
     fn checked(&self, relative: &str) -> io::Result<PathBuf> {
-        let mut path = self.root.clone();
-        let mut regular = false;
-        for segment in relative.split('/') {
-            path.push(segment);
-            let entry = fs::symlink_metadata(&path)?;
-            if entry.is_symlink() {
-                return Err(io::Error::other(
-                    "it lies behind a link, or is one. It is read as it stands in the \
-                     repository; a link could point out of it",
-                ));
-            }
-            regular = entry.is_file();
-        }
-        if !regular {
-            return Err(io::Error::other(
-                "it is not a regular file. It is read as it stands in the repository; a \
-                 device could never end",
-            ));
-        }
-        Ok(path)
+        plain_file(&self.root, relative).map_err(NotRead::into_io)
     }
 
     /// Phase 0 on this repository.

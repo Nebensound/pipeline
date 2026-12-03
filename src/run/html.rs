@@ -8,7 +8,6 @@
 
 pub mod page;
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::links::{self, Handed};
@@ -76,13 +75,11 @@ fn pages(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
 /// `/login`, is resolved below: an empty one in the folder of what the
 /// programs are handed, `folder`. Such a link is not checked, since where the
 /// site is served and which routes its server answers the declaration does
-/// not say. The path is taken without links, as lychee writes the addresses
-/// it resolves below it; on macOS the temporary folder lies behind one.
+/// not say. `folder` is given without links (`run::written`), as lychee
+/// writes the addresses it resolves below it.
 #[must_use]
 pub fn rooted(folder: &Path) -> PathBuf {
-    fs::canonicalize(folder)
-        .unwrap_or(folder.to_path_buf())
-        .join("root")
+    folder.join("root")
 }
 
 /// The second configuration of the link check, behind the repository's: it

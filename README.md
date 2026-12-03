@@ -228,6 +228,34 @@ extension the register gives that check, less what an `[[exclude]]` entry of
 the declaration takes out. A file nobody committed is not judged, and a
 committed one is not missed. Each finding is an annotation on its file.
 
+What the tool itself reads of the repository for a reading check, and what it
+hands a program the check starts, is a file only as it stands there: a path
+that is a symbolic link, lies behind one, or is no regular file is neither
+opened by the tool nor handed on, the same test the preparing job reads the
+declaration with. Such a file among those `files` names is left out, with a
+line in the log that names it, and is no finding; what a link points to is
+checked under its own path, where that is a file of the repository. A file the
+check reads by name, such as `lychee.toml`, `.lycheeignore`, Hadolint's
+configuration or a linter's configuration the tool reads, fails the check with
+a finding on it instead: it is never taken as absent, since a check that went
+on without it would pass with rules nobody chose. The same holds for the Cargo
+files the key of a cache is made from: a refused one is left out of what is
+read, with the same line in the log.
+
+A program the check starts can still come to a file of the repository by
+itself, and it follows a link there to wherever it points. lychee opens the
+target of a local link with a fragment, such as `[x](out.md#heading)`, to look
+for the heading, and asks whether the target of a local link exists. actionlint
+opens the metadata of a local action (`uses: ./x` reads `x/action.yml`) and a
+local reusable workflow, and finds `.github/actionlint.yaml` itself.
+`taplo lint` loads the schema a TOML file names in its first line
+(`#:schema <address>`) and every `$ref` of that schema. Taplo's formatter finds
+`taplo.toml` at the root, and dockerfmt reads `.editorconfig`. Phase 0 failing
+every tracked link that leaves the repository changes that
+([#279](https://github.com/Nebensound/pipeline/issues/279)). lychee and `taplo lint` also open a file that a checked
+file names by an absolute address (`file:///…`), which needs no link
+([#280](https://github.com/Nebensound/pipeline/issues/280)).
+
 Every job of the checks gets the tool the same way `Declare` does
 ([`.github/actions/tool`](.github/actions/tool)): the verified binary of the
 release on the pinned commit, or, where there is none, a build from source that
@@ -427,7 +455,8 @@ unit:
   repository's stated choice of what it leaves out, so they can still leave a
   link into the repository unchecked, as an `[[exclude]]` entry leaves a file
   out. The tool reads `.lycheeignore` at the root as well and adds its
-  patterns to `exclude`, and starts lychee in a folder of its own, where it
+  patterns to `exclude`; either file, where it is a symbolic link, fails the
+  check by name. It starts lychee in a folder of its own, where it
   finds no `.lycheeignore` to read. It hands
   lychee every file as an absolute path and takes out itself what
   `exclude_path` matches, against the path from the root, as phase 0 matches
@@ -712,9 +741,10 @@ and so does every `$ref` in the schema:
 - Links are not followed. A reference whose path is a symbolic link or goes
   through one is a finding that says so, inside the repository or out of it,
   and a `.json` file that is a link is no source of a `$id`. A file that is
-  itself a link, or lies behind one, is not held against a schema, and the
-  log says so in one line; what it points to is held under its own path,
-  where that is a file of the repository.
+  itself a link, or lies behind one, is not read by the check at all (see
+  [The checks](#the-checks)), so it is not held against a schema either; what
+  it points to is held under its own path, where that is a file of the
+  repository.
 - A URL is the `.json` file of the repository that carries it as the `$id` at
   its top level, or the meta-schema of a JSON Schema draft the tool carries
   (draft 4, 6, 7, 2019-09 and 2020-12). The `.json` files of the repository
@@ -885,7 +915,7 @@ other tool of the pipeline, so there is nothing to lay beneath them, and
 `nebensound-repo check` reports nothing for it. `nebensound-repo run dockerfile`
 hands it the repository's `.hadolint.yaml` or `.hadolint.yml` at the root, and
 without one an empty configuration, so that no configuration in a user's home
-folder counts.
+folder counts. One that is a symbolic link fails the check by name.
 `ignored`, `override`, the trusted registries, the label schema, a failure
 threshold and the inline and global ignore pragmas stay the repository's rule
 configuration. What would pass every finding is set aside: `no-fail`, a

@@ -468,7 +468,10 @@ fn a_setting_is_not_read_through_a_linked_folder() {
         text.contains("error[unreadable-ignore-file] at ruff.toml: "),
         "{text}"
     );
-    assert!(text.contains("behind a link, or is one"), "{text}");
+    assert!(
+        text.contains("is a symbolic link or lies behind one"),
+        "{text}"
+    );
     assert!(!text.contains("TOKEN"), "{text}");
 }
 

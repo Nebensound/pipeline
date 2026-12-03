@@ -263,6 +263,15 @@ yet, it says so.
   into the tool with #184. Pyright gets the configuration the tool wrote, but
   that keeps an `extends`, which Pyright follows to another file; no issue
   exists yet.
+- **A linter follows a link it comes to by itself** (rule 2). The tool reads
+  no file of the repository through a symbolic link and hands none on, but a
+  program it starts can come to a file by itself and follow a link there to a
+  file outside the repository: lychee to the target of a local link with a
+  fragment, actionlint to the metadata of a local action or a local reusable
+  workflow, `taplo lint` to the schema a TOML file names (`#:schema`) and its
+  `$ref`s, Taplo's formatter to `taplo.toml`, dockerfmt to `.editorconfig`:
+  #279. lychee and `taplo lint` also open a file that a checked file names by
+  an absolute address (`file:///…`), which needs no link: #280.
 - **The source of actionlint**, whose upstream stands still, and the growing
   list of its messages the YAML check drops (rules 4 and 5): #169.
 - **The programs the tool may start.** The rule in
