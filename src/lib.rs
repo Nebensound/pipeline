@@ -53,6 +53,7 @@ pub mod lychee_config;
 pub mod marker;
 pub mod model;
 pub mod names;
+pub mod nesting;
 pub mod output;
 pub mod packages;
 pub mod path;

@@ -49,11 +49,11 @@
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde_json::Value;
-use yaml_rust2::YamlLoader;
 
 use super::{Problem, Unread, Written, from_root, locate, separated, unread_form};
 use crate::ignored::Read;
 use crate::names::ProgramName;
+use crate::nesting;
 use crate::path::RelativePath;
 use crate::programs::Program;
 use crate::register::Register;
@@ -881,7 +881,7 @@ fn parse(file: &RelativePath, source: &str) -> Result<Written, String> {
         Format::Jsonc => serde_json::from_str(source).map_err(|error| error.to_string()),
         // Stylelint stops at a file of YAML with more than one document
         // (js-yaml's `load`, through cosmiconfig).
-        Format::Yaml | Format::Script => match YamlLoader::load_from_str(source) {
+        Format::Yaml | Format::Script => match nesting::load_yaml(source) {
             Ok(documents) if documents.len() > 1 => {
                 Err("it holds more than one document".to_owned())
             }

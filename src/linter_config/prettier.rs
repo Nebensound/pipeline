@@ -48,12 +48,13 @@ use std::collections::BTreeMap;
 use globset::{GlobBuilder, GlobMatcher};
 use jsonc_parser::{JsonValue, ParseOptions};
 use serde_json::Value;
-use yaml_rust2::{Yaml, YamlLoader};
+use yaml_rust2::Yaml;
 
 use super::editorconfig::{self, EditorConfig, Property};
 use super::{Problem, Unread, Written, from_root, locate, separated, unread_form};
 use crate::ignored::Read;
 use crate::names::ProgramName;
+use crate::nesting;
 use crate::path::RelativePath;
 use crate::programs::Program;
 use crate::register::Register;
@@ -603,7 +604,7 @@ fn parse(file: &RelativePath, source: &str) -> Result<Data, String> {
         }
         Some("json5") => from_json(source, &JSON5),
         // Prettier stops at a file of YAML with more than one document.
-        _ => match YamlLoader::load_from_str(source) {
+        _ => match nesting::load_yaml(source) {
             Ok(documents) if documents.len() > 1 => {
                 Err("it holds more than one document".to_owned())
             }
@@ -650,6 +651,7 @@ pub(crate) const JSON5: ParseOptions = ParseOptions {
 /// keeps each number as written, so one too large for a double, such as
 /// `1e999`, is read as JavaScript reads it, as `Infinity`.
 fn from_json(source: &str, options: &ParseOptions) -> Result<Data, String> {
+    nesting::jsonc(source, options).map_err(|deep| deep.to_string())?;
     match jsonc_parser::parse_to_value(source, options) {
         Ok(Some(value)) => Ok(json_data(value)),
         Ok(None) => Err("it holds no value".to_owned()),

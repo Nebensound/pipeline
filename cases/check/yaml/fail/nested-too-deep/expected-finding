@@ -1,0 +1,5 @@
+::error file=block.yaml,line=1,col=255::nested deeper than 128 levels, the most the tool reads
+::error file=duplicate-key.yaml,line=2,col=1::the key "name" stands twice in this mapping: a mapping holds each key once
+::error file=flow.yaml,line=1,col=128::nested deeper than 128 levels, the most the tool reads
+::error file=one-level-too-deep.yaml,line=1,col=255::nested deeper than 128 levels, the most the tool reads
+::error file=through-an-alias.yaml,line=2,col=31::nested deeper than 128 levels, the most the tool reads

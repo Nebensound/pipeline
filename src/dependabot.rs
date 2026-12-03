@@ -26,13 +26,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use yaml_rust2::yaml::Hash;
-use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
+use yaml_rust2::{Yaml, YamlEmitter};
 
 use crate::annotate::Coverage;
 use crate::central::Central;
 use crate::finding::{Finding, Rule};
 use crate::ignored::Read;
 use crate::names::EcosystemName;
+use crate::nesting;
 use crate::path::RelativePath;
 use crate::register::Register;
 use crate::validate::Analysis;
@@ -525,7 +526,7 @@ pub fn findings(analysis: &Analysis, central: &Central, read: &Read<'_>) -> Vec<
         ];
     };
     let parsed = read(path).and_then(|source| {
-        YamlLoader::load_from_str(&source)
+        nesting::load_yaml(&source)
             .map(|documents| documents.into_iter().next().unwrap_or(Yaml::Null))
             .map_err(|error| error.to_string())
     });

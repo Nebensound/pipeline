@@ -73,13 +73,14 @@ use std::fmt;
 
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
-use yaml_rust2::{Yaml, YamlLoader};
+use yaml_rust2::Yaml;
 
 use crate::Analysis;
 use crate::annotate::Coverage;
 use crate::finding::{Finding, Rule};
 use crate::ignored::Read;
 use crate::names::ProgramName;
+use crate::nesting;
 use crate::path::RelativePath;
 use crate::programs::Program;
 use crate::register::Register;
@@ -207,11 +208,12 @@ impl<'de> Visitor<'de> for WrittenVisitor {
 pub(crate) fn parse(format: Format, source: &str) -> Result<Written, String> {
     match format {
         Format::Jsonc => {
-            jsonc_parser::parse_to_serde_value(source, &jsonc_parser::ParseOptions::default())
-                .map_err(|error| error.to_string())
+            let read = jsonc_parser::ParseOptions::default();
+            nesting::jsonc(source, &read).map_err(|deep| deep.to_string())?;
+            jsonc_parser::parse_to_serde_value(source, &read).map_err(|error| error.to_string())
         }
         Format::Yaml | Format::Script => {
-            let documents = YamlLoader::load_from_str(source).map_err(|error| error.to_string())?;
+            let documents = nesting::load_yaml(source).map_err(|error| error.to_string())?;
             Ok(documents
                 .first()
                 .map_or(Written::Scalar(Value::Null), written))

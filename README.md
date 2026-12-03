@@ -415,6 +415,18 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
   any value but the one that changes nothing, since they would pass a whole
   file or a part of it unchecked; `parser` fails it by name where it names a
   parser only a plugin would bring.
+- Every file is nested at most 128 levels deep: the document is the first
+  level, and each list or object puts what it holds one level deeper, so at
+  most 127 of them lie inside one another. A file nested deeper is one
+  finding, `nested deeper than 128 levels, the most the tool reads`, at the
+  line and column of the list or object that passes the limit, and the tool
+  reads it no further. The limit is the one `serde_json` holds by default.
+  The check reads a file without building its value, which `serde_json` does
+  without that limit, so the tool counts the levels itself: on the bytes of a
+  strict JSON file once it parses, and on the tokens of a `.jsonc` or
+  `.prettierrc.json5` before the JSONC parser reads it. Every other reader of
+  JSON in the tool holds the same limit: a linter's configuration, a schema
+  and a file held against it.
 - A file that names its schema by a string `$schema` at its top level matches
   that schema, as in [the schema a file names](#the-schema-a-file-names). A
   file whose `$schema` is the address of a JSON Schema draft is a schema
@@ -685,6 +697,15 @@ names it ([`unread-configuration`](docs/declaration.md#unread-configuration)).
   phase 0 names a `.yamllint`, `.yamllint.yaml` or `.yamllint.yml` at the root
   as unread (see
   [`unread-configuration`](docs/declaration.md#unread-configuration)).
+- Every file is nested at most 128 levels deep, as in [`json`](#json): a file
+  nested deeper is the same one finding, at the line and column of the
+  collection that passes the limit. Block and flow collections count alike,
+  and so does the value an alias stands for, as deep as the node its anchor
+  names, at the place of the alias. The tool counts the levels on the
+  parser's events before it builds a value of the file, so neither building
+  the value, nor walking it, nor freeing it can run out of stack. Every other
+  reader of YAML in the tool holds the same limit: the Dependabot
+  configuration and a linter's configuration.
 - Every workflow directly under `.github/workflows` passes actionlint, with
   ShellCheck reading every `run:` script and pyflakes every Python one where
   they are on the search path, as ShellCheck is on GitHub's Linux runners; the

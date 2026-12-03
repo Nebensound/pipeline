@@ -2025,3 +2025,38 @@ fn pyright_include_leaves_what_its_default_list_leaves_out_unreported() {
 
     assert_eq!(summary(&found), ["unexcused-ignore deep/down/legacy.py"]);
 }
+
+#[test]
+fn a_configuration_nested_deeper_than_the_tool_reads_is_reported() {
+    let deep = 100_000;
+    // The helpers take text that lives as long as the test binary.
+    let nested: &'static str =
+        format!("{{\"ignores\": {}{}}}", "[".repeat(deep), "]".repeat(deep)).leak();
+    for (file, files) in [
+        (
+            ".markdownlint-cli2.jsonc",
+            with(&[(".markdownlint-cli2.jsonc", nested)]),
+        ),
+        (
+            ".markdownlint-cli2.yaml",
+            with(&[(".markdownlint-cli2.yaml", nested)]),
+        ),
+        (
+            "pyrightconfig.json",
+            python(&[("pyrightconfig.json", nested)]),
+        ),
+    ] {
+        let found = found(QUIET, &files);
+
+        assert!(
+            summary(&found).contains(&format!("unreadable-ignore-file {file}")),
+            "{file}: {found:?}"
+        );
+        assert!(
+            found.iter().any(|finding| finding
+                .message
+                .contains("nested deeper than 128 levels, the most the tool reads")),
+            "{found:?}"
+        );
+    }
+}

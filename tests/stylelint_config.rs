@@ -1234,3 +1234,28 @@ fn phase_0_names_every_file_of_stylelint_that_is_not_read() {
         ]
     );
 }
+
+#[test]
+fn a_file_nested_deeper_than_the_tool_reads_is_not_read() {
+    let deep = 100_000;
+    let nested = format!("{{\"rules\": {}{}}}", "[".repeat(deep), "]".repeat(deep));
+    for (file, refusal) in [
+        // JSON, as Stylelint reads it, refuses it by itself, at the limit.
+        (".stylelintrc.json", "recursion limit exceeded"),
+        (
+            ".stylelintrc.yaml",
+            "nested deeper than 128 levels, the most the tool reads",
+        ),
+    ] {
+        let (handed, problems) = configured(&[(file, &nested)]);
+
+        assert!(handed.file.is_none(), "{file}");
+        assert_eq!(problems.len(), 1, "{file}: {problems:?}");
+        assert!(
+            problems[0].message.starts_with(&format!(
+                "cannot be read, so nothing of it is handed to Stylelint: {refusal}"
+            )),
+            "{file}: {problems:?}"
+        );
+    }
+}
