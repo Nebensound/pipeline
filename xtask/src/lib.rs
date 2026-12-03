@@ -4,8 +4,10 @@
 //!
 //! - `check` holds the register, the workflow's machinery, the test cases and
 //!   `nebensound.yml` to each other ([`layout`]), and runs every check the tool
-//!   runs, every version writer and every build against its test cases
-//!   ([`cases`]) through the tool of this commit, on every system, a check or a
+//!   runs, every version writer, every build and every publish target with
+//!   cases against its test cases ([`cases`]; a publish target against a
+//!   double of what it publishes to, [`target`]) through the tool of this
+//!   commit, on every system, a check or a
 //!   build after `nebensound-repo setup --pinned <name>` has set up the
 //!   programs the register names for it, in a run on GitHub Actions with
 //!   `--with-runtimes` as well. The central workflow runs `cargo xtask check
@@ -18,8 +20,10 @@
 //! checked without starting the process.
 
 pub mod cases;
+pub mod double;
 pub mod layout;
 pub mod process;
+pub mod target;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -42,8 +46,9 @@ Usage: cargo xtask check --all
 
 check --all   Holds the register, the workflow's machinery, the test cases
               and nebensound.yml to each other, and runs every check the tool
-              runs, every version writer and every build against its test
-              cases in cases/<category>/<name>/pass/ and
+              runs, every version writer, every build and every publish
+              target with a folder of cases against its test cases in
+              cases/<category>/<name>/pass/ and
               cases/<category>/<name>/fail/, through the tool of this commit,
               on every system. A build with targets builds for the one of this
               machine. For a check or a build,
@@ -208,7 +213,7 @@ fn check(setup: &Setup, out: &mut dyn Write) -> u8 {
     if failures == 0 {
         say(
             out,
-            "Every check, version writer and build holds to its test cases.\n",
+            "Every check, version writer, build and publish target holds to its test cases.\n",
         );
         OK
     } else {

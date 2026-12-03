@@ -1,0 +1,7 @@
+# The repository is the crate case-lib at 1.0.0, and crates.io holds that
+# version with the checksum of the file the build made, as after an earlier
+# attempt of the same run: the stage ends green and uploads nothing.
+[repo]
+audience        = "public"
+pipeline        = "rust-library-public"
+minimum-version = "1.0.0"

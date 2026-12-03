@@ -43,7 +43,7 @@ const KINDS_FILES: &[(&str, &str)] = &[
     ("Cargo.lock", "version = 4\n"),
     (
         "crates/library/Cargo.toml",
-        "[package]\nname = \"library\"\n",
+        "[package]\nname = \"library\"\ndescription = \"A library.\"\nlicense = \"MIT\"\n",
     ),
     ("crates/library/src/lib.rs", "//! A library.\n"),
     ("crates/tool/Cargo.toml", "[package]\nname = \"tool\"\n"),

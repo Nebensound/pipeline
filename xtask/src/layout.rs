@@ -7,11 +7,12 @@
 //! `cases/<category>/<name>/` ([`CATEGORIES`]). Every check the tool runs, one
 //! whose register entry names its side (`kind`), has such a folder with at
 //! least one passing and one failing case, and every folder under
-//! `cases/check/` belongs to such a check. Every folder under `cases/build/`
-//! and `cases/version/` belongs to a build or a version writer of the register
-//! and holds a passing and a failing case; that every build and version
-//! writer the tool carries out has its folder, the tool's own tests hold,
-//! since only the tool knows which it carries out. Nothing else stands under
+//! `cases/check/` belongs to such a check. Every folder under `cases/build/`,
+//! `cases/version/` and `cases/target/` belongs to a build, a version writer
+//! or a publish target of the register and holds a passing and a failing
+//! case; that every build, version writer and publish target the tool carries
+//! out with cases has its folder, the tool's own tests hold, since only the
+//! tool knows which it carries out. Nothing else stands under
 //! `cases/`.
 //!
 //! The workflow names no check and no build: its jobs run the entries the
@@ -42,7 +43,7 @@ pub const MACHINERY: &[&str] = &["phase0", "tool"];
 
 /// The categories of the register whose entries bring test cases, each a
 /// folder under `cases/`.
-pub const CATEGORIES: &[&str] = &["check", "version", "build"];
+pub const CATEGORIES: &[&str] = &["check", "version", "build", "target"];
 
 /// The register, from the repository root.
 pub const REGISTER: &str = "register.toml";
@@ -186,12 +187,13 @@ pub fn folders(dir: &Path) -> Result<(Vec<Folder>, Vec<String>), Error> {
 }
 
 /// What the register says to the layout: the checks the tool runs, those
-/// whose entry names their side, and the names of the version writers and of
-/// the builds.
+/// whose entry names their side, and the names of the version writers, of
+/// the builds and of the publish targets.
 struct Entries {
     checks: BTreeSet<String>,
     versions: BTreeSet<String>,
     builds: BTreeSet<String>,
+    targets: BTreeSet<String>,
 }
 
 fn entries(register: &str) -> Result<Entries, Error> {
@@ -212,6 +214,7 @@ fn entries(register: &str) -> Result<Entries, Error> {
             .collect(),
         versions: category("version").map(|(name, _)| name.clone()).collect(),
         builds: category("build").map(|(name, _)| name.clone()).collect(),
+        targets: category("target").map(|(name, _)| name.clone()).collect(),
     })
 }
 
@@ -351,10 +354,15 @@ fn held_cases(entries: &Entries, folders: &[Folder]) -> (Vec<Owner>, Vec<String>
                 Owner::Version(name.clone()),
                 "version writer: the register has none of that name",
             ),
-            _ => (
+            "build" => (
                 &entries.builds,
                 Owner::Build(name.clone()),
                 "build: the register has none of that name",
+            ),
+            _ => (
+                &entries.targets,
+                Owner::Target(name.clone()),
+                "publish target: the register has none of that name",
             ),
         };
         if !known.contains(name) {

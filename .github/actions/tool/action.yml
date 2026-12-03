@@ -25,7 +25,10 @@ description: >-
 # between two releases or on a pre-release), the release has no binary for the
 # runner's system, `gh` is missing or older than 2.93.0, or the API cannot be
 # asked or has fewer than 10 requests left for the token. A binary that is
-# found and does not verify is not run, and the job fails.
+# found and does not verify is not run, and the job fails. A job that may
+# build nothing from source (`source-build: "false"`, the job Publish of a run
+# that publishes to crates.io) fails instead of building, with an error that
+# names the same reason.
 #
 # The source build: GitHub fetches the whole repository when it resolves an
 # action, so the source lies three levels up, at the root, where the tool's
@@ -60,6 +63,15 @@ inputs:
       value builds from source as well. A fetched binary is never cached.
     required: false
     default: "true"
+  source-build:
+    description: >-
+      Whether the tool may be built from source where there is no verified
+      binary. "false" for a job that may start nothing but a verified release
+      of the pipeline, such as Publish in a run that publishes to crates.io:
+      the step then fails, naming why there is no verified binary, and nothing
+      is built. Only "false" forbids it.
+    required: false
+    default: "true"
 
 outputs:
   path:
@@ -88,11 +100,16 @@ runs:
         GH_TOKEN: ${{ github.token }}
         COMMIT: ${{ inputs.commit }}
         REPOSITORY: ${{ inputs.repository }}
+        SOURCE_BUILD: ${{ inputs.source-build }}
       run: |
         set -euo pipefail
         home="$RUNNER_TEMP/nebensound-repo"
         echo "home=$home" >> "$GITHUB_OUTPUT"
         source_build() {
+          if [[ $SOURCE_BUILD == false ]]; then
+            echo "::error title=No verified tool::$1, and this job runs only a verified binary of a release of the pipeline and builds nothing from source"
+            exit 1
+          fi
           echo "::warning title=The tool is built from source::$1"
           exit 0
         }

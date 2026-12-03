@@ -609,12 +609,9 @@ pub fn unwritten(plan: &Plan, units: &[Unit], register: &Register) -> Unwritten 
                  not written."
             ));
         }
-        for name in unit
-            .pipeline
-            .targets()
-            .iter()
-            .filter(|name| name.as_str() != release::assets::TARGET)
-        {
+        for name in unit.pipeline.targets().iter().filter(|name| {
+            name.as_str() != release::assets::TARGET && name.as_str() != release::crates_io::TARGET
+        }) {
             found.others.push(format!(
                 "The publish target '{name}' is not written yet, so the {label} is not published \
                  there."

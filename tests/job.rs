@@ -1079,10 +1079,10 @@ fn every_build_and_version_writer_the_tool_carries_out_brings_its_cases() {
         .filter(|name| Build::of(name).is_some())
         .collect();
     assert_eq!(builds, ["cargo-package", "cargo-release", "docker"]);
-    let owners = builds
-        .iter()
-        .map(|name| ("build", *name))
-        .chain([("version", nebensound_repo::writer::CARGO)]);
+    let owners = builds.iter().map(|name| ("build", *name)).chain([
+        ("version", nebensound_repo::writer::CARGO),
+        ("target", nebensound_repo::release::crates_io::TARGET),
+    ]);
     for (category, name) in owners {
         for kind in ["pass", "fail"] {
             let folder = here().join("cases").join(category).join(name).join(kind);

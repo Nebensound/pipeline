@@ -1,0 +1,311 @@
+//! The double of crates.io, of its index and of the GitHub API that the test
+//! cases of a publish target run against: what it starts from and how it
+//! answers, request by request.
+
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+use std::collections::BTreeMap;
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
+
+use serde_json::{Value, json};
+use xtask::double::{Double, TOKEN, sha256};
+
+/// One request to the double: the status and the body of its answer.
+fn http(double: &Double, method: &str, path: &str, token: &str, body: &[u8]) -> (u16, String) {
+    let address = double.address.strip_prefix("http://").unwrap();
+    let mut stream = TcpStream::connect(address).unwrap();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: x\r\nAuthorization: {token}\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(body).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let status = answer[9..12].parse().unwrap();
+    let body = answer.split_once("\r\n\r\n").unwrap().1.to_owned();
+    (status, body)
+}
+
+fn get(double: &Double, path: &str) -> (u16, String) {
+    http(double, "GET", path, "", b"")
+}
+
+/// The body of a publish call.
+fn upload(name: &str, vers: &str, file: &[u8]) -> Vec<u8> {
+    let header = json!({ "name": name, "vers": vers }).to_string();
+    let mut body = u32::try_from(header.len()).unwrap().to_le_bytes().to_vec();
+    body.extend_from_slice(header.as_bytes());
+    body.extend_from_slice(&u32::try_from(file.len()).unwrap().to_le_bytes());
+    body.extend_from_slice(file);
+    body
+}
+
+const KNOWN: &str = r#"
+[environment]
+branches = ["main"]
+
+[[crate]]
+name     = "Case-Lib"
+versions = [{ vers = "1.0.0", cksum = "artifact" }, { vers = "0.9.0", cksum = "abc", yanked = true }]
+"#;
+
+fn artifacts() -> BTreeMap<String, String> {
+    BTreeMap::from([("Case-Lib-1.0.0.crate".to_owned(), "f00d".to_owned())])
+}
+
+#[test]
+fn the_index_lists_what_the_file_says_and_the_checksum_of_an_artifact() {
+    let double = Double::start(KNOWN, &artifacts()).unwrap();
+
+    let (status, body) = get(&double, "/index/ca/se/case-lib");
+    assert_eq!(status, 200);
+    let lines: Vec<Value> = body
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            json!({ "name": "Case-Lib", "vers": "1.0.0", "cksum": "f00d", "yanked": false }),
+            json!({ "name": "Case-Lib", "vers": "0.9.0", "cksum": "abc", "yanked": true }),
+        ]
+    );
+    assert_eq!(get(&double, "/index/ot/he/other").0, 404);
+    assert_eq!(
+        double.calls(),
+        ["GET /index/ca/se/case-lib", "GET /index/ot/he/other"]
+    );
+}
+
+#[test]
+fn a_file_the_double_cannot_take_is_named() {
+    let none = BTreeMap::new();
+    for (text, problem) in [
+        ("[crate", "double.toml is no TOML"),
+        (
+            "[[crate]]\nversions = []\n",
+            "a [[crate]] of double.toml names no crate",
+        ),
+        (
+            "[[crate]]\nname = \"x\"\nversions = [{ vers = \"1.0.0\", cksum = \"artifact\" }]\n",
+            "double.toml takes the checksum of x-1.0.0.crate, and no build of the case made it",
+        ),
+    ] {
+        let error = Double::start(text, &none).err().unwrap().to_string();
+        assert!(error.contains(problem), "{error}");
+    }
+}
+
+#[test]
+fn the_publish_call_takes_a_known_crate_once_with_the_token_of_the_case() {
+    let double = Double::start(KNOWN, &artifacts()).unwrap();
+    let path = "/api/v1/crates/new";
+    let body = upload("case-lib", "1.1.0", b"the crate");
+
+    let (status, answer) = http(&double, "PUT", path, "wrong", &body);
+    assert_eq!(status, 403, "{answer}");
+    assert!(answer.contains("does not match"), "{answer}");
+
+    let (status, answer) = http(&double, "PUT", path, TOKEN, b"\x01\x00");
+    assert_eq!(
+        (status, answer.contains("invalid upload request")),
+        (400, true)
+    );
+    let mut longer = body.clone();
+    longer.push(0);
+    assert_eq!(http(&double, "PUT", path, TOKEN, &longer).0, 400);
+
+    let stranger = upload("stranger", "1.0.0", b"x");
+    let (status, answer) = http(&double, "PUT", path, TOKEN, &stranger);
+    assert_eq!(status, 403);
+    assert!(answer.contains("Trusted Publishing tokens do not support creating new crates"));
+
+    let again = upload("case-lib", "1.0.0", b"x");
+    let (status, answer) = http(&double, "PUT", path, TOKEN, &again);
+    assert_eq!(status, 400);
+    assert!(
+        answer.contains("crate version `1.0.0` is already uploaded"),
+        "{answer}"
+    );
+
+    let (status, answer) = http(&double, "PUT", path, TOKEN, &body);
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains("warnings"));
+    let (_, listed) = get(&double, "/index/ca/se/case-lib");
+    let last: Value = serde_json::from_str(listed.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        last,
+        json!({ "name": "case-lib", "vers": "1.1.0", "cksum": sha256(b"the crate"), "yanked": false })
+    );
+}
+
+#[test]
+fn the_github_api_keeps_the_releases_the_stage_writes() {
+    let double = Double::start(KNOWN, &artifacts()).unwrap();
+    let repo = "/github/repos/case/case";
+
+    assert_eq!(
+        get(&double, &format!("{repo}/releases?per_page=100&page=1")),
+        (200, "[]".to_owned())
+    );
+    let (status, _) = http(
+        &double,
+        "POST",
+        &format!("{repo}/git/refs"),
+        "",
+        br#"{"ref": "refs/tags/v1"}"#,
+    );
+    assert_eq!(status, 201);
+    let (status, notes) = http(
+        &double,
+        "POST",
+        &format!("{repo}/releases/generate-notes"),
+        "",
+        b"{}",
+    );
+    assert_eq!((status, notes.contains("The notes.")), (200, true));
+    let (status, created) = http(
+        &double,
+        "POST",
+        &format!("{repo}/releases"),
+        "",
+        br#"{"tag_name": "v1", "draft": true}"#,
+    );
+    assert_eq!(status, 201);
+    let created: Value = serde_json::from_str(&created).unwrap();
+    assert_eq!(created["id"], 1);
+    assert!(created["upload_url"].as_str().unwrap().contains("{?name}"));
+
+    let (status, patched) = http(
+        &double,
+        "PATCH",
+        &format!("{repo}/releases/1"),
+        "",
+        br#"{"draft": false}"#,
+    );
+    assert_eq!(status, 200);
+    let patched: Value = serde_json::from_str(&patched).unwrap();
+    assert_eq!(patched["draft"], false);
+    let (status, shown) = get(&double, &format!("{repo}/releases/1"));
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&shown).unwrap()["immutable"],
+        true
+    );
+    // A PATCH without fields changes nothing.
+    assert_eq!(
+        http(&double, "PATCH", &format!("{repo}/releases/1"), "", b"null").0,
+        200
+    );
+    assert_eq!(get(&double, &format!("{repo}/releases/7")).0, 404);
+    assert_eq!(get(&double, &format!("{repo}/elsewhere")).0, 404);
+    assert_eq!(get(&double, "/nowhere").0, 404);
+}
+
+#[test]
+fn the_environment_is_what_the_file_says() {
+    let repo = "/github/repos/case/case/environments/stable";
+    let none = BTreeMap::new();
+
+    let double = Double::start("", &none).unwrap();
+    assert_eq!(get(&double, repo).0, 404);
+
+    let double = Double::start("[environment]\nevery-branch = true\n", &none).unwrap();
+    let (_, body) = get(&double, repo);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["deployment_branch_policy"],
+        Value::Null
+    );
+
+    let double = Double::start("[environment]\nprotected-branches = true\n", &none).unwrap();
+    let (_, body) = get(&double, repo);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["deployment_branch_policy"],
+        json!({ "protected_branches": true, "custom_branch_policies": false })
+    );
+
+    let double = Double::start(KNOWN, &artifacts()).unwrap();
+    let (_, body) = get(
+        &double,
+        &format!("{repo}/deployment-branch-policies?per_page=100&page=1"),
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({ "total_count": 1, "branch_policies": [{ "name": "main", "type": "branch" }] })
+    );
+}
+
+#[test]
+fn a_request_that_breaks_off_gets_no_answer() {
+    let double = Double::start("", &BTreeMap::new()).unwrap();
+    let address = double.address.strip_prefix("http://").unwrap();
+    for sent in [
+        &b"\r\n"[..],
+        b"GET /x HTTP/1.1\r\nContent-Length: many\r\n\r\n",
+        b"GET",
+    ] {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream.write_all(sent).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert_eq!(answer, "");
+    }
+    // It still answers after them.
+    assert_eq!(get(&double, "/nowhere").0, 404);
+}
+
+#[test]
+fn a_double_that_cannot_listen_is_named() {
+    let error = Double::start_on("256.0.0.1:0", "", &BTreeMap::new())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("the double cannot listen on 256.0.0.1:0"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_request_that_is_no_text_or_ends_early_gets_no_answer() {
+    let double = Double::start("", &BTreeMap::new()).unwrap();
+    let address = double.address.strip_prefix("http://").unwrap();
+    for sent in [
+        &b"\xff\xfe / HTTP/1.1\r\n\r\n"[..],
+        b"GET / HTTP/1.1\r\n\xff\xfe: x\r\n\r\n",
+        b"GET / HTTP/1.1\r\nContent-Length: 10\r\n\r\nshort",
+    ] {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream.write_all(sent).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert_eq!(answer, "");
+    }
+}
+
+#[test]
+fn a_publish_body_that_breaks_off_anywhere_is_refused() {
+    let double = Double::start(KNOWN, &artifacts()).unwrap();
+    let header = br#"{"name": "case-lib", "vers": "2.0.0"}"#;
+    let mut whole = 37_u32.to_le_bytes().to_vec();
+    whole.extend_from_slice(header);
+    let mut cut_after_json = whole.clone();
+    cut_after_json.truncate(4 + 37);
+    let mut too_short = whole.clone();
+    too_short.extend_from_slice(&9_u32.to_le_bytes());
+    too_short.extend_from_slice(b"abc");
+    let mut no_json = 3_u32.to_le_bytes().to_vec();
+    no_json.extend_from_slice(b"xyz");
+    no_json.extend_from_slice(&0_u32.to_le_bytes());
+    let mut longer_than_body = 99_u32.to_le_bytes().to_vec();
+    longer_than_body.extend_from_slice(b"{}");
+    assert_eq!(header.len(), 37);
+    for body in [cut_after_json, too_short, no_json, longer_than_body] {
+        let (status, answer) = http(&double, "PUT", "/api/v1/crates/new", TOKEN, &body);
+        assert_eq!(status, 400, "{answer}");
+    }
+}

@@ -105,12 +105,13 @@ The caller file keeps `contents: read` for the workflow and grants its job
 `packages: write`, `attestations: write`, `deployments: write`,
 `pages: write` and `actions: read`: everything the planned parts of the
 pipeline need, and more than today's jobs ask for: `pages: write` for the
-publish target `pages`, and `actions: read` for parts that read the runs and
-environments of a repository.
+publish target `pages`, for example.
 Every job of `nebensound.yml` asks only for what it needs, so a permission no
 built job needs is asked for by none. Today only the job `Publish` asks for
-more than a read token, `contents: write` to write tags and releases after a
-push to `main`; every other job, and every job of a pull request, keeps a read
+more than a read token: `contents: write` to write tags and releases after a
+push to `main`, and for the publish target `crates.io` `id-token: write`, for
+the token of Trusted Publishing, and `actions: read`, to read the environment
+`stable`. Every other job, and every job of a pull request, keeps a read
 token (see [the phases](phases.md#the-events-of-a-run)).
 
 The caller grants more because the two directions do not cost the same. A
@@ -131,6 +132,57 @@ secret, so none reaches a step. A run of a pull request from a fork gets none of
 the repository's secrets at all; GitHub hands them only to runs of the
 repository's own branches. A job that runs code of the repository never reads
 one (see [the trust model](principles.md#the-trust-model-today)).
+
+## Publishing to crates.io
+
+A unit that publishes to `crates.io` (the presets `rust-library-public` and
+`rust-library-public-package`) has its crate uploaded by the job `Publish`
+with a token of Trusted Publishing: one that crates.io gives that job alone,
+for 30 minutes, in exchange for the job's OIDC token. The pipeline holds no
+token for crates.io, and the repository needs no secret for it. What is set up
+once, by hand:
+
+1. **The first version of each crate, by hand.** Trusted Publishing cannot
+   create a crate, so the release stage stops, by name and before anything is
+   written, for a crate crates.io does not know. Publish its first version
+   with `cargo publish` from a computer, then set `minimum-version` of the
+   unit above the highest version on crates.io, so that the versions of the
+   history count on from there; the release stage stops, naming
+   `minimum-version`, for a version that is not above it.
+2. **The Trusted Publishing configuration of each crate**, in the crate's
+   settings on crates.io: the repository (`<owner>/<name>`), the workflow
+   file `nebensound.yml`, which is the caller file
+   `.github/workflows/nebensound.yml`, not the central workflow, and the
+   environment `stable`. crates.io accepts a token only for that repository,
+   file and environment, and ignores the branch and the event, so the
+   environment is what binds an upload to `main`.
+3. **The environment `stable`** in the repository's settings, with its
+   deployment branches set to selected branches, and `main` the one branch.
+   The release stage reads it and refuses to upload when it does not exist, is
+   open to every branch, is limited to the protected branches (which branches
+   those are it cannot see), or admits anything but `main`. Required reviewers
+   are optional; where the environment has them, the whole job `Publish`
+   waits for them, the tags and releases of the run included. The job runs in
+   that environment only in a run that publishes to crates.io, and in no
+   environment otherwise, so a repository that publishes nothing there gets
+   none created.
+4. **"Trusted publishing only"** in the crate's settings on crates.io,
+   recommended: crates.io then refuses every upload with a token of a person,
+   so the crate goes up only through this job.
+5. **A pin on a release.** In a run that publishes to crates.io, `Publish`
+   runs only the verified binary of the pipeline's release and fails, by
+   name, where there is none, as on a pin on a commit between two releases.
+
+The crate in a run's artifact has to be the unit's: its name is the
+`package.name` of the unit's `Cargo.toml`, spelt as crates.io holds it. The
+job `Publish` has a limit of 30 minutes, the life of the token of Trusted
+Publishing, and starts no upload once 25 minutes have passed: a run that
+stops there has uploaded what it could, and its re-run takes up from there.
+
+A long-lived token for crates.io is no longer needed once every crate of an
+organization is published through this target. Revoke it then, on crates.io
+under the account's API tokens, and remove it from every secret it was kept
+in.
 
 ## The schema line runs ahead of the pin
 

@@ -1,13 +1,8 @@
 //! The calls of the GitHub REST API the release stage makes, and the one
 //! `declare` makes for the visibility of the repository, through curl.
 //!
-//! The tool links no HTTP or TLS library: like the downloads of `setup`, every
-//! request goes through curl, which the runners of GitHub bring. The token
-//! never stands on curl's command line, which a process list shows, and never
-//! in what the tool prints: curl reads the whole request, the token's header
-//! among it, as its configuration from standard input. Its command line is
-//! `curl --disable --config -` and nothing else, so no `.curlrc` of the
-//! computer changes the request either.
+//! Every request goes through curl ([`super::curl`]), the token on curl's
+//! standard input, never on its command line.
 //!
 //! Every call is made once. A request that wrote something and whose answer
 //! was lost would write twice if it were repeated, so a failed call fails the
@@ -17,17 +12,15 @@
 //! its configuration, to the address GitHub gives the release for its assets.
 
 use std::ffi::OsString;
-use std::io::{self, Write as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
+use super::curl::{self, Body, Service};
 use crate::build::cargo_package::encoded;
-use crate::setup::find;
 
 /// What a call of the API needs: the repository and how to reach it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GitHub {
     /// The address of the API, without a slash at the end, such as
     /// `https://api.github.com`.
@@ -42,6 +35,19 @@ pub struct GitHub {
     /// The protocols a request may use, in the form curl's `--proto` takes:
     /// `=https` in a run.
     pub protocols: String,
+}
+
+impl std::fmt::Debug for GitHub {
+    // The token is shown as stars, so that no `{:?}` puts it in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitHub")
+            .field("api", &self.api)
+            .field("repository", &self.repository)
+            .field("token", &"***")
+            .field("search_path", &self.search_path)
+            .field("protocols", &self.protocols)
+            .finish()
+    }
 }
 
 /// A release as the list of the repository's releases names it.
@@ -81,16 +87,6 @@ pub struct Asset {
     pub digest: Option<String>,
 }
 
-/// What a request sends.
-enum Body<'a> {
-    /// Nothing.
-    None,
-    /// JSON.
-    Json(&'a Value),
-    /// The bytes of a file, which curl reads itself.
-    File(&'a Path),
-}
-
 /// A published release, as GitHub shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
@@ -99,6 +95,27 @@ pub struct Shown {
     /// Whether GitHub holds it immutable.
     pub immutable: bool,
 }
+
+/// Which branches may run a job in an environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Deployable {
+    /// The repository has no such environment.
+    Missing,
+    /// Every branch: it has no deployment branch policy.
+    Every,
+    /// The protected branches, whichever those are.
+    Protected,
+    /// The branches and tags its policies name, each name with its type,
+    /// `branch` or `tag`.
+    Named(Vec<(String, String)>),
+}
+
+/// How long a call of GitHub may take at most, in seconds.
+pub const CALL_TIME: u64 = 60;
+
+/// How long the upload of an archive to a release may take at most, in
+/// seconds.
+pub const UPLOAD_TIME: u64 = 600;
 
 /// How many releases one page of the list holds: the most GitHub gives.
 const PAGE: usize = 100;
@@ -243,7 +260,7 @@ impl GitHub {
             .split_once('{')
             .map_or(upload, |(address, _)| address);
         let url = format!("{address}?name={}", encoded(name));
-        let answer = self.request("POST", &url, &url, &Body::File(file))?;
+        let answer = self.request("POST", &url, &url, &Body::File(file), false)?;
         asset(&answer, "POST", &url)
     }
 
@@ -277,6 +294,46 @@ impl GitHub {
         })
     }
 
+    /// Which branches may run a job in the environment `name`, as its
+    /// deployment branch policy says.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when a call fails or its answer is no environment
+    /// or no list of branch policies.
+    pub fn deployable(&self, name: &str) -> Result<Deployable, String> {
+        let path = format!("environments/{}", encoded(name));
+        let url = format!("{}/repos/{}/{path}", self.api, self.repository);
+        let answer = self.request("GET", &url, &path, &Body::None, true)?;
+        if answer.is_null() {
+            return Ok(Deployable::Missing);
+        }
+        let policy = &answer["deployment_branch_policy"];
+        if !policy.is_null() && flag(policy, "custom_branch_policies", "GET", &path)? {
+            let mut all = Vec::new();
+            for page in 1.. {
+                let listing =
+                    format!("{path}/deployment-branch-policies?per_page={PAGE}&page={page}");
+                let answer = self.call("GET", &listing, None)?;
+                let entries = answer["branch_policies"]
+                    .as_array()
+                    .ok_or_else(|| unexpected("GET", &listing, "`branch_policies`"))?;
+                for entry in entries {
+                    let kind = entry["type"].as_str().unwrap_or("branch").to_owned();
+                    all.push((text(entry, "name", "GET", &listing)?, kind));
+                }
+                if entries.len() < PAGE {
+                    break;
+                }
+            }
+            return Ok(Deployable::Named(all));
+        }
+        if !policy.is_null() && flag(policy, "protected_branches", "GET", &path)? {
+            return Ok(Deployable::Protected);
+        }
+        Ok(Deployable::Every)
+    }
+
     /// One call of the API on the repository: `path` below
     /// `repos/<owner>/<name>/`, or the repository itself for an empty one,
     /// with a JSON body if one is given: the answer of a call that succeeded.
@@ -287,137 +344,73 @@ impl GitHub {
             url.push_str(path);
         }
         let body = body.map_or(Body::None, Body::Json);
-        self.request(method, &url, path, &body)
+        self.request(method, &url, path, &body, false)
     }
 
     /// One request to `url`, named `path` in what it says: the answer of a
     /// request that succeeded, [`Value::Null`] for one that answered with
     /// nothing, as a deletion does.
+    ///
+    /// With `missing`, an answer `404` is [`Value::Null`] as well, for a
+    /// read of what may not exist.
     fn request(
         &self,
         method: &str,
         url: &str,
         path: &str,
         body: &Body<'_>,
+        missing: bool,
     ) -> Result<Value, String> {
-        let curl = find::search("curl", &self.search_path, cfg!(windows))
-            .ok_or_else(|| "there is no curl on the PATH to call GitHub with".to_owned())?;
-        let config = self.config(method, url, body);
-        let mut child = Command::new(curl)
-            .args(["--disable", "--config", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| unstartable(&error))?;
-        // Dropping the pipe closes it, so that curl reads to its end.
-        let written = child
-            .stdin
-            .take()
-            .map_or(Ok(()), |mut stdin| stdin.write_all(config.as_bytes()));
-        let output = written
-            .and(child.wait_with_output())
-            .map_err(|error| unstartable(&error))?;
-        let printed = String::from_utf8_lossy(&output.stdout);
-        if !output.status.success() {
-            return Err(format!(
-                "curl failed on {method} {path} ({}): {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
+        let headers = [
+            "Accept: application/vnd.github+json".to_owned(),
+            "X-GitHub-Api-Version: 2022-11-28".to_owned(),
+            format!("Authorization: Bearer {}", self.token),
+        ];
+        let service = Service {
+            name: "GitHub",
+            search_path: &self.search_path,
+            protocols: &self.protocols,
+            headers: &headers,
+            max_time: if matches!(body, Body::File(_)) {
+                UPLOAD_TIME
+            } else {
+                CALL_TIME
+            },
+        };
+        let (status, answer) = curl::request(&service, method, url, path, body)?;
+        if status == 404 && missing {
+            return Ok(Value::Null);
         }
-        // curl writes the status behind the answer, on a line of its own.
-        let (answer, status) = printed
-            .rsplit_once('\n')
-            .and_then(|(answer, status)| Some((answer, status.parse::<u16>().ok()?)))
-            .ok_or_else(|| unexpected(method, path, "a status"))?;
         if !(200..300).contains(&status) {
-            let message = serde_json::from_str::<Value>(answer)
-                .ok()
-                .and_then(|value| value["message"].as_str().map(ToOwned::to_owned))
-                .unwrap_or_else(|| answer.trim().to_owned());
-            return Err(format!(
-                "GitHub refused {method} {path} with {status}: {message}"
-            ));
+            return Err(refused("GitHub", method, path, status, &answer));
         }
         if answer.is_empty() {
             return Ok(Value::Null);
         }
-        serde_json::from_str(answer).map_err(|_| unexpected(method, path, "JSON"))
-    }
-
-    /// The configuration curl reads from standard input for one request. The
-    /// address comes last: a configuration that broke off before its end
-    /// names none, and curl sends nothing.
-    fn config(&self, method: &str, url: &str, body: &Body<'_>) -> String {
-        let mut lines = vec![
-            "silent".to_owned(),
-            "show-error".to_owned(),
-            format!("proto = {}", quoted(&self.protocols)),
-            format!("request = {}", quoted(method)),
-            format!("user-agent = {}", quoted("nebensound-repo")),
-            format!("header = {}", quoted("Accept: application/vnd.github+json")),
-            format!("header = {}", quoted("X-GitHub-Api-Version: 2022-11-28")),
-            format!(
-                "header = {}",
-                quoted(&format!("Authorization: Bearer {}", self.token))
-            ),
-            // No round trip to ask whether a large body may follow.
-            format!("header = {}", quoted("Expect:")),
-            format!("write-out = {}", quoted("\n%{http_code}")),
-        ];
-        match body {
-            Body::None => {}
-            Body::Json(body) => {
-                lines.push(format!(
-                    "header = {}",
-                    quoted("Content-Type: application/json")
-                ));
-                lines.push(format!("data-raw = {}", quoted(&body.to_string())));
-            }
-            // `@` makes curl read the file, byte for byte.
-            Body::File(file) => {
-                lines.push(format!(
-                    "header = {}",
-                    quoted("Content-Type: application/octet-stream")
-                ));
-                lines.push(format!(
-                    "data-binary = {}",
-                    quoted(&format!("@{}", file.display()))
-                ));
-            }
-        }
-        lines.push(format!("url = {}", quoted(url)));
-        let mut config = lines.join("\n");
-        config.push('\n');
-        config
+        serde_json::from_str(&answer).map_err(|_| unexpected(method, path, "JSON"))
     }
 }
 
-/// A value of curl's configuration, in double quotes. Inside them curl reads a
-/// backslash as the start of an escape, so a backslash and a double quote are
-/// escaped, and so is a line break, which would end the line. No other control
-/// character reaches here: the body is JSON, which escapes them, the settings
-/// refuse them ([`super::Settings::read`]), and so does the stage in the name
-/// of an archive it uploads.
-fn quoted(value: &str) -> String {
-    let mut quoted = String::with_capacity(value.len() + 2);
-    quoted.push('"');
-    for character in value.chars() {
-        match character {
-            '\\' => quoted.push_str("\\\\"),
-            '"' => quoted.push_str("\\\""),
-            '\n' => quoted.push_str("\\n"),
-            other => quoted.push(other),
-        }
-    }
-    quoted.push('"');
-    quoted
-}
-
-/// Why curl could not be run, or not be handed its configuration.
-fn unstartable(error: &io::Error) -> String {
-    format!("curl cannot be run: {error}")
+/// The sentence for a request a service refused: its status and the message
+/// of its answer, `message` in GitHub's JSON or the first `detail` of the
+/// `errors` in that of crates.io, else the answer as it is.
+pub(crate) fn refused(
+    service: &str,
+    method: &str,
+    path: &str,
+    status: u16,
+    answer: &str,
+) -> String {
+    let parsed = serde_json::from_str::<Value>(answer).ok();
+    let message = parsed
+        .as_ref()
+        .and_then(|value| {
+            value["message"]
+                .as_str()
+                .or_else(|| value["errors"][0]["detail"].as_str())
+        })
+        .map_or_else(|| answer.trim().to_owned(), ToOwned::to_owned);
+    format!("{service} refused {method} {path} with {status}: {message}")
 }
 
 /// The sentence for an answer that lacks what the call expects.

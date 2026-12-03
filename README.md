@@ -167,8 +167,9 @@ The job grants `contents: write`, `pull-requests: read`, `id-token: write`,
 what today's jobs ask for. No job reads a secret (see
 [Calling the workflow](docs/calling.md#secrets)). Today
 only the job `Publish` asks for more than a read token, `contents: write` to
-write tags and releases after a push to `main`; every other job, and every job
-of a pull request, keeps a read token. Why the caller grants more is in
+write tags and releases after a push to `main`, and `id-token: write` and
+`actions: read` for the publish target `crates.io`; every other job, and every
+job of a pull request, keeps a read token. Why the caller grants more is in
 [Calling the workflow](docs/calling.md#permissions).
 
 A run reports as `nebensound / Declare` (the preparing job: phase 0, the
@@ -186,9 +187,11 @@ touches (`nebensound / Build repository`, `nebensound / Build component
 <name>`), for a build with targets one per target with the target behind the
 name. `nebensound / Check` sums up Declare, the jobs of the checks and the jobs
 of the builds. After a push to `main`, `nebensound / Publish` tags and releases
-every unit with a version of the run, and attaches the archives of its build to
-the release of a unit that publishes to `release-assets` before that release is
-published (see [the phases](docs/phases.md#publish)). A ruleset requires
+every unit with a version of the run, attaches the archives of its build to
+the release of a unit that publishes to `release-assets`, and uploads the crate
+of its build for a unit that publishes to `crates.io`, before that release is
+published (see [the phases](docs/phases.md#publish); the one-time setup on
+crates.io is in [Calling the workflow](docs/calling.md#publishing-to-cratesio)). A ruleset requires
 `nebensound / Check` alone. A check the register knows that the tool does not
 run yet, and a build, a version writer or a publish target the run asks for
 that nobody has written, fails by name in `nebensound / Check files`.
@@ -1139,7 +1142,7 @@ Otherwise the preparing job `nebensound / Declare` fails with
 names the way out: touch the required unit in the same pull request; no check
 or build starts, and `nebensound / Check` fails. Whether the registry itself
 holds the version is for the publish target of that registry to check before
-it publishes.
+it publishes, as `crates.io` does.
 Only `Cargo.toml` and `Cargo.lock` files change. The Rust check writes the
 versions the same way for its package test, starting from the units of its
 workspace (`--workspace`). The job of every unit that builds in the run and
@@ -1319,8 +1322,9 @@ each one the tool carries out is held to fixed test cases on every pull request
 here, through this repository's own xtask in `xtask/` and its job above.
 
 The cases of an entry of the register lie in a folder of their own, named after
-its category and its name: `cases/check/<name>/`, `cases/build/<name>/` and
-`cases/version/<name>/`, with at least one case under `pass/` and one under
+its category and its name: `cases/check/<name>/`, `cases/build/<name>/`,
+`cases/version/<name>/` and, for the publish target `crates.io`,
+`cases/target/crates.io/`, with at least one case under `pass/` and one under
 `fail/`. A case is a folder that holds a small repository of its own, with its
 own `.nebensound/repo.toml`. A failing case also holds a file
 `expected-finding`, which names what it must report: every line that is not empty and is no comment (it starts
@@ -1366,10 +1370,11 @@ the cases and `nebensound.yml` to each other:
 - every check the tool runs, the ones whose register entry names their side,
   has a folder `cases/check/<name>/`, and every folder there belongs to such a
   check;
-- every folder under `cases/build/` and `cases/version/` belongs to a build or
-  a version writer of the register. Which builds and version writers the tool
-  carries out only the tool knows, so the tool's own tests hold that each of
-  them has its folder;
+- every folder under `cases/build/`, `cases/version/` and `cases/target/`
+  belongs to a build, a version writer or a publish target of the register.
+  Which builds and version writers the tool carries out only the tool knows,
+  so the tool's own tests hold that each of them has its folder, and so does
+  `crates.io`;
 - nothing else stands under `cases/`, and every folder there has a passing and
   a failing case. A `.DS_Store` beside the cases is passed over: Git ignores
   it, so the gate never sees it;
@@ -1393,7 +1398,20 @@ itself. The version writer calls `nebensound-repo write-versions` once,
 provided a unit of the plan selects it. A build calls `nebensound-repo build`
 once for every unit the plan starts the build for and gives a version of the
 run, after the version writers the unit selects, each through the tool, and
-only when they passed, as the job of a build does. None of them is handed the
+only when they passed, as the job of a build does. A publish target builds
+every unit the plan gives a version of the run and that publishes there, the
+same way, hands on what each build names as its outputs `artifact` and `path`
+in a folder named after the artifact, as `Publish` fetches it, and calls
+`nebensound-repo release --assets <that folder>`, the call of `Publish`. Its
+GitHub API, crates.io and the index of crates.io are a double in the xtask,
+answering plain HTTP on the loopback address, so that no request of a case
+reaches the network and nothing is ever published. A case's `double.toml`,
+which is not part of its repository either, says what the double holds when
+the stage starts: the environment `stable` (`branches`, `every-branch` or
+`protected-branches`, none without the table), the crates crates.io knows
+with their versions (`cksum = "artifact"` for the checksum of the file the
+case's build made), and with `token = false` the run holds no token for
+crates.io. None of them is handed the
 plan: each works out the versions from the history of the case. The cases of
 the Rust check, `cargo-package` and `cargo-release`
 install the toolchains a case needs through rustup, and those of the Python

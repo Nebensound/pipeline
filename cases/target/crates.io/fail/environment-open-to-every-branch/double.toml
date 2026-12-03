@@ -1,0 +1,9 @@
+[environment]
+every-branch = true
+
+[[crate]]
+name = "case-lib"
+
+[[crate.versions]]
+vers  = "0.9.0"
+cksum = "0000000000000000000000000000000000000000000000000000000000000000"

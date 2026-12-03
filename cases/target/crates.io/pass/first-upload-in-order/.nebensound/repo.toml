@@ -1,0 +1,18 @@
+# A workspace of two packages that go to crates.io, app requiring lib by path.
+# crates.io knows both crates, at a lower version. The release stage uploads
+# the crate each build made, lib before app, since app requires the version of
+# lib this run uploads, and the index of the double then lists each with the
+# checksum of its file.
+[repo]
+audience = "public"
+pipeline = "rust-workspace"
+
+[component.app]
+path            = "app"
+pipeline        = "rust-library-public-package"
+minimum-version = "1.0.0"
+
+[component.lib]
+path            = "lib"
+pipeline        = "rust-library-public-package"
+minimum-version = "1.0.0"

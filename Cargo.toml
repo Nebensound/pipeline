@@ -77,7 +77,9 @@ include = [
 # attributes that lower its lints for todo!, unimplemented! and dbg!; without
 # its default features it never links the compiler's proc_macro, and
 # span-locations gives each token its line. All of them serve the program alone
-# and come with the feature `program`.
+# and come with the feature `program`. semver (already in the tree through the
+# build of rustc_version) orders the versions crates.io holds and matches the
+# version requirements of a crate the release stage uploads there.
 [dependencies]
 clap         = { version = "4", features = ["derive"] }
 flate2       = { version = "1", optional = true }
@@ -91,6 +93,7 @@ regex        = "1"
 roxmltree    = { version = "0.21", optional = true }
 serde        = { version = "1", features = ["derive"] }
 serde_json   = "1"
+semver       = { version = "1", optional = true }
 sha2         = { version = "0.11", optional = true }
 tar          = { version = "0.4", default-features = false, optional = true }
 tempfile     = { version = "3", optional = true }
@@ -153,6 +156,7 @@ program = [
   "dep:roxmltree",
   "dep:rustix",
   "dep:schemars",
+  "dep:semver",
   "dep:sha2",
   "dep:tar",
   "dep:tempfile",
@@ -208,6 +212,14 @@ required-features = ["program"]
 
 [[test]]
 name              = "release"
+required-features = ["program"]
+
+[[test]]
+name              = "release_crates_io"
+required-features = ["program"]
+
+[[test]]
+name              = "crate_file"
 required-features = ["program"]
 
 [[test]]

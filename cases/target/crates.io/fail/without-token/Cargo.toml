@@ -1,0 +1,5 @@
+[package]
+name        = "case-lib"
+edition     = "2024"
+description = "A crate for a test case of the publish target crates.io."
+license     = "MIT"

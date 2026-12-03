@@ -1,0 +1,6 @@
+# The repository is the crate case-lib, which crates.io does not know:
+# Trusted Publishing cannot create a crate, so nothing is written.
+[repo]
+audience        = "public"
+pipeline        = "rust-library-public"
+minimum-version = "1.0.0"

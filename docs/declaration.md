@@ -1090,6 +1090,34 @@ The finding comes from the versions of a pull request, as
 `nebensound / Check`. On `main` the merge has happened already, so nothing
 there is held to it.
 
+### `unpublished-path-dependency`
+
+Error. A unit publishes to `crates.io`, and its package requires by path a
+package that no unit publishing to `crates.io` holds: through
+`[dependencies]` or `[build-dependencies]`, also per platform, or through
+`workspace = true` from the `[workspace.dependencies]` of its workspace, and
+through `[dev-dependencies]` where the entry names a version (its own or the
+workspace's). A dev-dependency by path without a version is none of the
+crate's: Cargo leaves it out of the package. crates.io holds no other package, and would refuse the upload
+after the merge. Every unit that publishes there is held to the same rule, so
+what it requires is followed through. Let the required unit publish to
+`crates.io` as well, or drop the dependency. The finding stands at the
+package's `Cargo.toml` and names the dependency and the folder it comes from.
+
+### `incomplete-crate-metadata`
+
+Error. A unit publishes to `crates.io`, and its package has no `description`,
+or neither a `license` nor a `license-file`, in `[package]` or taken from the
+`[workspace.package]` of its workspace with `workspace = true`. crates.io
+refuses such a crate. Write the field.
+
+### `unpublishable-crate`
+
+Error. A unit publishes to `crates.io`, and the `publish` of its package in
+`Cargo.toml`, its own or taken from the workspace, is `false` or a list that
+does not name `crates-io`: Cargo itself would refuse to publish it there.
+Remove `publish`, or name `crates-io` in it.
+
 ### `unexcused-ignore`
 
 Error. A tool's own setting takes a file out of what that tool reads in a

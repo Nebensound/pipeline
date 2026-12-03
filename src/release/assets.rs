@@ -21,11 +21,14 @@
 //! Anything else is named, and nothing is written. Artifacts of other units, or
 //! of other kinds, are not this target's and are passed over.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::build::cargo_package::{encoded, sha256};
+use sha2::{Digest as _, Sha256};
+
+use crate::build::cargo_package::encoded;
 use crate::finding::UnitName;
 use crate::path::RelativePath;
 use crate::{Analysis, Central, plan};
@@ -48,12 +51,27 @@ pub struct Declared {
     /// The targets the register lists for its build, each with an artifact of
     /// its own; empty for a build without targets, which hands on one.
     pub targets: Vec<String>,
+    /// The `package.name` of its `Cargo.toml` at the commit at hand, which
+    /// the crate it publishes to crates.io carries
+    /// ([`super::crates_io::with_packages`]); [`None`] where that was not
+    /// read or names none.
+    pub package: Option<String>,
+    /// The largest archive it takes, in bytes, refused before it is read;
+    /// [`None`] for no bound.
+    pub limit: Option<u64>,
 }
 
 /// Every unit that publishes to [`TARGET`] and whose build the plan starts, in
 /// the order of the plan.
 #[must_use]
 pub fn declared(analysis: &Analysis, central: &Central) -> Vec<Declared> {
+    declared_for(analysis, central, TARGET)
+}
+
+/// Every unit that publishes to `target` and whose build the plan starts, in
+/// the order of the plan.
+#[must_use]
+pub fn declared_for(analysis: &Analysis, central: &Central, target: &str) -> Vec<Declared> {
     let plan = plan::plan(analysis, central);
     plan.units
         .iter()
@@ -69,7 +87,7 @@ pub fn declared(analysis: &Analysis, central: &Central) -> Vec<Declared> {
                         && versioned
                             .targets
                             .iter()
-                            .any(|target| target.as_str() == TARGET)
+                            .any(|named| named.as_str() == target)
                 })
                 .then(|| Declared {
                     name: unit.name.clone(),
@@ -77,6 +95,8 @@ pub fn declared(analysis: &Analysis, central: &Central) -> Vec<Declared> {
                     build: build.to_string(),
                     produces: entry.produces.to_string(),
                     targets: entry.targets.keys().cloned().collect(),
+                    package: None,
+                    limit: None,
                 })
         })
         .collect()
@@ -192,7 +212,7 @@ pub fn found(
                 unit.build
             ));
         } else {
-            match archive(name, path, *kind, target) {
+            match archive(name, path, *kind, target, unit.limit) {
                 Ok(found) => archives.push((target, found)),
                 Err(problem) => problems.push(problem),
             }
@@ -255,6 +275,7 @@ fn archive(
     path: &Path,
     kind: Option<fs::FileType>,
     target: Option<&str>,
+    limit: Option<u64>,
 ) -> Result<Archive, String> {
     let not_one = |what: &str| {
         format!(
@@ -290,11 +311,51 @@ fn archive(
             "the artifact {name} holds {asset}, whose name does not name {target}"
         ));
     }
-    let bytes = fs::read(file)
+    // Refused before it is read through, where the target bounds it.
+    if let Some(limit) = limit {
+        let size = fs::metadata(file).map_or(0, |metadata| metadata.len());
+        if size > limit {
+            return Err(format!(
+                "the archive {} is {size} bytes, more than the {limit} it may be",
+                file.display()
+            ));
+        }
+    }
+    let sha256 = streamed_sha256(file)
         .map_err(|error| format!("the archive {} cannot be read: {error}", file.display()))?;
     Ok(Archive {
         name: asset.clone(),
         file: file.clone(),
-        sha256: sha256(&bytes),
+        sha256,
     })
+}
+
+/// The SHA-256 of a file, read piece by piece, so that no file is held in
+/// memory whole, however large it is.
+fn streamed_sha256(file: &Path) -> io::Result<String> {
+    let digest = fs::File::open(file).and_then(|opened| {
+        let mut hashing = Hashing {
+            inner: opened,
+            hasher: Sha256::new(),
+        };
+        io::copy(&mut hashing, &mut io::sink()).map(|_| hashing.hasher.finalize())
+    })?;
+    let mut hex = String::new();
+    for byte in digest {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    Ok(hex)
+}
+
+/// A reader that hashes what passes through it.
+struct Hashing<R> {
+    inner: R,
+    hasher: Sha256,
+}
+
+impl<R: io::Read> io::Read for Hashing<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buffer);
+        read.inspect(|count| self.hasher.update(&buffer[..*count]))
+    }
 }

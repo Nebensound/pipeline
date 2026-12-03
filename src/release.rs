@@ -48,6 +48,9 @@
 //! unit with what it got, or why it got nothing.
 
 pub mod assets;
+pub mod crate_file;
+pub mod crates_io;
+pub mod curl;
 pub mod github;
 
 use std::ffi::OsString;
@@ -63,6 +66,7 @@ use crate::run::{Level, annotation_at};
 use crate::{TagVersion, UnitName, UnitVersion};
 
 pub use assets::{Archive, Declared};
+pub use crates_io::Registry;
 pub use github::GitHub;
 
 /// The stage did what it had to.
@@ -80,6 +84,8 @@ pub struct Settings {
     /// The folder the artifacts of the run's builds were fetched into, each in
     /// a folder of its own named after it; [`None`] when none was handed in.
     pub assets: Option<PathBuf>,
+    /// How to reach crates.io, for the publish target `crates.io`.
+    pub crates_io: Registry,
 }
 
 impl Settings {
@@ -87,14 +93,21 @@ impl Settings {
     /// `GITHUB_REPOSITORY` (`owner/name`), `GITHUB_API_URL`, `GITHUB_TOKEN`,
     /// the token that may write to the repository, which the workflow hands
     /// to this one step, and `GITHUB_STEP_SUMMARY`, which may be missing.
-    /// A request may use HTTPS only. The folder of the artifacts is not a
-    /// variable: the call names it.
+    /// For crates.io, `CRATES_IO_TOKEN`, the token of Trusted Publishing,
+    /// which may be missing; the addresses of crates.io are the tool's own
+    /// ([`crates_io::API`], [`crates_io::INDEX`]), unless
+    /// `NEBENSOUND_CRATES_IO_API` and `NEBENSOUND_CRATES_IO_INDEX` name a
+    /// double of them, each a loopback address of the computer with a port
+    /// ([`curl::loopback`]) and nothing else. A request may use HTTPS only,
+    /// and plain HTTP to a loopback address alone ([`curl::protocols`]). The folder of the
+    /// artifacts is not a variable: the call names it.
     ///
     /// # Errors
     ///
     /// Returns a sentence naming the variable that is missing, empty, holds a
-    /// control character, or does not name a repository as `owner/name`. It
-    /// never repeats the token.
+    /// control character, does not name a repository as `owner/name`, or
+    /// names an address of crates.io that is no loopback address. It never
+    /// repeats a token.
     pub fn read(
         variable: &dyn Fn(&str) -> Option<String>,
         search_path: OsString,
@@ -120,18 +133,51 @@ impl Settings {
         }
         let api = required("GITHUB_API_URL")?.trim_end_matches('/').to_owned();
         let token = required("GITHUB_TOKEN")?;
+        let optional = |name: &str| -> Result<Option<String>, String> {
+            variable(name)
+                .filter(|value| !value.is_empty())
+                .map(|value| required(name).map(|_| value))
+                .transpose()
+        };
+        // Another address of crates.io is a double's, on the loopback address
+        // of the computer, and nothing else: no setting of a run can send the
+        // token to another host.
+        let address = |name: &str, default: &str| -> Result<String, String> {
+            let Some(given) = optional(name)? else {
+                return Ok(default.to_owned());
+            };
+            if !curl::loopback(&given) {
+                return Err(format!(
+                    "{name} is {given:?}, and it may name only a loopback address of the \
+                     computer with a port, such as http://127.0.0.1:4711, for a double of \
+                     crates.io in a test"
+                ));
+            }
+            Ok(given.trim_end_matches('/').to_owned())
+        };
+        let crates_io = Registry {
+            api: address(crates_io::API_VARIABLE, crates_io::API)?,
+            index: address(crates_io::INDEX_VARIABLE, crates_io::INDEX)?,
+            token: optional(crates_io::TOKEN)?,
+            search_path: search_path.clone(),
+            wait: crates_io::Wait::RUN,
+            scratch: std::env::temp_dir(),
+            uploads_within: crates_io::UPLOADS_WITHIN,
+            clock: crates_io::Clock::default(),
+        };
         Ok(Self {
             github: GitHub {
+                protocols: curl::protocols(&api).to_owned(),
                 api,
                 repository,
                 token,
                 search_path,
-                protocols: "=https".to_owned(),
             },
             summary: variable("GITHUB_STEP_SUMMARY")
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
             assets: None,
+            crates_io,
         })
     }
 }
@@ -262,7 +308,8 @@ fn nearest(records: &Records, prefix: &str, wanted: impl Fn(TagVersion) -> bool)
 }
 
 /// Runs the stage: decides, writes, and appends the summary. `declared` names
-/// the units that publish to `release-assets` ([`assets::declared`]).
+/// the units that publish to `release-assets` ([`assets::declared`]), `crates`
+/// those that publish to `crates.io` ([`assets::declared_for`]).
 ///
 /// Returns the exit code: 0 when the stage did what it had to, 1 when a tag
 /// stands in the way, the archives are not the ones a release needs, a call
@@ -270,6 +317,7 @@ fn nearest(records: &Records, prefix: &str, wanted: impl Fn(TagVersion) -> bool)
 pub fn run(
     versions: &[UnitVersion],
     declared: &[Declared],
+    crates: &[Declared],
     records: &Records,
     settings: &Settings,
     out: &mut Console<'_>,
@@ -280,9 +328,13 @@ pub fn run(
     };
     let handed = Handed {
         declared,
+        crates,
         folder: settings.assets.as_deref(),
     };
-    let code = stage(versions, &handed, records, &settings.github, &mut report);
+    // The clock starts with the stage: no upload starts once the time
+    // for uploads has passed since now.
+    settings.crates_io.clock.elapsed();
+    let code = stage(versions, &handed, records, settings, &mut report);
     let Some(path) = &settings.summary else {
         return code;
     };
@@ -304,10 +356,12 @@ pub fn run(
     }
 }
 
-/// What the stage was handed for the target `release-assets`.
+/// What the stage was handed for its publish targets.
 struct Handed<'a> {
-    /// The units that publish there.
+    /// The units that publish to `release-assets`.
     declared: &'a [Declared],
+    /// The units that publish to `crates.io`.
+    crates: &'a [Declared],
     /// Where the artifacts of the run's builds lie.
     folder: Option<&'a Path>,
 }
@@ -317,9 +371,10 @@ fn stage(
     versions: &[UnitVersion],
     handed: &Handed<'_>,
     records: &Records,
-    github: &GitHub,
+    settings: &Settings,
     report: &mut Report<'_, '_>,
 ) -> u8 {
+    let github = &settings.github;
     let name = github
         .repository
         .rsplit_once('/')
@@ -386,7 +441,33 @@ fn stage(
             return FAILED;
         }
     };
-    match write(&releases, &archives, records, github, report) {
+    let units: Vec<&Planned> = releases.iter().map(|(unit, _)| *unit).collect();
+    let given = crates_io::Given {
+        declared: handed.crates,
+        folder: handed.folder,
+        head,
+        github,
+        registry: &settings.crates_io,
+    };
+    let uploads = match crates_io::prepare(&units, &given, report) {
+        Ok(Some(uploads)) => uploads,
+        Ok(None) => {
+            report.say(
+                "Nothing is released in this run: what goes to crates.io is not ready to go up.",
+            );
+            return FAILED;
+        }
+        Err(message) => {
+            report.error(&message);
+            return FAILED;
+        }
+    };
+    let targets = Targets {
+        archives: &archives,
+        uploads: &uploads,
+        registry: &settings.crates_io,
+    };
+    match write(&releases, &targets, records, github, report) {
         Ok(()) => OK,
         Err(message) => {
             report.error(&message);
@@ -469,11 +550,22 @@ fn archives<'p>(
     Ok((!refused).then_some(archives))
 }
 
+/// What the publish targets carry out between the drafts and the publishing.
+struct Targets<'a> {
+    /// The archives of `release-assets`, per unit.
+    archives: &'a [(&'a UnitName, Vec<Archive>)],
+    /// The crates for `crates.io`, in the order they go up.
+    uploads: &'a [crates_io::Upload],
+    /// How to reach crates.io.
+    registry: &'a Registry,
+}
+
 /// Writes the records of the units to release: every tag and draft, then the
-/// archives attached to the drafts, then every release published.
+/// archives attached to the drafts and the crates uploaded to crates.io, then
+/// every release published.
 fn write(
     releases: &[(&Planned, Option<&str>)],
-    archives: &[(&UnitName, Vec<Archive>)],
+    targets: &Targets<'_>,
     records: &Records,
     github: &GitHub,
     report: &mut Report<'_, '_>,
@@ -526,13 +618,22 @@ fn write(
     }
 
     // The publish targets, while the releases are drafts that still take
-    // files: the archives of `release-assets`. Every other target fails Check
-    // before anything is built, so no unit that reaches the stage names one.
+    // files: the archives of `release-assets`, then the crates of `crates.io`
+    // in the order they go up. Every other target fails Check before anything
+    // is built, so no unit that reaches the stage names one.
     for (unit, draft) in &drafts {
-        if let Some((_, found)) = archives.iter().find(|(name, _)| **name == unit.name) {
+        if let Some((_, found)) = targets
+            .archives
+            .iter()
+            .find(|(name, _)| **name == unit.name)
+        {
             attach(github, unit, draft, found, report)?;
         }
     }
+    for upload in targets.uploads {
+        crates_io::upload(targets.registry, upload, report)?;
+    }
+    crates_io::listed(targets.registry, targets.uploads, report)?;
 
     if drafts.is_empty() {
         report.line("No release is left to publish.");

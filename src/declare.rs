@@ -43,9 +43,15 @@
 //!    entry, so only the builds of this run go on. After a push to a
 //!    pre-branch no unit builds: the run resolves no version of its own.
 //!
+//! 8. **Whether the run publishes to crates.io** (`crates-io`): `true` when a
+//!    unit that publishes there gets a version of this run that is a full
+//!    release ([`publishes_to_crates_io`]), else `false`. The job `Publish`
+//!    runs in the environment `stable` and gets a token of Trusted Publishing
+//!    only then.
+//!
 //! The entries of the checks and of the builds are the outputs of the step,
-//! one line of JSON each. Every job after Declare works out its versions
-//! itself; the plan stands in the log.
+//! one line of JSON each, beside `crates-io`. Every job after Declare works
+//! out its versions itself; the plan stands in the log.
 
 use serde_json::Value;
 
@@ -148,6 +154,25 @@ pub struct Handed<'a> {
     pub builds: &'a Value,
     /// The Rust packages `[[exclude]]` takes out as a whole.
     pub excluded: &'a [Excluded],
+    /// Whether the run publishes to crates.io ([`publishes_to_crates_io`]).
+    pub crates_io: bool,
+}
+
+/// Whether a run with this plan publishes to crates.io: a unit that publishes
+/// there gets a version of the run, and it is a full release. A pre-release
+/// never goes there.
+#[must_use]
+pub fn publishes_to_crates_io(plan: &Plan) -> bool {
+    plan.versions.iter().any(|versioned| {
+        versioned
+            .unit
+            .version
+            .is_some_and(|version| !version.is_pre())
+            && versioned
+                .targets
+                .iter()
+                .any(|target| target.as_str() == crate::publishable::CRATES_IO)
+    })
 }
 
 /// Hands the entries of the checks and of the builds on, and names what a
@@ -164,6 +189,7 @@ pub fn hand_on(
         entries,
         builds,
         excluded,
+        crates_io,
     } = *handed;
     let json = plan.to_json();
     log.command("::group::The plan");
@@ -207,6 +233,7 @@ pub fn hand_on(
         &[
             ("entries", &entries.to_string()),
             ("builds", &builds.to_string()),
+            ("crates-io", if crates_io { "true" } else { "false" }),
         ],
     ) {
         Ok(()) => true,

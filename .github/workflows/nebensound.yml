@@ -82,10 +82,12 @@ jobs:
     # The entries of the jobs of the checks and those of the jobs of the
     # builds. Every job works out its versions itself. A matrix cannot leave
     # out an entry, so only the builds of this run go on (see `nebensound-repo
-    # declare`).
+    # declare`). And whether the run publishes to crates.io, which decides the
+    # environment of Publish and whether it gets a token for crates.io.
     outputs:
       entries: ${{ steps.phase0.outputs.entries }}
       builds: ${{ steps.phase0.outputs.builds }}
+      crates-io: ${{ steps.phase0.outputs.crates-io }}
 
     steps:
       # The whole history, every branch and every tag: phase 0 reads the
@@ -321,9 +323,10 @@ jobs:
   # The release stage on main: after a push to main, and only there, never
   # after a push to a pre-branch, every unit the history gives a version of the
   # pushed commit gets its records, a tag on the commit and a GitHub Release, a
-  # full one: every merge into main is a full release, and a unit that publishes
+  # full one: every merge into main is a full release. A unit that publishes
   # to release-assets gets the archives of its build attached before its
-  # release is published. What it does, and in which order, is the tool's call
+  # release is published, and one that publishes to crates.io has the crate
+  # of its build uploaded there before. What it does, and in which order, is the tool's call
   # `release`; this job only gets the tool, fetches the artifacts of the run's
   # builds and calls it.
   #
@@ -335,8 +338,21 @@ jobs:
   # group of the repository (see `concurrency`), so its checkout holds every
   # record the runs before it wrote.
   #
-  # Of what another job wrote, only whether that job passed and the artifacts
-  # of the builds reach it: it takes no job output, it reads the versions from
+  # A unit that publishes to crates.io has its crate uploaded by the tool,
+  # with a token of Trusted Publishing that lives for this job alone. Then,
+  # and only then, the job runs in the environment `stable`, which the crate's
+  # configuration on crates.io names and which the repository limits to
+  # `main`; the tool reads that limit and refuses to upload without it. A run
+  # that publishes nothing to crates.io runs in no environment: the name is
+  # empty, so GitHub creates none. In a run that publishes to crates.io the
+  # job runs only the verified binary of the pipeline's release: every step
+  # of it may ask for the job's OIDC token, so it builds nothing from source,
+  # and fails, naming why, where no verified binary exists. Reading the environment needs
+  # `actions: read`, and the token of Trusted Publishing `id-token: write`.
+  #
+  # Of what another job wrote, only whether that job passed, whether the run
+  # publishes to crates.io and the artifacts of the builds reach it: it takes
+  # no other job output, it reads the versions from
   # the history itself, and it gets the tool itself: the verified binary of the
   # release on this commit of the pipeline, as every job does, or else a build
   # from its source, without the cache. Every job of a branch may write the
@@ -356,9 +372,15 @@ jobs:
       && needs.declare.result == 'success'
       && needs.check.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The life of the token of Trusted Publishing, whatever the run publishes:
+    # the stage starts no upload after 25 minutes, and nothing in the job
+    # needs longer.
+    timeout-minutes: 30
+    environment: ${{ needs.declare.outputs.crates-io == 'true' && 'stable' || '' }}
     permissions:
       contents: write
+      id-token: write
+      actions: read
 
     steps:
       # The whole history and every tag: the versions come from the history,
@@ -376,6 +398,7 @@ jobs:
           commit: ${{ job.workflow_sha }}
           repository: ${{ job.workflow_repository }}
           cache: "false"
+          source-build: ${{ needs.declare.outputs.crates-io == 'true' && 'false' || 'true' }}
 
       # Every artifact of this run, each into a folder of its own named after
       # it, outside the checkout. Which of them a release takes, and whether
@@ -388,9 +411,20 @@ jobs:
         with:
           path: ${{ runner.temp }}/artifacts
 
-      # The token goes to this step alone, and the tool hands it to curl on
-      # its standard input, never on a command line.
+      # A token for crates.io from Trusted Publishing, only when the run
+      # publishes there: the action exchanges the job's OIDC token for one
+      # that crates.io accepts for 30 minutes, and revokes it in its post step
+      # when the job ends.
+      - name: Get a token for crates.io
+        id: crates-io
+        if: needs.declare.outputs.crates-io == 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      # The tokens go to this step alone, and the tool hands each to curl on
+      # its standard input, never on a command line. Without the step before,
+      # CRATES_IO_TOKEN is empty.
       - name: Release
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          CRATES_IO_TOKEN: ${{ steps.crates-io.outputs.token }}
         run: nebensound-repo -C "$GITHUB_WORKSPACE" release --assets "$RUNNER_TEMP/artifacts"

@@ -18,7 +18,8 @@ fn this_repository_agrees() {
     let found = layout::check(&root).unwrap();
     assert_eq!(found.problems, Vec::<String>::new());
     // Every check the tool runs has its cases, and so does every version
-    // writer and every build the tool carries out.
+    // writer, every build and the publish target crates.io the tool carries
+    // out.
     let owners: Vec<String> = found.owners.iter().map(Owner::label).collect();
     assert_eq!(
         owners,
@@ -36,6 +37,7 @@ fn this_repository_agrees() {
             "build cargo-package",
             "build cargo-release",
             "build docker",
+            "publish target crates.io",
         ]
     );
 }
@@ -243,6 +245,8 @@ fn a_version_writer_and_a_build_have_their_cases_and_an_entry_of_the_register() 
     all.extend([
         folder("version", "ghost", Ok(both())),
         folder("build", "ghost", Ok(both())),
+        folder("target", "ghost", Ok(both())),
+        folder("target", "crates.io", Ok(both())),
         folder("version", "cargo", Ok(vec![case(Expect::Pass)])),
         folder(
             "build",
@@ -256,6 +260,7 @@ fn a_version_writer_and_a_build_have_their_cases_and_an_entry_of_the_register() 
         [
             "cases/version/ghost/ belongs to no version writer: the register has none of that name",
             "cases/build/ghost/ belongs to no build: the register has none of that name",
+            "cases/target/ghost/ belongs to no publish target: the register has none of that name",
             "the version writer cargo has no failing test case under cases/version/cargo/fail/",
             "the build cargo-package has no passing test case under cases/build/cargo-package/pass/",
         ]
@@ -269,14 +274,14 @@ fn nothing_but_the_categories_stands_under_the_cases() {
         &workflow(""),
         &machinery(),
         &folders(),
-        &["target".to_owned(), "a file".to_owned()],
+        &["publish".to_owned(), "a file".to_owned()],
     )
     .unwrap();
     assert_eq!(
         found.problems,
         [
-            "cases/target is no folder of a category whose entries bring test cases: under cases/ stand only check/, version/, build/",
-            "cases/a file is no folder of a category whose entries bring test cases: under cases/ stand only check/, version/, build/",
+            "cases/publish is no folder of a category whose entries bring test cases: under cases/ stand only check/, version/, build/, target/",
+            "cases/a file is no folder of a category whose entries bring test cases: under cases/ stand only check/, version/, build/, target/",
         ]
     );
 }
@@ -362,7 +367,9 @@ fn every_folder_of_cases_is_listed_with_its_cases() {
             ("check/a file", ""),
             ("check/.DS_Store", ""),
             ("build/docker/pass/one/file", ""),
-            ("target/x", ""),
+            ("target/crates.io/fail/one/file", ""),
+            ("target/crates.io/fail/one/expected-finding", "x\n"),
+            ("publish/x", ""),
             ("notes.md", ""),
             (".DS_Store", ""),
         ],
@@ -396,10 +403,11 @@ fn every_folder_of_cases_is_listed_with_its_cases() {
                 ))
             ),
             ("build", "docker", Ok(1)),
+            ("target", "crates.io", Ok(1)),
         ]
     );
     // What a desktop leaves behind is passed over.
-    assert_eq!(strays, ["notes.md", "target"]);
+    assert_eq!(strays, ["notes.md", "publish"]);
     // A folder of the cases that is a file cannot be listed.
     let error = layout::folders(&cases.join("notes.md")).unwrap_err();
     assert!(error.to_string().contains("cannot list"), "{error}");

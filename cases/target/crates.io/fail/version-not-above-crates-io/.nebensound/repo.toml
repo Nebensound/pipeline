@@ -1,0 +1,6 @@
+# crates.io holds case-lib 2.0.0, above the 1.0.0 of the run: nothing is
+# written, and the message names minimum-version.
+[repo]
+audience        = "public"
+pipeline        = "rust-library-public"
+minimum-version = "1.0.0"
