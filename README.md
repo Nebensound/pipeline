@@ -228,17 +228,29 @@ extension the register gives that check, less what an `[[exclude]]` entry of
 the declaration takes out. A file nobody committed is not judged, and a
 committed one is not missed. Each finding is an annotation on its file.
 
-A reading check reads a file of the repository only as it stands there: a
-path that is a symbolic link, lies behind one, or is no regular file is never
-opened, wherever it points, the same test the preparing job reads the
+What the tool itself reads of the repository for a reading check, and what it
+hands a program the check starts, is a file only as it stands there: a path
+that is a symbolic link, lies behind one, or is no regular file is neither
+opened by the tool nor handed on, the same test the preparing job reads the
 declaration with. Such a file among those `files` names is left out, with a
 line in the log that names it, and is no finding; what a link points to is
 checked under its own path, where that is a file of the repository. A file the
 check reads by name, such as `lychee.toml`, `.lycheeignore`, Hadolint's
 configuration or a linter's configuration the tool reads, fails the check with
 a finding on it instead: it is never taken as absent, since a check that went
-on without it would pass with rules nobody chose. No program the check starts
-is handed such a file.
+on without it would pass with rules nobody chose. The same holds for the Cargo
+files the key of a cache is made from: a refused one is left out of what is
+read, with the same line in the log.
+
+A program the check starts can still come to a file of the repository by
+itself, and it follows a link there to wherever it points. lychee opens the
+target of a local link with a fragment, such as `[x](out.md#heading)`, to look
+for the heading, and asks whether the target of a local link exists. actionlint
+opens the metadata of a local action (`uses: ./x` reads `x/action.yml`) and a
+local reusable workflow, and finds `.github/actionlint.yaml` itself. Taplo's
+formatter finds `taplo.toml` at the root, and dockerfmt reads `.editorconfig`.
+Phase 0 failing every tracked link that leaves the repository changes that
+([#279](https://github.com/Nebensound/pipeline/issues/279)).
 
 Every job of the checks gets the tool the same way `Declare` does
 ([`.github/actions/tool`](.github/actions/tool)): the verified binary of the

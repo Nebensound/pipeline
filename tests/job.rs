@@ -331,6 +331,46 @@ fn a_plan_gives_one_reading_entry_one_per_executing_check_and_one_for_the_xtask(
     assert_eq!(keys(root), before);
 }
 
+/// A Cargo file of the key that is a link, or no regular file such as a pipe,
+/// is not read: its path stays in the key, its content does not, the log
+/// names it, and a pipe nobody writes to hangs nothing.
+#[cfg(unix)]
+#[test]
+fn a_cargo_file_of_the_key_that_is_a_link_or_a_pipe_is_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let tracked: Vec<RelativePath> = MIXED_FILES.iter().map(|file| path(file)).collect();
+    let keys = |root: &Path| -> Vec<String> {
+        mixed_entries(root)
+            .iter()
+            .filter_map(|entry| entry.cache.as_ref().map(|cache| cache.key.clone()))
+            .collect()
+    };
+    let before = keys(root);
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("Cargo.lock"), "outside").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("Cargo.lock"), root.join("Cargo.lock")).unwrap();
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(root.join(".cargo/config.toml"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    assert_eq!(keys(root), before);
+    let entries = mixed_entries(root);
+    assert_eq!(
+        entry::left_out(&entries, &tracked, root),
+        [
+            ".cargo/config.toml is left out: it is no regular file, and only a file as it stands \
+             in the repository is read; a device or a pipe could never end",
+            "Cargo.lock is left out: it is a symbolic link or lies behind one, and only a file as \
+             it stands in the repository is read; a link could point out of it",
+        ]
+    );
+    // Without a cache nothing is read, and nothing is left out.
+    assert!(entry::left_out(&entries[..1], &tracked, root).is_empty());
+}
+
 #[test]
 fn a_unit_below_the_root_builds_into_its_own_target() {
     let source = "[repo]\naudience = \"public\"\npipeline = \"none\"\n\n[component.app]\npath = \

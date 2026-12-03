@@ -425,7 +425,8 @@ fn linted(
         };
         session.log.lines(&String::from_utf8_lossy(&output.stdout));
         session.log.lines(&String::from_utf8_lossy(&output.stderr));
-        let findings = super::written::bytes(&report)
+        let findings = session
+            .back_bytes("report")
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
         let Some(Value::Array(findings)) = findings else {

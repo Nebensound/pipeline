@@ -1982,8 +1982,8 @@ fn a_cargo_configuration_the_tool_cannot_read_as_a_plain_file_is_refused() {
         &text,
         "::error file=.cargo/config.toml::Cargo reads this configuration for the workspace, and \
          the tool cannot read it as a plain file of the repository to see whether it replaces \
-         where Cargo takes packages from: it lies behind a link, or is one. It is read as it \
-         stands in the repository; a link could point out of it",
+         where Cargo takes packages from: it is a symbolic link or lies behind one, and only a \
+         file as it stands in the repository is read; a link could point out of it",
     );
     has(
         &text,
@@ -2010,8 +2010,8 @@ fn a_cargo_configuration_the_tool_cannot_read_as_a_plain_file_is_refused() {
         &text,
         "::error file=.cargo/config.toml::Cargo reads this configuration for the workspace, and \
          the tool cannot read it as a plain file of the repository to see whether it replaces \
-         where Cargo takes packages from: it lies behind a link, or is one. It is read as it \
-         stands in the repository; a link could point out of it",
+         where Cargo takes packages from: it is a symbolic link or lies behind one, and only a \
+         file as it stands in the repository is read; a link could point out of it",
     );
     assert!(!text.contains("file=.cargo/config::"), "{text}");
     has(

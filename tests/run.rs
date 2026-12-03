@@ -661,8 +661,8 @@ fn every_kind_of_json_finding_is_reported() {
         "::error file=loose.json5,line=2,col=7::not valid JSON5: Expected comma",
         "9 file(s) parsed, 3 of them as JSONC.",
         // A folder is no file of the repository; it is left out.
-        "folder.json is left out: it is not a regular file. It is read as it stands in the repository; a device \
-         could never end",
+        "folder.json is left out: it is no regular file, and only a file as it stands in the \
+         repository is read; a device or a pipe could never end",
     ] {
         has(&text, line);
     }
@@ -1313,8 +1313,8 @@ fn a_lycheeignore_is_read_only_as_it_stands_in_the_repository() {
     has(
         &text,
         "::error file=.lycheeignore::the check reads it by name, so it is not taken as absent, \
-         and it is not read: it lies behind a link, or is one. It is read as it stands in the \
-         repository; a link could point out of it",
+         and it is not read: it is a symbolic link or lies behind one, and only a file as it \
+         stands in the repository is read; a link could point out of it",
     );
     assert!(!text.contains("lychee --"), "{text}");
 
@@ -1436,8 +1436,8 @@ fn every_kind_of_yaml_finding_is_reported() {
     }
     has(
         &text,
-        "folder.yaml is left out: it is not a regular file. It is read as it stands in the \
-         repository; a device could never end",
+        "folder.yaml is left out: it is no regular file, and only a file as it stands in the \
+         repository is read; a device or a pipe could never end",
     );
     if fs::read(&locked).is_err() {
         // Whoever can read every file reads this one too.
@@ -3115,8 +3115,8 @@ fn every_kind_of_html_finding_is_reported() {
     }
     has(
         &text,
-        "folder.html is left out: it is not a regular file. It is read as it stands in the \
-         repository; a device could never end",
+        "folder.html is left out: it is no regular file, and only a file as it stands in the \
+         repository is read; a device or a pipe could never end",
     );
     if fs::read(&locked).is_err() {
         // Whoever can read every file reads this one too.
@@ -3549,8 +3549,8 @@ fn a_file_that_is_a_link_is_not_read() {
 }
 
 /// Why a file that is a link, or lies behind one, is not read.
-const LINK: &str = "it lies behind a link, or is one. It is read as it stands in the repository; \
-                    a link could point out of it";
+const LINK: &str = "it is a symbolic link or lies behind one, and only a file as it stands in the \
+                    repository is read; a link could point out of it";
 
 /// A file outside the repository that would fail every check that read it.
 fn outside(fixture: &Fixture) -> PathBuf {
@@ -3883,6 +3883,8 @@ const OPENING: &[&str] = &[
     ".is_dir()",
     ".exists()",
     "read_link",
+    "copy(",
+    "canonicalize",
 ];
 
 /// Every `.rs` file at `path`, a file or a folder, with the folders below
@@ -3899,11 +3901,14 @@ fn sources(path: &Path) -> Vec<PathBuf> {
 }
 
 /// The reading checks open a file of the repository only through the one
-/// place, `repository::plain_file`, which refuses a link: their sources, and
-/// those of the readers of a configuration they call, hold no other way to
-/// open a file or to ask about one. The executing checks, named by the
-/// register, run code of the repository anyway; `run/written.rs` reads back
-/// only what the programs wrote into the tool's own folder.
+/// place, `repository::plain_file`, which refuses a link: their sources,
+/// those of the readers of a configuration they call, and `entry.rs`, which
+/// reads the files the key of a Cargo cache is made from, hold no other way
+/// to open a file or to ask about one. The executing checks, named by the
+/// register, run code of the repository anyway, and so does the pruning of
+/// the cache after one (`entry/prune.rs`). `run/written.rs` makes the tool's
+/// own folder and reads back from it by a name the tool fixes, a
+/// `&'static str`, so no path of the repository can reach a read there.
 #[test]
 fn the_reading_checks_open_a_file_only_through_the_one_place() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -3928,6 +3933,7 @@ fn the_reading_checks_open_a_file_only_through_the_one_place() {
         "linter_config",
         "lychee_config.rs",
         "assigned.rs",
+        "entry.rs",
     ]
     .iter()
     .flat_map(|path| sources(&src.join(path)))

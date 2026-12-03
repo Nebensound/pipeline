@@ -69,12 +69,12 @@ impl std::fmt::Display for NotRead {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Link(_) => f.write_str(
-                "it lies behind a link, or is one. It is read as it stands in the repository; a \
-                 link could point out of it",
+                "it is a symbolic link or lies behind one, and only a file as it stands in the \
+                 repository is read; a link could point out of it",
             ),
             Self::NotRegular => f.write_str(
-                "it is not a regular file. It is read as it stands in the repository; a device \
-                 could never end",
+                "it is no regular file, and only a file as it stands in the repository is read; \
+                 a device or a pipe could never end",
             ),
             Self::Io(error) => error.fmt(f),
         }
@@ -83,8 +83,12 @@ impl std::fmt::Display for NotRead {
 
 /// Where the file `relative`, a path from `root` with `/` between its parts,
 /// lies, once every entry on the way is known to be no symbolic link and the
-/// file itself a regular one: the one test every read of a file of the
-/// repository passes, in the preparing job and in every reading check.
+/// file itself a regular one. It is the one test these reads of a file of the
+/// repository pass: `Repository::read` and `Repository::read_bytes`, with
+/// which phase 0 reads the declaration and the settings it holds against it,
+/// the reads of the reading checks ([`crate::run()`]), and the read of the
+/// files the key of a Cargo cache is made from ([`crate::entry::left_out`]).
+/// What a program the tool starts opens by itself is not one of them.
 ///
 /// `symlink_metadata` asks about each entry on the way itself rather than
 /// what it may point at, every folder as well as the file. The pull request

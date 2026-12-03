@@ -149,7 +149,7 @@ fn a_declaration_that_is_not_a_regular_file() {
         .declaration()
         .expect_err("a folder is not a declaration");
 
-    assert!(error.to_string().contains("not a regular file"), "{error}");
+    assert!(error.to_string().contains("no regular file"), "{error}");
 }
 
 #[cfg(unix)]
@@ -170,7 +170,9 @@ fn a_declaration_that_points_somewhere_else_is_refused() {
         .expect_err("a link is not a declaration");
 
     assert!(
-        error.to_string().contains("behind a link, or is one"),
+        error
+            .to_string()
+            .contains("is a symbolic link or lies behind one"),
         "{error}"
     );
 }
@@ -189,7 +191,9 @@ fn a_declaration_in_a_linked_folder_is_refused() {
         .expect_err("a linked folder holds no declaration of this repository");
 
     assert!(
-        error.to_string().contains("behind a link, or is one"),
+        error
+            .to_string()
+            .contains("is a symbolic link or lies behind one"),
         "{error}"
     );
 }

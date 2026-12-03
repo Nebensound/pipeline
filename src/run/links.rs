@@ -277,7 +277,7 @@ pub(super) fn check(
     command.current_dir(folder).args(&args);
     let ran = session.capture(command, "lychee");
     session.log.lines(&ran.text);
-    let report = super::written::text(&report).unwrap_or_default();
+    let report = session.back(REPORT).unwrap_or_default();
     session.log.lines(&report);
     let prefix = format!("{}/", lychee_root(session.context.root));
     for link in broken(&report) {

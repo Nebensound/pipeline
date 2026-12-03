@@ -885,6 +885,23 @@ fn call(cli: &Cli, variables: &dyn Fn(&str) -> Option<String>) -> Result<Call, F
     }))
 }
 
+/// The entries of the checks of `plan`, with a line in the log for every
+/// Cargo file of the key of a cache that is not read ([`entry::left_out`]).
+#[cfg(feature = "program")]
+fn said_entries(
+    plan: &plan::Plan,
+    register: &Register,
+    tracked: &[RelativePath],
+    root: &std::path::Path,
+    out: &mut Console<'_>,
+) -> Vec<entry::Entry> {
+    let entries = entry::entries(plan, register, tracked, root);
+    for line in entry::left_out(&entries, tracked, root) {
+        say(out, &format!("{line}\n"));
+    }
+    entries
+}
+
 /// `job`: the entry it is handed, read, with the pull request of the run for
 /// one that writes the versions.
 #[cfg(feature = "program")]
@@ -1347,7 +1364,7 @@ fn run_entry(
             workflow::off_main(context.variables).is_some(),
         )
     } else {
-        entry::entries(&plan, central.register(), &tracked, repository.root())
+        said_entries(&plan, central.register(), &tracked, repository.root(), out)
     };
     let Some(held) = entries.iter().find(|held| held.to_json() == *given) else {
         say(
@@ -1602,11 +1619,12 @@ fn declare(
         .into_iter()
         .map(|(node, _)| node.path.clone())
         .collect();
-    let entries = entry::matrix(&entry::entries(
+    let entries = entry::matrix(&said_entries(
         &plan,
         central.register(),
         &tracked,
         repository.root(),
+        out,
     ));
     let builds = entry::matrix(&entry::builds(
         &plan,

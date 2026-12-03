@@ -162,7 +162,7 @@ fn markdownlint_run(
         .env("RESULTS", temp.join(RESULTS));
     let ran = session.capture(command, "markdownlint");
     session.log.lines(&ran.text);
-    let results = super::written::text(&temp.join(RESULTS)).unwrap_or_default();
+    let results = session.back(RESULTS).unwrap_or_default();
     let results: Results = match serde_json::from_str(&results) {
         Ok(results) => results,
         Err(error) => {

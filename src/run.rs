@@ -69,12 +69,9 @@ pub mod yaml;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
-use std::fs;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
-
-use tempfile::TempDir;
 
 use crate::Register;
 use crate::console::Console;
@@ -301,14 +298,19 @@ fn plain_files<'f>(
     let mut kept = Vec::with_capacity(files.len());
     for file in files {
         match plain_file(root, &file.to_string()) {
-            Err(refused) if refused.refused() => log.line(&format!(
-                "{} is left out: {refused}",
-                shown(&file.to_string())
-            )),
+            Err(refused) if refused.refused() => log.line(&left_out(&file.to_string(), &refused)),
             _ => kept.push(*file),
         }
     }
     kept
+}
+
+/// The line in the log for a file of the repository [`plain_file`] refuses
+/// and that is left out of what is read: of the files of a reading check, or
+/// of those the key of a Cargo cache is made from.
+#[must_use]
+pub fn left_out(file: &str, refused: &crate::repository::NotRead) -> String {
+    format!("{} is left out: {refused}", shown(file))
 }
 
 /// The finding on a file a check reads by name, such as a linter's
@@ -618,7 +620,7 @@ struct Session<'a, 'o, 'c> {
     /// The files, as paths from the repository root.
     files: Vec<String>,
     /// The folder of what the programs are handed, once it is made.
-    temp: Option<TempDir>,
+    temp: Option<written::Folder>,
     log: Log<'o, 'c>,
 }
 
@@ -627,25 +629,10 @@ impl Session<'_, '_, '_> {
     /// `entries` gives for its path in it, and returns where it is; or writes
     /// why it cannot be made.
     fn folder(&mut self, entries: impl FnOnce(&Path) -> Vec<Entry>) -> Option<PathBuf> {
-        let made = tempfile::Builder::new()
-            .prefix("nebensound-repo-run-")
-            .tempdir_in(self.context.temp)
-            .and_then(|dir| {
-                entries(dir.path())
-                    .iter()
-                    .try_for_each(|(name, content)| {
-                        let path = dir.path().join(name);
-                        match content {
-                            Some(content) => fs::write(path, content),
-                            None => fs::create_dir(path),
-                        }
-                    })
-                    .map(|()| dir)
-            });
-        match made {
-            Ok(dir) => {
-                let path = dir.path().to_path_buf();
-                self.temp = Some(dir);
+        match written::Folder::make(self.context.temp, entries) {
+            Ok(folder) => {
+                let path = folder.path().to_path_buf();
+                self.temp = Some(folder);
                 Some(path)
             }
             Err(error) => {
@@ -837,8 +824,8 @@ impl Session<'_, '_, '_> {
     /// prints is text like any program's, and the tool writes each finding it
     /// hands over, after that text. A line that does not read as a finding is
     /// written as a finding of its own and fails the check.
-    fn handed(&mut self, findings: &Path, what: &str) -> bool {
-        let text = match written::text(findings) {
+    fn handed(&mut self, what: &str) -> bool {
+        let text = match self.back(FINDINGS) {
             Ok(text) => text,
             Err(error) => {
                 self.log.error(
@@ -902,6 +889,24 @@ impl Session<'_, '_, '_> {
         let column = finding.position.map(|(_, column)| column.to_string());
         let position = line.as_deref().map(|line| (line, column.as_deref()));
         self.log.error(Some(file), position, &finding.message);
+    }
+
+    /// The file `name` a program or a script wrote into the folder of what
+    /// the programs are handed, as text: an error where there is no such
+    /// folder or file.
+    fn back(&self, name: &'static str) -> std::io::Result<String> {
+        self.temp
+            .as_ref()
+            .ok_or(std::io::Error::from(std::io::ErrorKind::NotFound))
+            .and_then(|folder| folder.text(name))
+    }
+
+    /// [`Self::back`] as bytes.
+    fn back_bytes(&self, name: &'static str) -> std::io::Result<Vec<u8>> {
+        self.temp
+            .as_ref()
+            .ok_or(std::io::Error::from(std::io::ErrorKind::NotFound))
+            .and_then(|folder| folder.bytes(name))
     }
 
     /// Whether a path from the repository root is a file of the
