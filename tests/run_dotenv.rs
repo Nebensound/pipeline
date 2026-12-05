@@ -235,9 +235,11 @@ fn an_allowance_that_allows_nothing_or_gives_no_reason_is_a_finding() {
         ]
     );
     // An allowance for another rule, or the directive inside a longer word,
-    // is a comment like any other.
+    // is a comment like any other. The first is written in two parts, so
+    // that phase 0 does not read it as an allowance of this file.
+    let other = concat!("# nebensound:", "allow(todo) x\nold=1\n");
     assert_eq!(
-        kinds("# nebensound:allow(todo) x\nold=1\n# xnebensound:allow(R0017) y\nOLD=1\n").len(),
+        kinds(&format!("{other}# xnebensound:allow(R0017) y\nOLD=1\n")).len(),
         1
     );
 }
