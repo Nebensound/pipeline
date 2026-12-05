@@ -53,7 +53,10 @@ fn the_base_set_runs_at_the_repository() {
     let plan = planned(QUIET, &["README.md"]);
 
     assert_eq!(plan.units.len(), 1);
-    assert_eq!(checks(&plan, None), ["json", "markdown", "toml", "yaml"]);
+    assert_eq!(
+        checks(&plan, None),
+        ["dotenv", "json", "markdown", "toml", "yaml"]
+    );
 }
 
 #[test]
@@ -64,7 +67,10 @@ fn a_component_runs_what_it_declares_and_not_the_base_set_again() {
         &["README.md", "tool/src/main.rs", "tool/Cargo.toml"],
     );
 
-    assert_eq!(checks(&plan, None), ["json", "markdown", "toml", "yaml"]);
+    assert_eq!(
+        checks(&plan, None),
+        ["dotenv", "json", "markdown", "toml", "yaml"]
+    );
     assert_eq!(checks(&plan, Some("tool")), ["rust"]);
 }
 
@@ -190,11 +196,12 @@ fn the_json_carries_the_units_and_a_flat_list_for_a_matrix() {
             "previous_audience": null,
             "units": [
                 {"kind": "repository", "name": null, "path": ".",
-                 "checks": ["json", "markdown", "toml", "yaml"], "build": null},
+                 "checks": ["dotenv", "json", "markdown", "toml", "yaml"], "build": null},
                 {"kind": "component", "name": "tool", "path": "tool", "checks": ["rust"],
                  "build": null}
             ],
             "checks": [
+                {"kind": "repository", "name": null, "path": ".", "check": "dotenv"},
                 {"kind": "repository", "name": null, "path": ".", "check": "json"},
                 {"kind": "repository", "name": null, "path": ".", "check": "markdown"},
                 {"kind": "repository", "name": null, "path": ".", "check": "toml"},

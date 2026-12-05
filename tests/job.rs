@@ -552,7 +552,7 @@ pipeline = { check = ["cpp"], version = ["cargo", "asciidoc"], build = "platform
         .iter()
         .map(ToString::to_string)
         .collect();
-    assert_eq!(checks, ["json", "markdown", "toml", "yaml"]);
+    assert_eq!(checks, ["dotenv", "json", "markdown", "toml", "yaml"]);
 }
 
 #[test]
@@ -662,6 +662,7 @@ fn the_reading_entry_runs_every_reading_check_and_writes_a_table() {
         [
             "Not written yet",
             "The programs of the reading checks",
+            "Check dotenv",
             "Check json",
             "Check markdown",
             "Check toml",
@@ -688,6 +689,7 @@ fn the_reading_entry_runs_every_reading_check_and_writes_a_table() {
     let table = "| Check | repository | component fw |\n\
                  | --- | --- | --- |\n\
                  | cpp |  | not written yet |\n\
+                 | dotenv | passed |  |\n\
                  | json | failed |  |\n\
                  | markdown | passed |  |\n\
                  | toml | passed |  |\n\
@@ -1116,6 +1118,7 @@ fn the_reading_entry_of_this_repository_runs_through_the_call() {
         "### Reading checks\n\n\
          | Check | repository |\n\
          | --- | --- |\n\
+         | dotenv | passed |\n\
          | json | passed |\n\
          | markdown | passed |\n\
          | toml | passed |\n\

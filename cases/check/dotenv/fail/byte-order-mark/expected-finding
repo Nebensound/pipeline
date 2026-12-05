@@ -1,0 +1,1 @@
+::error file=.env.example,line=1,col=1::the file starts with a byte order mark*

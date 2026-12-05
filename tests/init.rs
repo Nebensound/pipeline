@@ -419,7 +419,7 @@ fn what_fits_no_preset_gets_the_base_set_and_its_uncovered_files_named() {
     assert!(
         text(dir.path(), DECLARATION).contains(
             "# No preset fits what init recognised, so only the base set runs: the checks\n\
-             # markdown, yaml, json, toml.\npipeline = \"none\"\n"
+             # markdown, yaml, json, toml, dotenv.\npipeline = \"none\"\n"
         ),
         "{report}"
     );

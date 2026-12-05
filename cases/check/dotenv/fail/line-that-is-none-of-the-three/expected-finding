@@ -1,0 +1,1 @@
+::error file=.env.example,line=2,col=1::the line is no empty line, no comment with # as its first character, and no assignment NAME=value

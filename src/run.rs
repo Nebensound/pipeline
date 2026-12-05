@@ -25,8 +25,9 @@
 //! `setup`, which installs it; `run` installs nothing. What the tool can judge
 //! itself starts no program: whether a JSON or a YAML file parses, whether a
 //! Dependabot configuration matches its schema, whether a file that names its
-//! schema matches that one ([`schemas`]), and whether an HTML page carries what
-//! a page must carry.
+//! schema matches that one ([`schemas`]), whether an HTML page carries what
+//! a page must carry, and whether the example of an environment file holds to
+//! the core of its format ([`dotenv`]).
 //!
 //! Every program is called with the flags that set its own ignore mechanisms
 //! aside: what is not to be checked is not in the list. Each part of a check
@@ -55,6 +56,7 @@
 
 pub mod css;
 pub mod dockerfile;
+pub mod dotenv;
 pub mod html;
 pub mod json;
 mod links;
@@ -109,6 +111,8 @@ pub enum Check {
     Css,
     /// `Dockerfile`, `Containerfile` and `.dockerfile` files.
     Dockerfile,
+    /// `.env.example`, `.env.sample` and `.env.template` files.
+    Dotenv,
     /// `.html` and `.htm` files.
     Html,
     /// `.json`, `.jsonc` and `.geojson` files and the JSON lockfiles.
@@ -132,6 +136,7 @@ impl Check {
         match name {
             "css" => Some(Self::Css),
             "dockerfile" => Some(Self::Dockerfile),
+            "dotenv" => Some(Self::Dotenv),
             "html" => Some(Self::Html),
             "json" => Some(Self::Json),
             "markdown" => Some(Self::Markdown),
@@ -149,6 +154,7 @@ impl Check {
         match self {
             Self::Css => "css",
             Self::Dockerfile => "dockerfile",
+            Self::Dotenv => "dotenv",
             Self::Html => "html",
             Self::Json => "json",
             Self::Markdown => "markdown",
@@ -164,6 +170,7 @@ impl Check {
         match self {
             Self::Css => "stylesheet",
             Self::Dockerfile => "Dockerfile",
+            Self::Dotenv => "environment file example",
             Self::Html => "HTML file",
             Self::Json => "JSON file",
             Self::Markdown => "Markdown file",
@@ -273,6 +280,7 @@ pub fn run(
     let passed = match check {
         Check::Css => css::run(&mut session),
         Check::Dockerfile => dockerfile::run(&mut session),
+        Check::Dotenv => dotenv::run(&mut session),
         Check::Html => html::run(&mut session),
         Check::Json => json::run(&mut session),
         Check::Markdown => markdown::run(&mut session),

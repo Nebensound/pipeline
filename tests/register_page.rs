@@ -80,7 +80,22 @@ fn the_page_names_what_the_register_says() {
     let rows = rows(&text);
 
     for expected in [
-        &["Checks", "`markdown`, `yaml`, `json`, `toml`"][..],
+        &["Checks", "`markdown`, `yaml`, `json`, `toml`, `dotenv`"][..],
+        &[
+            "`dotenv`",
+            "none",
+            "`.env.example`, `.env.sample`, `.env.template`",
+            "none",
+            "none",
+            "`reading`",
+        ],
+        &[
+            "`.env`",
+            "`dotenv`",
+            "an environment file is not committed: it holds the settings and credentials of one \
+             computer. Name its variables, without real values, in an example beside it, \
+             .env.example, which the dotenv check covers",
+        ],
         &[
             "`rust-library-public`",
             "`cargo`",

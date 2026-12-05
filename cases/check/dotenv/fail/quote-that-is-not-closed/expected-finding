@@ -1,0 +1,1 @@
+::error file=.env.example,line=1,col=6::the value opens a quote (") and does not close it on this line*

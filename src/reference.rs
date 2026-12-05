@@ -52,6 +52,7 @@ pub fn register(central: &Central) -> String {
         base_set(central),
         presets(register),
         checks(register),
+        not_committed(register),
         programs(register),
         configuration(register),
         runtimes(register),
@@ -151,6 +152,27 @@ fn checks(register: &Register) -> String {
             "Coverage toolchain",
             "Side",
         ],
+        &rows,
+    )
+}
+
+fn not_committed(register: &Register) -> String {
+    let rows: Vec<Vec<String>> = register
+        .check
+        .iter()
+        .flat_map(|(name, check)| {
+            check
+                .not_committed
+                .iter()
+                .map(move |(file, words)| vec![code(file), code(name), cell(words)])
+        })
+        .collect();
+    section(
+        "Never committed",
+        "A file of this name holds what belongs to one computer and is never committed;\n\
+         the files the check covers stand in its place. No check covers it, so one that\n\
+         Git tracks fails phase 0 as `language-without-check`, with these words.",
+        &["File name", "Check", "Finding"],
         &rows,
     )
 }

@@ -1,0 +1,1 @@
+::error file=.env.example,line=2,col=1::nebensound:allow(R0017) lets nothing stay: no line follows it*

@@ -138,9 +138,17 @@ pub struct VersionWriter {
 pub struct Check {
     /// The extensions it promises to cover completely.
     pub extensions: Vec<Extension>,
-    /// Whole file names it covers, for the files that have no extension.
+    /// Whole file names it covers, for the files that no extension tells
+    /// apart.
     #[serde(default)]
     pub filenames: Vec<String>,
+    /// Whole file names that are never committed, each with the words of
+    /// the finding on one Git tracks: the files this check covers stand in
+    /// their place. No check covers such a name, so a tracked one fails phase
+    /// 0 as any file no check covers does, with these words in place of the
+    /// advice to add a check.
+    #[serde(default, rename = "not-committed")]
+    pub not_committed: BTreeMap<String, String>,
     /// The programs it calls.
     #[serde(default)]
     pub programs: Vec<ProgramName>,
@@ -357,6 +365,20 @@ pub enum RegisterError {
         /// What does not fit.
         problem: String,
     },
+    /// A check names a file as never committed that a check covers: a
+    /// tracked one would then be checked instead of refused.
+    #[error(
+        "{holder} names {name:?} as a file that is never committed, and the check {covering} \
+         covers it"
+    )]
+    Committed {
+        /// The check that names it.
+        holder: String,
+        /// The file name.
+        name: String,
+        /// The check that covers it.
+        covering: String,
+    },
     /// A build's targets do not fit it: see [`Build::targets`].
     #[error("the build {holder} {problem}")]
     Targets {
@@ -470,13 +492,7 @@ impl Register {
             }
         };
 
-        for (name, check) in &self.check {
-            for program in &check.programs {
-                if !self.program.contains_key(program) {
-                    return Err(dangling(name, "program", program));
-                }
-            }
-        }
+        self.checks_resolved()?;
         // The runtimes first: a program's lowest runtime version is held
         // against the version its runtime pins, which has to be one itself.
         for (name, runtime) in &self.runtime {
@@ -565,6 +581,32 @@ impl Register {
         Ok(())
     }
 
+    /// Refuses a check that names a program the register does not define, and
+    /// one that names a file as never committed that a check covers.
+    fn checks_resolved(&self) -> Result<(), RegisterError> {
+        for (name, check) in &self.check {
+            for program in &check.programs {
+                if !self.program.contains_key(program) {
+                    return Err(RegisterError::Dangling {
+                        holder: name.to_string(),
+                        kind: "program",
+                        name: program.to_string(),
+                    });
+                }
+            }
+            for file in check.not_committed.keys() {
+                if let Some(covering) = self.check_for(file) {
+                    return Err(RegisterError::Committed {
+                        holder: name.to_string(),
+                        name: file.clone(),
+                        covering: covering.to_string(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Refuses a build that names a version writer, a program or an image
     /// the register does not define, and one whose targets do not fit it.
     fn builds_resolved(&self) -> Result<(), RegisterError> {
@@ -639,6 +681,18 @@ impl Register {
                 .check
                 .values()
                 .any(|definition| definition.filenames.iter().any(|known| known == name))
+    }
+
+    /// The words of the finding on a file that is never committed, if a
+    /// check names it as one ([`Check::not_committed`]), matched by its whole
+    /// name as [`Register::check_for`] matches `filenames`.
+    #[must_use]
+    pub fn not_committed(&self, path: &str) -> Option<&str> {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        self.check
+            .values()
+            .find_map(|definition| definition.not_committed.get(name))
+            .map(String::as_str)
     }
 
     /// The check that covers a file, if any check does.

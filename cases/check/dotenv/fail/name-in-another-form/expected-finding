@@ -1,0 +1,1 @@
+::error file=.env.example,line=1,col=1::the name "databaseUrl" breaks R0017 (environment-variable-names): the name of an environment variable holds only uppercase letters, digits and underscores, and does not start with a digit.*

@@ -1,0 +1,6 @@
+::error file=.env.example,line=1,col=1::nebensound:allow(R0017) lets nothing stay: the line below is no assignment NAME=value*
+::error file=.env.example,line=2,col=1::the line is no empty line, no comment with # as its first character, and no assignment NAME=value
+::error file=.env.example,line=3,col=1::nebensound:allow(R0017) lets nothing stay: the line below is no assignment NAME=value*
+::error file=.env.example,line=4,col=1::the line is no empty line, no comment with # as its first character, and no assignment NAME=value
+::error file=.env.example,line=5,col=1::nebensound:allow(R0017) lets nothing stay: the line below is no assignment NAME=value*
+::error file=.env.example,line=6,col=1::the line is no empty line, no comment with # as its first character, and no assignment NAME=value

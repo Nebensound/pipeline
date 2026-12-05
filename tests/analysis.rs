@@ -1381,3 +1381,43 @@ fn a_schema_entry_that_names_a_file_it_can_never_hold_fails() {
     // An entry that can never hold its file is not called pointless besides.
     assert!(written(&analysis, Rule::PointlessSchema).is_empty());
 }
+
+#[test]
+fn a_tracked_environment_file_fails_with_the_words_that_name_its_example() {
+    let analysis = run(
+        "[repo]\naudience = \"public\"\n",
+        &["README.md", ".env", "deploy/.env", "deploy/.env.example"],
+    );
+    assert_eq!(codes(&analysis), ["language-without-check"]);
+    let words = "an environment file is not committed: it holds the settings and credentials of \
+                 one computer. Name its variables, without real values, in an example beside it, \
+                 .env.example, which the dotenv check covers";
+    let gaps: Vec<(String, &str)> = analysis
+        .findings()
+        .iter()
+        .map(|finding| {
+            (
+                finding.path.as_ref().expect("a path").to_string(),
+                finding.message.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        gaps,
+        [
+            (".env".to_owned(), words),
+            ("deploy/.env".to_owned(), words)
+        ]
+    );
+    // The example passes phase 0 with the base set alone.
+    let example = run(
+        "[repo]\naudience = \"public\"\n",
+        &[
+            "README.md",
+            ".env.example",
+            "a/.env.sample",
+            "a/.env.template",
+        ],
+    );
+    assert!(example.findings().is_empty(), "{:?}", example.findings());
+}

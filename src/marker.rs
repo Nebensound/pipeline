@@ -54,6 +54,44 @@ const INIT_NAME: &str = "init";
 /// marker's line or on the line directly above it and followed by its reason.
 pub const ALLOWANCE: &str = "nebensound:allow(todo)";
 
+/// The directive of an allowance for `rule`: the rule a line departs from,
+/// such as `todo` for a marker without an issue, or the identifier of a rule
+/// of the coding guidelines. [`ALLOWANCE`] is the one for `todo`.
+#[must_use]
+pub fn directive(rule: &str) -> String {
+    format!("nebensound:allow({rule})")
+}
+
+/// Every allowance of `directive` in a line, in the order they stand: where
+/// it starts, and its reason, the rest of the line without the white space
+/// around it, when that holds a letter or a digit. It counts where it stands
+/// as a word and is followed by white space or the end of the line.
+#[must_use]
+pub fn allowances<'l>(line: &'l str, directive: &str) -> Vec<(usize, Option<&'l str>)> {
+    line.match_indices(directive)
+        .filter_map(|(offset, _)| {
+            let after = line.get(offset + directive.len()..).unwrap_or_default();
+            if !starts_word(line, offset)
+                || after.chars().next().is_some_and(|c| !c.is_whitespace())
+            {
+                return None;
+            }
+            let reason = after
+                .chars()
+                .any(char::is_alphanumeric)
+                .then(|| after.trim());
+            Some((offset, reason))
+        })
+        .collect()
+}
+
+/// The words of the error `allowance-without-reason` on an allowance of
+/// `directive`, which says `why` the line it allows may stay.
+#[must_use]
+pub fn without_reason(directive: &str, why: &str) -> String {
+    format!("{directive} gives no reason why {why}. Write the reason behind it, on the same line")
+}
+
 /// How many bytes at the start of a file decide whether it is binary: a NUL
 /// among them makes it so. Git decides it the same way.
 pub const BINARY_PREFIX: usize = 8000;
@@ -182,15 +220,11 @@ fn marks(line: &str) -> Vec<Mark<'_>> {
             });
         }
     }
-    for (offset, _) in line.match_indices(ALLOWANCE) {
-        let after = line.get(offset + ALLOWANCE.len()..).unwrap_or_default();
-        if !starts_word(line, offset) || after.chars().next().is_some_and(|c| !c.is_whitespace()) {
-            continue;
-        }
+    for (offset, reason) in allowances(line, ALLOWANCE) {
         found.push(Mark {
             offset,
             kind: Kind::Allowance {
-                reasoned: after.chars().any(char::is_alphanumeric),
+                reasoned: reason.is_some(),
             },
             from: line.get(offset..).unwrap_or_default(),
         });
@@ -274,10 +308,7 @@ pub fn judge(path: &RelativePath, text: &str) -> Vec<Finding> {
                     if !reasoned {
                         found.push(at(Finding::error(
                             Rule::AllowanceWithoutReason,
-                            format!(
-                                "{ALLOWANCE} gives no reason why the marker may stay without an \
-                                 issue. Write the reason behind it, on the same line"
-                            ),
+                            without_reason(ALLOWANCE, "the marker may stay without an issue"),
                         )));
                     }
                     if !allows_something {

@@ -31,10 +31,10 @@ What holds in every repository without being declared: these checks are in
 force for every file, and these ecosystems are watched. A pipeline adds to
 them and cannot take anything away.
 
-| What       | Names                              |
-| ---------- | ---------------------------------- |
-| Checks     | `markdown`, `yaml`, `json`, `toml` |
-| Dependabot | `github-actions`                   |
+| What       | Names                                        |
+| ---------- | -------------------------------------------- |
+| Checks     | `markdown`, `yaml`, `json`, `toml`, `dotenv` |
+| Dependabot | `github-actions`                             |
 
 ## Presets
 
@@ -76,6 +76,7 @@ then the check fails by name.
 | `cpp`        | `.c`, `.h`, `.cpp`, `.hpp`, `.cc`, `.hh`, `.cxx`, `.ino` | none                                                               | none                                 | none                 | not written yet |
 | `css`        | `.css`, `.scss`                                          | none                                                               | `prettier`, `stylelint`              | none                 | `reading`       |
 | `dockerfile` | `.dockerfile`                                            | `Dockerfile`, `Containerfile`                                      | `dockerfmt`, `hadolint`              | none                 | `reading`       |
+| `dotenv`     | none                                                     | `.env.example`, `.env.sample`, `.env.template`                     | none                                 | none                 | `reading`       |
 | `html`       | `.html`, `.htm`                                          | none                                                               | `lychee`, `prettier`                 | none                 | `reading`       |
 | `javascript` | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`             | none                                                               | none                                 | none                 | not written yet |
 | `json`       | `.json`, `.jsonc`, `.geojson`                            | `composer.lock`, `flake.lock`, `Pipfile.lock`, `.prettierrc.json5` | `prettier`                           | none                 | `reading`       |
@@ -90,6 +91,16 @@ then the check fails by name.
 | `toml`       | `.toml`                                                  | `Cargo.lock`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`      | `taplo`                              | none                 | `reading`       |
 | `typst`      | `.typ`                                                   | none                                                               | none                                 | none                 | not written yet |
 | `yaml`       | `.yml`, `.yaml`                                          | `.prettierrc`, `.stylelintrc`                                      | `actionlint`, `prettier`             | none                 | `reading`       |
+
+## Never committed
+
+A file of this name holds what belongs to one computer and is never committed;
+the files the check covers stand in its place. No check covers it, so one that
+Git tracks fails phase 0 as `language-without-check`, with these words.
+
+| File name | Check    | Finding                                                                                                                                                                                                    |
+| --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.env`    | `dotenv` | an environment file is not committed: it holds the settings and credentials of one computer. Name its variables, without real values, in an example beside it, .env.example, which the dotenv check covers |
 
 ## Programs
 
