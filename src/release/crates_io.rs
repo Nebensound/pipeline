@@ -16,8 +16,9 @@
 //! - a unit whose release is published already takes nothing from crates.io
 //!   and asks nothing of it: a release is published only after its crate is
 //!   in the index with its checksum;
-//! - the artifact of its build is there, of this version and this commit, and
-//!   holds a crate of this version, whose name is the
+//! - the artifact of its build is there, of this version and this commit, no
+//!   larger than a crate may be, and holds a crate of this version, whose
+//!   name is the
 //!   `package.name` of the unit's `Cargo.toml` at the commit ([`with_packages`])
 //!   and a valid name of a crate;
 //! - the token is there;
@@ -63,7 +64,7 @@ use serde_json::Value;
 use super::crate_file::{self, Crate};
 use super::curl::{self, Body, Service};
 use super::github::{Deployable, refused};
-use super::{Declared, GitHub, Planned, Report, assets, published};
+use super::{Artifacts, Declared, Existing, GitHub, Planned, Report, assets};
 use crate::build::cargo_package::encoded;
 
 /// The publish target this module is, as the register names it.
@@ -260,6 +261,7 @@ impl Registry {
             protocols: curl::protocols(&self.index),
             headers: &headers,
             max_time: INDEX_TIME,
+            secret_address: false,
         };
         let (status, answer) =
             curl::request(&service, "GET", &url, &path, &Body::None).map_err(|message| {
@@ -326,6 +328,7 @@ impl Registry {
             protocols: curl::protocols(&self.api),
             headers: &headers,
             max_time: UPLOAD_TIME,
+            secret_address: false,
         };
         let url = format!("{}/{path}", self.api);
         let (status, answer) = curl::request(&service, "PUT", &url, path, &Body::File(file))?;
@@ -404,15 +407,16 @@ pub struct Upload {
 }
 
 /// What `prepare` works with.
-pub struct Given<'a> {
+pub(super) struct Given<'a> {
     /// The units that publish to crates.io.
     pub declared: &'a [Declared],
-    /// Where the artifacts of the run's builds lie.
-    pub folder: Option<&'a Path>,
+    /// The artifacts of the run's builds.
+    pub artifacts: &'a Artifacts<'a>,
+    /// The releases of the repository, read once, and through it GitHub,
+    /// for the environment.
+    pub existing: &'a Existing<'a>,
     /// The commit pushed.
     pub head: &'a str,
-    /// GitHub, for the environment and the releases.
-    pub github: &'a GitHub,
     /// crates.io.
     pub registry: &'a Registry,
 }
@@ -425,14 +429,14 @@ pub struct Given<'a> {
 ///
 /// Returns a sentence when a call fails.
 pub(super) fn prepare(
-    releases: &[&Planned],
+    releases: &[(&Planned, Option<&str>)],
     given: &Given<'_>,
     report: &mut Report<'_, '_>,
 ) -> Result<Option<Vec<Upload>>, String> {
     let mut problems = Vec::new();
     let mut read = Vec::new();
     let mut publishing = Vec::new();
-    for unit in releases {
+    for (unit, _) in releases {
         let Some(declared) = given.declared.iter().find(|each| each.name == unit.name) else {
             continue;
         };
@@ -449,21 +453,16 @@ pub(super) fn prepare(
     // A release is published only after its crate is in the index with its
     // checksum, so a unit whose release is published takes nothing from
     // crates.io and asks nothing of it.
-    let existing = if publishing.is_empty() {
-        Vec::new()
-    } else {
-        given.github.releases()?
-    };
     for (unit, declared) in publishing {
         let label = unit.name.to_string();
-        if published(&existing, &unit.tag) {
+        if given.existing.published(&unit.tag)? {
             report.line(&format!(
                 "{label}: the release {} is published already, so nothing goes to crates.io.",
                 unit.tag
             ));
             continue;
         }
-        match crates_of(declared, &unit.version.to_string(), given) {
+        match crates_of(declared, &unit.version.to_string(), given)? {
             Ok(crates) => read.extend(crates.into_iter().map(|krate| (label.clone(), krate))),
             Err(found) => problems.extend(
                 found
@@ -482,7 +481,7 @@ pub(super) fn prepare(
              and nothing is uploaded without it."
         ));
     }
-    if let Some(problem) = environment(given.github)? {
+    if let Some(problem) = environment(given.existing.github)? {
         problems.push(problem);
     }
     let mut index = Index {
@@ -526,22 +525,24 @@ pub(super) fn prepare(
 }
 
 /// The crates in the artifact of the unit `declared` for `version`, each read
-/// and held to the unit's package; else every reason they are not its.
+/// and held to the unit's package; else every reason they are not its. The
+/// outer error is a listing of the artifacts that cannot be read.
 fn crates_of(
     declared: &Declared,
     version: &str,
     given: &Given<'_>,
-) -> Result<Vec<Crate>, Vec<String>> {
+) -> Result<Result<Vec<Crate>, Vec<String>>, String> {
     // The build `cargo-package` has no targets, so its one artifact holds
     // one file: the crate.
-    let found = assets::found(given.folder, declared, version, given.head).and_then(|archives| {
-        archives
-            .iter()
-            .map(|archive| crate_file::read(&archive.file, version))
-            .collect::<Result<Vec<Crate>, String>>()
-            .map_err(|problem| vec![problem])
-    });
-    found.and_then(|crates| {
+    let found =
+        assets::found(given.artifacts, declared, version, given.head)?.and_then(|archives| {
+            archives
+                .iter()
+                .map(|archive| crate_file::read(&archive.file, version))
+                .collect::<Result<Vec<Crate>, String>>()
+                .map_err(|problem| vec![problem])
+        });
+    Ok(found.and_then(|crates| {
         let wrong: Vec<String> = crates
             .iter()
             .filter(|krate| declared.package.as_deref() != Some(krate.name.as_str()))
@@ -563,7 +564,7 @@ fn crates_of(
         } else {
             Err(wrong)
         }
-    })
+    }))
 }
 
 /// Why the environment [`ENVIRONMENT`] does not bind the job to `main`, if it

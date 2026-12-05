@@ -10,6 +10,10 @@
 //!
 //! An archive is uploaded the same way: curl reads the file itself, named in
 //! its configuration, to the address GitHub gives the release for its assets.
+//!
+//! The artifacts of a run are listed here, and the address of an artifact's
+//! archive asked for; curl follows no redirect, so the token goes to the API
+//! alone. The archive itself is fetched without it ([`super::artifacts`]).
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -94,6 +98,24 @@ pub struct Shown {
     pub url: String,
     /// Whether GitHub holds it immutable.
     pub immutable: bool,
+}
+
+/// An artifact of a workflow run, as the listing of the run's artifacts
+/// names it. Its name is the build's, and untrusted: a build runs code of the
+/// repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Artifact {
+    /// Its number.
+    pub id: u64,
+    /// Its name.
+    pub name: String,
+    /// The size of its archive, in bytes.
+    pub size: u64,
+    /// The digest of its archive as GitHub gives it, such as `sha256:<hex>`,
+    /// if it gives one.
+    pub digest: Option<String>,
+    /// Whether it expired, and its archive is gone.
+    pub expired: bool,
 }
 
 /// Which branches may run a job in an environment.
@@ -294,6 +316,61 @@ impl GitHub {
         })
     }
 
+    /// Every artifact of the workflow run `run`, page by page.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when a call fails or its answer is not a list of
+    /// artifacts, each with its number, name, size and whether it expired.
+    pub fn artifacts(&self, run: u64) -> Result<Vec<Artifact>, String> {
+        let mut all = Vec::new();
+        for page in 1.. {
+            let path = format!("actions/runs/{run}/artifacts?per_page={PAGE}&page={page}");
+            let answer = self.call("GET", &path, None)?;
+            let entries = answer["artifacts"]
+                .as_array()
+                .ok_or_else(|| unexpected("GET", &path, "`artifacts`"))?;
+            for entry in entries {
+                all.push(Artifact {
+                    id: number(entry, "an artifact", "GET", &path)?,
+                    name: text(entry, "name", "GET", &path)?,
+                    size: entry["size_in_bytes"]
+                        .as_u64()
+                        .ok_or_else(|| unexpected("GET", &path, "`size_in_bytes`"))?,
+                    digest: entry["digest"].as_str().map(ToOwned::to_owned),
+                    expired: flag(entry, "expired", "GET", &path)?,
+                });
+            }
+            if entries.len() < PAGE {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    /// Where the archive of the artifact `id` lies: the address the API
+    /// redirects to. The redirect is not followed, so the token reaches the
+    /// API alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when the call fails, GitHub refuses it, or answers
+    /// without a redirect.
+    pub fn archive_address(&self, id: u64) -> Result<String, String> {
+        let path = format!("actions/artifacts/{id}/zip");
+        let url = format!("{}/repos/{}/{path}", self.api, self.repository);
+        let headers = self.headers();
+        let (status, answer, address) =
+            curl::redirect(&self.service(&headers, CALL_TIME), &url, &path)?;
+        if !(200..400).contains(&status) {
+            return Err(refused("GitHub", "GET", &path, status, &answer));
+        }
+        if !(300..400).contains(&status) || address.is_empty() {
+            return Err(unexpected("GET", &path, "a redirect to the archive"));
+        }
+        Ok(address)
+    }
+
     /// Which branches may run a job in the environment `name`, as its
     /// deployment branch policy says.
     ///
@@ -361,23 +438,14 @@ impl GitHub {
         body: &Body<'_>,
         missing: bool,
     ) -> Result<Value, String> {
-        let headers = [
-            "Accept: application/vnd.github+json".to_owned(),
-            "X-GitHub-Api-Version: 2022-11-28".to_owned(),
-            format!("Authorization: Bearer {}", self.token),
-        ];
-        let service = Service {
-            name: "GitHub",
-            search_path: &self.search_path,
-            protocols: &self.protocols,
-            headers: &headers,
-            max_time: if matches!(body, Body::File(_)) {
-                UPLOAD_TIME
-            } else {
-                CALL_TIME
-            },
+        let headers = self.headers();
+        let max_time = if matches!(body, Body::File(_)) {
+            UPLOAD_TIME
+        } else {
+            CALL_TIME
         };
-        let (status, answer) = curl::request(&service, method, url, path, body)?;
+        let (status, answer) =
+            curl::request(&self.service(&headers, max_time), method, url, path, body)?;
         if status == 404 && missing {
             return Ok(Value::Null);
         }
@@ -388,6 +456,30 @@ impl GitHub {
             return Ok(Value::Null);
         }
         serde_json::from_str(&answer).map_err(|_| unexpected(method, path, "JSON"))
+    }
+}
+
+impl GitHub {
+    /// The headers of every call of the API, the token's among them.
+    fn headers(&self) -> [String; 3] {
+        [
+            "Accept: application/vnd.github+json".to_owned(),
+            "X-GitHub-Api-Version: 2022-11-28".to_owned(),
+            format!("Authorization: Bearer {}", self.token),
+        ]
+    }
+
+    /// The API as a service of curl, with these headers and this limit of
+    /// time.
+    fn service<'s>(&'s self, headers: &'s [String], max_time: u64) -> Service<'s> {
+        Service {
+            name: "GitHub",
+            search_path: &self.search_path,
+            protocols: &self.protocols,
+            headers,
+            max_time,
+            secret_address: false,
+        }
     }
 }
 

@@ -62,7 +62,7 @@ action builds the tool from the source of that commit, which prints `0.0.0`.
 ## Calls
 
 ```text
-nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branch>] [--visibility <public|private|internal>] | init [--visibility <public|private|internal>] | tree | explain <path> | dependabot | plan [--pull-request <number> --message <message>] | version [--markdown] [--pull-request <number> --message <message>] | files [-z] <check> <unit> | run [--plan <file>] <check> <unit> | build [--plan <file>] <build> <unit> | excluded-packages | write-versions [--plan <file>] [--workspace <path>] | setup [--pinned] [--with-runtimes] [--check] [<check or build> ...] | declare | job <entry> | gather --declare <result> --checks <result> --builds <result> --planned <json> | xtask | release [--assets <folder>] | schema | register | ui]
+nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branch>] [--visibility <public|private|internal>] | init [--visibility <public|private|internal>] | tree | explain <path> | dependabot | plan [--pull-request <number> --message <message>] | version [--markdown] [--pull-request <number> --message <message>] | files [-z] <check> <unit> | run [--plan <file>] <check> <unit> | build [--plan <file>] <build> <unit> | excluded-packages | write-versions [--plan <file>] [--workspace <path>] | setup [--pinned] [--with-runtimes] [--check] [<check or build> ...] | declare | job <entry> | gather --declare <result> --checks <result> --builds <result> --planned <json> | xtask | release | schema | register | ui]
 ```
 
 | Call                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -84,7 +84,7 @@ nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branc
 | `job`               | Runs one entry of the check matrix `declare` hands on, when the plan of the commit at hand holds it: the reading checks of every unit, one executing check in one unit, or the repository's own checks. Sets up the programs the entry needs first. See [The entries of the checks](#the-entries-of-the-checks).                                                                                                                                                                                                                                                                                                                          |
 | `gather`            | The one result of a run, from the results of the jobs the closing job `Check` waits for. See [The calls of a workflow run](#the-calls-of-a-workflow-run).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `xtask`             | The repository's own checks, `cargo xtask check --all`, with the toolchain the xtask pins, as the job `Check xtask` runs them. See [The calls of a workflow run](#the-calls-of-a-workflow-run).                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `release`           | Writes the records of the versions of the commit at hand, as the job `Publish` does after a push to `main`: for every unit the commit touches, a tag on it and a full GitHub Release, with the archives its build handed on attached first where it publishes to `release-assets` (`--assets <folder>`). Takes the repository, the token and the summary of the run from the variables of a workflow run. See [The release stage](#the-release-stage).                                                                                                                                                                                    |
+| `release`           | Writes the records of the versions of the commit at hand, as the job `Publish` does after a push to `main`: for every unit the commit touches, a tag on it and a full GitHub Release, with the archives its build handed on attached first where it publishes to `release-assets`, which it fetches from the artifacts of the run itself. Takes the repository, the token, the run and the summary of the run from the variables of a workflow run. See [The release stage](#the-release-stage).                                                                                                                                          |
 | `schema`            | The JSON Schema of `.nebensound/repo.toml`, derived from the types phase 0 reads it with. Reads no repository. The TOML check assigns the copy in `schemas/`, which `run` compiles in; [their README](../schemas/README.md#nebensound-declarationjson) says how to write that copy again.                                                                                                                                                                                                                                                                                                                                                 |
 | `register`          | The register as Markdown, exactly as [`docs/register.md`](register.md) holds it, which a test compares with this output. Reads no repository.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `ui`                | The same result to walk through. Only in a build with the `ui` feature.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -398,11 +398,11 @@ the call with exit code `1` and the reason.
 
 ## The release stage
 
-`nebensound-repo release [--assets <folder>]` is the release stage on `main`,
-all of it: the job `Publish` checks the repository out with its whole history,
-builds the tool, fetches the artifacts of the run's builds into a folder, each
-artifact in a folder of its own named after it, and makes this one call with
-that folder. It reads the version of every unit from the history, as phase 0
+`nebensound-repo release` is the release stage on `main`, all of it: the job
+`Publish` checks the repository out with its whole history, gets the tool, and
+makes this one call. The call fetches the artifacts of the run's builds that a
+release takes itself, whatever number of them the run has. It reads the
+version of every unit from the history, as phase 0
 does, and every unit the commit at hand touches gets its records: a
 lightweight tag on the commit, named with the unit's prefix and its version,
 and a GitHub Release of it, a full one. The release of the repository is the
@@ -418,40 +418,48 @@ unit:
    contains the commit at hand, leaves the unit out with a sentence; the call
    stays green.
 3. For every unit to release that publishes to `release-assets` and whose
-   build the plan starts, the artifacts in the folder are held against what
-   its release needs, and anything else stops the call with exit code `1`,
-   each named, before anything is written:
+   build the plan starts, the artifacts of the run are held against what its
+   release needs, and anything else stops the call with exit code `1`, each
+   named, before anything is written. The releases are read first, still
+   writing nothing: a release published already takes no archive, so its unit
+   asks nothing of the artifacts, and a re-run after the run's artifacts
+   expired (the builds keep them for 7 days) leaves it as it is. A draft left
+   behind still needs them. For every other such unit, the names in the
+   listing of the run's artifacts decide first:
    - every target the register lists for the build has its artifact, named as
      the build names it, `<kind>-<path>@<version>@<commit>@<target>` (a build
-     without targets has one, without the last part);
+     without targets has one, without the last part); one that expired is
+     missing, and the finding says that it expired;
    - every artifact of the unit's build, one whose name starts with
      `<kind>-<path>@`, belongs to the version released and to the commit at
-     hand, and is for a target of the build;
-   - each is a folder that holds exactly one plain file, a link not followed,
-     whose name names its target and holds no control character: the archive;
+     hand, and is for a target of the build.
+
+   Only when the names give nothing to refuse are the artifacts the release
+   takes fetched ([Fetching an artifact](#fetching-an-artifact)), and then:
+   - each archive holds exactly one plain file at its top, whose name names
+     its target: the archive the release takes;
    - no two archives carry the same name.
 
-   Artifacts of other units and of other kinds are passed over. Without
-   `--assets`, or with a folder that does not exist, nothing was handed on,
-   and every archive is missing. When the artifacts of a unit are refused,
-   the releases are read, still writing nothing: a release published already
-   takes no archive, so its refusal stops nothing, and a re-run after the
-   run's artifacts expired (the builds keep them for 7 days) leaves it as it
-   is. A draft left behind still needs them.
+   Artifacts of other units and of other kinds are passed over and not
+   fetched.
 
    For every unit to release that publishes to `crates.io`, the same holds of
    the artifact of its build `cargo-package`, which holds the crate, and then
    everything else an upload needs, still before anything is written (see
    [The publish target `crates.io`](#the-publish-target-cratesio)).
 
-4. For every unit to release the tag, unless it stands on the commit already,
-   and the release as a draft titled `<unit> <version>` (the repository by its
-   name), with the notes GitHub generates against the previous record, the
-   unit's tag with the highest version below on a commit the commit at hand
-   contains. A first release carries the sentence "The first release of
-   `<unit>`, so there is no earlier release to list the changes against."
-   instead. A draft an earlier attempt left is taken up, and a release that is
-   published already is left as it is.
+4. The releases are read again before the first write. When a release that
+   was published when the call decided is not published any more, the call
+   stops with exit code `1`, named, before it writes anything: its unit took
+   nothing from its publish targets, and a release of it now would lack it.
+   Then, for every unit to release, the tag, unless it stands on the commit
+   already, and the release as a draft titled `<unit> <version>` (the
+   repository by its name), with the notes GitHub generates against the
+   previous record, the unit's tag with the highest version below on a commit
+   the commit at hand contains. A first release carries the sentence "The
+   first release of `<unit>`, so there is no earlier release to list the
+   changes against." instead. A draft an earlier attempt left is taken up, and
+   a release that is published already is left as it is.
 5. The publish targets, while the releases are drafts that still take files:
    the archives of `release-assets` attached to the unit's draft, each under
    the name of its file. An asset of that name the draft holds with the same
@@ -473,11 +481,13 @@ read from a tag.
 
 It reads from the variables of the run `GITHUB_REPOSITORY` (`owner/name`),
 `GITHUB_API_URL`, `GITHUB_TOKEN`, the token that may write, which the workflow
-hands to this one step, `GITHUB_STEP_SUMMARY`, the file the summary goes
-to, and `CRATES_IO_TOKEN`, the token of Trusted Publishing, which the workflow
-hands only to a run that publishes to crates.io. Without one of the first three
-the call is wrong (exit code `2`), and so it is with a control character in
-any of them. Phase 0 errors release nothing. The addresses of crates.io stand
+hands to this one step, `GITHUB_RUN_ID`, the number of the run, whose
+artifacts it takes, `GITHUB_STEP_SUMMARY`, the file the summary goes to, and
+`CRATES_IO_TOKEN`, the token of Trusted Publishing, which the workflow hands
+only to a run that publishes to crates.io. Without one of the first four the
+call is wrong (exit code `2`), and so it is with a control character in any
+of them, or with a `GITHUB_RUN_ID` that is no number of a run, digits alone.
+Phase 0 errors release nothing. The addresses of crates.io stand
 in the tool, `https://crates.io` for the web API and `https://index.crates.io`
 for the sparse index; `NEBENSOUND_CRATES_IO_API` and
 `NEBENSOUND_CRATES_IO_INDEX` name others, which only the test cases do, for a
@@ -502,6 +512,59 @@ answers. Every call is made once: a failed call fails the stage, and
 a re-run takes up what it left. Everything goes into the log, a finding as an
 annotation in a workflow run, and the summary of the run lists every unit with
 what it got.
+
+### Fetching an artifact
+
+The artifacts of the run are data, and hostile: a build that handed one on ran
+code of the repository, and could hand on anything under any name. The tool
+reads the listing of the run,
+`GET /repos/<owner>/<name>/actions/runs/<run>/artifacts`, every page of it,
+once, when the first unit asks for it, and not at all when no unit does. A listing that cannot be fetched or does not read as one, each
+artifact with its number, name, size (`size_in_bytes`) and whether it expired
+(`expired`), fails the call by name before anything is written. The tool
+looks up only names it works out itself; a name from the listing decides what
+is found and is never part of a path. Of several artifacts of one name, as a
+re-run of a build job leaves them, the one created last counts, the one with
+the highest number, as `actions/download-artifact` takes the latest.
+
+Each artifact a release takes is fetched in two calls. The first,
+`GET /repos/<owner>/<name>/actions/artifacts/<number>/zip`, goes to the API
+with the token and answers with a redirect to the storage that holds the
+archive; curl does not follow it, so the token goes to the API's host alone.
+The second fetches the address the redirect names without any token, and only
+an `https` address (plain HTTP to a loopback address only where the API
+itself answers there, as a double in a test does); any other address, and one
+with white space or a control character, fails by name. The address is
+signed, so it appears in no message: when curl fails on the second call, the
+message names curl's exit status and leaves out curl's own message, which can
+name the address. curl reads no address of the stage as a pattern
+(`globoff`), so `[]{}` in one stay as they are. Everything below fails by name, the artifact named, before
+anything is written:
+
+- the listing names no digest (`digest`) of the archive, or one that is no
+  SHA-256 (`sha256:` and 64 hexadecimal digits);
+- the listing names an archive larger than the limit of the unit, where one
+  holds: 64 MiB for a crate of `crates.io`; it is not fetched then;
+- the API refuses the first call or answers without a redirect, or the
+  storage answers with another status than `200`;
+- the archive is larger than the listing says: curl refuses an answer that
+  announces more and stops one that grows past it; or it is smaller;
+- its SHA-256 is not the one the listing names;
+- it does not read as ZIP, or holds anything but exactly one entry: a plain
+  file at its top, whose name is UTF-8 text without a control character, and
+  exactly one normal part of a path without a backslash, so neither `.` nor
+  `..`, nor a name with a separator, a root or a drive. A second entry, also
+  one of the same name, a folder, a link or any other entry the Unix mode
+  names as no plain file, and a name with a path fail;
+- the file is larger than the limit of the unit, as the entry declares it; it
+  is not unpacked then;
+- the file unpacks to more than its entry declares, or its checksum does not
+  match: the reader of the archive stops there.
+
+The file is unpacked under its name, each into a folder of its own named by a
+number, in a folder the tool creates for the call in the temporary folder of
+the computer, outside the checkout, which only its user may read and which is
+removed when the call ends. Nothing of an artifact is started.
 
 ### The publish target `crates.io`
 
@@ -547,11 +610,13 @@ Before anything is written, for every unit to release that publishes there:
   full releases from `main` only;
 - a unit whose release is published already takes nothing from crates.io
   and asks nothing of it, whether its artifact is still there or not: no
-  token, no environment, no call of the index. A release is published only
-  after its crate is in the index with its checksum, so a re-run of a finished
-  run ends green without a token;
-- the artifact is there and of this version and commit, no larger than 64 MiB
-  (refused before it is read), and holds a crate of this version, as above;
+  token, no environment, no listing of the artifacts, no call of the index. A
+  release is published only after its crate is in the index with its
+  checksum, so a re-run of a finished run ends green without a token;
+- the artifact is there and of this version and commit, its archive and the
+  file in it no larger than 64 MiB (refused before it is fetched and before
+  it is unpacked, see [Fetching an artifact](#fetching-an-artifact)), and
+  holds a crate of this version, as above;
 - the crate is the unit's: its name, in the name of the file and in the
   manifest inside it, is the `package.name` of the unit's `Cargo.toml` at the
   commit of the run, read as data (no Cargo runs);

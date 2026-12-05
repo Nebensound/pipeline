@@ -7,8 +7,13 @@
 //! and the repository hold, and it keeps what the stage writes:
 //!
 //! - under `/github/repos/case/case/`: the releases (listed, created as a
-//!   draft, published, shown), the tags, the notes, and the environment
-//!   `stable` with its deployment branch policy;
+//!   draft, published, shown), the tags, the notes, the environment `stable`
+//!   with its deployment branch policy, and the artifacts of the run [`RUN`]
+//!   alone: listed page by page (`page`, `per_page`), each with the size and
+//!   the SHA-256 of its archive, and each archive's address, a redirect to
+//!   `/storage/<number>`;
+//! - under `/storage/`: the archive of each artifact, a ZIP archive that holds
+//!   the file the build handed on, stored as it is;
 //! - under `/api/v1/crates/new`: the publish call. It refuses a token other
 //!   than the case's, a crate crates.io does not know (as Trusted Publishing
 //!   does), and a version it holds; it reads the two lengths and takes the
@@ -38,6 +43,9 @@ pub const TOKEN: &str = "token-of-the-case";
 /// The repository the GitHub double serves.
 pub const REPOSITORY: &str = "case/case";
 
+/// The number of the run whose artifacts the double serves.
+pub const RUN: &str = "1";
+
 /// What the case's [`DOUBLE`] says, and what the double keeps.
 #[derive(Debug, Default)]
 struct State {
@@ -50,6 +58,11 @@ struct State {
     crates: BTreeMap<String, Vec<Value>>,
     /// The releases, as GitHub lists them.
     releases: Vec<Value>,
+    /// The artifacts of the run, each with the ZIP archive of its file, the
+    /// first numbered 1.
+    artifacts: Vec<(String, Vec<u8>)>,
+    /// Where the double answers, for the address of an archive.
+    address: String,
     /// Every call, as `METHOD path`.
     calls: Vec<String>,
 }
@@ -92,7 +105,10 @@ impl Double {
                     .map(|address| (listener, format!("http://{address}")))
             })
             .map_err(|error| Error::new(format!("the double cannot listen on {on}: {error}")))?;
-        let state = Arc::new(Mutex::new(state));
+        let state = Arc::new(Mutex::new(State {
+            address: address.clone(),
+            ..state
+        }));
         let shared = Arc::clone(&state);
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -111,6 +127,88 @@ impl Double {
             .calls
             .clone()
     }
+
+    /// Hands on an artifact of the run named `name` that holds the file
+    /// `file` with these bytes, as a build hands it on.
+    pub fn hand_on(&self, name: &str, file: &str, bytes: &[u8]) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .artifacts
+            .push((name.to_owned(), zipped(file, bytes)));
+    }
+}
+
+/// A ZIP archive that holds one file at its top, stored as it is, a plain
+/// file readable by everyone: an artifact of one file, as
+/// `actions/upload-artifact` packs it without compression.
+#[must_use]
+pub fn zipped(file: &str, bytes: &[u8]) -> Vec<u8> {
+    let crc = crc32(bytes).to_le_bytes();
+    let size = u32::try_from(bytes.len()).unwrap_or(u32::MAX).to_le_bytes();
+    let name = file.as_bytes();
+    let length = u16::try_from(name.len()).unwrap_or(u16::MAX).to_le_bytes();
+    // Version 2.0, names in UTF-8, stored, 1980-01-01 00:00.
+    let common = [
+        &20_u16.to_le_bytes()[..],
+        &0x0800_u16.to_le_bytes(),
+        &0_u16.to_le_bytes(),
+        &0_u16.to_le_bytes(),
+        &0x0021_u16.to_le_bytes(),
+        &crc,
+        &size,
+        &size,
+        &length,
+        &0_u16.to_le_bytes(),
+    ]
+    .concat();
+    let mut archive = [&b"PK\x03\x04"[..], &common, name, bytes].concat();
+    let directory = [
+        &b"PK\x01\x02"[..],
+        // Made on Unix, so that the mode below counts.
+        &0x0314_u16.to_le_bytes(),
+        &common,
+        &0_u16.to_le_bytes(),
+        &0_u16.to_le_bytes(),
+        &0_u16.to_le_bytes(),
+        &(0o100_644_u32 << 16).to_le_bytes(),
+        &0_u32.to_le_bytes(),
+        name,
+    ]
+    .concat();
+    let offset = u32::try_from(archive.len())
+        .unwrap_or(u32::MAX)
+        .to_le_bytes();
+    let length = u32::try_from(directory.len())
+        .unwrap_or(u32::MAX)
+        .to_le_bytes();
+    archive.extend_from_slice(&directory);
+    archive.extend_from_slice(
+        &[
+            &b"PK\x05\x06"[..],
+            &0_u16.to_le_bytes(),
+            &0_u16.to_le_bytes(),
+            &1_u16.to_le_bytes(),
+            &1_u16.to_le_bytes(),
+            &length,
+            &offset,
+            &0_u16.to_le_bytes(),
+        ]
+        .concat(),
+    );
+    archive
+}
+
+/// The CRC-32 of ZIP.
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = !0_u32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    !crc
 }
 
 /// The state a [`DOUBLE`] file describes:
@@ -261,14 +359,49 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
     state
         .calls
         .push(format!("{} {}", request.method, request.path));
-    let (status, answer) = route(&mut state, &request);
+    let (status, answer, location) = archive(&state, &request).unwrap_or_else(|| {
+        let (status, answer) = route(&mut state, &request);
+        (status, answer.into_bytes(), String::new())
+    });
     drop(state);
-    let response = format!(
+    let location = if location.is_empty() {
+        location
+    } else {
+        format!("Location: {location}\r\n")
+    };
+    let mut response = format!(
         "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n{answer}",
+         {location}Connection: close\r\n\r\n",
         answer.len()
-    );
-    let _ = stream.write_all(response.as_bytes());
+    )
+    .into_bytes();
+    response.extend_from_slice(&answer);
+    let _ = stream.write_all(&response);
+}
+
+/// The double's answer to a request for an artifact's archive: the redirect
+/// of the API to its address, or the archive at that address. The status,
+/// the body and the address of a redirect, empty for none.
+fn archive(state: &State, request: &Request) -> Option<(u16, Vec<u8>, String)> {
+    let path = request.path.as_str();
+    let api = format!("/github/repos/{REPOSITORY}/actions/artifacts/");
+    let (number, redirect) = match path.strip_prefix(&api) {
+        Some(rest) => (rest.strip_suffix("/zip")?, true),
+        None => (path.strip_prefix("/storage/")?, false),
+    };
+    let found = number
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| state.artifacts.get(number.checked_sub(1)?));
+    Some(match (found, redirect) {
+        (None, _) => (404, b"{\"message\":\"Not Found\"}".to_vec(), String::new()),
+        (Some(_), true) => (
+            302,
+            Vec::new(),
+            format!("{}/storage/{number}", state.address),
+        ),
+        (Some((_, archive)), false) => (200, archive.clone(), String::new()),
+    })
 }
 
 /// An answer of crates.io that refuses, in its form.
@@ -348,13 +481,49 @@ fn publish(state: &mut State, request: &Request) -> (u16, String) {
     )
 }
 
+/// The page of the run's artifacts that `query` asks for, by `page` and
+/// `per_page`, as GitHub pages them: the first page and 30 artifacts a page
+/// when the query names neither.
+fn listing(state: &State, query: &str) -> (u16, String) {
+    let parameter = |name: &str, default: usize| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(default)
+    };
+    let page = parameter("page", 1).max(1);
+    let per_page = parameter("per_page", 30);
+    let listed: Vec<Value> = state
+        .artifacts
+        .iter()
+        .zip(1..)
+        .skip((page - 1).saturating_mul(per_page))
+        .take(per_page)
+        .map(|((name, archive), id)| {
+            json!({
+                "id": id,
+                "name": name,
+                "size_in_bytes": archive.len(),
+                "expired": false,
+                "digest": format!("sha256:{}", sha256(archive)),
+            })
+        })
+        .collect();
+    (
+        200,
+        json!({ "total_count": state.artifacts.len(), "artifacts": listed }).to_string(),
+    )
+}
+
 /// The GitHub API of the repository, below `repos/case/case/`.
 fn github(state: &mut State, method: &str, path: &str, body: &[u8]) -> (u16, String) {
     let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let (path, _) = path.split_once('?').unwrap_or((path, ""));
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
     match (method, path) {
         ("GET", "releases") => (200, Value::Array(state.releases.clone()).to_string()),
         ("POST", "git/refs") => (201, json!({ "ref": body["ref"] }).to_string()),
+        ("GET", run) if run == format!("actions/runs/{RUN}/artifacts") => listing(state, query),
         ("POST", "releases/generate-notes") => (200, json!({ "body": "The notes." }).to_string()),
         ("POST", "releases") => {
             let id = state.releases.len() + 1;

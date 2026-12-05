@@ -109,9 +109,9 @@ publish target `pages`, for example.
 Every job of `nebensound.yml` asks only for what it needs, so a permission no
 built job needs is asked for by none. Today only the job `Publish` asks for
 more than a read token: `contents: write` to write tags and releases after a
-push to `main`, and for the publish target `crates.io` `id-token: write`, for
-the token of Trusted Publishing, and `actions: read`, to read the environment
-`stable`. Every other job, and every job of a pull request, keeps a read
+push to `main`, for the publish target `crates.io` `id-token: write`, for the
+token of Trusted Publishing, and `actions: read`, to fetch the artifacts of the
+run's builds and to read the environment `stable`. Every other job, and every job of a pull request, keeps a read
 token (see [the phases](phases.md#the-events-of-a-run)).
 
 The caller grants more because the two directions do not cost the same. A

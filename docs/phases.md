@@ -281,7 +281,8 @@ The job `nebensound / Publish` is the release stage on `main`. It runs after a
 push to `main`, and on no other event or branch, once Declare and
 `nebensound / Check` passed: nothing is released from a tree whose checks or
 builds failed. It is the only job that asks for `contents: write`, and the only
-one that asks for `id-token: write` and `actions: read`, for the publish target
+one that asks for `id-token: write`, for the publish target `crates.io`, and
+`actions: read`, for the artifacts of the run and the environment of
 `crates.io`.
 
 When the run publishes to crates.io, the job runs in the environment `stable`,
@@ -321,10 +322,10 @@ writes its current version for a package that depends on it: a tag on the
 pushed commit with that version would not stand on the commit the history
 gives it, and phase 0 would report it as `conflicting-tag` in the next run.
 
-The job checks the repository out with its whole history and every tag, builds
-the tool, fetches the artifacts of the run's builds with
-`actions/download-artifact`, each into a folder of its own named after it, and
-calls `nebensound-repo release --assets <that folder>`, which does the rest
+The job checks the repository out with its whole history and every tag, gets
+the tool, and calls `nebensound-repo release`, which does the rest, the
+artifacts of the run's builds among it: the tool lists them and fetches the
+ones a release takes itself, whatever number of them the run has
 ([the tool](tool.md#the-release-stage)). It holds no other logic. The tool
 works in this order:
 
@@ -337,14 +338,18 @@ works in this order:
    job stays green. For each unit to release it finds the previous record: the
    tag of the unit with the highest version below the one released, on a
    commit the pushed commit contains. For each unit to release that publishes
-   to `release-assets`, it holds the artifacts it was handed against what the
-   release needs: every target of the unit's build has its artifact, every
-   artifact of the build belongs to the version released and to the pushed
-   commit and is for a target of the build, and each holds exactly one plain
-   file, the archive, named for its target. Anything else fails the job here,
-   each by name, before anything is written, unless the unit's release is
-   published already: it takes no archive then. Artifacts of other units or of
-   other kinds are passed over. For each unit to release that publishes to
+   to `release-assets` and whose release is not published already (one that
+   is takes no archive, and asks nothing of the artifacts), it holds the
+   artifacts of the run against what the release needs: every target of the
+   unit's build has its artifact, which has not expired, every artifact of the
+   build belongs to the version released and to the pushed commit and is for
+   a target of the build, each by its name in the listing of the run, and only
+   then each artifact the release takes is fetched, with its size and its
+   digest checked against the listing, and holds exactly one plain file at
+   the top of its archive, the archive, named for its target. Anything else
+   fails the job here, each by name, before anything is written. Artifacts of
+   other units or of other kinds are passed over and not fetched. For each
+   unit to release that publishes to
    `crates.io`, it holds the same of the crate its build handed on and reads
    the crate as data, and then what an upload needs: the run holds the token,
    the environment `stable` is limited to `main` and nothing else, crates.io
@@ -353,7 +358,10 @@ works in this order:
    crate requires is on crates.io or goes up earlier in the same run
    ([the tool](tool.md#the-publish-target-cratesio)). A pre-release
    is not uploaded, and the summary says so.
-2. **Create the tags and the drafts.** For each unit, the tag on the pushed
+2. **Create the tags and the drafts.** The releases are read again first; a
+   release that was published when the job decided and is not any more fails
+   the job by name before anything is written, since its unit took nothing
+   from its publish targets. For each unit, the tag on the pushed
    commit, a lightweight one, and the release as a draft, titled
    `<unit> <version>` (the repository by its name, such as `pipeline 0.4.2`),
    with notes GitHub generates against the previous record. A unit's first
@@ -379,12 +387,12 @@ works in this order:
 A re-run completes what an earlier attempt left undone and changes nothing
 else: a tag that stands on the pushed commit is kept, a draft the attempt left
 is taken up with the archives it holds already, and a release published
-already is left as it is. A re-run of Publish is handed the artifacts of its
-run only while they are kept: the builds keep them for 7 days, and a run can be
+already is left as it is. A re-run of Publish finds the artifacts of its run
+only while they are kept: the builds keep them for 7 days, and a run can be
 re-run for longer. A published release takes no archive, so a re-run after
 that is still green and changes nothing. A draft not published yet still
 takes them, so a re-run that has to finish a draft after the artifacts expired
-fails, each archive named as missing. The tool writes what it did into the log, and the summary of
+fails, each archive named as missing because its artifact expired. The tool writes what it did into the log, and the summary of
 the run lists every unit with its release, or the sentence why there is none.
 
 Tags and releases are records. Publish reads them for what records answer, the
@@ -405,15 +413,16 @@ source of the pipeline at that commit, without the cache
 job of a branch may write the cache, a job that runs code of the repository
 among them, so nothing in it is to run with a token that can write. The
 artifacts are the products the builds tested, and Publish takes them as data:
-the tool holds each against the version and the commit of the run and uploads
-it, and never starts one. What does run with that token is the tool, the Rust
+the tool fetches the ones a release takes, holds each against the version and
+the commit of the run and uploads it, and never starts one. What does run with that token is the tool, the Rust
 crates it is built from, as its `Cargo.lock` pins them, and the toolchain its
 `rust-toolchain.toml` names. It is built with its default features alone,
-which leave out the terminal interface (`ui`). Before the release, the job
-runs `actions/download-artifact`, which is not handed the token. The token goes
-to the step that fetches the released binary, whose gh only reads with it, and
-to the one step that calls the tool, which hands it to curl on curl's standard
-input, never on a command line. When the run publishes to crates.io, the step
+which leave out the terminal interface (`ui`). The token goes to the step that
+fetches the released binary, whose gh only reads with it, and to the one step
+that calls the tool, which hands it to curl on curl's standard input, never on
+a command line. The tool sends it to the API of GitHub alone: it asks the API
+for an artifact's archive without following the redirect, and fetches the
+`https` address the redirect names without the token. When the run publishes to crates.io, the step
 before that one runs `rust-lang/crates-io-auth-action`, pinned to a full commit
 SHA, which exchanges the job's OIDC token for a token of Trusted Publishing
 that crates.io accepts for 30 minutes and revokes it in its post step when the
@@ -534,8 +543,9 @@ The caller's job grants `contents: write`, `pull-requests: read`,
 `deployments: write`, `pages: write` and `actions: read`, and hands on the
 repository's secrets, which no job reads. Only Publish asks for more than a
 read token,
-`contents: write`, and `id-token: write` and `actions: read` for crates.io:
-every other job reads the repository and writes nothing
+`contents: write`, `id-token: write` for crates.io, and `actions: read` for
+the artifacts of the run and for crates.io: every other job reads the
+repository and writes nothing
 back, and so does every job of a pull request. The caller grants what the
 planned parts need, since a permission added to it later would mean a change
 in every repository (see [Calling the workflow](calling.md#permissions)).

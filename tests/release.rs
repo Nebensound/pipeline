@@ -5,8 +5,10 @@
 //! tags and releases it was given and answers the calls the stage makes. The
 //! stage talks to it through the real curl, over plain HTTP, which the tests
 //! allow and a run does not. The repositories are real Git repositories, built
-//! commit by commit, and the artifacts of a run's builds are folders the tests
-//! write. Hence Unix only: the gate runs on Linux.
+//! commit by commit, and the artifacts of a run's builds are ZIP archives the
+//! double lists and serves, as the API of GitHub and the storage of its
+//! artifacts, one double for both hosts. Hence Unix only: the gate runs on
+//! Linux.
 
 #![cfg(unix)]
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
@@ -32,6 +34,7 @@ use nebensound_repo::repository::{Records, Repository};
 use nebensound_repo::setup::find;
 use nebensound_repo::{TagVersion, UnitName, UnitVersion};
 use serde_json::{Value, json};
+use support::artifacts::{LISTING, RUN, Run, zip_with, zipped};
 use support::{Git, QUIET, central, program::executable, repository};
 use tempfile::TempDir;
 
@@ -79,6 +82,11 @@ struct State {
     /// status and body.
     canned: BTreeMap<(String, String), (u16, String)>,
     next: u64,
+    /// The artifacts of the run.
+    run: Run,
+    /// The releases the double holds from the second read of the list on,
+    /// if they change after the first.
+    then: Option<Vec<Value>>,
 }
 
 /// The GitHub API, as far as the stage calls it.
@@ -200,7 +208,8 @@ impl Double {
                 protocols: "=http".to_owned(),
             },
             summary,
-            assets: None,
+            run: RUN,
+            scratch: std::env::temp_dir(),
             crates_io: release::Registry {
                 api: "http://127.0.0.1:9/crates.io".to_owned(),
                 index: "http://127.0.0.1:9/index".to_owned(),
@@ -271,17 +280,27 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
         raw: raw.clone(),
         content_type,
     });
-    let (status, answer) = match state.canned.get(&(method.clone(), path.clone())) {
-        Some((status, answer)) => (*status, answer.clone()),
-        None => route(&mut state, &method, &path, &body, &raw),
+    let canned = state.canned.get(&(method.clone(), path.clone())).cloned();
+    let answer = match canned {
+        Some((status, answer)) => support::artifacts::Answer {
+            status,
+            body: answer.into_bytes(),
+            location: None,
+        },
+        None => state
+            .run
+            .answer(&state.address, &method, &path)
+            .unwrap_or_else(|| {
+                let (status, answer) = route(&mut state, &method, &path, &body, &raw);
+                support::artifacts::Answer {
+                    status,
+                    body: answer.into_bytes(),
+                    location: None,
+                }
+            }),
     };
     drop(state);
-    let response = format!(
-        "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n{answer}",
-        answer.len()
-    );
-    stream.write_all(response.as_bytes()).expect("the answer");
+    stream.write_all(&answer.http()).expect("the answer");
 }
 
 /// The number of the page a query asks for.
@@ -364,6 +383,9 @@ fn route(state: &mut State, method: &str, path: &str, body: &Value, raw: &[u8]) 
                 .take(100)
                 .cloned()
                 .collect();
+            if let Some(then) = state.then.take() {
+                state.releases = then;
+            }
             (200, Value::Array(listed).to_string())
         }
         ("POST", "git/refs") => {
@@ -1322,28 +1344,10 @@ fn artifact_name(version: &str, commit: &str, target: &str) -> String {
     format!("executable-.@{version}@{commit}@{target}")
 }
 
-/// The artifacts of a run's builds, as Publish fetches them: each in a folder
-/// named after it.
-struct Handed {
-    dir: TempDir,
-}
-
-impl Handed {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().expect("a directory");
-        fs::create_dir(dir.path().join("artifacts")).expect("the folder");
-        Self { dir }
-    }
-
+/// The artifacts of the run, as the builds hand them on.
+impl Double {
     /// The three archives of the repository's build of `version` from
-    /// `commit`.
-    fn of(version: &str, commit: &str) -> Self {
-        let handed = Self::new();
-        handed.all(version, commit);
-        handed
-    }
-
-    /// The three archives added.
+    /// `commit`, handed on as the artifacts 501, 502 and 503.
     fn all(&self, version: &str, commit: &str) -> &Self {
         for target in TARGETS {
             self.archive(version, commit, target);
@@ -1351,44 +1355,58 @@ impl Handed {
         self
     }
 
-    fn path(&self) -> PathBuf {
-        self.dir.path().join("artifacts")
-    }
-
     /// The artifact for a target, with the archive named for it.
-    fn archive(&self, version: &str, commit: &str, target: &str) -> &Self {
+    fn archive(&self, version: &str, commit: &str, target: &str) -> u64 {
         self.artifact(
             &artifact_name(version, commit, target),
             &[(&archive_name(target), &bytes(target))],
         )
     }
 
-    /// An artifact with these files.
-    fn artifact(&self, name: &str, files: &[(&str, &[u8])]) -> &Self {
-        let folder = self.path().join(name);
-        fs::create_dir_all(&folder).expect("the artifact");
-        for (file, bytes) in files {
-            fs::write(folder.join(file), bytes).expect("a file");
-        }
-        self
+    /// An artifact whose archive holds these files.
+    fn artifact(&self, name: &str, files: &[(&str, &[u8])]) -> u64 {
+        self.state().run.hand_on(name, files)
     }
 
-    fn settings(&self, double: &Double, summary: Option<PathBuf>) -> Settings {
-        let mut settings = double.settings(summary);
-        settings.assets = Some(self.path());
-        settings
+    /// An artifact with this archive.
+    fn artifact_archive(&self, name: &str, archive: Vec<u8>) -> u64 {
+        self.state().run.hand_on_archive(name, archive)
+    }
+
+    /// Changes the entry of the artifact `id` in the listing.
+    fn listed(&self, id: u64, change: impl FnOnce(&mut Value)) {
+        change(self.state().run.entry(id));
     }
 }
 
+/// The read of the releases, the first page.
+const LISTED: &str = "GET releases?per_page=100&page=1";
+
+/// The calls that fetch the artifacts with these numbers: for each, the
+/// redirect of the API and the download from the storage.
+fn fetching(ids: &[u64]) -> Vec<String> {
+    ids.iter()
+        .flat_map(|id| {
+            [
+                format!("GET actions/artifacts/{id}/zip"),
+                format!("GET /storage/{id}"),
+            ]
+        })
+        .collect()
+}
+
 /// The calls of a release of the repository's three archives, as the first
-/// release `1`.
+/// release `1`: the releases read and the artifacts fetched before anything
+/// is written.
 fn attaching() -> Vec<String> {
-    let mut calls = vec![
-        "GET releases?per_page=100&page=1".to_owned(),
+    let mut calls = vec![LISTED.to_owned(), format!("GET {LISTING}")];
+    calls.extend(fetching(&[501, 502, 503]));
+    calls.extend([
+        LISTED.to_owned(),
         "POST git/refs".to_owned(),
         "POST releases".to_owned(),
         "GET releases/1/assets?per_page=100&page=1".to_owned(),
-    ];
+    ]);
     calls.extend(
         TARGETS
             .iter()
@@ -1402,10 +1420,10 @@ fn attaching() -> Vec<String> {
 fn the_archives_are_attached_to_the_draft_before_the_release_is_published() {
     let (git, head) = binary();
     let double = Double::new();
-    let handed = Handed::of("0.0.1", &head);
+    double.all("0.0.1", &head);
     let (_dir, summary) = summary_file();
 
-    let (text, code) = stage(&git, &handed.settings(&double, Some(summary.clone())));
+    let (text, code) = stage(&git, &double.settings(Some(summary.clone())));
 
     assert_eq!(code, 0, "{text}");
     // The order is what an immutable release needs: the draft first, then
@@ -1416,7 +1434,13 @@ fn the_archives_are_attached_to_the_draft_before_the_release_is_published() {
         .map(|target| (archive_name(target), digest(target)))
         .collect();
     assert_eq!(double.assets(1), expected);
-    for (request, target) in double.requests()[4..7].iter().zip(TARGETS) {
+    let uploads: Vec<Request> = double
+        .requests()
+        .into_iter()
+        .filter(|request| request.path.starts_with("/uploads/"))
+        .collect();
+    assert_eq!(uploads.len(), TARGETS.len());
+    for (request, target) in uploads.iter().zip(TARGETS) {
         assert_eq!(request.raw, bytes(target));
         assert_eq!(
             request.content_type.as_deref(),
@@ -1452,103 +1476,158 @@ fn the_archives_are_attached_to_the_draft_before_the_release_is_published() {
 }
 
 #[test]
-fn a_re_run_of_a_run_that_attached_the_archives_changes_nothing() {
+fn the_token_goes_to_the_api_alone_and_the_archive_comes_without_it() {
     let (git, head) = binary();
     let double = Double::new();
-    let handed = Handed::of("0.0.1", &head);
-    let settings = handed.settings(&double, None);
-    let (text, code) = stage(&git, &settings);
-    assert_eq!(code, 0, "{text}");
-    let releases = double.state().releases.clone();
-    let assets = double.state().assets.clone();
-    git.tag("v0.0.1", &head);
-    let written = double.requests().len();
+    double.all("0.0.1", &head);
 
-    let (text, code) = stage(&git, &settings);
+    let (text, code) = stage(&git, &double.settings(None));
 
     assert_eq!(code, 0, "{text}");
-    let calls: Vec<String> = double.calls().split_off(written);
-    assert_eq!(calls, ["GET releases?per_page=100&page=1"]);
-    assert_eq!(double.state().releases, releases);
-    assert_eq!(double.state().assets, assets);
+    let requests = double.requests();
+    let bearer = format!("Bearer {TOKEN}");
+    for id in [501, 502, 503] {
+        let to = |path: &str| {
+            requests
+                .iter()
+                .find(|request| request.path == path)
+                .unwrap_or_else(|| panic!("a call of {path}"))
+                .authorization
+                .clone()
+        };
+        // The first call asks the API, with the token, and follows no
+        // redirect; the second fetches the address it names, without one.
+        assert_eq!(
+            to(&format!("actions/artifacts/{id}/zip")).as_deref(),
+            Some(bearer.as_str())
+        );
+        assert_eq!(to(&format!("/storage/{id}")), None);
+    }
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.path.starts_with("/storage/"))
+            .count(),
+        3
+    );
 }
 
 #[test]
-fn a_re_run_after_the_artifacts_expired_leaves_a_published_release_as_it_is() {
+fn an_archive_is_fetched_from_an_https_address_alone() {
     let (git, head) = binary();
-    let double = Double::new();
-    let handed = Handed::of("0.0.1", &head);
-    let (text, code) = stage(&git, &handed.settings(&double, None));
-    assert_eq!(code, 0, "{text}");
-    let assets = double.state().assets.clone();
-    git.tag("v0.0.1", &head);
-    let written = double.requests().len();
-    // The artifacts are gone: `download-artifact` found none and created no
-    // folder.
-    let mut settings = double.settings(None);
-    settings.assets = Some(handed.path().join("expired"));
+    for (address, refused) in [
+        ("http://storage.example/archive", true),
+        ("ftp://127.0.0.1:9/archive", true),
+        ("https://storage.example/a b", true),
+        ("https://storage.example/a\u{7f}b", true),
+        // An https address is fetched; the double speaks no TLS, so curl
+        // fails on it here, and its message, which can name the signed
+        // address, is left out. Glob characters stay as they are.
+        ("https://127.0.0.1:9/archive?sig=secret", false),
+        ("https://127.0.0.1:9/[1-0]?sig=secret", false),
+    ] {
+        let double = Double::new();
+        double.all("0.0.1", &head);
+        double.state().run.addresses.insert(502, address.to_owned());
 
-    let (text, code) = stage(&git, &settings);
+        let (text, code) = stage(&git, &double.settings(None));
 
-    assert_eq!(code, 0, "{text}");
-    assert!(
-        text.contains(
-            "the repository: the release v0.0.1 is published already and takes no archive.\n"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "the repository: the release v0.0.1 is published already; nothing is changed."
-        ),
-        "{text}"
-    );
-    assert!(!text.contains("::error::"), "{text}");
-    let calls: Vec<String> = double.calls().split_off(written);
-    assert_eq!(calls, [LISTED, LISTED]);
-    assert_eq!(double.state().assets, assets);
+        assert_eq!(code, 1, "{text}");
+        let name = artifact_name("0.0.1", &head, TARGETS[1]);
+        let expected = if refused {
+            format!(
+                "GitHub names an address of the archive of the artifact {name} that is no https \
+                 address, and the stage fetches an archive over https only."
+            )
+        } else {
+            format!(
+                "the archive of the artifact {name} cannot be fetched: curl failed on GET the \
+                 archive of the artifact {name} (exit status: "
+            )
+        };
+        // Nothing listens on port 9, so curl, taking the address as it is,
+        // cannot connect: exit status 7, whatever the version. Read as a
+        // pattern, `[1-0]` would stop curl earlier with another status.
+        assert!(
+            refused
+                || errors(&text).iter().any(|error| error.ends_with(
+                    "(exit status: 7): its own message is left out, since it can name the \
+                     address, which is secret."
+                )),
+            "{address}: {text}"
+        );
+        assert!(!text.contains("sig=secret"), "{text}");
+        assert!(
+            errors(&text)
+                .iter()
+                .any(|error| error.starts_with(&expected)),
+            "{address}: {text}"
+        );
+        assert!(
+            !double.calls().iter().any(|call| call.starts_with("POST")),
+            "{:?}",
+            double.calls()
+        );
+        assert!(!text.contains(address), "the address stays out of the log");
+    }
 }
 
 #[test]
-fn a_re_run_that_has_to_finish_a_draft_needs_the_artifacts() {
+fn a_call_for_an_archive_that_github_refuses_or_does_not_redirect_fails_by_name() {
     let (git, head) = binary();
-    git.tag("v0.0.1", &head);
-    let double = Double::new();
-    let id = double.holds("v0.0.1", true);
-    for target in TARGETS {
-        double.holds_asset(id, &archive_name(target), &bytes(target), "uploaded");
+    let name = artifact_name("0.0.1", &head, TARGETS[0]);
+    let path = "actions/artifacts/501/zip";
+    for (status, body, expected) in [
+        (
+            410,
+            r#"{"message": "Artifact has expired"}"#,
+            format!("GitHub refused GET {path} with 410: Artifact has expired"),
+        ),
+        (
+            200,
+            "{}",
+            format!("GitHub answered GET {path} without a redirect to the archive"),
+        ),
+        // A redirect that names no address.
+        (
+            302,
+            "",
+            format!("GitHub answered GET {path} without a redirect to the archive"),
+        ),
+    ] {
+        let double = Double::new();
+        double.all("0.0.1", &head);
+        double.answer("GET", path, status, body);
+
+        let (text, code) = stage(&git, &double.settings(None));
+
+        assert_eq!(code, 1, "{text}");
+        assert_eq!(
+            errors(&text),
+            [format!(
+                "the archive of the artifact {name} cannot be fetched: {expected}."
+            )],
+            "{text}"
+        );
+        assert!(!double.calls().contains(&"GET /storage/501".to_owned()));
     }
 
-    let (text, code) = stage(&git, &double.settings(None));
-
-    assert_eq!(code, 1, "{text}");
-    assert_eq!(errors(&text).len(), TARGETS.len(), "{text}");
-    assert!(
-        errors(&text)
-            .iter()
-            .all(|error| error.starts_with("the archive for ") && error.contains(" is missing: ")),
-        "{text}"
-    );
-    assert_eq!(double.calls(), [LISTED]);
-}
-
-#[test]
-fn a_refused_hand_over_whose_releases_cannot_be_read_fails_the_stage() {
-    let (git, _) = binary();
+    // The storage refuses the download.
     let double = Double::new();
-    double.answer("GET", "releases?per_page=100&page=1", 502, "Bad gateway\n");
+    double.all("0.0.1", &head);
+    double.answer("GET", "/storage/502", 403, "denied");
 
     let (text, code) = stage(&git, &double.settings(None));
 
     assert_eq!(code, 1, "{text}");
-    assert!(
-        text.ends_with(
-            "::error::GitHub refused GET releases?per_page=100&page=1 with 502: Bad gateway\n"
-        ),
-        "{text}"
+    assert_eq!(
+        errors(&text),
+        [format!(
+            "the archive of the artifact {} cannot be fetched: the storage of the artifacts \
+             answered with 403.",
+            artifact_name("0.0.1", &head, TARGETS[1])
+        )]
     );
-    assert!(errors(&text).is_empty(), "{text}");
-    assert_eq!(double.calls(), [LISTED]);
 }
 
 #[test]
@@ -1568,23 +1647,28 @@ fn a_re_run_keeps_an_archive_of_the_same_digest_and_replaces_any_other() {
     let other = double.holds_asset(id, &archive_name(TARGETS[1]), b"other", "uploaded");
     let broken = double.holds_asset(id, &archive_name(TARGETS[2]), &bytes(TARGETS[2]), "starter");
     double.holds_asset(id, "notes.txt", b"notes", "uploaded");
-    let handed = Handed::of("0.0.1", &head);
+    double.all("0.0.1", &head);
 
-    let (text, code) = stage(&git, &handed.settings(&double, None));
+    let (text, code) = stage(&git, &double.settings(None));
 
     assert_eq!(code, 0, "{text}");
     assert_eq!(
         double.calls(),
         [
-            "GET releases?per_page=100&page=1".to_owned(),
-            format!("GET releases/{id}/assets?per_page=100&page=1"),
-            format!("DELETE releases/assets/{other}"),
-            format!("POST {}", upload(id, &archive_name(TARGETS[1]))),
-            format!("DELETE releases/assets/{broken}"),
-            format!("POST {}", upload(id, &archive_name(TARGETS[2]))),
-            format!("PATCH releases/{id}"),
-            format!("GET releases/{id}"),
+            [LISTED.to_owned(), format!("GET {LISTING}")].as_slice(),
+            &fetching(&[501, 502, 503]),
+            &[
+                LISTED.to_owned(),
+                format!("GET releases/{id}/assets?per_page=100&page=1"),
+                format!("DELETE releases/assets/{other}"),
+                format!("POST {}", upload(id, &archive_name(TARGETS[1]))),
+                format!("DELETE releases/assets/{broken}"),
+                format!("POST {}", upload(id, &archive_name(TARGETS[2]))),
+                format!("PATCH releases/{id}"),
+                format!("GET releases/{id}"),
+            ],
         ]
+        .concat()
     );
     let mut expected: Vec<(String, String)> = vec![
         (archive_name(TARGETS[0]), digest(TARGETS[0])),
@@ -1623,20 +1707,25 @@ fn the_assets_of_a_draft_on_a_later_page_are_found() {
     for target in TARGETS {
         double.holds_asset(id, &archive_name(target), &bytes(target), "uploaded");
     }
-    let handed = Handed::of("0.0.1", &head);
+    double.all("0.0.1", &head);
 
-    let (text, code) = stage(&git, &handed.settings(&double, None));
+    let (text, code) = stage(&git, &double.settings(None));
 
     assert_eq!(code, 0, "{text}");
     assert_eq!(
         double.calls(),
         [
-            "GET releases?per_page=100&page=1".to_owned(),
-            format!("GET releases/{id}/assets?per_page=100&page=1"),
-            format!("GET releases/{id}/assets?per_page=100&page=2"),
-            format!("PATCH releases/{id}"),
-            format!("GET releases/{id}"),
+            [LISTED.to_owned(), format!("GET {LISTING}")].as_slice(),
+            &fetching(&[501, 502, 503]),
+            &[
+                LISTED.to_owned(),
+                format!("GET releases/{id}/assets?per_page=100&page=1"),
+                format!("GET releases/{id}/assets?per_page=100&page=2"),
+                format!("PATCH releases/{id}"),
+                format!("GET releases/{id}"),
+            ],
         ]
+        .concat()
     );
 }
 
@@ -1651,9 +1740,9 @@ fn an_upload_that_fails_half_way_publishes_nothing() {
         500,
         &json!({ "message": "Broken" }).to_string(),
     );
-    let handed = Handed::of("0.0.1", &head);
+    double.all("0.0.1", &head);
 
-    let (text, code) = stage(&git, &handed.settings(&double, None));
+    let (text, code) = stage(&git, &double.settings(None));
 
     assert_eq!(code, 1, "{text}");
     let address = &double.address;
@@ -1697,9 +1786,9 @@ fn an_upload_github_does_not_hold_as_it_was_sent_fails_the_stage() {
         let (git, head) = binary();
         let double = Double::new();
         double.answer("POST", &upload(1, &name), 201, &answer.to_string());
-        let handed = Handed::of("0.0.1", &head);
+        double.all("0.0.1", &head);
 
-        let (text, code) = stage(&git, &handed.settings(&double, None));
+        let (text, code) = stage(&git, &double.settings(None));
 
         assert_eq!(code, 1, "{text}");
         assert!(
@@ -1737,9 +1826,9 @@ fn an_answer_about_assets_without_what_the_call_needs_fails_the_stage() {
         let (git, head) = binary();
         let double = Double::new();
         double.answer("GET", path, 200, answer);
-        let handed = Handed::of("0.0.1", &head);
+        double.all("0.0.1", &head);
 
-        let (text, code) = stage(&git, &handed.settings(&double, None));
+        let (text, code) = stage(&git, &double.settings(None));
 
         assert_eq!(code, 1, "{text}");
         assert!(
@@ -1752,9 +1841,9 @@ fn an_answer_about_assets_without_what_the_call_needs_fails_the_stage() {
     let double = Double::new();
     let upload = upload(1, &archive_name(TARGETS[0]));
     double.answer("POST", &upload, 201, "{}");
-    let handed = Handed::of("0.0.1", &head);
+    double.all("0.0.1", &head);
 
-    let (text, code) = stage(&git, &handed.settings(&double, None));
+    let (text, code) = stage(&git, &double.settings(None));
 
     assert_eq!(code, 1, "{text}");
     let address = &double.address;
@@ -1777,9 +1866,9 @@ fn a_refused_list_of_assets_fails_the_stage_before_anything_is_published() {
         500,
         &json!({ "message": "Broken" }).to_string(),
     );
-    let handed = Handed::of("0.0.1", &head);
+    double.all("0.0.1", &head);
 
-    let (text, code) = stage(&git, &handed.settings(&double, None));
+    let (text, code) = stage(&git, &double.settings(None));
 
     assert_eq!(code, 1, "{text}");
     assert!(
@@ -1805,9 +1894,9 @@ fn a_refused_deletion_fails_the_stage() {
         403,
         &json!({ "message": "No" }).to_string(),
     );
-    let handed = Handed::of("0.0.1", &head);
+    double.all("0.0.1", &head);
 
-    let (text, code) = stage(&git, &handed.settings(&double, None));
+    let (text, code) = stage(&git, &double.settings(None));
 
     assert_eq!(code, 1, "{text}");
     assert!(
@@ -1818,19 +1907,443 @@ fn a_refused_deletion_fails_the_stage() {
     );
 }
 
-/// The one call a stage whose archives are refused makes: the list of
-/// releases, a read.
-const LISTED: &str = "GET releases?per_page=100&page=1";
+/// The stage on the repository's three artifacts with a curl that is this
+/// script around the real one: `listing`, `zip` and `storage` run for the
+/// listing, the first and the second call of a download, before the real
+/// curl, which every other call goes to. The first error, without the unit.
+fn with_curl_around(listing: &str, zip: &str, storage: &str) -> (String, String) {
+    let (git, head) = binary();
+    let double = Double::new();
+    double.all("0.0.1", &head);
+    let real =
+        find::search("curl", &std::env::var_os("PATH").unwrap_or_default(), false).expect("a curl");
+    let bin = tempfile::tempdir().expect("a directory");
+    let script = format!(
+        "#!/bin/sh\nconfig=$(cat)\ncase \"$config\" in\n  *'/artifacts?per_page'*) {listing} ;;\n  \
+         *'/zip\"'*) {zip} ;;\n  *'/storage/'*) {storage} ;;\nesac\nprintf '%s\\n' \"$config\" | \
+         {} --disable --config -\n",
+        real.display()
+    );
+    executable(&bin.path().join("curl"), &script);
+    let mut settings = double.settings(None);
+    bin.path()
+        .as_os_str()
+        .clone_into(&mut settings.github.search_path);
+
+    let (text, code) = stage(&git, &settings);
+
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        !double.calls().iter().any(|call| call.starts_with("POST")),
+        "{:?}",
+        double.calls()
+    );
+    let errors = errors(&text);
+    assert!(!errors.is_empty(), "{text}");
+    (errors[0].clone(), artifact_name("0.0.1", &head, TARGETS[0]))
+}
+
+#[test]
+fn a_curl_that_fails_vanishes_or_answers_without_a_status_in_a_download_fails_by_name() {
+    let (error, name) = with_curl_around(":", "exit 7", ":");
+    assert!(
+        error.starts_with(&format!(
+            "the archive of the artifact {name} cannot be fetched: curl failed on GET \
+             actions/artifacts/501/zip ("
+        )),
+        "{error}"
+    );
+
+    let (error, name) = with_curl_around(":", "printf 'no status'; exit 0", ":");
+    assert_eq!(
+        error,
+        format!(
+            "the archive of the artifact {name} cannot be fetched: GitHub answered GET \
+             actions/artifacts/501/zip without a status."
+        )
+    );
+
+    // curl is gone after the listing, and after the first call.
+    let vanish = "printf '%s\\n' \"$config\" | REAL --disable --config -; rm -f \"$0\"; exit 0";
+    let real =
+        find::search("curl", &std::env::var_os("PATH").unwrap_or_default(), false).expect("a curl");
+    let vanish = vanish.replace("REAL", &real.display().to_string());
+    let (error, name) = with_curl_around(&vanish, ":", ":");
+    assert_eq!(
+        error,
+        format!(
+            "the archive of the artifact {name} cannot be fetched: there is no curl on the PATH \
+             to call GitHub with."
+        )
+    );
+    let (error, name) = with_curl_around(":", &vanish, ":");
+    assert_eq!(
+        error,
+        format!(
+            "the archive of the artifact {name} cannot be fetched: there is no curl on the PATH \
+             to call The storage of the artifacts with."
+        )
+    );
+
+    // A status that is no text.
+    let (error, name) = with_curl_around(":", ":", "printf 'x\\n\\377\\376'; exit 0");
+    assert_eq!(
+        error,
+        format!(
+            "the archive of the artifact {name} cannot be fetched: The storage of the artifacts \
+             answered GET the archive of the artifact {name} without a status."
+        )
+    );
+}
+
+#[test]
+fn a_release_that_is_not_published_any_more_when_the_stage_writes_stops_it() {
+    let (git, head) = binary();
+    git.tag("v0.0.1", &head);
+    let double = Double::new();
+    double.holds("v0.0.1", false);
+    // Between the decision and the write phase, the release is deleted.
+    double.state().then = Some(Vec::new());
+
+    let (text, code) = stage(&git, &double.settings(None));
+
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(
+            "the repository: the release v0.0.1 is published already and takes no archive.\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "::error::the repository: the release v0.0.1 was published when the stage decided \
+             what its publish targets take, and is not published now, so it would be published \
+             without them. Nothing is written; a re-run decides again.\n"
+        ),
+        "{text}"
+    );
+    assert_eq!(double.calls(), [LISTED, LISTED]);
+}
+
+#[test]
+fn a_re_run_of_a_run_that_attached_the_archives_changes_nothing() {
+    let (git, head) = binary();
+    let double = Double::new();
+    double.all("0.0.1", &head);
+    let settings = double.settings(None);
+    let (text, code) = stage(&git, &settings);
+    assert_eq!(code, 0, "{text}");
+    let releases = double.state().releases.clone();
+    let assets = double.state().assets.clone();
+    git.tag("v0.0.1", &head);
+    let written = double.requests().len();
+
+    let (text, code) = stage(&git, &settings);
+
+    assert_eq!(code, 0, "{text}");
+    // A published release takes no archive: nothing of the artifacts is
+    // asked for.
+    let calls: Vec<String> = double.calls().split_off(written);
+    assert_eq!(calls, [LISTED, LISTED]);
+    assert_eq!(double.state().releases, releases);
+    assert_eq!(double.state().assets, assets);
+}
+
+#[test]
+fn a_re_run_after_the_artifacts_expired_leaves_a_published_release_as_it_is() {
+    let (git, head) = binary();
+    let double = Double::new();
+    double.all("0.0.1", &head);
+    let (text, code) = stage(&git, &double.settings(None));
+    assert_eq!(code, 0, "{text}");
+    let assets = double.state().assets.clone();
+    git.tag("v0.0.1", &head);
+    let written = double.requests().len();
+    // The artifacts expired, and the listing cannot even be read.
+    for id in [501, 502, 503] {
+        double.listed(id, |entry| entry["expired"] = json!(true));
+    }
+    double.answer("GET", LISTING, 500, "down");
+
+    let (text, code) = stage(&git, &double.settings(None));
+
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains(
+            "the repository: the release v0.0.1 is published already and takes no archive.\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "the repository: the release v0.0.1 is published already; nothing is changed."
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("::error::"), "{text}");
+    let calls: Vec<String> = double.calls().split_off(written);
+    assert_eq!(calls, [LISTED, LISTED]);
+    assert_eq!(double.state().assets, assets);
+}
+
+#[test]
+fn a_re_run_that_has_to_finish_a_draft_needs_the_artifacts() {
+    let (git, head) = binary();
+    git.tag("v0.0.1", &head);
+    let double = Double::new();
+    let id = double.holds("v0.0.1", true);
+    for target in TARGETS {
+        double.holds_asset(id, &archive_name(target), &bytes(target), "uploaded");
+    }
+    double.all("0.0.1", &head);
+    for id in [501, 502, 503] {
+        double.listed(id, |entry| entry["expired"] = json!(true));
+    }
+
+    let (text, code) = stage(&git, &double.settings(None));
+
+    assert_eq!(code, 1, "{text}");
+    let expired: Vec<String> = TARGETS
+        .iter()
+        .map(|target| {
+            format!(
+                "the archive for {target} is missing: the artifact {} expired.",
+                artifact_name("0.0.1", &head, target)
+            )
+        })
+        .collect();
+    assert_eq!(errors(&text), expired);
+    assert_eq!(
+        double.calls(),
+        [LISTED.to_owned(), format!("GET {LISTING}")]
+    );
+}
+
+#[test]
+fn releases_that_cannot_be_read_before_the_archives_fail_the_stage() {
+    let (git, _) = binary();
+    let double = Double::new();
+    double.answer("GET", "releases?per_page=100&page=1", 502, "Bad gateway\n");
+
+    let (text, code) = stage(&git, &double.settings(None));
+
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.ends_with(
+            "::error::GitHub refused GET releases?per_page=100&page=1 with 502: Bad gateway\n"
+        ),
+        "{text}"
+    );
+    assert!(errors(&text).is_empty(), "{text}");
+    assert_eq!(double.calls(), [LISTED]);
+}
+
+#[test]
+fn a_listing_that_cannot_be_read_fails_the_stage_before_anything_is_written() {
+    let (git, head) = binary();
+    for (status, answer, expected) in [
+        (
+            500,
+            r#"{"message": "Broken"}"#,
+            format!("GitHub refused GET {LISTING} with 500: Broken"),
+        ),
+        (
+            200,
+            "{}",
+            format!("GitHub answered GET {LISTING} without `artifacts`"),
+        ),
+        (
+            200,
+            r#"{"artifacts": [{"id": 1, "name": "x", "expired": false}]}"#,
+            format!("GitHub answered GET {LISTING} without `size_in_bytes`"),
+        ),
+        (
+            200,
+            r#"{"artifacts": [{"id": 1, "name": "x", "size_in_bytes": 1}]}"#,
+            format!("GitHub answered GET {LISTING} without `expired`"),
+        ),
+        (
+            200,
+            r#"{"artifacts": [{"name": "x"}]}"#,
+            format!("GitHub answered GET {LISTING} without the number of an artifact"),
+        ),
+        (
+            200,
+            r#"{"artifacts": [{"id": 1}]}"#,
+            format!("GitHub answered GET {LISTING} without `name`"),
+        ),
+    ] {
+        let double = Double::new();
+        double.all("0.0.1", &head);
+        double.answer("GET", LISTING, status, answer);
+
+        let (text, code) = stage(&git, &double.settings(None));
+
+        assert_eq!(code, 1, "{text}");
+        assert!(
+            text.ends_with(&format!(
+                "::error::the artifacts of the run {RUN} cannot be listed: {expected}\n"
+            )),
+            "{text}"
+        );
+        assert_eq!(
+            double.calls(),
+            [LISTED.to_owned(), format!("GET {LISTING}")]
+        );
+    }
+}
+
+#[test]
+fn a_listing_over_more_than_one_page_is_read_whole() {
+    let (git, head) = binary();
+    let double = Double::new();
+    for n in 0..120 {
+        double.artifact(&format!("other-{n}"), &[("x", b"x")]);
+    }
+    double.all("0.0.1", &head);
+
+    let (text, code) = stage(&git, &double.settings(None));
+
+    assert_eq!(code, 0, "{text}");
+    let calls = double.calls();
+    assert_eq!(
+        calls[..3],
+        [
+            LISTED.to_owned(),
+            format!("GET {LISTING}"),
+            format!("GET {}", LISTING.replace("&page=1", "&page=2")),
+        ]
+    );
+    assert_eq!(calls[3..9], fetching(&[621, 622, 623]));
+}
+
+#[test]
+fn of_two_artifacts_of_one_name_the_newer_is_taken() {
+    let (git, head) = binary();
+    let double = Double::new();
+    // An earlier attempt of the job handed on other bytes under the same
+    // name.
+    let name = artifact_name("0.0.1", &head, TARGETS[0]);
+    double.artifact(&name, &[(&archive_name(TARGETS[0]), b"the older archive")]);
+    double.all("0.0.1", &head);
+
+    let (text, code) = stage(&git, &double.settings(None));
+
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(
+        double.assets(1)[0],
+        (archive_name(TARGETS[0]), digest(TARGETS[0]))
+    );
+    let calls = double.calls();
+    assert!(
+        !calls.contains(&"GET actions/artifacts/501/zip".to_owned()),
+        "{calls:?}"
+    );
+    assert_eq!(calls[2..8], fetching(&[502, 503, 504]));
+}
+
+/// A case of an archive against its listing: what changes in the listing,
+/// what the storage serves instead of the archive, the error, and whether
+/// the archive is fetched.
+type Case = (Box<dyn Fn(&mut Value)>, Option<Vec<u8>>, String, bool);
+
+#[test]
+fn an_archive_without_the_digest_or_the_size_of_its_listing_fails_by_name() {
+    let (git, head) = binary();
+    let name = artifact_name("0.0.1", &head, TARGETS[1]);
+    let label = format!("the archive of the artifact {name}");
+    let archive = zipped(&[(&archive_name(TARGETS[1]), &bytes(TARGETS[1]))]);
+    let size = archive.len();
+    let cases: [Case; 6] = [
+        (
+            Box::new(|entry| entry["digest"] = Value::Null),
+            None,
+            format!(
+                "the listing names no digest of the artifact {name}, and the stage takes no \
+                 archive it cannot check"
+            ),
+            false,
+        ),
+        (
+            Box::new(|entry| entry["digest"] = json!("sha1:0123")),
+            None,
+            format!(
+                "the listing names the digest \"sha1:0123\" of the artifact {name}, which is no \
+                 SHA-256"
+            ),
+            false,
+        ),
+        (
+            Box::new(|entry| entry["digest"] = json!(format!("sha256:{}", "g".repeat(64)))),
+            None,
+            format!(
+                "the listing names the digest \"sha256:{}\" of the artifact {name}, which is no \
+                 SHA-256",
+                "g".repeat(64)
+            ),
+            false,
+        ),
+        (
+            // Capitals are hexadecimal digits as well.
+            Box::new(|entry| entry["digest"] = json!(format!("sha256:{}", "AB".repeat(32)))),
+            None,
+            format!(
+                "{label} has the SHA-256 {}, and the listing names {}",
+                sha256(&archive),
+                "ab".repeat(32)
+            ),
+            true,
+        ),
+        // The storage serves more than the listing says, and curl stops.
+        (
+            Box::new(|_| {}),
+            Some({
+                let mut more = archive.clone();
+                more.extend_from_slice(b"and more");
+                more
+            }),
+            format!("{label} is larger than the {size} bytes the listing names"),
+            true,
+        ),
+        (
+            Box::new(|_| {}),
+            Some(archive[..size - 1].to_vec()),
+            format!(
+                "{label} is {} bytes, and the listing names {size}",
+                size - 1
+            ),
+            true,
+        ),
+    ];
+    for (change, served, expected, fetched) in cases {
+        let double = Double::new();
+        double.all("0.0.1", &head);
+        double.listed(502, change);
+        if let Some(served) = served {
+            double.state().run.served.insert(502, served);
+        }
+
+        let (text, code) = stage(&git, &double.settings(None));
+
+        assert_eq!(code, 1, "{text}");
+        assert_eq!(errors(&text), [format!("{expected}.")], "{text}");
+        assert_eq!(
+            double.calls().contains(&"GET /storage/502".to_owned()),
+            fetched,
+            "{expected}"
+        );
+        assert!(!double.calls().iter().any(|call| call.starts_with("POST")));
+    }
+}
 
 /// The stage on [`binary`] with these artifacts: its log, its exit code, and
 /// the calls it made.
-fn checked(handed: impl FnOnce(&str, &Handed)) -> (String, u8, Vec<String>) {
+fn checked(hand_on: impl FnOnce(&str, &Double)) -> (String, u8, Vec<String>) {
     let (git, head) = binary();
     let double = Double::new();
-    let artifacts = Handed::new();
-    handed(&head, &artifacts);
+    hand_on(&head, &double);
     let (_dir, summary) = summary_file();
-    let (text, code) = stage(&git, &artifacts.settings(&double, Some(summary.clone())));
+    let (text, code) = stage(&git, &double.settings(Some(summary.clone())));
     let written = fs::read_to_string(&summary).expect("the summary");
     assert!(!written.contains("Published"), "{written}");
     assert!(
@@ -1851,95 +2364,64 @@ fn errors(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The calls of a stage that refuses the artifacts by their names: the
+/// releases and the listing, both read, and nothing fetched.
+fn named() -> Vec<String> {
+    vec![LISTED.to_owned(), format!("GET {LISTING}")]
+}
+
 #[test]
 fn a_missing_target_fails_by_name_and_nothing_is_written() {
-    let (text, code, calls) = checked(|head, handed| {
-        handed.archive("0.0.1", head, TARGETS[0]);
-        handed.archive("0.0.1", head, TARGETS[2]);
+    let mut commit = String::new();
+    let (text, code, calls) = checked(|head, double| {
+        commit = head.to_owned();
+        double.archive("0.0.1", head, TARGETS[0]);
+        double.archive("0.0.1", head, TARGETS[2]);
     });
 
     assert_eq!(code, 1, "{text}");
-    assert_eq!(calls, [LISTED]);
-    let head = text
-        .split("executable-.@0.0.1@")
-        .nth(1)
-        .and_then(|rest| rest.split('@').next())
-        .expect("the commit in the message")
-        .to_owned();
+    assert_eq!(calls, named());
     assert_eq!(
         errors(&text),
         [format!(
             "the archive for {} is missing: the run's builds handed on no artifact {}.",
             TARGETS[1],
-            artifact_name("0.0.1", &head, TARGETS[1])
+            artifact_name("0.0.1", &commit, TARGETS[1])
         )]
     );
 }
 
 #[test]
 fn without_artifacts_every_target_is_missing() {
-    let (git, head) = binary();
-    let double = Double::new();
-    for settings in [
-        double.settings(None),
-        Handed::new().settings(&double, None),
-        {
-            let mut settings = double.settings(None);
-            settings.assets = Some(PathBuf::from("/nonexistent/artifacts"));
-            settings
-        },
-    ] {
-        let (text, code) = stage(&git, &settings);
-
-        assert_eq!(code, 1, "{text}");
-        let missing: Vec<String> = TARGETS
-            .iter()
-            .map(|target| {
-                format!(
-                    "the archive for {target} is missing: the run's builds handed on no artifact \
-                     {}.",
-                    artifact_name("0.0.1", &head, target)
-                )
-            })
-            .collect();
-        assert_eq!(errors(&text), missing);
-    }
-    assert_eq!(double.calls(), [LISTED; 3]);
-}
-
-#[test]
-fn a_folder_of_artifacts_that_cannot_be_read_fails_by_name() {
-    let (git, _) = binary();
-    let double = Double::new();
-    let file = tempfile::NamedTempFile::new().expect("a file");
-    let mut settings = double.settings(None);
-    settings.assets = Some(file.path().to_owned());
-
-    let (text, code) = stage(&git, &settings);
+    let mut commit = String::new();
+    let (text, code, calls) = checked(|head, _| commit = head.to_owned());
 
     assert_eq!(code, 1, "{text}");
-    assert!(
-        errors(&text)[0].starts_with(&format!(
-            "the artifacts of the run's builds cannot be read from {}: ",
-            file.path().display()
-        )),
-        "{text}"
-    );
-    assert_eq!(double.calls(), [LISTED]);
+    let missing: Vec<String> = TARGETS
+        .iter()
+        .map(|target| {
+            format!(
+                "the archive for {target} is missing: the run's builds handed on no artifact {}.",
+                artifact_name("0.0.1", &commit, target)
+            )
+        })
+        .collect();
+    assert_eq!(errors(&text), missing);
+    assert_eq!(calls, named());
 }
 
 #[test]
 fn an_archive_of_another_version_or_commit_fails_by_name() {
     let mut commit = String::new();
-    let (text, code, calls) = checked(|head, handed| {
+    let (text, code, calls) = checked(|head, double| {
         commit = head.to_owned();
-        handed.all("0.0.1", head);
-        handed.archive("0.0.2", head, TARGETS[0]);
-        handed.archive("0.0.1", &"0".repeat(40), TARGETS[1]);
+        double.all("0.0.1", head);
+        double.archive("0.0.2", head, TARGETS[0]);
+        double.archive("0.0.1", &"0".repeat(40), TARGETS[1]);
     });
 
     assert_eq!(code, 1, "{text}");
-    assert_eq!(calls, [LISTED]);
+    assert_eq!(calls, named());
     let zero = "0".repeat(40);
     assert_eq!(
         errors(&text),
@@ -1959,10 +2441,10 @@ fn an_archive_of_another_version_or_commit_fails_by_name() {
 #[test]
 fn an_artifact_for_a_target_the_build_does_not_list_fails_by_name() {
     let mut commit = String::new();
-    let (text, code, _) = checked(|head, handed| {
+    let (text, code, _) = checked(|head, double| {
         commit = head.to_owned();
-        handed.all("0.0.1", head);
-        handed.archive("0.0.1", head, "riscv64gc-unknown-linux-gnu");
+        double.all("0.0.1", head);
+        double.archive("0.0.1", head, "riscv64gc-unknown-linux-gnu");
     });
 
     assert_eq!(code, 1, "{text}");
@@ -1978,9 +2460,9 @@ fn an_artifact_for_a_target_the_build_does_not_list_fails_by_name() {
 
 #[test]
 fn an_artifact_whose_name_does_not_read_fails_by_name() {
-    let (text, code, _) = checked(|head, handed| {
-        handed.all("0.0.1", head);
-        handed.artifact("executable-.@0.0.1", &[("a.tar.gz", b"x")]);
+    let (text, code, _) = checked(|head, double| {
+        double.all("0.0.1", head);
+        double.artifact("executable-.@0.0.1", &[("a.tar.gz", b"x")]);
     });
 
     assert_eq!(code, 1, "{text}");
@@ -1995,35 +2477,13 @@ fn an_artifact_whose_name_does_not_read_fails_by_name() {
 
 #[test]
 fn a_duplicate_archive_fails_by_name() {
-    let mut commit = String::new();
-    let (text, code, calls) = checked(|head, handed| {
-        commit = head.to_owned();
-        handed.all("0.0.1", head);
-        // A second archive beside the first in the artifact of one target.
-        handed.artifact(
-            &artifact_name("0.0.1", head, TARGETS[2]),
-            &[("app-copy-x86_64-unknown-linux-musl.tar.gz", b"again")],
-        );
-    });
-
-    assert_eq!(code, 1, "{text}");
-    assert_eq!(calls, [LISTED]);
-    assert_eq!(
-        errors(&text),
-        [format!(
-            "the artifact {} holds 2 entries, and an artifact of a build is a folder that holds \
-             exactly one file, the archive.",
-            artifact_name("0.0.1", &commit, TARGETS[2])
-        )]
-    );
-
     // Two artifacts whose archives would carry the same name on the release.
     let both = "app-aarch64-apple-darwin.-x86_64-apple-darwin.tar.gz";
-    let (text, code, _) = checked(|head, handed| {
-        handed.archive("0.0.1", head, TARGETS[2]);
+    let (text, code, calls) = checked(|head, double| {
         for target in &TARGETS[..2] {
-            handed.artifact(&artifact_name("0.0.1", head, target), &[(both, b"x")]);
+            double.artifact(&artifact_name("0.0.1", head, target), &[(both, b"x")]);
         }
+        double.archive("0.0.1", head, TARGETS[2]);
     });
 
     assert_eq!(code, 1, "{text}");
@@ -2033,61 +2493,227 @@ fn a_duplicate_archive_fails_by_name() {
             "two artifacts hold an archive named {both}, and a release takes one file of a name."
         )]
     );
-}
-
-#[test]
-fn an_artifact_that_is_no_folder_of_one_archive_fails_by_name() {
-    let mut commit = String::new();
-    let (text, code, _) = checked(|head, handed| {
-        commit = head.to_owned();
-        handed.archive("0.0.1", head, TARGETS[0]);
-        // A file where the artifact belongs.
-        fs::write(
-            handed.path().join(artifact_name("0.0.1", head, TARGETS[1])),
-            b"x",
-        )
-        .expect("a file");
-        // A folder in the artifact instead of the archive.
-        let artifact = handed.path().join(artifact_name("0.0.1", head, TARGETS[2]));
-        fs::create_dir_all(artifact.join("inside")).expect("a folder");
-    });
-
-    assert_eq!(code, 1, "{text}");
-    let artifact = |target| artifact_name("0.0.1", &commit, target);
-    let errors = errors(&text);
-    assert_eq!(
-        errors[0],
-        format!(
-            "the artifact {} is no folder, and an artifact of a build is a folder that holds \
-             exactly one file, the archive.",
-            artifact(TARGETS[1])
-        )
-    );
     assert!(
-        errors[1].starts_with(&format!("the artifact {} holds ", artifact(TARGETS[2])))
-            && errors[1].ends_with(
-                "inside, which is no plain file, and an artifact of a build is a folder that \
-                 holds exactly one file, the archive."
-            ),
-        "{errors:?}"
+        !calls.iter().any(|call| call.starts_with("POST")),
+        "{calls:?}"
     );
-    assert_eq!(errors.len(), 2, "{errors:?}");
+}
+
+/// The error of a stage whose third artifact has this archive, the other two
+/// as built.
+fn third(archive: Vec<u8>, case: &str) -> (String, String) {
+    let mut name = String::new();
+    let (text, code, calls) = checked(|head, double| {
+        double.archive("0.0.1", head, TARGETS[0]);
+        double.archive("0.0.1", head, TARGETS[1]);
+        name = artifact_name("0.0.1", head, TARGETS[2]);
+        double.artifact_archive(&name, archive);
+    });
+    assert_eq!(code, 1, "{case}: {text}");
+    assert!(
+        !calls.iter().any(|call| call.starts_with("POST")),
+        "{calls:?}"
+    );
+    let errors = errors(&text);
+    assert_eq!(errors.len(), 1, "{case}: {text}");
+    (errors[0].clone(), name)
+}
+
+/// The ZIP archive `archive` with every `from` in it, in the headers and the
+/// names, replaced by `to`, of the same length.
+fn patched(mut archive: Vec<u8>, from: &[u8], to: &[u8]) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let mut at = 0;
+    let mut found = false;
+    while let Some(offset) = archive[at..]
+        .windows(from.len())
+        .position(|window| window == from)
+    {
+        let start = at + offset;
+        archive[start..start + from.len()].copy_from_slice(to);
+        at = start + from.len();
+        found = true;
+    }
+    assert!(found, "{from:?} in the archive");
+    archive
 }
 
 #[test]
-fn an_archive_that_is_a_link_fails_by_name() {
-    let (text, code, _) = checked(|head, handed| {
-        handed.archive("0.0.1", head, TARGETS[0]);
-        handed.archive("0.0.1", head, TARGETS[1]);
-        let artifact = handed.path().join(artifact_name("0.0.1", head, TARGETS[2]));
-        fs::create_dir_all(&artifact).expect("the artifact");
-        std::os::unix::fs::symlink("/etc/hosts", artifact.join(archive_name(TARGETS[2])))
+fn an_archive_that_is_not_one_plain_file_at_its_top_fails_by_name() {
+    let file = archive_name(TARGETS[2]);
+    let content = bytes(TARGETS[2]);
+    let link = zip_with(|writer| {
+        writer
+            .add_symlink(file.as_str(), "/etc/hosts", support::artifacts::stored())
             .expect("a link");
     });
+    let folder = zip_with(|writer| {
+        writer
+            .add_directory("inside/", support::artifacts::stored())
+            .expect("a folder");
+    });
+    // A named pipe, as the Unix mode in the central directory says.
+    let mut fifo = zipped(&[(&file, &content)]);
+    let central = fifo
+        .windows(4)
+        .position(|window| window == b"PK\x01\x02")
+        .expect("the central directory");
+    fifo[central + 38..central + 42].copy_from_slice(&(0o010_644_u32 << 16).to_le_bytes());
+    for (archive, what) in [
+        (zipped(&[]), "0 entries".to_owned()),
+        (
+            zipped(&[(&file, &content), ("README.md", b"x")]),
+            "2 entries".to_owned(),
+        ),
+        // Two entries of one name, which the archive counts as one.
+        (
+            patched(
+                zipped(&[(&file, &content), (&file.to_uppercase(), b"other")]),
+                file.to_uppercase().as_bytes(),
+                file.as_bytes(),
+            ),
+            "several entries of one name".to_owned(),
+        ),
+        (folder, "the folder \"inside/\"".to_owned()),
+        (link, format!("{file:?}, which is no plain file")),
+        (fifo, format!("{file:?}, which is no plain file")),
+        (
+            zipped(&[(&format!("bin/{file}"), &content)]),
+            format!("\"bin/{file}\", whose name is a path"),
+        ),
+        (
+            zipped(&[(&format!("..\\{file}"), &content)]),
+            format!("\"..\\\\{file}\", whose name is a path"),
+        ),
+        (
+            zipped(&[("..", &content)]),
+            "\"..\", whose name is a path".to_owned(),
+        ),
+        (
+            zipped(&[(".", &content)]),
+            "\".\", whose name is a path".to_owned(),
+        ),
+        (
+            zipped(&[("app\u{7}-x86_64-unknown-linux-musl.tar.gz", &content)]),
+            "\"app\\u{7}-x86_64-unknown-linux-musl.tar.gz\", whose name is no text without \
+             control characters"
+                .to_owned(),
+        ),
+        (
+            zipped(&[("", &content)]),
+            "\"\", whose name is no text without control characters".to_owned(),
+        ),
+        (
+            patched(
+                zipped(&[("a\u{e9}.tar.gz", &content)]),
+                "\u{e9}".as_bytes(),
+                b"\xff\xfe",
+            ),
+            "\"a\u{fffd}\u{fffd}.tar.gz\", whose name is no UTF-8".to_owned(),
+        ),
+    ] {
+        let (error, name) = third(archive, &what);
+        assert_eq!(
+            error,
+            format!(
+                "the archive of the artifact {name} holds {what}, and the archive of an artifact \
+                 holds exactly one plain file at its top."
+            )
+        );
+    }
+}
+
+#[test]
+fn an_archive_that_does_not_read_as_zip_fails_by_name() {
+    let content = bytes(TARGETS[2]);
+    let file = archive_name(TARGETS[2]);
+    // The stored bytes changed after the checksum of the entry was taken.
+    let broken = patched(
+        zipped(&[(&file, &content)]),
+        b"the archive for",
+        b"THE ARCHIVE FOR",
+    );
+    // A compression the tool cannot read, method 12, bzip2, and an entry
+    // that is encrypted, both in the local header and in the central
+    // directory.
+    let header = |at: [usize; 2], value: u16| {
+        let mut archive = zipped(&[(&file, &content)]);
+        let central = archive
+            .windows(4)
+            .position(|window| window == b"PK\x01\x02")
+            .expect("the central directory");
+        for offset in [at[0], central + at[1]] {
+            archive[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        archive
+    };
+    for (archive, what) in [
+        (b"no zip at all".to_vec(), "does not read as ZIP: "),
+        (broken, "cannot be unpacked: "),
+        (header([8, 10], 12), "cannot be unpacked: "),
+        (header([6, 8], 0x0801), "does not read as ZIP: "),
+    ] {
+        let (error, name) = third(archive, what);
+        assert!(
+            error.starts_with(&format!("the archive of the artifact {name} {what}")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn an_archive_that_unpacks_to_more_than_it_declares_fails_by_name() {
+    let content = bytes(TARGETS[2]);
+    let file = archive_name(TARGETS[2]);
+    let archive = zip_with(|writer| {
+        writer
+            .start_file(
+                file.as_str(),
+                support::artifacts::stored().compression_method(zip::CompressionMethod::Deflated),
+            )
+            .expect("an entry");
+        writer.write_all(&content).expect("its bytes");
+    });
+    // The size the entry declares, in the central directory, made smaller.
+    let size = u32::try_from(content.len()).expect("small").to_le_bytes();
+    let central = archive
+        .windows(4)
+        .position(|window| window == b"PK\x01\x02")
+        .expect("the central directory");
+    let mut lying = archive.clone();
+    assert_eq!(lying[central + 24..central + 28], size);
+    lying[central + 24..central + 28].copy_from_slice(&3_u32.to_le_bytes());
+
+    let (error, name) = third(lying, "a lying size");
+
+    // The reader of the archive stops at what the entry declares.
+    assert_eq!(
+        error,
+        format!(
+            "the archive of the artifact {name} cannot be unpacked: File is larger than its \
+             declared uncompressed size."
+        )
+    );
+}
+
+#[test]
+fn a_folder_for_the_archives_that_cannot_be_created_fails_by_name() {
+    let (git, head) = binary();
+    let double = Double::new();
+    double.all("0.0.1", &head);
+    let mut settings = double.settings(None);
+    settings.scratch = PathBuf::from("/nonexistent/scratch");
+
+    let (text, code) = stage(&git, &settings);
 
     assert_eq!(code, 1, "{text}");
+    let errors = errors(&text);
+    assert_eq!(errors.len(), 3, "{text}");
     assert!(
-        errors(&text)[0].contains(", which is no plain file, "),
+        errors[0].starts_with(&format!(
+            "the archive of the artifact {} cannot be unpacked: ",
+            artifact_name("0.0.1", &head, TARGETS[0])
+        )),
         "{text}"
     );
 }
@@ -2095,12 +2721,12 @@ fn an_archive_that_is_a_link_fails_by_name() {
 #[test]
 fn an_archive_whose_name_does_not_name_its_target_fails_by_name() {
     let mut commit = String::new();
-    let (text, code, _) = checked(|head, handed| {
+    let (text, code, _) = checked(|head, double| {
         commit = head.to_owned();
-        handed.archive("0.0.1", head, TARGETS[0]);
-        handed.archive("0.0.1", head, TARGETS[1]);
+        double.archive("0.0.1", head, TARGETS[0]);
+        double.archive("0.0.1", head, TARGETS[1]);
         // The Linux artifact holds the archive of a macOS build.
-        handed.artifact(
+        double.artifact(
             &artifact_name("0.0.1", head, TARGETS[2]),
             &[(&archive_name(TARGETS[1]), b"x")],
         );
@@ -2119,58 +2745,21 @@ fn an_archive_whose_name_does_not_name_its_target_fails_by_name() {
 }
 
 #[test]
-fn an_archive_whose_name_holds_a_control_character_fails_by_name() {
-    let (text, code, _) = checked(|head, handed| {
-        handed.archive("0.0.1", head, TARGETS[0]);
-        handed.archive("0.0.1", head, TARGETS[1]);
-        handed.artifact(
-            &artifact_name("0.0.1", head, TARGETS[2]),
-            &[("app\u{7}-x86_64-unknown-linux-musl.tar.gz", b"x")],
-        );
-    });
-
-    assert_eq!(code, 1, "{text}");
-    assert!(
-        errors(&text)[0].ends_with(".tar.gz, whose name is no text without control characters."),
-        "{text}"
-    );
-}
-
-#[test]
-fn an_archive_that_cannot_be_read_fails_by_name() {
-    let (text, code, _) = checked(|head, handed| {
-        handed.all("0.0.1", head);
-        let file = handed
-            .path()
-            .join(artifact_name("0.0.1", head, TARGETS[0]))
-            .join(archive_name(TARGETS[0]));
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("no access");
-    });
-
-    assert_eq!(code, 1, "{text}");
-    let errors = errors(&text);
-    assert!(
-        errors[0].starts_with("the archive ") && errors[0].contains(" cannot be read: "),
-        "{errors:?}"
-    );
-}
-
-#[test]
-fn artifacts_of_other_units_and_kinds_are_passed_over() {
+fn artifacts_of_other_units_and_kinds_are_passed_over_and_not_fetched() {
     let (git, head) = binary();
     let double = Double::new();
-    let handed = Handed::of("0.0.1", &head);
-    handed.artifact(
+    double.all("0.0.1", &head);
+    double.artifact(
         &format!("crate-.@0.0.1@{head}"),
         &[("app-0.0.1.crate", b"x")],
     );
-    handed.artifact(
+    double.artifact(
         &format!("executable-tools@0.0.1@{head}@{}", TARGETS[0]),
         &[("other", b"x")],
     );
-    fs::write(handed.path().join("loose.txt"), b"x").expect("a file");
+    double.artifact("loose.txt", &[("x", b"x")]);
 
-    let (text, code) = stage(&git, &handed.settings(&double, None));
+    let (text, code) = stage(&git, &double.settings(None));
 
     assert_eq!(code, 0, "{text}");
     assert_eq!(double.calls(), attaching());
@@ -2186,13 +2775,14 @@ fn a_unit_that_is_not_released_takes_no_archives() {
     git.run(&["checkout", "--quiet", "--detach", &first]);
     let double = Double::new();
 
-    let (text, code) = stage(&git, &Handed::new().settings(&double, None));
+    let (text, code) = stage(&git, &double.settings(None));
 
     assert_eq!(code, 0, "{text}");
     assert!(
         text.ends_with("Nothing is released in this run.\n"),
         "{text}"
     );
+    assert!(double.calls().is_empty());
 }
 
 #[test]
@@ -2244,20 +2834,25 @@ fn a_build_without_targets_hands_on_one_archive() {
         package: None,
         limit: None,
     };
-    let handed = Handed::new();
-    let folder = handed.path();
+    let double = Double::new();
+    let settings = double.settings(None);
+    let found = || {
+        let artifacts = release::Artifacts::new(&settings.github, RUN, &settings.scratch);
+        release::assets::found(&artifacts, &unit, "1.0.0", "c").expect("a listing")
+    };
 
     assert_eq!(
-        release::assets::found(Some(&folder), &unit, "1.0.0", "c"),
+        found(),
         Err(vec![
             "the archive is missing: the run's builds handed on no artifact document-.@1.0.0@c"
                 .to_owned()
         ])
     );
 
-    handed.artifact("document-.@1.0.0@c@extra", &[("x.pdf", b"x")]);
+    let extra = double.artifact("document-.@1.0.0@c@extra", &[("x.pdf", b"x")]);
+    double.listed(extra, |entry| entry["expired"] = json!(true));
     assert_eq!(
-        release::assets::found(Some(&folder), &unit, "1.0.0", "c"),
+        found(),
         Err(vec![
             "the artifact document-.@1.0.0@c@extra does not read as one of the build typst, \
              which names its artifacts document-.@<version>@<commit>"
@@ -2267,16 +2862,38 @@ fn a_build_without_targets_hands_on_one_archive() {
         ])
     );
 
-    fs::remove_dir_all(folder.join("document-.@1.0.0@c@extra")).expect("removed");
-    handed.artifact("document-.@1.0.0@c", &[("manual.pdf", b"the manual")]);
-    assert_eq!(
-        release::assets::found(Some(&folder), &unit, "1.0.0", "c"),
-        Ok(vec![release::Archive {
-            name: "manual.pdf".to_owned(),
-            file: folder.join("document-.@1.0.0@c").join("manual.pdf"),
-            sha256: sha256(b"the manual"),
-        }])
+    // The one artifact of the run, as a run with a single build hands it on.
+    let double = Double::new();
+    let settings = double.settings(None);
+    double.artifact("document-.@1.0.0@c", &[("manual.pdf", b"the manual")]);
+    let artifacts = release::Artifacts::new(&settings.github, RUN, &settings.scratch);
+    let found = release::assets::found(&artifacts, &unit, "1.0.0", "c")
+        .expect("a listing")
+        .expect("the archive");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].name, "manual.pdf");
+    assert_eq!(found[0].sha256, sha256(b"the manual"));
+    assert_eq!(fs::read(&found[0].file).expect("the file"), b"the manual");
+    // Unpacked outside the checkout, into a folder only its user reads, in a
+    // folder of its own named by a number.
+    let own = found[0].file.parent().expect("its own folder");
+    assert_eq!(own.file_name(), Some(std::ffi::OsStr::new("1")));
+    let folder = own.parent().expect("the folder of the archives");
+    assert!(
+        folder.starts_with(std::env::temp_dir()),
+        "{}",
+        folder.display()
     );
+    assert_eq!(
+        fs::metadata(folder)
+            .expect("the folder")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    drop(artifacts);
+    assert!(!folder.exists(), "the folder goes with the stage");
 }
 
 #[test]
@@ -2293,32 +2910,23 @@ fn the_artifact_names_are_those_of_the_build() {
 }
 
 #[test]
-fn the_call_hands_the_stage_the_folder_of_the_artifacts() {
-    let (git, head) = binary();
-    let handed = Handed::of("0.0.1", &head);
+fn the_call_takes_the_artifacts_of_the_run_it_names() {
+    let (git, _) = binary();
     let (_dir, summary) = summary_file();
     let owned = run_variables(&summary);
 
-    let (text, code) = tool_with(
-        git.path(),
-        &["--assets", handed.path().to_str().expect("UTF-8")],
-        &borrowed(&owned),
-    );
+    let (text, code) = tool(git.path(), &borrowed(&owned));
 
-    // The archives are held before the first call, which goes nowhere here.
+    // The releases are read before any artifact, which goes nowhere here.
     assert_eq!(code, Some(1), "{text}");
-    let names: Vec<String> = TARGETS.iter().map(|target| archive_name(target)).collect();
-    assert!(
-        text.contains(&format!(
-            "the repository: the archives for v0.0.1 are {}.\n",
-            names.join(", ")
-        )),
-        "{text}"
-    );
     assert!(
         text.contains("curl failed on GET releases?per_page=100&page=1"),
         "{text}"
     );
+
+    // The option of a folder of artifacts is gone.
+    let (text, code) = tool_with(git.path(), &["--assets", "/tmp"], &borrowed(&owned));
+    assert_eq!(code, Some(2), "{text}");
 }
 
 #[test]
@@ -2340,18 +2948,13 @@ fn the_call_holds_a_crate_to_the_package_of_its_unit() {
         ("src/lib.rs", "//! app\n"),
     ]);
     git.commit("fix: start");
-    let handed = Handed::new();
     let (_dir, summary) = summary_file();
     let owned = run_variables(&summary);
 
-    let (text, code) = tool_with(
-        git.path(),
-        &["--assets", handed.path().to_str().expect("UTF-8")],
-        &borrowed(&owned),
-    );
+    let (text, code) = tool(git.path(), &borrowed(&owned));
 
-    // The crate is missing, and the releases are read to see whether that
-    // matters, which goes nowhere here.
+    // The releases are read to see whether the crate is needed, which goes
+    // nowhere here.
     assert_eq!(code, Some(1), "{text}");
     assert!(
         text.contains("curl failed on GET releases?per_page=100&page=1"),
@@ -2570,17 +3173,18 @@ fn variables(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
     move |name| map.get(name).cloned()
 }
 
-const RUN: &[(&str, &str)] = &[
+const VARIABLES: &[(&str, &str)] = &[
     ("GITHUB_REPOSITORY", "acme/pipeline"),
     ("GITHUB_API_URL", "https://api.github.com/"),
     ("GITHUB_TOKEN", TOKEN),
+    ("GITHUB_RUN_ID", "4711"),
     ("GITHUB_STEP_SUMMARY", "/tmp/summary"),
 ];
 
 #[test]
 fn the_settings_come_from_the_variables_of_a_run() {
     let settings =
-        Settings::read(&variables(RUN), OsString::from("/usr/bin")).expect("the settings");
+        Settings::read(&variables(VARIABLES), OsString::from("/usr/bin")).expect("the settings");
 
     assert_eq!(
         settings,
@@ -2593,7 +3197,8 @@ fn the_settings_come_from_the_variables_of_a_run() {
                 protocols: "=https".to_owned(),
             },
             summary: Some(PathBuf::from("/tmp/summary")),
-            assets: None,
+            run: 4711,
+            scratch: std::env::temp_dir(),
             crates_io: release::Registry {
                 api: "https://crates.io".to_owned(),
                 index: "https://index.crates.io".to_owned(),
@@ -2607,7 +3212,7 @@ fn the_settings_come_from_the_variables_of_a_run() {
         }
     );
 
-    let without: Vec<(&str, &str)> = RUN
+    let without: Vec<(&str, &str)> = VARIABLES
         .iter()
         .copied()
         .filter(|(name, _)| *name != "GITHUB_STEP_SUMMARY")
@@ -2618,7 +3223,7 @@ fn the_settings_come_from_the_variables_of_a_run() {
 
 #[test]
 fn the_settings_of_crates_io_come_from_the_variables_of_a_run() {
-    let mut pairs = RUN.to_vec();
+    let mut pairs = VARIABLES.to_vec();
     pairs.extend([
         ("CRATES_IO_TOKEN", "crates-io-token"),
         ("NEBENSOUND_CRATES_IO_API", "http://127.0.0.1:4711/"),
@@ -2659,7 +3264,7 @@ fn the_settings_of_crates_io_come_from_the_variables_of_a_run() {
             "https://localhost.example:443",
         ),
     ] {
-        let mut pairs = RUN.to_vec();
+        let mut pairs = VARIABLES.to_vec();
         pairs.push((name, address));
         assert_eq!(
             Settings::read(&variables(&pairs), OsString::new()).expect_err("refused"),
@@ -2688,24 +3293,24 @@ fn the_settings_of_crates_io_come_from_the_variables_of_a_run() {
     ] {
         assert_eq!(release::curl::loopback(address), loopback, "{address}");
     }
-    let mut pairs = RUN.to_vec();
+    let mut pairs = VARIABLES.to_vec();
     pairs.push(("GITHUB_API_URL", "http://127.0.0.1:80@registry.example"));
     let settings = Settings::read(&variables(&pairs), OsString::new()).expect("the settings");
     assert_eq!(settings.github.protocols, "=https");
 
-    let mut broken = RUN.to_vec();
+    let mut broken = VARIABLES.to_vec();
     broken.push(("CRATES_IO_TOKEN", "a\nb"));
     assert_eq!(
         Settings::read(&variables(&broken), OsString::new()).expect_err("refused"),
         "CRATES_IO_TOKEN holds a control character"
     );
-    let mut broken = RUN.to_vec();
+    let mut broken = VARIABLES.to_vec();
     broken.push(("NEBENSOUND_CRATES_IO_INDEX", "a\tb"));
     assert_eq!(
         Settings::read(&variables(&broken), OsString::new()).expect_err("refused"),
         "NEBENSOUND_CRATES_IO_INDEX holds a control character"
     );
-    let mut broken = RUN.to_vec();
+    let mut broken = VARIABLES.to_vec();
     broken.push(("NEBENSOUND_CRATES_IO_API", "a\tb"));
     assert_eq!(
         Settings::read(&variables(&broken), OsString::new()).expect_err("refused"),
@@ -2716,7 +3321,7 @@ fn the_settings_of_crates_io_come_from_the_variables_of_a_run() {
 #[test]
 fn a_missing_or_broken_variable_is_named() {
     let with = |name: &str, value: Option<&str>| -> String {
-        let pairs: Vec<(&str, &str)> = RUN
+        let pairs: Vec<(&str, &str)> = VARIABLES
             .iter()
             .copied()
             .filter(|(each, _)| *each != name)
@@ -2725,7 +3330,12 @@ fn a_missing_or_broken_variable_is_named() {
         Settings::read(&variables(&pairs), OsString::new()).expect_err("refused")
     };
 
-    for name in ["GITHUB_REPOSITORY", "GITHUB_API_URL", "GITHUB_TOKEN"] {
+    for name in [
+        "GITHUB_REPOSITORY",
+        "GITHUB_API_URL",
+        "GITHUB_TOKEN",
+        "GITHUB_RUN_ID",
+    ] {
         let expected = format!("the release stage needs {name}, and it is not set");
         assert_eq!(with(name, None), expected);
         assert_eq!(with(name, Some("")), expected);
@@ -2733,6 +3343,12 @@ fn a_missing_or_broken_variable_is_named() {
     let broken = format!("{TOKEN}\nX-Injected: yes");
     let refused = with("GITHUB_TOKEN", Some(&broken));
     assert_eq!(refused, "GITHUB_TOKEN holds a control character");
+    for run in ["0", "+5", "-5", "x", "4711 ", "99999999999999999999"] {
+        assert_eq!(
+            with("GITHUB_RUN_ID", Some(run)),
+            format!("GITHUB_RUN_ID is {run:?}, and the release stage needs the run by its number")
+        );
+    }
     for repository in ["pipeline", "/pipeline", "acme/", "acme/pipe/line"] {
         assert_eq!(
             with("GITHUB_REPOSITORY", Some(repository)),
@@ -2764,6 +3380,7 @@ fn tool_with(dir: &Path, args: &[&str], variables: &[(&str, &OsString)]) -> (Str
         "GITHUB_REPOSITORY",
         "GITHUB_API_URL",
         "GITHUB_TOKEN",
+        "GITHUB_RUN_ID",
         "GITHUB_STEP_SUMMARY",
     ] {
         command.env_remove(name);
@@ -2786,6 +3403,7 @@ fn run_variables(summary: &Path) -> Vec<(&'static str, OsString)> {
             OsString::from("https://api.github.invalid"),
         ),
         ("GITHUB_TOKEN", OsString::from(TOKEN)),
+        ("GITHUB_RUN_ID", OsString::from("4711")),
         ("GITHUB_STEP_SUMMARY", summary.as_os_str().to_owned()),
     ]
 }

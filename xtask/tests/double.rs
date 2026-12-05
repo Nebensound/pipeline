@@ -309,3 +309,136 @@ fn a_publish_body_that_breaks_off_anywhere_is_refused() {
         assert_eq!(status, 400, "{answer}");
     }
 }
+
+/// The whole answer of the double to a `GET`, its head and its body.
+fn raw(double: &Double, path: &str) -> (String, Vec<u8>) {
+    let address = double.address.strip_prefix("http://").unwrap();
+    let mut stream = TcpStream::connect(address).unwrap();
+    let head = format!("GET {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n");
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    let end = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    (
+        String::from_utf8(answer[..end].to_vec()).unwrap(),
+        answer[end + 4..].to_vec(),
+    )
+}
+
+#[test]
+fn the_artifacts_of_the_run_are_listed_and_each_archive_redirected_to() {
+    let double = Double::start("", &BTreeMap::new()).unwrap();
+    double.hand_on("crate-a@1.0.0@x", "a-1.0.0.crate", b"the crate");
+    let archive = xtask::double::zipped("a-1.0.0.crate", b"the crate");
+
+    let (status, body) = get(
+        &double,
+        "/github/repos/case/case/actions/runs/1/artifacts?per_page=100&page=1",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({
+            "total_count": 1,
+            "artifacts": [{
+                "id": 1,
+                "name": "crate-a@1.0.0@x",
+                "size_in_bytes": archive.len(),
+                "expired": false,
+                "digest": format!("sha256:{}", sha256(&archive)),
+            }],
+        })
+    );
+
+    // The API redirects to the storage, which serves the archive.
+    let (head, body) = raw(&double, "/github/repos/case/case/actions/artifacts/1/zip");
+    assert!(head.starts_with("HTTP/1.1 302 "), "{head}");
+    assert!(
+        head.contains(&format!("\r\nLocation: {}/storage/1\r\n", double.address)),
+        "{head}"
+    );
+    assert!(body.is_empty());
+    let (head, body) = raw(&double, "/storage/1");
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    assert_eq!(body, archive);
+
+    for missing in [
+        "/storage/2",
+        "/storage/0",
+        "/storage/x",
+        "/github/repos/case/case/actions/artifacts/2/zip",
+        "/github/repos/case/case/actions/artifacts/1",
+    ] {
+        assert_eq!(get(&double, missing).0, 404, "{missing}");
+    }
+}
+
+#[test]
+fn an_archive_holds_its_one_file_stored_at_its_top() {
+    let archive = xtask::double::zipped("a-1.0.0.crate", b"the crate");
+    let name = b"a-1.0.0.crate";
+    // A local header, the name and the bytes as they are, with the CRC-32
+    // of the bytes and their size twice.
+    assert_eq!(&archive[..4], b"PK\x03\x04");
+    assert_eq!(&archive[8..10], &[0, 0], "stored");
+    assert_eq!(&archive[14..18], &0xb650_b6b5_u32.to_le_bytes());
+    assert_eq!(&archive[18..22], &9_u32.to_le_bytes());
+    assert_eq!(&archive[22..26], &9_u32.to_le_bytes());
+    assert_eq!(&archive[30..43], name);
+    assert_eq!(&archive[43..52], b"the crate");
+    // The central directory, made on Unix, a plain file, and its end.
+    assert_eq!(&archive[52..56], b"PK\x01\x02");
+    assert_eq!(
+        &archive[52 + 38..52 + 42],
+        &(0o100_644_u32 << 16).to_le_bytes()
+    );
+    assert_eq!(&archive[52 + 46..52 + 59], name);
+    let end = archive.len() - 22;
+    assert_eq!(&archive[end..end + 4], b"PK\x05\x06");
+    assert_eq!(&archive[end + 12..end + 16], &59_u32.to_le_bytes());
+    assert_eq!(&archive[end + 16..end + 20], &52_u32.to_le_bytes());
+}
+
+#[test]
+fn the_listing_is_of_the_one_run_and_paged_as_github_pages_it() {
+    let double = Double::start("", &BTreeMap::new()).unwrap();
+    for n in 1..=3 {
+        double.hand_on(&format!("artifact-{n}"), "file", b"x");
+    }
+    let names = |path: &str| -> (u64, Vec<String>) {
+        let (status, body) = get(&double, path);
+        assert_eq!(status, 200, "{path}");
+        let listing: Value = serde_json::from_str(&body).unwrap();
+        (
+            listing["total_count"].as_u64().unwrap(),
+            listing["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| format!("{}={}", entry["id"], entry["name"].as_str().unwrap()))
+                .collect(),
+        )
+    };
+    let run = "/github/repos/case/case/actions/runs/1/artifacts";
+
+    assert_eq!(
+        names(&format!("{run}?per_page=2&page=2")),
+        (3, vec!["3=artifact-3".to_owned()])
+    );
+    assert_eq!(
+        names(&format!("{run}?per_page=2&page=1")).1,
+        ["1=artifact-1", "2=artifact-2"]
+    );
+    // Without a query, the first page of 30.
+    assert_eq!(names(run).1.len(), 3);
+    assert!(names(&format!("{run}?per_page=100&page=2")).1.is_empty());
+    // Another run has no artifacts here.
+    assert_eq!(
+        get(
+            &double,
+            "/github/repos/case/case/actions/runs/2/artifacts?page=1"
+        )
+        .0,
+        404
+    );
+}
