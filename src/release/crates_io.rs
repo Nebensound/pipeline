@@ -64,7 +64,7 @@ use serde_json::Value;
 use super::crate_file::{self, Crate};
 use super::curl::{self, Body, Service};
 use super::github::{Deployable, refused};
-use super::{Artifacts, Declared, Existing, GitHub, Planned, Report, assets, published};
+use super::{Artifacts, Declared, Existing, GitHub, Planned, Report, assets};
 use crate::build::cargo_package::encoded;
 
 /// The publish target this module is, as the register names it.
@@ -261,6 +261,7 @@ impl Registry {
             protocols: curl::protocols(&self.index),
             headers: &headers,
             max_time: INDEX_TIME,
+            secret_address: false,
         };
         let (status, answer) =
             curl::request(&service, "GET", &url, &path, &Body::None).map_err(|message| {
@@ -327,6 +328,7 @@ impl Registry {
             protocols: curl::protocols(&self.api),
             headers: &headers,
             max_time: UPLOAD_TIME,
+            secret_address: false,
         };
         let url = format!("{}/{path}", self.api);
         let (status, answer) = curl::request(&service, "PUT", &url, path, &Body::File(file))?;
@@ -427,14 +429,14 @@ pub(super) struct Given<'a> {
 ///
 /// Returns a sentence when a call fails.
 pub(super) fn prepare(
-    releases: &[&Planned],
+    releases: &[(&Planned, Option<&str>)],
     given: &Given<'_>,
     report: &mut Report<'_, '_>,
 ) -> Result<Option<Vec<Upload>>, String> {
     let mut problems = Vec::new();
     let mut read = Vec::new();
     let mut publishing = Vec::new();
-    for unit in releases {
+    for (unit, _) in releases {
         let Some(declared) = given.declared.iter().find(|each| each.name == unit.name) else {
             continue;
         };
@@ -451,14 +453,9 @@ pub(super) fn prepare(
     // A release is published only after its crate is in the index with its
     // checksum, so a unit whose release is published takes nothing from
     // crates.io and asks nothing of it.
-    let existing = if publishing.is_empty() {
-        &[]
-    } else {
-        given.existing.get()?
-    };
     for (unit, declared) in publishing {
         let label = unit.name.to_string();
-        if published(existing, &unit.tag) {
+        if given.existing.published(&unit.tag)? {
             report.line(&format!(
                 "{label}: the release {} is published already, so nothing goes to crates.io.",
                 unit.tag

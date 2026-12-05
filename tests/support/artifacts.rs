@@ -99,17 +99,20 @@ impl Run {
         }
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
         if path == format!("actions/runs/{RUN}/artifacts") {
-            let page: usize = query
-                .split('&')
-                .find_map(|pair| pair.strip_prefix("page="))
-                .expect("a page")
-                .parse()
-                .expect("a number");
+            // As GitHub pages: the first page and 30 a page by default.
+            let parameter = |name: &str, default: usize| {
+                query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+                    .map_or(default, |value| value.parse().expect("a number"))
+            };
+            let page = parameter("page", 1);
+            let per_page = parameter("per_page", 30);
             let listed: Vec<Value> = self
                 .listing
                 .iter()
-                .skip((page - 1) * 100)
-                .take(100)
+                .skip((page - 1) * per_page)
+                .take(per_page)
                 .cloned()
                 .collect();
             let body = json!({ "total_count": self.listing.len(), "artifacts": listed });

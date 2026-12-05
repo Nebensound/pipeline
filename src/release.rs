@@ -33,7 +33,10 @@
 //! already takes no archive, and the stage reads the releases before it asks
 //! for any artifact: a re-run after the run's artifacts expired leaves such a
 //! release as it is. A draft still takes them, so a re-run that has to finish
-//! a draft needs the artifacts.
+//! a draft needs the artifacts. The write phase reads the releases again; when
+//! a release that was published at the decision is not published any more,
+//! the stage stops by name before it writes anything, since its unit took
+//! nothing from its publish targets.
 //!
 //! Then it writes, in this order: the tag and the release as a draft of every
 //! unit, then the archives attached to the drafts, while the releases still
@@ -56,7 +59,7 @@ pub mod crates_io;
 pub mod curl;
 pub mod github;
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
@@ -395,6 +398,9 @@ struct Handed<'a> {
 struct Existing<'a> {
     github: &'a GitHub,
     read: OnceCell<Vec<github::Listed>>,
+    /// The tags whose releases were found published, so that their units
+    /// take nothing from a publish target.
+    relied: RefCell<Vec<String>>,
 }
 
 impl<'a> Existing<'a> {
@@ -402,7 +408,24 @@ impl<'a> Existing<'a> {
         Self {
             github,
             read: OnceCell::new(),
+            relied: RefCell::new(Vec::new()),
         }
+    }
+
+    /// Whether the release of `tag` is published, as the releases stood
+    /// before anything was written. A release found published is noted: its
+    /// unit takes nothing from a publish target, and the write phase holds
+    /// that against the releases as they stand then ([`write`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when the releases cannot be read.
+    fn published(&self, tag: &str) -> Result<bool, String> {
+        let found = published(self.get()?, tag);
+        if found {
+            self.relied.borrow_mut().push(tag.to_owned());
+        }
+        Ok(found)
     }
 
     /// Every release of the repository.
@@ -493,7 +516,6 @@ fn stage(
             return FAILED;
         }
     };
-    let units: Vec<&Planned> = releases.iter().map(|(unit, _)| *unit).collect();
     let given = crates_io::Given {
         declared: handed.crates,
         artifacts: handed.artifacts,
@@ -501,7 +523,7 @@ fn stage(
         head,
         registry: &settings.crates_io,
     };
-    let uploads = match crates_io::prepare(&units, &given, report) {
+    let uploads = match crates_io::prepare(&releases, &given, report) {
         Ok(Some(uploads)) => uploads,
         Ok(None) => {
             report.say(
@@ -518,6 +540,7 @@ fn stage(
         archives: &archives,
         uploads: &uploads,
         registry: &settings.crates_io,
+        relied: handed.existing.relied.take(),
     };
     match write(&releases, &targets, records, github, report) {
         Ok(()) => OK,
@@ -525,6 +548,28 @@ fn stage(
             report.error(&message);
             FAILED
         }
+    }
+}
+
+/// Fails when a unit whose release was published when the stage decided
+/// (`relied`) has a release that is not published now: it took nothing from
+/// its publish targets, and a release of it now would lack it.
+fn unchanged(
+    releases: &[(&Planned, Option<&str>)],
+    relied: &[String],
+    existing: &[github::Listed],
+) -> Result<(), String> {
+    match releases
+        .iter()
+        .find(|(unit, _)| relied.contains(&unit.tag) && !published(existing, &unit.tag))
+    {
+        Some((unit, _)) => Err(format!(
+            "{}: the release {} was published when the stage decided what its publish targets \
+             take, and is not published now, so it would be published without them. Nothing is \
+             written; a re-run decides again.",
+            unit.name, unit.tag
+        )),
+        None => Ok(()),
     }
 }
 
@@ -567,7 +612,7 @@ fn archives<'p>(
             continue;
         };
         let label = &unit.name;
-        if published(handed.existing.get()?, &unit.tag) {
+        if handed.existing.published(&unit.tag)? {
             report.line(&format!(
                 "{label}: the release {} is published already and takes no archive.",
                 unit.tag
@@ -601,6 +646,9 @@ struct Targets<'a> {
     archives: &'a [(&'a UnitName, Vec<Archive>)],
     /// The crates for `crates.io`, in the order they go up.
     uploads: &'a [crates_io::Upload],
+    /// The tags whose releases were published when the stage decided, so
+    /// that their units took nothing from a publish target.
+    relied: Vec<String>,
     /// How to reach crates.io.
     registry: &'a Registry,
 }
@@ -617,6 +665,7 @@ fn write(
 ) -> Result<(), String> {
     let head = &records.head;
     let existing = github.releases()?;
+    unchanged(releases, &targets.relied, &existing)?;
     let mut drafts = Vec::new();
     for (unit, previous) in releases {
         let label = &unit.name;

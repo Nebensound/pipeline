@@ -8,9 +8,10 @@
 //!
 //! - under `/github/repos/case/case/`: the releases (listed, created as a
 //!   draft, published, shown), the tags, the notes, the environment `stable`
-//!   with its deployment branch policy, and the artifacts of the run: listed,
-//!   each with the size and the SHA-256 of its archive, and each archive's
-//!   address, a redirect to `/storage/<number>`;
+//!   with its deployment branch policy, and the artifacts of the run [`RUN`]
+//!   alone: listed page by page (`page`, `per_page`), each with the size and
+//!   the SHA-256 of its archive, and each archive's address, a redirect to
+//!   `/storage/<number>`;
 //! - under `/storage/`: the archive of each artifact, a ZIP archive that holds
 //!   the file the build handed on, stored as it is;
 //! - under `/api/v1/crates/new`: the publish call. It refuses a token other
@@ -480,33 +481,49 @@ fn publish(state: &mut State, request: &Request) -> (u16, String) {
     )
 }
 
+/// The page of the run's artifacts that `query` asks for, by `page` and
+/// `per_page`, as GitHub pages them: the first page and 30 artifacts a page
+/// when the query names neither.
+fn listing(state: &State, query: &str) -> (u16, String) {
+    let parameter = |name: &str, default: usize| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(default)
+    };
+    let page = parameter("page", 1).max(1);
+    let per_page = parameter("per_page", 30);
+    let listed: Vec<Value> = state
+        .artifacts
+        .iter()
+        .zip(1..)
+        .skip((page - 1).saturating_mul(per_page))
+        .take(per_page)
+        .map(|((name, archive), id)| {
+            json!({
+                "id": id,
+                "name": name,
+                "size_in_bytes": archive.len(),
+                "expired": false,
+                "digest": format!("sha256:{}", sha256(archive)),
+            })
+        })
+        .collect();
+    (
+        200,
+        json!({ "total_count": state.artifacts.len(), "artifacts": listed }).to_string(),
+    )
+}
+
 /// The GitHub API of the repository, below `repos/case/case/`.
 fn github(state: &mut State, method: &str, path: &str, body: &[u8]) -> (u16, String) {
     let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let (path, _) = path.split_once('?').unwrap_or((path, ""));
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
     match (method, path) {
         ("GET", "releases") => (200, Value::Array(state.releases.clone()).to_string()),
         ("POST", "git/refs") => (201, json!({ "ref": body["ref"] }).to_string()),
-        ("GET", run) if run.starts_with("actions/runs/") && run.ends_with("/artifacts") => {
-            let listed: Vec<Value> = state
-                .artifacts
-                .iter()
-                .zip(1..)
-                .map(|((name, archive), id)| {
-                    json!({
-                        "id": id,
-                        "name": name,
-                        "size_in_bytes": archive.len(),
-                        "expired": false,
-                        "digest": format!("sha256:{}", sha256(archive)),
-                    })
-                })
-                .collect();
-            (
-                200,
-                json!({ "total_count": listed.len(), "artifacts": listed }).to_string(),
-            )
-        }
+        ("GET", run) if run == format!("actions/runs/{RUN}/artifacts") => listing(state, query),
         ("POST", "releases/generate-notes") => (200, json!({ "body": "The notes." }).to_string()),
         ("POST", "releases") => {
             let id = state.releases.len() + 1;

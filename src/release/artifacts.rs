@@ -15,24 +15,26 @@
 //! for the archive with the token of the run and follows no redirect; the
 //! second fetches the address the redirect names, which has to be an `https`
 //! address, without any token, so that the token goes to the API's host
-//! alone. Before the download, the listing has to name a SHA-256 of the
-//! archive, and its size has to be within the limit of the unit; the download
-//! is bounded by that size, and what arrives has to have that size and that
-//! digest. The archive is a ZIP archive that holds exactly one entry, a plain
-//! file at its top whose name is text without a control character or a
-//! separator. That file is unpacked under that name, each into a folder of
-//! its own named by a number, bounded by the size its entry declares
-//! (the reader of the archive fails on an entry that unpacks to more, and on
-//! one whose checksum does not match), into a folder the tool creates for the
-//! run outside the checkout, which only its user may read, and which goes
-//! with the stage. Nothing of an artifact is
-//! started.
+//! alone. That address is signed, and no message of the tool names it, curl's
+//! own message about the second call left out. Before the download, the
+//! listing has to name a SHA-256 of the archive, and its size has to be within
+//! the limit of the unit; the download is bounded by that size, and what
+//! arrives has to have that size and that digest. The archive is a ZIP archive
+//! that holds exactly one entry, a plain file at its top whose name is text
+//! without a control character and exactly one normal part of a path, without
+//! a backslash. That file is unpacked under that name, each into a folder of
+//! its own named by a number, bounded by the size its entry declares (the
+//! reader of the archive fails on an entry that unpacks to more, and on one
+//! whose checksum does not match), into a folder the tool creates for the run
+//! outside the checkout, which only its user may read, and which goes with the
+//! stage. Nothing of an artifact is started.
 
 use std::cell::{Cell, OnceCell};
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Cursor, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
@@ -132,6 +134,7 @@ impl<'a> Artifacts<'a> {
             protocols,
             headers: &[],
             max_time: DOWNLOAD_TIME,
+            secret_address: true,
         };
         let bytes = match curl::download(&service, &address, &label, size).map_err(unfetched)? {
             Downloaded::TooLarge => {
@@ -174,6 +177,11 @@ impl<'a> Artifacts<'a> {
                  file at its top"
             )
         };
+        // The archive counts its entries by name, so several of one name
+        // count as one.
+        if archive.has_duplicate_names() {
+            return Err(one("several entries of one name"));
+        }
         if archive.len() != 1 {
             return Err(one(&format!("{} entries", archive.len())));
         }
@@ -194,13 +202,21 @@ impl<'a> Artifacts<'a> {
         let Ok(file_name) = std::str::from_utf8(raw).map(ToOwned::to_owned) else {
             return Err(one(&format!("{shown}, whose name is no UTF-8")));
         };
-        if file_name.contains(['/', '\\']) || file_name == "." || file_name == ".." {
-            return Err(one(&format!("{shown}, whose name is a path")));
-        }
         if file_name.is_empty() || file_name.chars().any(char::is_control) {
             return Err(one(&format!(
                 "{shown}, whose name is no text without control characters"
             )));
+        }
+        // One rule: the name is exactly one normal part of a path, which
+        // leaves out a separator, `.`, `..`, a root and a prefix of Windows,
+        // and holds no backslash, a separator elsewhere.
+        let mut parts = Path::new(&file_name).components();
+        let single = matches!(
+            (parts.next(), parts.next()),
+            (Some(Component::Normal(part)), None) if part == OsStr::new(&file_name)
+        );
+        if !single || file_name.contains('\\') {
+            return Err(one(&format!("{shown}, whose name is a path")));
         }
         let declared = entry.size();
         if let Some(limit) = limit

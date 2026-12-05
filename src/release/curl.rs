@@ -42,6 +42,10 @@ pub struct Service<'a> {
     /// How long a request may take at most, in seconds, the transfer
     /// included.
     pub max_time: u64,
+    /// Whether the address carries a secret, as a signed address does. Then
+    /// a failure names curl's exit status alone and leaves out curl's own
+    /// message, which can name the address.
+    pub secret_address: bool,
 }
 
 /// How long curl may take to connect, in seconds.
@@ -198,13 +202,14 @@ fn run(service: &Service<'_>, config: &str, method: &str, path: &str) -> Result<
         .and(child.wait_with_output())
         .map_err(|error| unstartable(&error))?;
     if !output.status.success() {
+        let said = if service.secret_address {
+            "its own message is left out, since it can name the address, which is secret".to_owned()
+        } else {
+            String::from_utf8_lossy(&output.stderr).trim().to_owned()
+        };
         return Ok(Err((
             output.status.code(),
-            format!(
-                "curl failed on {method} {path} ({}): {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
+            format!("curl failed on {method} {path} ({}): {said}", output.status),
         )));
     }
     Ok(Ok(output.stdout))
@@ -251,6 +256,9 @@ fn config(service: &Service<'_>, method: &str, url: &str, body: &Body<'_>, taken
     let mut lines = vec![
         "silent".to_owned(),
         "show-error".to_owned(),
+        // No address of the stage is a pattern: `[]{}` in one stay as they
+        // are.
+        "globoff".to_owned(),
         format!("proto = {}", quoted(service.protocols)),
         format!("request = {}", quoted(method)),
         format!("user-agent = {}", quoted("nebensound-repo")),

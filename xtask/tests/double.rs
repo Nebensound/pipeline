@@ -398,3 +398,47 @@ fn an_archive_holds_its_one_file_stored_at_its_top() {
     assert_eq!(&archive[end + 12..end + 16], &59_u32.to_le_bytes());
     assert_eq!(&archive[end + 16..end + 20], &52_u32.to_le_bytes());
 }
+
+#[test]
+fn the_listing_is_of_the_one_run_and_paged_as_github_pages_it() {
+    let double = Double::start("", &BTreeMap::new()).unwrap();
+    for n in 1..=3 {
+        double.hand_on(&format!("artifact-{n}"), "file", b"x");
+    }
+    let names = |path: &str| -> (u64, Vec<String>) {
+        let (status, body) = get(&double, path);
+        assert_eq!(status, 200, "{path}");
+        let listing: Value = serde_json::from_str(&body).unwrap();
+        (
+            listing["total_count"].as_u64().unwrap(),
+            listing["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| format!("{}={}", entry["id"], entry["name"].as_str().unwrap()))
+                .collect(),
+        )
+    };
+    let run = "/github/repos/case/case/actions/runs/1/artifacts";
+
+    assert_eq!(
+        names(&format!("{run}?per_page=2&page=2")),
+        (3, vec!["3=artifact-3".to_owned()])
+    );
+    assert_eq!(
+        names(&format!("{run}?per_page=2&page=1")).1,
+        ["1=artifact-1", "2=artifact-2"]
+    );
+    // Without a query, the first page of 30.
+    assert_eq!(names(run).1.len(), 3);
+    assert!(names(&format!("{run}?per_page=100&page=2")).1.is_empty());
+    // Another run has no artifacts here.
+    assert_eq!(
+        get(
+            &double,
+            "/github/repos/case/case/actions/runs/2/artifacts?page=1"
+        )
+        .0,
+        404
+    );
+}

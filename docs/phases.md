@@ -358,7 +358,10 @@ works in this order:
    crate requires is on crates.io or goes up earlier in the same run
    ([the tool](tool.md#the-publish-target-cratesio)). A pre-release
    is not uploaded, and the summary says so.
-2. **Create the tags and the drafts.** For each unit, the tag on the pushed
+2. **Create the tags and the drafts.** The releases are read again first; a
+   release that was published when the job decided and is not any more fails
+   the job by name before anything is written, since its unit took nothing
+   from its publish targets. For each unit, the tag on the pushed
    commit, a lightweight one, and the release as a draft, titled
    `<unit> <version>` (the repository by its name, such as `pipeline 0.4.2`),
    with notes GitHub generates against the previous record. A unit's first

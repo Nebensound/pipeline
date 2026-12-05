@@ -478,6 +478,7 @@ impl GitHub {
             protocols: &self.protocols,
             headers,
             max_time,
+            secret_address: false,
         }
     }
 }

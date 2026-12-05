@@ -448,14 +448,18 @@ unit:
    everything else an upload needs, still before anything is written (see
    [The publish target `crates.io`](#the-publish-target-cratesio)).
 
-4. For every unit to release the tag, unless it stands on the commit already,
-   and the release as a draft titled `<unit> <version>` (the repository by its
-   name), with the notes GitHub generates against the previous record, the
-   unit's tag with the highest version below on a commit the commit at hand
-   contains. A first release carries the sentence "The first release of
-   `<unit>`, so there is no earlier release to list the changes against."
-   instead. A draft an earlier attempt left is taken up, and a release that is
-   published already is left as it is.
+4. The releases are read again before the first write. When a release that
+   was published when the call decided is not published any more, the call
+   stops with exit code `1`, named, before it writes anything: its unit took
+   nothing from its publish targets, and a release of it now would lack it.
+   Then, for every unit to release, the tag, unless it stands on the commit
+   already, and the release as a draft titled `<unit> <version>` (the
+   repository by its name), with the notes GitHub generates against the
+   previous record, the unit's tag with the highest version below on a commit
+   the commit at hand contains. A first release carries the sentence "The
+   first release of `<unit>`, so there is no earlier release to list the
+   changes against." instead. A draft an earlier attempt left is taken up, and
+   a release that is published already is left as it is.
 5. The publish targets, while the releases are drafts that still take files:
    the archives of `release-assets` attached to the unit's draft, each under
    the name of its file. An asset of that name the draft holds with the same
@@ -530,8 +534,11 @@ archive; curl does not follow it, so the token goes to the API's host alone.
 The second fetches the address the redirect names without any token, and only
 an `https` address (plain HTTP to a loopback address only where the API
 itself answers there, as a double in a test does); any other address, and one
-with white space or a control character, fails by name, and the address
-appears in no log. Everything below fails by name, the artifact named, before
+with white space or a control character, fails by name. The address is
+signed, so it appears in no message: when curl fails on the second call, the
+message names curl's exit status and leaves out curl's own message, which can
+name the address. curl reads no address of the stage as a pattern
+(`globoff`), so `[]{}` in one stay as they are. Everything below fails by name, the artifact named, before
 anything is written:
 
 - the listing names no digest (`digest`) of the archive, or one that is no
@@ -544,10 +551,11 @@ anything is written:
   announces more and stops one that grows past it; or it is smaller;
 - its SHA-256 is not the one the listing names;
 - it does not read as ZIP, or holds anything but exactly one entry: a plain
-  file at its top, whose name is UTF-8 text without a control character and
-  without a separator, `/` or `\`, and neither `.` nor `..`. A second
-  entry, a folder, a link or any other entry the Unix mode names as no plain
-  file, and a name with a path fail;
+  file at its top, whose name is UTF-8 text without a control character, and
+  exactly one normal part of a path without a backslash, so neither `.` nor
+  `..`, nor a name with a separator, a root or a drive. A second entry, also
+  one of the same name, a folder, a link or any other entry the Unix mode
+  names as no plain file, and a name with a path fail;
 - the file is larger than the limit of the unit, as the entry declares it; it
   is not unpacked then;
 - the file unpacks to more than its entry declares, or its checksum does not

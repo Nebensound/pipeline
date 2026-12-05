@@ -84,6 +84,9 @@ struct State {
     next: u64,
     /// The artifacts of the run.
     run: Run,
+    /// The releases the double holds from the second read of the list on,
+    /// if they change after the first.
+    then: Option<Vec<Value>>,
 }
 
 /// The GitHub API, as far as the stage calls it.
@@ -380,6 +383,9 @@ fn route(state: &mut State, method: &str, path: &str, body: &Value, raw: &[u8]) 
                 .take(100)
                 .cloned()
                 .collect();
+            if let Some(then) = state.then.take() {
+                state.releases = then;
+            }
             (200, Value::Array(listed).to_string())
         }
         ("POST", "git/refs") => {
@@ -1515,8 +1521,10 @@ fn an_archive_is_fetched_from_an_https_address_alone() {
         ("https://storage.example/a b", true),
         ("https://storage.example/a\u{7f}b", true),
         // An https address is fetched; the double speaks no TLS, so curl
-        // fails on it here.
-        ("https://127.0.0.1:9/archive", false),
+        // fails on it here, and its message, which can name the signed
+        // address, is left out. Glob characters stay as they are.
+        ("https://127.0.0.1:9/archive?sig=secret", false),
+        ("https://127.0.0.1:9/[1-0]?sig=secret", false),
     ] {
         let double = Double::new();
         double.all("0.0.1", &head);
@@ -1534,9 +1542,18 @@ fn an_archive_is_fetched_from_an_https_address_alone() {
         } else {
             format!(
                 "the archive of the artifact {name} cannot be fetched: curl failed on GET the \
-                 archive of the artifact {name} ("
+                 archive of the artifact {name} (exit status: "
             )
         };
+        assert!(
+            refused
+                || errors(&text).iter().any(|error| error.ends_with(
+                    "): its own message is left out, since it can name the address, which is \
+                     secret."
+                )),
+            "{address}: {text}"
+        );
+        assert!(!text.contains("sig=secret"), "{text}");
         assert!(
             errors(&text)
                 .iter()
@@ -1974,6 +1991,35 @@ fn a_curl_that_fails_vanishes_or_answers_without_a_status_in_a_download_fails_by
              answered GET the archive of the artifact {name} without a status."
         )
     );
+}
+
+#[test]
+fn a_release_that_is_not_published_any_more_when_the_stage_writes_stops_it() {
+    let (git, head) = binary();
+    git.tag("v0.0.1", &head);
+    let double = Double::new();
+    double.holds("v0.0.1", false);
+    // Between the decision and the write phase, the release is deleted.
+    double.state().then = Some(Vec::new());
+
+    let (text, code) = stage(&git, &double.settings(None));
+
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(
+            "the repository: the release v0.0.1 is published already and takes no archive.\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "::error::the repository: the release v0.0.1 was published when the stage decided \
+             what its publish targets take, and is not published now, so it would be published \
+             without them. Nothing is written; a re-run decides again.\n"
+        ),
+        "{text}"
+    );
+    assert_eq!(double.calls(), [LISTED, LISTED]);
 }
 
 #[test]
@@ -2515,6 +2561,15 @@ fn an_archive_that_is_not_one_plain_file_at_its_top_fails_by_name() {
         (
             zipped(&[(&file, &content), ("README.md", b"x")]),
             "2 entries".to_owned(),
+        ),
+        // Two entries of one name, which the archive counts as one.
+        (
+            patched(
+                zipped(&[(&file, &content), (&file.to_uppercase(), b"other")]),
+                file.to_uppercase().as_bytes(),
+                file.as_bytes(),
+            ),
+            "several entries of one name".to_owned(),
         ),
         (folder, "the folder \"inside/\"".to_owned()),
         (link, format!("{file:?}, which is no plain file")),
