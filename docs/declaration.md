@@ -13,6 +13,8 @@ which name, is described in [the phases](phases.md).
 ```toml
 #:schema https://raw.githubusercontent.com/Nebensound/pipeline/main/schemas/nebensound-declaration.json
 
+edition = 2
+
 [repo]
 audience = "public"
 pipeline = "none"
@@ -146,7 +148,7 @@ out, and its effect.
 
 | Field       | Type                    | Default  | Effect                                                                                          |
 | ----------- | ----------------------- | -------- | ----------------------------------------------------------------------------------------------- |
-| `edition`   | whole number            | `1`      | How the commit that holds the file is read. `1` is the only edition. See [Editions](#editions). |
+| `edition`   | whole number            | `1`      | How the commit that holds the file is read: `1` or `2`. A new declaration names `2`, the newest. See [Editions](#editions). |
 | `repo`      | table                   | required | The repository as a unit. See `[repo]` below.                                                   |
 | `component` | table of tables by name | none     | The components, each a unit of its own. See `[component.<name>]` below.                         |
 | `include`   | array of tables         | none     | What is pulled back into the check after an exclusion. See `[[include]]` below.                 |
@@ -566,6 +568,28 @@ would write both units' records under the same names.
   commit's. A merge that changes nothing against its first parent touches
   only the repository. A moved or removed file touches the unit it left as
   well.
+- **In edition 2, a commit also touches the members of a Cargo workspace**
+  through the workspace's root files: a commit that changes the `Cargo.toml`
+  or the `Cargo.lock` at the root of a Cargo workspace touches every unit
+  whose version the version writer `cargo` writes and whose package belongs
+  to that workspace. Which workspace a package belongs to follows from the
+  manifests the commit holds, read as data, and is found the way Cargo finds
+  it and the version writer `cargo` finds it: the package's own folder when
+  its manifest has a `[workspace]`, else the folder its `package.workspace`
+  names, else the nearest folder above it whose `Cargo.toml` has a
+  `[workspace]` that does not exclude it. So a member that `members` names
+  by a pattern, one Cargo takes in as a path dependency inside the
+  workspace's folder, and one outside it that names the root in
+  `package.workspace` all count, and a package the workspace excludes, or one
+  with a `[workspace]` of its own, does not. A manifest that does not read as
+  TOML is no workspace Cargo could find: the commit that breaks the root
+  manifest touches no member through it, and the commit that repairs it
+  does. Which edition counts is the one the commit's own declaration names;
+  a commit whose declaration does not read takes it from the commit it takes
+  a unit's path from. In edition 1 only the unit's path and the declaration
+  touch it. A dependency the root files raise reaches a published crate
+  this way without a further change; a member that does not use the changed
+  dependency is released all the same.
 - **The change of a commit** follows from its message as a
   [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/). A
   message that is not a Conventional Commit counts as a patch. What a change
@@ -660,8 +684,26 @@ Commit a change to the declaration before reading its versions with `check`,
 `edition` at the top level of the declaration says how the commit that holds
 it is read: with which reader, with which meaning of the register's names, and
 with which rules of counting. It is a whole number and optional; left out, it
-is `1`, and `1` is the only edition there is. This repository's declaration and
-the examples leave it out while that holds.
+is `1`. There are two editions:
+
+- **Edition 1** is the first edition.
+- **Edition 2** adds one rule of counting: a commit that changes the root
+  `Cargo.toml` or `Cargo.lock` of a Cargo workspace touches every member whose
+  version the version writer `cargo` writes (see
+  [How a version is resolved](#how-a-version-is-resolved)). Nothing else
+  changes.
+
+A new declaration names the newest edition, as the example at the top of this
+page does and as `nebensound-repo init` writes it. A repository that has a
+declaration already switches with a commit of its own; nothing switches it on
+its own.
+
+Each commit counts by the edition its own declaration names, from the commit
+that names it on, and the commits before it count by theirs: a switch moves no
+version given before it. A commit whose declaration does not read takes the
+edition from the commit it takes a unit's path from. There is no other rule:
+a declaration that names edition 1 again after edition 2 counts by edition 1
+from there on.
 
 The promise of an edition: within it, the versions of an existing history never
 change with the version of the tool, and a declaration that was valid stays
@@ -673,7 +715,8 @@ and a change that moves one of them fails.
 
 The promise of edition 1 binds from `v0.1.0` of this repository on, the first
 version meant for callers. Until then the rules of counting may still be
-corrected within edition 1.
+corrected within edition 1. The promise of edition 2 binds from the first release
+of this repository that reads it.
 
 The promise covers the versions of the first-parent line of `main`. The
 versions of pre-branches join it when they are built. A push to a pre-branch

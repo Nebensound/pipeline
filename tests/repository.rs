@@ -297,6 +297,36 @@ fn a_git_that_does_not_answer_about_the_history_is_reported() {
 
 #[cfg(unix)]
 #[test]
+fn a_git_that_does_not_hand_out_the_manifests_of_the_history_is_reported() {
+    // The manifests are read only for a commit that changes a Cargo
+    // manifest or lockfile, all in one call.
+    let git = Git::new();
+    git.write(&[
+        (".nebensound/repo.toml", QUIET),
+        ("Cargo.toml", "[workspace]\n"),
+    ]);
+    git.commit("chore: start");
+    let tools = tempfile::tempdir().expect("a directory");
+
+    let error = Repository::at(git.path())
+        .with_git(refusing(tools.path(), "--batch"))
+        .history()
+        .expect_err("the manifests are part of the history");
+    assert!(error.to_string().contains("refused --batch"), "{error}");
+
+    let history = Repository::at(git.path()).history().expect("git answers");
+    assert_eq!(
+        history.line[0].manifests.keys().collect::<Vec<_>>(),
+        ["Cargo.toml"]
+    );
+    assert_eq!(
+        history.manifests.values().collect::<Vec<_>>(),
+        ["[workspace]\n"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_git_that_does_not_name_the_files_added_with_intent_is_reported() {
     let dir = repository(&[(".nebensound/repo.toml", QUIET)]);
     let tools = tempfile::tempdir().expect("a directory");

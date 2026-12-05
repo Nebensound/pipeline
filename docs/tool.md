@@ -103,9 +103,10 @@ something went wrong is what the exit code is for.
 three files a repository needs to call it, each only where nothing stands at its
 path yet:
 
-- `.nebensound/repo.toml`, with the `#:schema` line and three lines that point
-  at [the declaration](declaration.md), from what `init` recognises in the files
-  Git tracks and from the call;
+- `.nebensound/repo.toml`, with the `#:schema` line, three lines that point
+  at [the declaration](declaration.md) and the newest edition
+  ([Editions](declaration.md#editions)), from what `init` recognises in the
+  files Git tracks and from the call;
 - `.github/workflows/nebensound.yml`, the caller of
   [the README](../README.md#calling-the-pipeline), named `nebensound` and pinned
   to the tag of the release this tool belongs to (see

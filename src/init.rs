@@ -21,6 +21,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
+use crate::EDITION;
 use crate::annotate::Coverage;
 use crate::audience::Visibility;
 use crate::central::Central;
@@ -369,7 +370,8 @@ fn draft(
     visibility: Option<Visibility>,
     report: &mut Report,
 ) -> String {
-    let mut text = format!("{SCHEMA}\n\n{HEADER}\n[repo]\n");
+    // A new declaration names the newest edition.
+    let mut text = format!("{SCHEMA}\n\n{HEADER}\nedition = {EDITION}\n\n[repo]\n");
     text.push_str(&audience(visibility, report));
     text.push_str(&floor(tags, report));
     text.push_str(&preset(tree, read, central, report));

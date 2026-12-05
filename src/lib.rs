@@ -1981,8 +1981,8 @@ pub enum ReadError {
     },
     /// The declaration is written for an edition this tool does not know.
     #[error(
-        "it is written for edition {edition}, and this tool knows edition {EDITION} only: a \
-         newer pipeline is needed to read it"
+        "it is written for edition {edition}, and this tool knows the editions 1 to {EDITION} \
+         only: a newer pipeline is needed to read it"
     )]
     UnknownEdition {
         /// The edition it names.
@@ -2024,9 +2024,9 @@ fn quoted(error: &toml::de::Error) -> String {
     lines.join("\n")
 }
 
-/// The edition this tool reads: the only one there is. A declaration that
-/// leaves `edition` out is read in it.
-pub const EDITION: u64 = 1;
+/// The newest edition this tool reads; it reads every edition from 1 up to
+/// it. A declaration that leaves `edition` out is read in edition 1.
+pub const EDITION: u64 = 2;
 
 /// The top level of a declaration as far as its edition goes, read before
 /// anything else of the file: a newer edition may hold what this reader does
@@ -2038,8 +2038,15 @@ struct EditionOnly {
 }
 
 impl Declaration {
+    /// The edition this declaration is read in: the one it names, `1` when it
+    /// names none.
+    #[must_use]
+    pub fn edition(&self) -> u64 {
+        self.edition.map_or(1, |edition| edition.0)
+    }
+
     /// The edition a declaration is written for, read before anything else
-    /// of it: [`EDITION`] when it names none.
+    /// of it: `1` when it names none.
     ///
     /// A whole number above the editions this tool knows is
     /// [`ReadError::UnknownEdition`], whatever else the file holds, so that a
@@ -2059,10 +2066,11 @@ impl Declaration {
             Some(toml::Value::Integer(edition)) if edition < 1 => {
                 Err(ReadError::InvalidEdition { edition })
             }
-            Some(toml::Value::Integer(edition)) if edition.cast_unsigned() != EDITION => {
+            Some(toml::Value::Integer(edition)) if edition.cast_unsigned() > EDITION => {
                 Err(ReadError::UnknownEdition { edition })
             }
-            _ => Ok(EDITION),
+            Some(toml::Value::Integer(edition)) => Ok(edition.cast_unsigned()),
+            _ => Ok(1),
         }
     }
 

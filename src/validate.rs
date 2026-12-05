@@ -515,6 +515,8 @@ pub struct Analysis {
     /// The commit types that count like `feat` in the declaration at hand,
     /// beside `feat` itself.
     pub feat_types: FeatTypes,
+    /// The edition of the declaration at hand.
+    pub edition: u64,
     /// The `[[schema]]` entries of the declaration at hand: the schemas the
     /// YAML check and the JSON check hold a file against beside the one it
     /// names.
@@ -530,8 +532,13 @@ impl Analysis {
     /// since a unit's path and floor at that commit count.
     #[must_use]
     pub fn with_history(mut self, history: &History, central: &Central) -> Self {
-        let resolved =
-            crate::history::versions(&self.units, &self.feat_types, history, central.register());
+        let resolved = crate::history::versions(
+            &self.units,
+            &self.feat_types,
+            self.edition,
+            history,
+            central.register(),
+        );
         self.versions = resolved.units;
         self.loose.extend(resolved.findings);
         self.previous_audience = crate::audience::previous(history);
@@ -595,6 +602,7 @@ pub fn analyse(declaration: &Declaration, central: &Central, tree: &Tree) -> Ana
         audience: declaration.repo.audience,
         previous_audience: None,
         feat_types: declaration.repo.feat_types.clone(),
+        edition: declaration.edition(),
         assigned: declaration.schema.clone(),
     }
 }

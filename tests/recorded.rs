@@ -680,3 +680,77 @@ const RECORDED_WORKSPACE_EDITION_1: &str = concat!(
     "fix(helper): a member that is no unit              | repo 0.0.5, demo (0.0.2), standalone (0.0.1)\n",
     "build(deps): bump serde for the standalone package | repo 0.0.6, demo (0.0.2), standalone 0.0.2\n",
 );
+
+#[test]
+fn a_history_of_a_workspace_that_switches_to_edition_2() {
+    let second = WORKSPACE.replace("{edition}", "edition = 2\n\n");
+    let mut history = Recorder::new();
+    workspace(&history, "");
+    history.commit("chore: start");
+    history.write(&[("Cargo.lock", &lockfile("1.0.201"))]);
+    history.commit("build(deps): bump serde in edition 1");
+
+    // The commit that switches changes the declaration, so it touches every
+    // unit; from it on, the root files of the workspace touch its members
+    // whose version the version writer cargo writes.
+    history.write(&[(".nebensound/repo.toml", &second)]);
+    history.commit("chore: switch to edition 2");
+    history.write(&[("Cargo.lock", &lockfile("1.0.202"))]);
+    history.commit("build(deps): bump serde in the lockfile");
+    history.write(&[("Cargo.toml", &root_manifest("1.0.203"))]);
+    history.commit("build(deps): raise serde for the workspace");
+    // A member that is no unit touches nothing but the repository, and so
+    // does the removal of one: no root file of the workspace changes.
+    history.write(&[("crates/helper/src/lib.rs", "//! Helper, fixed.\n")]);
+    history.commit("fix(helper): a member that is no unit");
+    history.git(&["rm", "--quiet", "-r", "crates/helper"]);
+    history.commit("refactor: drop the helper");
+    // A package with a workspace of its own is no member of the one at the
+    // root.
+    history.write(&[("tools/standalone/Cargo.lock", &lockfile("1.0.203"))]);
+    history.commit("build(deps): bump serde for the standalone package");
+
+    // A commit whose declaration does not read takes its edition from where
+    // it takes a unit's path: the next readable declaration.
+    history.write(&[(".nebensound/repo.toml", "[repo\n")]);
+    history.commit("chore: a declaration that does not read");
+    history.write(&[("Cargo.lock", &lockfile("1.0.204"))]);
+    history.commit("build(deps): bump serde meanwhile");
+    history.write(&[(".nebensound/repo.toml", &second)]);
+    history.commit("fix: the declaration reads again");
+
+    // A root manifest that does not read is no workspace Cargo could find,
+    // so it touches no member; the commit that repairs it does.
+    history.write(&[("Cargo.toml", "[workspace\n")]);
+    history.commit("build: a root manifest that does not read");
+    history.write(&[("Cargo.toml", &root_manifest("1.0.204"))]);
+    history.commit("fix: the root manifest reads again");
+
+    // Each commit counts by its own edition, also back in edition 1.
+    history.write(&[(".nebensound/repo.toml", &WORKSPACE.replace("{edition}", ""))]);
+    history.commit("chore: back to edition 1");
+    history.write(&[("Cargo.lock", &lockfile("1.0.205"))]);
+    history.commit("build(deps): bump serde in edition 1 again");
+
+    holds(&history.finish(), RECORDED_WORKSPACE_SWITCH);
+}
+
+/// What every run of [`a_history_of_a_workspace_that_switches_to_edition_2`]
+/// showed.
+const RECORDED_WORKSPACE_SWITCH: &str = concat!(
+    "chore: start                                       | repo 0.0.1, demo 0.0.1, standalone 0.0.1\n",
+    "build(deps): bump serde in edition 1               | repo 0.0.2, demo (0.0.1), standalone (0.0.1)\n",
+    "chore: switch to edition 2                         | repo 0.0.3, demo 0.0.2, standalone 0.0.2\n",
+    "build(deps): bump serde in the lockfile            | repo 0.0.4, demo 0.0.3, standalone (0.0.2)\n",
+    "build(deps): raise serde for the workspace         | repo 0.0.5, demo 0.0.4, standalone (0.0.2)\n",
+    "fix(helper): a member that is no unit              | repo 0.0.6, demo (0.0.4), standalone (0.0.2)\n",
+    "refactor: drop the helper                          | repo 0.0.7, demo (0.0.4), standalone (0.0.2)\n",
+    "build(deps): bump serde for the standalone package | repo 0.0.8, demo (0.0.4), standalone 0.0.3\n",
+    "chore: a declaration that does not read            | does not read\n",
+    "build(deps): bump serde meanwhile                  | does not read\n",
+    "fix: the declaration reads again                   | repo 0.0.11, demo 0.0.7, standalone 0.0.5\n",
+    "build: a root manifest that does not read          | repo 0.0.12, demo (0.0.7), standalone (0.0.5), [missing-lockfile]\n",
+    "fix: the root manifest reads again                 | repo 0.0.13, demo 0.0.8, standalone (0.0.5)\n",
+    "chore: back to edition 1                           | repo 0.0.14, demo 0.0.9, standalone 0.0.6\n",
+    "build(deps): bump serde in edition 1 again         | repo 0.0.15, demo (0.0.9), standalone (0.0.6)\n",
+);

@@ -637,10 +637,10 @@ fn a_policy_dependabot_would_not_take_does_not_read() {
     assert!(error.to_string().contains("at line "), "{error}");
     let error = Central::parse(
         BUILTIN_REGISTER,
-        &format!("edition = 2\n{BUILTIN_DEFAULTS}"),
+        &format!("edition = 3\n{BUILTIN_DEFAULTS}"),
     )
     .expect_err("a newer edition");
-    assert!(error.to_string().contains("edition 2"), "{error}");
+    assert!(error.to_string().contains("edition 3"), "{error}");
     let error = Central::parse(BUILTIN_REGISTER, "[repo\n").expect_err("no TOML");
     assert!(matches!(error, CentralError::Defaults(_)), "{error}");
 }

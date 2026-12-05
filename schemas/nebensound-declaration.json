@@ -135,8 +135,8 @@
       "type": "string"
     },
     "Edition": {
-      "description": "How a commit that holds the declaration is read: with which reader, with which meaning of the register's names and with which rules of counting. 1 when it is left out, and 1 is the only edition there is.",
-      "maximum": 1,
+      "description": "How a commit that holds the declaration is read: with which reader, with which meaning of the register's names and with which rules of counting. 1 when it is left out. Edition 2 adds that a commit that changes the root Cargo.toml or Cargo.lock of a Cargo workspace touches every member whose version the version writer cargo writes; a new declaration names the newest edition.",
+      "maximum": 2,
       "minimum": 1,
       "type": "integer"
     },
@@ -439,7 +439,7 @@
           "$ref": "#/definitions/Edition"
         }
       ],
-      "description": "How a commit that holds this declaration is read. `1` when it is left\nout, and `1` is the only edition there is."
+      "description": "How a commit that holds this declaration is read: `1` or `2`, and `1`\nwhen it is left out. Edition 2 adds that a commit that changes the\nroot `Cargo.toml` or `Cargo.lock` of a Cargo workspace touches every\nmember whose version the version writer `cargo` writes."
     },
     "exclude": {
       "description": "What falls out of the coverage check, each with its reason.\n\nIn the declaration of a repository only concrete paths are allowed here:\na pattern would excuse a whole class of files, and extensions are\ndecided by the central list.",

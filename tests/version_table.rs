@@ -411,3 +411,50 @@ fn the_current_version_is_the_highest_the_history_gives() {
     assert_eq!(current("app-v").as_deref(), Some("0.0.2"));
     assert_eq!(current("v").as_deref(), Some("0.0.4"));
 }
+
+#[test]
+fn a_pull_request_that_changes_only_the_lockfile_of_a_workspace_shows_the_member() {
+    // In edition 2 the root files of a Cargo workspace touch its members
+    // whose version the version writer cargo writes.
+    let git = Git::new();
+    git.write(&[
+        (
+            ".nebensound/repo.toml",
+            "edition = 2\n\n[repo]\naudience = \"public\"\npipeline = { check = [\"rust\"], dependabot = [\"cargo\"] }\n\n[component.demo]\npath     = \"crates/demo\"\npipeline = { version = [\"cargo\"] }\n",
+        ),
+        ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        ("Cargo.lock", "version = 4\n"),
+        (
+            "crates/demo/Cargo.toml",
+            "[package]\nname = \"demo\"\nedition = \"2024\"\n",
+        ),
+        ("crates/demo/src/lib.rs", "//! Demo.\n"),
+    ]);
+    git.commit("chore: start");
+    git.run(&["checkout", "--quiet", "-b", "deps"]);
+    git.write(&[("Cargo.lock", "version = 4\n\n# a bump\n")]);
+    git.commit("build(deps): bump serde");
+    git.run(&["checkout", "--quiet", "--detach", "main"]);
+    git.run(&[
+        "merge",
+        "--quiet",
+        "--no-ff",
+        "--message",
+        "Merge deps",
+        "deps",
+    ]);
+
+    let (text, code) = version(
+        &git,
+        &[
+            "--pull-request",
+            "5",
+            "--message",
+            "build(deps): bump serde",
+        ],
+    );
+    assert_eq!(code, 0, "{text}");
+    let rows = text_rows(&text);
+    assert_eq!(rows[1][2..], ["0.0.2-pr.5", "0.0.2-pr.5"]);
+    assert_eq!(rows[2][2..], ["0.0.2-pr.5", "0.0.2-pr.5"]);
+}
