@@ -30,7 +30,8 @@
 //! pipeline's default lies beneath either way: no entry and no file takes it
 //! away. The library knows no patterns, so the tool works out the rules of
 //! each file ([`Handed::rules_for`]) and hands the files in groups of the
-//! same rules ([`Handed::job`]).
+//! same rules ([`Handed::job`]). Over all of that it lays one rule of its
+//! own: a template of GitHub is not held to MD041 ([`template`]).
 //!
 //! markdownlint reads a configuration's keys in order, so where two keys
 //! cover the same rule, such as a tag and one of its rules, the later one
@@ -197,6 +198,10 @@ impl Handed {
         if let Some(entry) = entry {
             lay(&mut laid, &entry.rules);
         }
+        if template(file) {
+            laid.retain(|(key, _)| !key.eq_ignore_ascii_case(FIRST_LINE_HEADING));
+            laid.push((FIRST_LINE_HEADING.to_owned(), Value::Bool(false)));
+        }
         laid
     }
 
@@ -228,6 +233,41 @@ impl Handed {
             groups.join(",")
         )
     }
+}
+
+/// The rule that a file starts with a top-level heading, which a template of
+/// GitHub is not held to (see [`template`]).
+pub const FIRST_LINE_HEADING: &str = "MD041";
+
+/// The folders GitHub looks for templates in, from the repository root.
+const TEMPLATE_FOLDERS: &[&str] = &["", ".github/", "docs/"];
+
+/// The folders of templates GitHub reads each Markdown file of.
+const TEMPLATE_SUBFOLDERS: &[&str] = &["pull_request_template/", "issue_template/"];
+
+/// Whether GitHub reads a file, a path from the repository root, as a
+/// template: `pull_request_template.md`, or a Markdown file directly in
+/// `PULL_REQUEST_TEMPLATE/` or `ISSUE_TEMPLATE/`, in `.github/`, at the root
+/// or in `docs/`, the names in any letter case. Its text becomes the body of
+/// a page whose title stands elsewhere, so it rightly starts with a
+/// second-level heading or plain text, and markdownlint does not apply
+/// [`FIRST_LINE_HEADING`] to it ([`Handed::rules_for`]).
+#[must_use]
+pub fn template(file: &str) -> bool {
+    TEMPLATE_FOLDERS.iter().any(|folder| {
+        file.strip_prefix(folder).is_some_and(|rest| {
+            rest.eq_ignore_ascii_case("pull_request_template.md")
+                || TEMPLATE_SUBFOLDERS.iter().any(|subfolder| {
+                    rest.get(..subfolder.len())
+                        .zip(rest.get(subfolder.len()..))
+                        .is_some_and(|(head, name)| {
+                            head.eq_ignore_ascii_case(subfolder)
+                                && !name.contains('/')
+                                && name.to_ascii_lowercase().ends_with(".md")
+                        })
+                })
+        })
+    })
 }
 
 /// The rules of the pipeline's default, from its text, in the order written;
