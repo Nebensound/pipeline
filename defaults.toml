@@ -55,34 +55,65 @@ exclude-from-group = ["Nebensound/pipeline/.github/workflows/nebensound.yml"]
 # `rust-dependencies.toml` at its root.
 #
 # Sources: crates.io alone, by the address of its index; a git source and a
-# dependency by path outside the repository are errors. Licences: the
-# permissive ones below; every other one, every copyleft licence among them, is
-# an error unless the repository excepts the package. The repository's own
-# unpublished packages are not judged. Advisories: a known vulnerability and a
-# yanked version fail the check; an unmaintained or unsound package, a direct
+# dependency by path outside the repository are errors. Licences: the ones
+# below; every other one, every copyleft licence among them, is an error
+# unless the repository excepts the package. The repository's own unpublished
+# packages are not judged. Advisories: a known vulnerability and a yanked
+# version fail the check; an unmaintained or unsound package, a direct
 # dependency or not, is a warning. Several versions of one package are no
 # finding.
+
 [rust-dependencies]
-registries = ["https://github.com/rust-lang/crates.io-index"]
-licenses = [
-  "MIT",
-  "MIT-0",
-  "Apache-2.0",
-  "Apache-2.0 WITH LLVM-exception",
-  "BSD-2-Clause",
-  "BSD-3-Clause",
-  "ISC",
-  "0BSD",
-  "Zlib",
-  "Unicode-3.0",
-  "CC0-1.0",
-  "Unlicense",
-  "BSL-1.0",
-]
+registries    = ["https://github.com/rust-lang/crates.io-index"]
 vulnerability = "error"
-yanked = "error"
-unmaintained = "warning"
-unsound = "warning"
+yanked        = "error"
+unmaintained  = "warning"
+unsound       = "warning"
+
+# One rule holds the list of licences. A licence stands here when it is
+# permissive, asking for no more than keeping a notice and putting no condition
+# on the code that uses it, and a package in the dependencies of a repository
+# that calls the pipeline offers no other licence allowed here. A licence only
+# ever offered beside one of these, as in `MIT OR Apache-2.0`, needs no entry.
+#
+# A reason answers the question it raises: why is this licence allowed? It names
+# the package that needs it and the repositories it stands in.
+
+[[rust-dependencies.licenses]]
+name   = "MIT"
+reason = "strsim (pipeline, mailctl, coding-guidelines) and tokio (mailctl, Rentman.rs) stand under it alone"
+
+[[rust-dependencies.licenses]]
+name   = "MIT-0"
+reason = "borrow-or-share, through jsonschema (pipeline), stands under it alone"
+
+[[rust-dependencies.licenses]]
+name   = "Apache-2.0"
+reason = "unicode-general-category (pipeline), openssl (mailctl) and sync_wrapper (Rentman.rs) stand under it alone"
+
+[[rust-dependencies.licenses]]
+name   = "BSD-3-Clause"
+reason = "subtle, through rustls (mailctl, Rentman.rs), stands under it alone; encoding_rs (pipeline, coding-guidelines) needs it for its data"
+
+[[rust-dependencies.licenses]]
+name   = "ISC"
+reason = "untrusted and rustls-webpki, through rustls (mailctl, Rentman.rs), stand under it alone; ring needs it beside Apache-2.0"
+
+[[rust-dependencies.licenses]]
+name   = "0BSD"
+reason = "quoted_printable, through lettre (mailctl), stands under it alone"
+
+[[rust-dependencies.licenses]]
+name   = "Zlib"
+reason = "foldhash, through hashbrown (pipeline, coding-guidelines, Rentman.rs), and zlib-rs, through flate2 (pipeline, mailctl), stand under it alone"
+
+[[rust-dependencies.licenses]]
+name   = "Unicode-3.0"
+reason = "the ICU4X crates behind idna (mailctl, Rentman.rs) stand under it alone; unicode-ident (every repository) needs it for its data"
+
+[[rust-dependencies.licenses]]
+name   = "CDLA-Permissive-2.0"
+reason = "webpki-root-certs (mailctl, Rentman.rs), the root certificates a TLS client ships, stands under it alone; a data licence that asks only that its text be passed on"
 
 # What nobody checks. A repository may pull an entry back in with `include`, but
 # may not add one — otherwise it could excuse a whole language in a single line.

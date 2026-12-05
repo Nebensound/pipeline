@@ -279,14 +279,32 @@ several versions of one package are no finding. Only the defaults hold the
 policy; a repository adds exceptions, each with a reason, in
 `rust-dependencies.toml` at its root.
 
-| Setting                  | Value                                                                                                                                                                   |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Registries               | `https://github.com/rust-lang/crates.io-index`                                                                                                                          |
-| Licences allowed         | `MIT`, `MIT-0`, `Apache-2.0`, `Apache-2.0 WITH LLVM-exception`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `0BSD`, `Zlib`, `Unicode-3.0`, `CC0-1.0`, `Unlicense`, `BSL-1.0` |
-| Advisory `vulnerability` | `error`                                                                                                                                                                 |
-| Advisory `yanked`        | `error`                                                                                                                                                                 |
-| Advisory `unmaintained`  | `warning`                                                                                                                                                               |
-| Advisory `unsound`       | `warning`                                                                                                                                                               |
+| Setting                  | Value                                          |
+| ------------------------ | ---------------------------------------------- |
+| Registries               | `https://github.com/rust-lang/crates.io-index` |
+| Advisory `vulnerability` | `error`                                        |
+| Advisory `yanked`        | `error`                                        |
+| Advisory `unmaintained`  | `warning`                                      |
+| Advisory `unsound`       | `warning`                                      |
+
+A licence is allowed when it is permissive, asking for no more than keeping a
+notice and putting no condition on the code that uses it, and a package in the
+dependencies of a repository that calls the pipeline offers no other licence
+allowed here. A licence only ever offered beside one allowed here, as in
+`MIT OR Apache-2.0`, does not need to be allowed itself. Each licence stands
+with its reason, which names the package that needs it:
+
+| Licence               | Reason                                                                                                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `MIT`                 | strsim (pipeline, mailctl, coding-guidelines) and tokio (mailctl, Rentman.rs) stand under it alone                                                                 |
+| `MIT-0`               | borrow-or-share, through jsonschema (pipeline), stands under it alone                                                                                              |
+| `Apache-2.0`          | unicode-general-category (pipeline), openssl (mailctl) and sync_wrapper (Rentman.rs) stand under it alone                                                          |
+| `BSD-3-Clause`        | subtle, through rustls (mailctl, Rentman.rs), stands under it alone; encoding_rs (pipeline, coding-guidelines) needs it for its data                               |
+| `ISC`                 | untrusted and rustls-webpki, through rustls (mailctl, Rentman.rs), stand under it alone; ring needs it beside Apache-2.0                                           |
+| `0BSD`                | quoted_printable, through lettre (mailctl), stands under it alone                                                                                                  |
+| `Zlib`                | foldhash, through hashbrown (pipeline, coding-guidelines, Rentman.rs), and zlib-rs, through flate2 (pipeline, mailctl), stand under it alone                       |
+| `Unicode-3.0`         | the ICU4X crates behind idna (mailctl, Rentman.rs) stand under it alone; unicode-ident (every repository) needs it for its data                                    |
+| `CDLA-Permissive-2.0` | webpki-root-certs (mailctl, Rentman.rs), the root certificates a TLS client ships, stands under it alone; a data licence that asks only that its text be passed on |
 
 ## Excluded everywhere
 

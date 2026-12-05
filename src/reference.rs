@@ -452,27 +452,39 @@ fn dependabot(central: &Central) -> String {
 
 fn rust_dependencies(central: &Central) -> String {
     let policy = central.rust_dependencies();
-    let mut rows = vec![
-        vec!["Registries".to_owned(), codes(&policy.registries)],
-        vec!["Licences allowed".to_owned(), codes(&policy.licenses)],
-    ];
+    let mut rows = vec![vec!["Registries".to_owned(), codes(&policy.registries)]];
     rows.extend(
         policy.severities().into_iter().map(|(kind, severity)| {
             vec![format!("Advisory {}", code(kind)), code(severity.word())]
         }),
     );
-    section(
-        "Rust dependency policy",
-        "What the dependencies of every Rust workspace are held to, in the Rust check,\n\
-         by cargo-deny (see [the tool](tool.md#dependencies)). A git source and a\n\
-         dependency by path outside the repository are errors, and so is every licence\n\
-         not allowed here; the repository's own unpublished packages are not judged.\n\
-         An unmaintained or unsound package counts wherever it stands in the graph, and\n\
-         several versions of one package are no finding. Only the defaults hold the\n\
-         policy; a repository adds exceptions, each with a reason, in\n\
-         `rust-dependencies.toml` at its root.",
-        &["Setting", "Value"],
-        &rows,
+    let licenses: Vec<Vec<String>> = policy
+        .licenses
+        .iter()
+        .map(|license| vec![code(&license.name), cell(license.reason.as_str())])
+        .collect();
+    format!(
+        "{}\n\n\
+         A licence is allowed when it is permissive, asking for no more than keeping a\n\
+         notice and putting no condition on the code that uses it, and a package in the\n\
+         dependencies of a repository that calls the pipeline offers no other licence\n\
+         allowed here. A licence only ever offered beside one allowed here, as in\n\
+         `MIT OR Apache-2.0`, does not need to be allowed itself. Each licence stands\n\
+         with its reason, which names the package that needs it:\n\n{}",
+        section(
+            "Rust dependency policy",
+            "What the dependencies of every Rust workspace are held to, in the Rust check,\n\
+             by cargo-deny (see [the tool](tool.md#dependencies)). A git source and a\n\
+             dependency by path outside the repository are errors, and so is every licence\n\
+             not allowed here; the repository's own unpublished packages are not judged.\n\
+             An unmaintained or unsound package counts wherever it stands in the graph, and\n\
+             several versions of one package are no finding. Only the defaults hold the\n\
+             policy; a repository adds exceptions, each with a reason, in\n\
+             `rust-dependencies.toml` at its root.",
+            &["Setting", "Value"],
+            &rows,
+        ),
+        table(&["Licence", "Reason"], &licenses).join("\n")
     )
 }
 
