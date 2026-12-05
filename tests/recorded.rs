@@ -596,3 +596,87 @@ const RECORDED_OWN_TYPES: &str = concat!(
     "rule: drop the field                    | repo 2.1.2, app 0.2.3\n",
     "rule: after the field                   | repo 2.1.3, app (0.2.3)\n",
 );
+
+/// A Cargo workspace whose root manifest holds no package: the member `demo`
+/// is a component whose version the version writer `cargo` writes, the member
+/// `helper` is no unit, and `standalone` is a package with a workspace of its
+/// own, no member of the one at the root. `{edition}` stands where an edition
+/// is named.
+const WORKSPACE: &str = "{edition}[repo]\naudience = \"public\"\npipeline = { check = [\"rust\"], dependabot = [\"cargo\"] }\n\n[component.demo]\npath     = \"crates/demo\"\npipeline = { version = [\"cargo\"] }\n\n[component.standalone]\npath     = \"tools/standalone\"\npipeline = { version = [\"cargo\"] }\n";
+
+/// The workspace's root manifest, with `serde` at this requirement in its
+/// `[workspace.dependencies]`.
+fn root_manifest(serde: &str) -> String {
+    format!(
+        "[workspace]\nmembers  = [\"crates/*\"]\nresolver = \"3\"\n\n[workspace.package]\nedition = \"2024\"\n\n[workspace.dependencies]\nserde = \"{serde}\"\n"
+    )
+}
+
+/// A lockfile with `serde` at this version.
+fn lockfile(serde: &str) -> String {
+    format!("version = 4\n\n[[package]]\nname = \"serde\"\nversion = \"{serde}\"\n")
+}
+
+/// The files of the workspace as it starts, with the declaration in an
+/// edition.
+fn workspace(history: &Recorder, edition: &str) {
+    history.write(&[
+        (
+            ".nebensound/repo.toml",
+            &WORKSPACE.replace("{edition}", edition),
+        ),
+        ("README.md", "# Workspace\n"),
+        ("Cargo.toml", &root_manifest("1.0.200")),
+        ("Cargo.lock", &lockfile("1.0.200")),
+        (
+            "crates/demo/Cargo.toml",
+            "[package]\nname = \"demo\"\nedition.workspace = true\n\n[dependencies]\nserde.workspace = true\n",
+        ),
+        ("crates/demo/src/lib.rs", "//! Demo.\n"),
+        (
+            "crates/helper/Cargo.toml",
+            "[package]\nname = \"helper\"\nedition.workspace = true\n",
+        ),
+        ("crates/helper/src/lib.rs", "//! Helper.\n"),
+        (
+            "tools/standalone/Cargo.toml",
+            "[package]\nname = \"standalone\"\nedition = \"2024\"\n\n[workspace]\n",
+        ),
+        ("tools/standalone/Cargo.lock", &lockfile("1.0.200")),
+        ("tools/standalone/src/main.rs", "fn main() {}\n"),
+    ]);
+}
+
+#[test]
+fn a_history_of_a_workspace_in_edition_1() {
+    let mut history = Recorder::new();
+    workspace(&history, "");
+    history.commit("chore: start");
+
+    // In edition 1 a commit touches a unit only through its path and the
+    // declaration: the root files of the workspace touch the repository
+    // alone.
+    history.write(&[("Cargo.lock", &lockfile("1.0.201"))]);
+    history.commit("build(deps): bump serde in the lockfile");
+    history.write(&[("Cargo.toml", &root_manifest("1.0.202"))]);
+    history.commit("build(deps): raise serde for the workspace");
+    history.write(&[("crates/demo/src/lib.rs", "//! Demo, fixed.\n")]);
+    history.commit("fix(demo): a correction");
+    history.write(&[("crates/helper/src/lib.rs", "//! Helper, fixed.\n")]);
+    history.commit("fix(helper): a member that is no unit");
+    history.write(&[("tools/standalone/Cargo.lock", &lockfile("1.0.202"))]);
+    history.commit("build(deps): bump serde for the standalone package");
+
+    holds(&history.finish(), RECORDED_WORKSPACE_EDITION_1);
+}
+
+/// What every run of [`a_history_of_a_workspace_in_edition_1`] showed,
+/// recorded with the tool before edition 2 existed.
+const RECORDED_WORKSPACE_EDITION_1: &str = concat!(
+    "chore: start                                       | repo 0.0.1, demo 0.0.1, standalone 0.0.1\n",
+    "build(deps): bump serde in the lockfile            | repo 0.0.2, demo (0.0.1), standalone (0.0.1)\n",
+    "build(deps): raise serde for the workspace         | repo 0.0.3, demo (0.0.1), standalone (0.0.1)\n",
+    "fix(demo): a correction                            | repo 0.0.4, demo 0.0.2, standalone (0.0.1)\n",
+    "fix(helper): a member that is no unit              | repo 0.0.5, demo (0.0.2), standalone (0.0.1)\n",
+    "build(deps): bump serde for the standalone package | repo 0.0.6, demo (0.0.2), standalone 0.0.2\n",
+);
