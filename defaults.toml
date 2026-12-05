@@ -77,6 +77,9 @@ unsound       = "warning"
 # on the code that uses it, and a package in the dependencies of a repository
 # that calls the pipeline offers no other licence allowed here. A licence only
 # ever offered beside one of these, as in `MIT OR Apache-2.0`, needs no entry.
+# Allowing a licence does not admit it with an exception clause: a package that
+# offers only `Apache-2.0 WITH LLVM-exception` is refused and needs an exception
+# with its reason.
 #
 # A reason answers the question it raises: why is this licence allowed? It names
 # the package that needs it and the repositories it stands in.

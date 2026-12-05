@@ -302,8 +302,11 @@ A licence is allowed when it is permissive, asking for no more than keeping a
 notice and putting no condition on the code that uses it, and a package in the
 dependencies of a repository that calls the pipeline offers no other licence
 allowed here. A licence only ever offered beside one allowed here, as in
-`MIT OR Apache-2.0`, does not need to be allowed itself. Each licence stands
-with its reason, which names the package that needs it:
+`MIT OR Apache-2.0`, does not need to be allowed itself. Allowing a licence
+does not admit it with an exception clause: a package that offers only
+`Apache-2.0 WITH LLVM-exception` is refused and needs an exception with its
+reason. Each licence stands with its reason, which names the package that
+needs it:
 
 | Licence               | Reason                                                                                                                                                             |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
