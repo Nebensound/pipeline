@@ -146,14 +146,14 @@ out, and its effect.
 
 ### The top level
 
-| Field       | Type                    | Default  | Effect                                                                                          |
-| ----------- | ----------------------- | -------- | ----------------------------------------------------------------------------------------------- |
-| `edition`   | whole number            | `1`      | How the commit that holds the file is read: `1` or `2`. A new declaration names `2`, the newest. See [Editions](#editions). |
-| `repo`      | table                   | required | The repository as a unit. See `[repo]` below.                                                   |
-| `component` | table of tables by name | none     | The components, each a unit of its own. See `[component.<name>]` below.                         |
-| `include`   | array of tables         | none     | What is pulled back into the check after an exclusion. See `[[include]]` below.                 |
-| `exclude`   | array of tables         | none     | What is taken out of the check, each entry with its reason. See `[[exclude]]` below.            |
-| `schema`    | array of tables         | none     | The schemas files are held against without naming them. See `[[schema]]` below.                 |
+| Field       | Type                    | Default  | Effect                                                                               |
+| ----------- | ----------------------- | -------- | ------------------------------------------------------------------------------------ |
+| `edition`   | whole number            | `1`      | How the commit that holds the file is read: `1` or `2`. See [Editions](#editions).   |
+| `repo`      | table                   | required | The repository as a unit. See `[repo]` below.                                        |
+| `component` | table of tables by name | none     | The components, each a unit of its own. See `[component.<name>]` below.              |
+| `include`   | array of tables         | none     | What is pulled back into the check after an exclusion. See `[[include]]` below.      |
+| `exclude`   | array of tables         | none     | What is taken out of the check, each entry with its reason. See `[[exclude]]` below. |
+| `schema`    | array of tables         | none     | The schemas files are held against without naming them. See `[[schema]]` below.      |
 
 ### `[repo]`
 
