@@ -385,6 +385,8 @@ fn edition_1_reads_like_a_declaration_without_one() {
     let with = parse("edition = 1\n\n[repo]\npipeline = \"none\"\n");
     assert_eq!(without.edition, None);
     assert_eq!(with.edition, Some(Edition(1)));
+    assert_eq!(without.edition(), 1);
+    assert_eq!(with.edition(), 1);
     assert_eq!(
         Declaration {
             edition: None,
@@ -393,8 +395,20 @@ fn edition_1_reads_like_a_declaration_without_one() {
         without
     );
     for source in ["[repo]\n", "edition = 1\n[repo]\n"] {
-        assert_eq!(Declaration::read_edition(source).ok(), Some(EDITION));
+        assert_eq!(Declaration::read_edition(source).ok(), Some(1));
     }
+}
+
+#[test]
+fn the_tool_reads_the_editions_1_and_2() {
+    assert_eq!(EDITION, 2);
+    let second = parse("edition = 2\n\n[repo]\npipeline = \"none\"\n");
+    assert_eq!(second.edition, Some(Edition(2)));
+    assert_eq!(second.edition(), 2);
+    assert_eq!(
+        Declaration::read_edition("edition = 2\n[repo]\n").ok(),
+        Some(2)
+    );
 }
 
 #[test]
@@ -402,13 +416,13 @@ fn an_edition_this_tool_does_not_know_asks_for_a_newer_pipeline() {
     // Read before anything else of the file: a field the newer edition
     // brings does not hide that a newer pipeline is needed.
     for source in [
-        "edition = 2\n\n[repo]\npipeline = \"none\"\n",
-        "edition = 2\nsomething-new = true\n\n[repo]\nsomewhere = \"else\"\n",
+        "edition = 3\n\n[repo]\npipeline = \"none\"\n",
+        "edition = 3\nsomething-new = true\n\n[repo]\nsomewhere = \"else\"\n",
     ] {
         let message = refuses(source);
         assert_eq!(
             message,
-            "it is written for edition 2, and this tool knows edition 1 only: a newer \
+            "it is written for edition 3, and this tool knows only editions 1 to 2: a newer \
              pipeline is needed to read it",
             "{source:?}"
         );

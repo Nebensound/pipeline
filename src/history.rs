@@ -33,6 +33,12 @@
 //!   touched by every commit. Only the line counts. A merge commit of the
 //!   line touches what it changes against its first parent, like any other
 //!   commit, and the commits only its other parents reach are not on the line.
+//! - In **edition 2** a commit also touches a unit whose version the version
+//!   writer `cargo` writes when it changes the `Cargo.toml` or the
+//!   `Cargo.lock` at the root of the workspace the unit's package belongs to
+//!   at that commit, found the way Cargo finds it ([`crate::workspace`]). Each
+//!   commit counts by the edition its own declaration names; one whose
+//!   declaration does not read takes it from where it takes the unit's path.
 //! - The **change** of a commit follows from its message as a Conventional
 //!   Commit, read with the commit types that count like `feat` in the
 //!   declaration that commit holds (`feat-types`).
@@ -59,6 +65,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use toml_edit::DocumentMut;
+
 use crate::finding::{Finding, Rule, UnitName};
 use crate::model::Declaration;
 use crate::path::RelativePath;
@@ -66,10 +74,30 @@ use crate::register::Register;
 use crate::resolve::{Unit, resolve};
 use crate::tree::Tree;
 use crate::version::{Change, FeatTypes, TagVersion, Unconventional, Version, change_of};
+use crate::workspace::{self, Manifests};
+use crate::writer::CARGO;
 
 /// Where the declaration lies. A commit that changes it touches every unit:
 /// what the declaration says about a unit is part of the unit.
 pub const DECLARATION: &str = ".nebensound/repo.toml";
+
+/// The name of a Cargo manifest.
+pub const MANIFEST: &str = "Cargo.toml";
+
+/// The name of a Cargo lockfile.
+pub const LOCKFILE: &str = "Cargo.lock";
+
+/// The first edition whose commits touch a unit through the root files of its
+/// Cargo workspace.
+const WORKSPACE_EDITION: u64 = 2;
+
+/// Whether a path as Git writes it names a Cargo manifest or lockfile: the
+/// files at the root of a workspace that can touch its members.
+#[must_use]
+pub fn is_cargo_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name == MANIFEST || name == LOCKFILE
+}
 
 /// One commit of the line of `main`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -92,6 +120,11 @@ pub struct Commit {
     /// The object the declaration is held in at this commit, a key of
     /// [`History::declarations`]; [`None`] when the commit has none.
     pub declaration: Option<String>,
+    /// Every `Cargo.toml` this commit holds, by its path, with the object it
+    /// is held in, a key of [`History::manifests`]. Filled only for a commit
+    /// that changes a `Cargo.toml` or a `Cargo.lock` ([`is_cargo_file`]):
+    /// only such a commit can touch a unit through its workspace.
+    pub manifests: BTreeMap<String, String>,
 }
 
 impl Commit {
@@ -154,6 +187,10 @@ pub struct History {
     /// The files `HEAD` holds. With the files each commit of the line adds and
     /// removes, they tell what every commit of it held.
     pub files: Vec<String>,
+    /// The text of every `Cargo.toml` a commit of the line names in
+    /// [`Commit::manifests`], by the object it is held in. One that is not
+    /// UTF-8 is not here: like one that is not TOML, it does not read.
+    pub manifests: BTreeMap<String, String>,
 }
 
 impl History {
@@ -225,6 +262,21 @@ struct Declared {
     floor: Option<Version>,
     /// Whether it carries a version there.
     carries_version: bool,
+    /// Whether the root files of its Cargo workspace touch it there: the
+    /// declaration is in an edition that has the rule, and the version writer
+    /// `cargo` writes the unit's version.
+    through_workspace: bool,
+}
+
+/// Whether the root files of a unit's Cargo workspace touch it in a
+/// declaration of this edition.
+fn through_workspace(unit: &Unit, edition: u64) -> bool {
+    edition >= WORKSPACE_EDITION
+        && unit
+            .pipeline
+            .version
+            .iter()
+            .any(|writer| writer.as_str() == CARGO)
 }
 
 /// The units the declaration of one commit resolves to, by name. Shared
@@ -258,6 +310,7 @@ enum Read {
 impl Read {
     /// A declaration as it reads with the register.
     fn new(declaration: Declaration, register: &Register) -> Self {
+        let edition = declaration.edition();
         let declared = resolve(&declaration, register, &Tree::default()).units;
         let generators: Vec<RelativePath> = declared
             .iter()
@@ -265,7 +318,7 @@ impl Read {
             .map(|unit| unit.path.clone())
             .collect();
         if generators.is_empty() {
-            Self::Fixed(view(declared))
+            Self::Fixed(view(declared, edition))
         } else {
             Self::Generating {
                 declaration: Box::new(declaration),
@@ -440,7 +493,10 @@ fn views(history: &History, parsed: Parsed<'_>, register: &Register) -> Vec<At> 
                     let below = files
                         .iter()
                         .filter(|file| generators.iter().any(|generator| generator.contains(file)));
-                    view(resolve(declaration, register, &Tree::new(below.cloned())).units)
+                    view(
+                        resolve(declaration, register, &Tree::new(below.cloned())).units,
+                        declaration.edition(),
+                    )
                 });
                 At::Read(Rc::clone(view))
             }
@@ -472,23 +528,41 @@ fn views(history: &History, parsed: Parsed<'_>, register: &Register) -> Vec<At> 
     views
 }
 
-/// What the units of one declaration say, by name.
-fn view(units: Vec<Unit>) -> View {
+/// What the units of one declaration in an edition say, by name.
+fn view(units: Vec<Unit>, edition: u64) -> View {
     Rc::new(
         units
             .into_iter()
             .map(|unit| {
+                let through_workspace = through_workspace(&unit, edition);
                 (
                     unit.name,
                     Declared {
                         path: unit.path,
                         floor: unit.minimum_version.map(|floor| floor.version),
                         carries_version: unit.carries_version,
+                        through_workspace,
                     },
                 )
             })
             .collect(),
     )
+}
+
+/// The manifests of one commit, as the search for a workspace reads them.
+struct AtCommit<'a> {
+    commit: &'a Commit,
+    /// Every manifest of the line that reads as TOML, by its object.
+    documents: &'a BTreeMap<&'a str, DocumentMut>,
+}
+
+impl Manifests for AtCommit<'_> {
+    fn manifest(&mut self, path: &RelativePath) -> Option<&DocumentMut> {
+        self.commit
+            .manifests
+            .get(&path.to_string())
+            .and_then(|object| self.documents.get(object.as_str()))
+    }
 }
 
 /// What the history says once, for every unit.
@@ -502,6 +576,11 @@ struct Context<'h> {
     views: Vec<At>,
     /// What each commit of the line asks of a version, by its position.
     changes: Vec<Result<Change, Unconventional>>,
+    /// The edition of the declaration at hand, which stands in for a commit
+    /// whose declaration does not read while no readable one follows it.
+    edition: u64,
+    /// Every manifest of the line that reads as TOML, by its object.
+    documents: BTreeMap<&'h str, DocumentMut>,
 }
 
 /// Where a unit lived at a commit that counts for it.
@@ -510,9 +589,38 @@ struct Place<'a> {
     path: &'a RelativePath,
     /// The minimum version it had there.
     floor: Option<Version>,
+    /// Whether the root files of its Cargo workspace touch it there.
+    through_workspace: bool,
 }
 
 impl Context<'_> {
+    /// Whether the commit at this position touches a unit where it lived
+    /// there: through the unit's path or the declaration, and, where the
+    /// commit's edition has the rule, through the `Cargo.toml` or the
+    /// `Cargo.lock` at the root of the workspace the unit's package belongs
+    /// to at that commit.
+    fn touches(&self, position: usize, place: Place<'_>) -> bool {
+        let commit = &self.history.line[position];
+        if commit.touches(place.path) {
+            return true;
+        }
+        if !place.through_workspace || !commit.paths.iter().any(|path| is_cargo_file(path)) {
+            return false;
+        }
+        let root = workspace::root_of(
+            &mut AtCommit {
+                commit,
+                documents: &self.documents,
+            },
+            place.path,
+        );
+        let changed = |name: &str| {
+            let file = root.join(name).to_string();
+            commit.paths.contains(&file)
+        };
+        changed(MANIFEST) || changed(LOCKFILE)
+    }
+
     /// How each commit of the line counts for a unit, by its position:
     /// [`None`] for one that does not count.
     ///
@@ -522,9 +630,10 @@ impl Context<'_> {
     /// whose declaration names the unit without a version or not at all, does
     /// not count.
     ///
-    /// A commit whose declaration does not read takes the path, and whether
-    /// it counts at all, from the nearest commit after it on the line whose
-    /// declaration reads, and has no floor. What it counts for is thereby
+    /// A commit whose declaration does not read takes the path, whether the
+    /// root files of the unit's workspace touch it, and whether it counts at
+    /// all, from the nearest commit after it on the line whose declaration
+    /// reads, and has no floor. What it counts for is thereby
     /// fixed once such a commit exists: a later move of the unit does not
     /// count it again in another way, so no version is given twice. Where
     /// none follows, the declaration at hand stands in for it.
@@ -533,6 +642,7 @@ impl Context<'_> {
             view.get(&unit.name)
                 .filter(|declared| declared.carries_version)
         };
+        let at_hand = through_workspace(unit, self.edition);
         // The line runs from the commit at hand back, so the nearest readable
         // declaration after a commit is the last one met before it.
         let mut later: Option<&'a View> = None;
@@ -544,10 +654,12 @@ impl Context<'_> {
                     Some(view) => declared(view).map(|declared| Place {
                         path: &declared.path,
                         floor: None,
+                        through_workspace: declared.through_workspace,
                     }),
                     None => Some(Place {
                         path: &unit.path,
                         floor: None,
+                        through_workspace: at_hand,
                     }),
                 },
                 At::Read(view) => {
@@ -555,6 +667,7 @@ impl Context<'_> {
                     declared(view).map(|declared| Place {
                         path: &declared.path,
                         floor: declared.floor,
+                        through_workspace: declared.through_workspace,
                     })
                 }
             })
@@ -590,13 +703,14 @@ impl Context<'_> {
 }
 
 /// Resolves the version of every unit that carries one. The register resolves
-/// the declaration each commit of the line held. `feat_types` are those of the
-/// declaration at hand, which stands in for a commit whose declaration does
-/// not read while no readable one follows it.
+/// the declaration each commit of the line held. `feat_types` and `edition`
+/// are those of the declaration at hand, which stands in for a commit whose
+/// declaration does not read while no readable one follows it.
 #[must_use]
 pub fn versions(
     units: &[Unit],
     feat_types: &FeatTypes,
+    edition: u64,
     history: &History,
     register: &Register,
 ) -> Versions {
@@ -623,6 +737,12 @@ pub fn versions(
         in_head: head.map_or_else(BTreeSet::new, |head| history.contained_in(&head.id)),
         views: views(history, parsed, register),
         changes,
+        edition,
+        documents: history
+            .manifests
+            .iter()
+            .filter_map(|(object, text)| Some((object.as_str(), text.parse().ok()?)))
+            .collect(),
     };
 
     let mut warned = BTreeSet::new();
@@ -726,10 +846,10 @@ fn pass<'h>(
     let Some(place) = places[position] else {
         return;
     };
-    let commit = &context.history.line[position];
-    if !commit.touches(place.path) {
+    if !context.touches(position, place) {
         return;
     }
+    let commit = &context.history.line[position];
     cycle.since.push((position, commit));
     let step = Step {
         unit,
@@ -759,8 +879,7 @@ impl Step<'_> {
     /// Whether the commit at this position counts for the unit and touches
     /// it.
     fn touches(&self, position: usize) -> bool {
-        self.places[position]
-            .is_some_and(|place| self.context.history.line[position].touches(place.path))
+        self.places[position].is_some_and(|place| self.context.touches(position, place))
     }
 
     /// The version of the commit at this position: the base raised once per

@@ -297,6 +297,94 @@ fn a_git_that_does_not_answer_about_the_history_is_reported() {
 
 #[cfg(unix)]
 #[test]
+fn a_git_that_does_not_hand_out_the_manifests_of_the_history_is_reported() {
+    // The manifests are read only for a commit that changes a Cargo
+    // manifest or lockfile, all in one call.
+    let git = Git::new();
+    git.write(&[
+        (".nebensound/repo.toml", QUIET),
+        ("Cargo.toml", "[workspace]\n"),
+    ]);
+    git.commit("chore: start");
+    let tools = tempfile::tempdir().expect("a directory");
+
+    let error = Repository::at(git.path())
+        .with_git(refusing(tools.path(), "--batch"))
+        .history()
+        .expect_err("the manifests are part of the history");
+    assert!(error.to_string().contains("refused --batch"), "{error}");
+
+    let history = Repository::at(git.path()).history().expect("git answers");
+    assert_eq!(
+        history.line[0].manifests.keys().collect::<Vec<_>>(),
+        ["Cargo.toml"]
+    );
+    assert_eq!(
+        history.manifests.values().collect::<Vec<_>>(),
+        ["[workspace]\n"]
+    );
+}
+
+/// A git that answers `cat-file --batch` with this line for every object it
+/// is asked for (`$object` names the object), and is git for anything else.
+#[cfg(unix)]
+fn batch_answering(dir: &std::path::Path, name: &str, answer: &str) -> std::path::PathBuf {
+    let path = dir.join(format!("git-batch-{name}"));
+    support::program::executable(
+        &path,
+        format!(
+            "#!/bin/sh\nfor argument in \"$@\"; do\n  if [ \"$argument\" = '--batch' ]; then\n    \
+             while read -r object; do\n      {answer}\n    done\n    exit 0\n  fi\ndone\nexec git \"$@\"\n"
+        ),
+    );
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn a_manifest_git_does_not_hand_out_whole_stops_the_reading_of_the_history() {
+    // No empty manifest stands in for one that is missing or cut short: it
+    // would quietly decide which units a commit touches.
+    let git = Git::new();
+    git.write(&[
+        (".nebensound/repo.toml", QUIET),
+        ("Cargo.toml", "[workspace]\n"),
+    ]);
+    git.commit("chore: start");
+    let tools = tempfile::tempdir().expect("a directory");
+
+    for (name, answer, expected) in [
+        (
+            "missing",
+            "echo \"$object missing\"",
+            "missing\" for the object",
+        ),
+        (
+            "other",
+            "echo \"0123 blob 3\"; echo abc",
+            "\"0123 blob 3\" for the object",
+        ),
+        (
+            "short",
+            "echo \"$object blob 999\"; echo short",
+            "ends before its 999 bytes",
+        ),
+    ] {
+        let error = Repository::at(git.path())
+            .with_git(batch_answering(tools.path(), name, answer))
+            .history()
+            .expect_err(name);
+        let message = error.to_string();
+        assert!(
+            message.contains("did not hand out a Cargo manifest of the history"),
+            "{name}: {message}"
+        );
+        assert!(message.contains(expected), "{name}: {message}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_git_that_does_not_name_the_files_added_with_intent_is_reported() {
     let dir = repository(&[(".nebensound/repo.toml", QUIET)]);
     let tools = tempfile::tempdir().expect("a directory");

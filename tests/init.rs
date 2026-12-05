@@ -53,6 +53,8 @@ const SINGLE_CRATE_DECLARATION: &str = "\
 # pipeline does with it. Every field is described in
 # https://github.com/Nebensound/pipeline/blob/main/docs/declaration.md
 
+edition = 2
+
 [repo]
 audience = \"public\"
 # Above v0.3.1, the highest release the old tags record.
@@ -245,8 +247,8 @@ fn a_workspace_with_a_separately_published_package_leaves_its_components_open() 
         "audience left open: the call names no --visibility, and init does not guess it",
         "preset rust-workspace: Cargo.toml at the root holds no package of its own",
         "components left open: the Cargo packages crates/cli, crates/core",
-        ".nebensound/repo.toml:8:3: write audience = \"public\", \"internal\" or \"customer\".",
-        ".nebensound/repo.toml:15:3: declare the Cargo packages below that are components.",
+        ".nebensound/repo.toml:10:3: write audience = \"public\", \"internal\" or \"customer\".",
+        ".nebensound/repo.toml:17:3: declare the Cargo packages below that are components.",
         "Take the decision each marker names",
         "Run nebensound-repo check and fix what it finds.",
         "Minimum files the repository does not hold:\n  README.md\n  LICENSE\n",

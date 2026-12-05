@@ -620,11 +620,11 @@ fn an_edition_this_tool_does_not_know_stops_wherever_it_stands_on_the_line() {
             .expect_err("a newer pipeline is needed")
             .to_string()
     };
-    let newer = "it is written for edition 2, and this tool knows edition 1 only: a newer \
-                 pipeline is needed to read it";
+    let newer = "it is written for edition 3, and this tool knows only editions 1 to 2: a \
+                 newer pipeline is needed to read it";
     let git = units();
-    git.write(&[(".nebensound/repo.toml", &format!("edition = 2\n\n{UNITS}"))]);
-    let switched = git.commit("feat: switch to edition 2");
+    git.write(&[(".nebensound/repo.toml", &format!("edition = 3\n\n{UNITS}"))]);
+    let switched = git.commit("feat: switch to edition 3");
     assert_eq!(refused(&git), format!(".nebensound/repo.toml: {newer}"));
 
     // The edition says how its commit is read, so it stops phase 0 also
@@ -1503,4 +1503,153 @@ fn a_commit_whose_declaration_does_not_read_takes_the_types_at_hand_while_none_f
         &rules.replace("feat-types = [\"rule\"]\n", ""),
     )]);
     assert_eq!(version(&git, "v").as_deref(), Some("1.0.1"));
+}
+
+/// A workspace in the folder `ws` in edition 2: `demo` is a member whose
+/// version the version writer `cargo` writes; `plain` is a member whose
+/// version no writer writes; `outside` is a package the workspace excludes;
+/// `linked` lies outside the workspace's folder, is named in `members` and
+/// names the root with `package.workspace`, a layout Cargo accepts.
+const WORKSPACE: &str = r#"edition = 2
+
+[repo]
+audience = "public"
+pipeline = { check = ["rust"], dependabot = ["cargo"] }
+
+[component.demo]
+path     = "ws/crates/demo"
+pipeline = { version = ["cargo"] }
+
+[component.plain]
+path     = "ws/crates/plain"
+pipeline = "none"
+
+[component.outside]
+path     = "ws/crates/outside"
+pipeline = { version = ["cargo"] }
+
+[component.linked]
+path     = "linked"
+pipeline = { version = ["cargo"] }
+"#;
+
+/// The root manifest of the workspace of [`WORKSPACE`], with `serde` at this
+/// requirement and these folders excluded.
+fn workspace_manifest(serde: &str, exclude: &str) -> String {
+    format!(
+        "[workspace]\nmembers = [\"crates/demo\", \"crates/plain\", \"../linked\"]\nexclude = [{exclude}]\n\n[workspace.dependencies]\nserde = \"{serde}\"\n"
+    )
+}
+
+/// What [`workspace_manifest`] excludes at first.
+const EXCLUDED: &str = "\"crates/outside\"";
+
+/// A repository with the workspace of [`WORKSPACE`] and every package it
+/// names.
+fn workspace_history() -> Git {
+    let git = Git::new();
+    let package = |name: &str, more: &str| {
+        format!("[package]\nname = \"{name}\"\nedition = \"2024\"\n{more}")
+    };
+    git.write(&[
+        (".nebensound/repo.toml", WORKSPACE),
+        ("ws/Cargo.toml", &workspace_manifest("1.0.200", EXCLUDED)),
+        ("ws/Cargo.lock", "version = 4\n"),
+        ("ws/crates/demo/Cargo.toml", &package("demo", "")),
+        ("ws/crates/demo/src/lib.rs", "//! Demo.\n"),
+        ("ws/crates/plain/Cargo.toml", &package("plain", "")),
+        ("ws/crates/plain/src/lib.rs", "//! Plain.\n"),
+        // Excluded, and no workspace of its own: Cargo makes it its own root.
+        ("ws/crates/outside/Cargo.toml", &package("outside", "")),
+        ("ws/crates/outside/Cargo.lock", "version = 4\n"),
+        ("ws/crates/outside/src/lib.rs", "//! Outside.\n"),
+        (
+            "linked/Cargo.toml",
+            &package("linked", "workspace = \"../ws\"\n"),
+        ),
+        ("linked/src/lib.rs", "//! Linked.\n"),
+    ]);
+    git.commit("chore: start");
+    git
+}
+
+/// The prefixes of the units the commit at hand touches.
+fn touched_prefixes(git: &Git) -> Vec<String> {
+    let mut touched: Vec<String> = versions(&analysed(git))
+        .into_iter()
+        .filter(|(_, version)| version.is_some())
+        .map(|(prefix, _)| prefix)
+        .collect();
+    touched.sort();
+    touched
+}
+
+#[test]
+fn in_edition_2_the_root_files_of_a_workspace_touch_the_members_cargo_writes() {
+    let git = workspace_history();
+
+    // The lockfile and the root manifest touch the members whose version
+    // cargo writes, the one outside the workspace's folder that names the
+    // root with `package.workspace` included; not a member no writer of
+    // cargo writes, and not a package the workspace excludes.
+    git.write(&[("ws/Cargo.lock", "version = 4\n\n# a bump\n")]);
+    git.commit("build(deps): bump the lockfile");
+    assert_eq!(touched_prefixes(&git), ["demo-v", "linked-v", "v"]);
+    git.write(&[("ws/Cargo.toml", &workspace_manifest("1.0.201", EXCLUDED))]);
+    git.commit("build(deps): raise serde for the workspace");
+    assert_eq!(touched_prefixes(&git), ["demo-v", "linked-v", "v"]);
+
+    // A manifest that is not the root's touches through its own path only.
+    git.write(&[(
+        "ws/crates/plain/Cargo.toml",
+        "[package]\nname = \"plain\"\n",
+    )]);
+    git.commit("fix(plain): its manifest");
+    assert_eq!(touched_prefixes(&git), ["plain-v", "v"]);
+    git.write(&[("ws/crates/outside/Cargo.lock", "version = 4\n\n# a bump\n")]);
+    git.commit("build(deps): bump the excluded package's lockfile");
+    assert_eq!(touched_prefixes(&git), ["outside-v", "v"]);
+}
+
+#[test]
+fn a_root_manifest_that_does_not_read_touches_only_a_member_that_names_it() {
+    let git = workspace_history();
+
+    // The search for the root passes over a manifest that does not read, so
+    // `demo` finds no workspace; `linked` names its root and is touched.
+    git.write(&[("ws/Cargo.toml", "[workspace\n")]);
+    git.commit("build: a root manifest that does not read");
+    assert_eq!(touched_prefixes(&git), ["linked-v", "v"]);
+    git.write(&[("ws/Cargo.toml", &workspace_manifest("1.0.201", EXCLUDED))]);
+    git.commit("fix: the root manifest reads again");
+    assert_eq!(touched_prefixes(&git), ["demo-v", "linked-v", "v"]);
+
+    // A manifest that is not UTF-8 does not read either, as the version
+    // writer sees it, whatever the bytes around the invalid one say.
+    let mut bytes = b"# \xff\n".to_vec();
+    bytes.extend(workspace_manifest("1.0.202", EXCLUDED).into_bytes());
+    std::fs::write(git.path().join("ws/Cargo.toml"), bytes).expect("a file in the fixture");
+    git.commit("build: a root manifest that is not UTF-8");
+    assert_eq!(touched_prefixes(&git), ["linked-v", "v"]);
+    git.write(&[("ws/Cargo.toml", &workspace_manifest("1.0.202", EXCLUDED))]);
+    git.commit("fix: the root manifest is UTF-8 again");
+    assert_eq!(touched_prefixes(&git), ["demo-v", "linked-v", "v"]);
+}
+
+#[test]
+fn the_workspace_is_read_as_the_commit_leaves_it() {
+    let git = workspace_history();
+
+    // A commit that takes a member out through the root files alone does not
+    // touch it: the workspace is the one after the commit.
+    git.write(&[(
+        "ws/Cargo.toml",
+        &workspace_manifest("1.0.200", "\"crates/outside\", \"crates/demo\"")
+            .replace("\"crates/demo\", \"crates/plain\"", "\"crates/plain\""),
+    )]);
+    git.commit("build: take the demo out of the workspace");
+    assert_eq!(touched_prefixes(&git), ["linked-v", "v"]);
+    git.write(&[("ws/Cargo.lock", "version = 4\n\n# a bump\n")]);
+    git.commit("build(deps): bump the lockfile without the demo");
+    assert_eq!(touched_prefixes(&git), ["linked-v", "v"]);
 }

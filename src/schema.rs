@@ -181,7 +181,10 @@ impl JsonSchema for Edition {
             "type": "integer",
             "description": "How a commit that holds the declaration is read: with which reader, \
                             with which meaning of the register's names and with which rules of \
-                            counting. 1 when it is left out, and 1 is the only edition there is.",
+                            counting. 1 when it is left out. Edition 2 adds that a commit that \
+                            changes the root Cargo.toml or Cargo.lock of a Cargo workspace \
+                            touches every member whose version the version writer cargo \
+                            writes; a new declaration names the newest edition.",
             "minimum": 1,
             "maximum": crate::EDITION,
         })

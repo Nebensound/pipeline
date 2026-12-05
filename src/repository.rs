@@ -8,13 +8,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::{fs, io};
+use std::process::{Command, Output, Stdio};
+use std::{fs, io, thread};
 
 use crate::central::CentralError;
 use crate::conformance::{Identity, Told, branch_from_head, name_from_address};
-use crate::history::{Commit, Tag};
+use crate::history::{Commit, MANIFEST, Tag, is_cargo_file};
 use crate::path::{PathError, RelativePath};
 use crate::register::{BUILTIN_DEFAULTS, BUILTIN_REGISTER};
 use crate::{Analysis, Central, Declaration, History, ReadError, Tree, analyse};
@@ -581,6 +582,12 @@ impl Repository {
                 declarations.insert(object.to_owned(), text);
             }
         }
+        let wanted: BTreeSet<&str> = line
+            .iter()
+            .flat_map(|commit| commit.manifests.values())
+            .map(String::as_str)
+            .collect();
+        let manifests = self.blobs(&wanted)?;
         Ok(History {
             shallow: false,
             line,
@@ -588,6 +595,21 @@ impl Repository {
             tags,
             declarations,
             files,
+            manifests,
+        })
+    }
+
+    /// The text of each of these objects, read in one call of git.
+    fn blobs(&self, objects: &BTreeSet<&str>) -> Result<BTreeMap<String, String>, Error> {
+        if objects.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let input: String = objects.iter().flat_map(|object| [*object, "\n"]).collect();
+        let output = self.git_fed(&["cat-file", "--batch"], input.as_bytes())?;
+        batch(objects, &output).map_err(|reason| {
+            self.git_failed(&format!(
+                "cat-file --batch did not hand out a Cargo manifest of the history: {reason}"
+            ))
         })
     }
 
@@ -766,7 +788,12 @@ impl Repository {
 
     /// What git prints, when it succeeds.
     fn git_output(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
-        let output = self.git(args)?;
+        self.git_fed(args, &[])
+    }
+
+    /// What git prints with this on its standard input, when it succeeds.
+    fn git_fed(&self, args: &[&str], input: &[u8]) -> Result<Vec<u8>, Error> {
+        let output = self.git_with(args, input)?;
         if output.status.success() {
             Ok(output.stdout)
         } else {
@@ -776,11 +803,31 @@ impl Repository {
 
     /// One call of git in the repository.
     fn git(&self, args: &[&str]) -> Result<Output, Error> {
+        self.git_with(args, &[])
+    }
+
+    /// One call of git in the repository, with this on its standard input.
+    ///
+    /// The input is written beside the reading of what git prints, so that
+    /// neither waits for the other once a pipe is full. A write that fails
+    /// leaves git with less to read, and its answer says so; git that reads
+    /// nothing gets an empty input that ends at once.
+    fn git_with(&self, args: &[&str], input: &[u8]) -> Result<Output, Error> {
         Command::new(&self.git)
             .arg("-C")
             .arg(&self.root)
             .args(args)
-            .output()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                let stdin = child.stdin.take();
+                thread::scope(|scope| {
+                    scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input)));
+                    child.wait_with_output()
+                })
+            })
             .map_err(|error| self.git_failed(&error.to_string()))
     }
 
@@ -868,6 +915,46 @@ fn tags(listing: &[u8]) -> Vec<Tag> {
         .collect()
 }
 
+/// The text of each object from `cat-file --batch`, in the order it was asked
+/// for: for each, a line `<object> blob <size>`, exactly that many bytes and
+/// a line break.
+///
+/// An answer that is not that, for one of the objects, is the reason the
+/// history cannot be read: a `missing` object, an answer for another object,
+/// or one that ends before its bytes do. No empty text stands in for it, since
+/// a manifest that is not there would quietly decide which units a commit
+/// touches. An object whose bytes are not UTF-8 is answered whole and left
+/// out of the texts: such a manifest does not read.
+fn batch(objects: &BTreeSet<&str>, output: &[u8]) -> Result<BTreeMap<String, String>, String> {
+    let mut rest = output;
+    let mut texts = BTreeMap::new();
+    for object in objects {
+        let (header, after) = rest
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or((rest, &[][..]), |end| rest.split_at(end));
+        let after = after.get(1..).unwrap_or_default();
+        let shown = String::from_utf8_lossy(header);
+        let size: usize = shown
+            .strip_prefix(&format!("{object} blob "))
+            .and_then(|size| size.parse().ok())
+            .ok_or_else(|| format!("git answered {shown:?} for the object {object}"))?;
+        let text = after
+            .get(..size)
+            .filter(|_| after.get(size) == Some(&b'\n'))
+            .ok_or_else(|| {
+                format!("git's answer for the object {object} ends before its {size} bytes")
+            })?;
+        // A manifest that is not UTF-8 does not read, as the version writer
+        // reads it: it is left out, like one that is not TOML.
+        if let Ok(text) = std::str::from_utf8(text) {
+            texts.insert((*object).to_owned(), text.to_owned());
+        }
+        rest = after.get(size.saturating_add(1)..).unwrap_or_default();
+    }
+    Ok(texts)
+}
+
 /// The parents of every commit, from `rev-list --parents`: one commit per
 /// line, followed by its parents.
 fn parents(listing: &[u8]) -> BTreeMap<String, Vec<String>> {
@@ -914,6 +1001,9 @@ fn line(listing: &[u8]) -> Vec<Commit> {
     // Per commit, what it did to the declaration: set it to an object, or
     // removed it.
     let mut declared: Vec<Option<Option<String>>> = Vec::new();
+    // Per commit, what it did to each `Cargo.toml`: the object it holds
+    // after, or `None` for one it removed.
+    let mut manifested: Vec<Vec<(String, Option<String>)>> = Vec::new();
     while fields.next().is_some() {
         let (Some(id), Some(parents), Some(message)) =
             (fields.next(), fields.next(), fields.next())
@@ -924,17 +1014,19 @@ fn line(listing: &[u8]) -> Vec<Commit> {
         let mut added = Vec::new();
         let mut removed = Vec::new();
         let mut declaration = None;
+        let mut manifests = Vec::new();
         while let Some(change) = fields.next_if(|field| !field.is_empty()) {
             let path = fields.next().unwrap_or_default();
             let words: Vec<&str> = change.split(' ').collect();
+            // The fourth word is the object after the change; a removed file
+            // has none, written as zeros.
+            let after = Some(words.get(3).copied().unwrap_or_default().to_owned())
+                .filter(|object| object.bytes().any(|byte| byte != b'0'));
             if path == DECLARATION {
-                // The fourth word is the object after the change; a removed
-                // file has none, written as zeros.
-                let object = words.get(3).copied().unwrap_or_default();
-                declaration = Some(
-                    Some(object.to_owned())
-                        .filter(|object| object.bytes().any(|byte| byte != b'0')),
-                );
+                declaration = Some(after.clone());
+            }
+            if path.rsplit('/').next() == Some(MANIFEST) {
+                manifests.push((path.to_owned(), after));
             }
             // The fifth word is the letter: renames are off, so a file comes
             // or goes only as `A` or `D`.
@@ -946,6 +1038,7 @@ fn line(listing: &[u8]) -> Vec<Commit> {
             paths.push(path.to_owned());
         }
         declared.push(declaration);
+        manifested.push(manifests);
         commits.push(Commit {
             id: id.to_owned(),
             parents: parents.split_whitespace().map(ToOwned::to_owned).collect(),
@@ -954,16 +1047,27 @@ fn line(listing: &[u8]) -> Vec<Commit> {
             added,
             removed,
             declaration: None,
+            manifests: BTreeMap::new(),
         });
     }
     // Oldest first: the first commit of the line is a creation, so what it
     // holds is what it adds.
     let mut current = None;
-    for (commit, change) in commits.iter_mut().zip(declared).rev() {
+    let mut held: BTreeMap<String, String> = BTreeMap::new();
+    for ((commit, change), manifests) in commits.iter_mut().zip(declared).zip(manifested).rev() {
         if let Some(change) = change {
             current = change;
         }
         commit.declaration.clone_from(&current);
+        for (path, after) in manifests {
+            match after {
+                Some(object) => held.insert(path, object),
+                None => held.remove(&path),
+            };
+        }
+        if commit.paths.iter().any(|path| is_cargo_file(path)) {
+            commit.manifests.clone_from(&held);
+        }
     }
     commits
 }
