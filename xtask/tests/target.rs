@@ -1,6 +1,6 @@
 //! The cases of a publish target: each unit that publishes there built, its
-//! artifact handed on as `Publish` fetches it, and the release stage run
-//! against the double, through a stand-in of the tool.
+//! artifact handed on to the double as an artifact of the run, and the
+//! release stage run against the double, through a stand-in of the tool.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -39,16 +39,16 @@ case "$1" in
     [ -f build-fails ] && { echo "::error::it fails"; exit 1; }
     [ -f vanish-at-release ] && rm -f "$0"
     [ -f no-outputs ] && exit 0
-    [ -f blocked ] && touch "$RUNNER_TEMP/artifacts"
     file="$RUNNER_TEMP/a-1.0.0.crate"
     [ -f no-file ] || printf 'the crate' > "$file"
     echo "artifact=crate-a@1.0.0@x" >> "$GITHUB_OUTPUT"
     echo "path=$file" >> "$GITHUB_OUTPUT"
     exit 0 ;;
   release)
-    echo "release $2 $3"
-    echo "token=$CRATES_IO_TOKEN repository=$GITHUB_REPOSITORY"
-    cat "$3/crate-a@1.0.0@x/a-1.0.0.crate"; echo
+    echo "release $#"
+    echo "token=$CRATES_IO_TOKEN repository=$GITHUB_REPOSITORY run=$GITHUB_RUN_ID"
+    curl -s "$GITHUB_API_URL/repos/case/case/actions/runs/$GITHUB_RUN_ID/artifacts"; echo
+    curl -sL "$GITHUB_API_URL/repos/case/case/actions/artifacts/1/zip" | grep -a -o 'the crate'
     curl -s "$NEBENSOUND_CRATES_IO_INDEX/1/a"; echo
     curl -s "$GITHUB_API_URL/repos/case/case/environments/stable"; echo
     [ -f release-fails ] && { echo "::error::refused"; exit 1; }
@@ -108,12 +108,12 @@ fn the_release_stage_runs_on_the_artifact_against_the_double() {
     let built = out.find("    | build cargo-package -- a\n").unwrap();
     assert!(written < built, "{out}");
     assert!(!out.contains("-- b"), "{out}");
-    assert!(
-        out.contains("  > nebensound-repo release --assets "),
-        "{out}"
-    );
+    assert!(out.contains("  > nebensound-repo release\n"), "{out}");
     for line in [
-        "    | token=token-of-the-case repository=case/case\n",
+        "    | release 1\n",
+        "    | token=token-of-the-case repository=case/case run=1\n",
+        "    | {\"artifacts\":[{\"digest\":\"sha256:",
+        "\"expired\":false,\"id\":1,\"name\":\"crate-a@1.0.0@x\",\"size_in_bytes\":",
         "    | the crate\n",
         "    | {\"cksum\":\"0\",\"name\":\"a\",\"vers\":\"0.9.0\",\"yanked\":false}\n",
         "    | {\"deployment_branch_policy\":{\"custom_branch_policies\":true,\"protected_branches\":false},\"name\":\"stable\"}\n",
@@ -131,7 +131,10 @@ fn a_case_may_run_without_the_token_and_expect_a_finding() {
     let double = format!("token = false\n{KNOWN}");
     let (verdict, out) = run(&[], Some(&double), Expect::Pass);
     assert_eq!(verdict.unwrap(), None, "{out}");
-    assert!(out.contains("    | token= repository=case/case\n"), "{out}");
+    assert!(
+        out.contains("    | token= repository=case/case run=1\n"),
+        "{out}"
+    );
 
     let (verdict, out) = run(
         &["release-fails"],
@@ -176,7 +179,6 @@ fn what_keeps_the_stage_from_running_is_named() {
             "the build names no artifact and no path in its outputs",
         ),
         (&["no-file"][..], None, "cannot read "),
-        (&["blocked"][..], None, "cannot hand on crate-a@1.0.0@x"),
         (&["vanish-at-write"][..], None, "cannot start"),
         (&["vanish-at-build"][..], None, "cannot start"),
         (&["vanish-at-release"][..], Some(KNOWN), "cannot start"),

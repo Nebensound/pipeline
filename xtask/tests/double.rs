@@ -309,3 +309,92 @@ fn a_publish_body_that_breaks_off_anywhere_is_refused() {
         assert_eq!(status, 400, "{answer}");
     }
 }
+
+/// The whole answer of the double to a `GET`, its head and its body.
+fn raw(double: &Double, path: &str) -> (String, Vec<u8>) {
+    let address = double.address.strip_prefix("http://").unwrap();
+    let mut stream = TcpStream::connect(address).unwrap();
+    let head = format!("GET {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n");
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    let end = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    (
+        String::from_utf8(answer[..end].to_vec()).unwrap(),
+        answer[end + 4..].to_vec(),
+    )
+}
+
+#[test]
+fn the_artifacts_of_the_run_are_listed_and_each_archive_redirected_to() {
+    let double = Double::start("", &BTreeMap::new()).unwrap();
+    double.hand_on("crate-a@1.0.0@x", "a-1.0.0.crate", b"the crate");
+    let archive = xtask::double::zipped("a-1.0.0.crate", b"the crate");
+
+    let (status, body) = get(
+        &double,
+        "/github/repos/case/case/actions/runs/1/artifacts?per_page=100&page=1",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({
+            "total_count": 1,
+            "artifacts": [{
+                "id": 1,
+                "name": "crate-a@1.0.0@x",
+                "size_in_bytes": archive.len(),
+                "expired": false,
+                "digest": format!("sha256:{}", sha256(&archive)),
+            }],
+        })
+    );
+
+    // The API redirects to the storage, which serves the archive.
+    let (head, body) = raw(&double, "/github/repos/case/case/actions/artifacts/1/zip");
+    assert!(head.starts_with("HTTP/1.1 302 "), "{head}");
+    assert!(
+        head.contains(&format!("\r\nLocation: {}/storage/1\r\n", double.address)),
+        "{head}"
+    );
+    assert!(body.is_empty());
+    let (head, body) = raw(&double, "/storage/1");
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    assert_eq!(body, archive);
+
+    for missing in [
+        "/storage/2",
+        "/storage/0",
+        "/storage/x",
+        "/github/repos/case/case/actions/artifacts/2/zip",
+        "/github/repos/case/case/actions/artifacts/1",
+    ] {
+        assert_eq!(get(&double, missing).0, 404, "{missing}");
+    }
+}
+
+#[test]
+fn an_archive_holds_its_one_file_stored_at_its_top() {
+    let archive = xtask::double::zipped("a-1.0.0.crate", b"the crate");
+    let name = b"a-1.0.0.crate";
+    // A local header, the name and the bytes as they are, with the CRC-32
+    // of the bytes and their size twice.
+    assert_eq!(&archive[..4], b"PK\x03\x04");
+    assert_eq!(&archive[8..10], &[0, 0], "stored");
+    assert_eq!(&archive[14..18], &0xb650_b6b5_u32.to_le_bytes());
+    assert_eq!(&archive[18..22], &9_u32.to_le_bytes());
+    assert_eq!(&archive[22..26], &9_u32.to_le_bytes());
+    assert_eq!(&archive[30..43], name);
+    assert_eq!(&archive[43..52], b"the crate");
+    // The central directory, made on Unix, a plain file, and its end.
+    assert_eq!(&archive[52..56], b"PK\x01\x02");
+    assert_eq!(
+        &archive[52 + 38..52 + 42],
+        &(0o100_644_u32 << 16).to_le_bytes()
+    );
+    assert_eq!(&archive[52 + 46..52 + 59], name);
+    let end = archive.len() - 22;
+    assert_eq!(&archive[end..end + 4], b"PK\x05\x06");
+    assert_eq!(&archive[end + 12..end + 16], &59_u32.to_le_bytes());
+    assert_eq!(&archive[end + 16..end + 20], &52_u32.to_le_bytes());
+}

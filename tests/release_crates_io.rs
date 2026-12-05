@@ -5,12 +5,16 @@
 //! loopback address in a thread of the test. The stage talks to it through
 //! the real curl, over plain HTTP, which a run allows only to the loopback
 //! address. The crates are built here as Cargo packages them, gzip and tar,
-//! and handed on in folders as the job `Publish` fetches them. Unix only: the
+//! and handed on as artifacts of the run, which the double lists and serves
+//! as the API of GitHub and the storage of its artifacts do. Unix only: the
 //! gate runs on Linux.
 
 #![cfg(unix)]
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+mod support;
+
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -33,6 +37,7 @@ use nebensound_repo::release::{self, Declared, GitHub, Settings};
 use nebensound_repo::repository::Records;
 use nebensound_repo::{TagVersion, UnitName, UnitVersion};
 use serde_json::{Value, json};
+use support::artifacts::{LISTING, RUN, Run};
 use tempfile::TempDir;
 
 /// The token of crates.io the tests hand the stage.
@@ -56,6 +61,10 @@ struct Request {
 /// What the double holds and has seen.
 #[derive(Debug, Default)]
 struct State {
+    /// Where it answers, for the address of the archives.
+    address: String,
+    /// The artifacts of the run.
+    run: Run,
     releases: Vec<Value>,
     /// The lines of the index, by crate.
     index: BTreeMap<String, Vec<Value>>,
@@ -95,6 +104,7 @@ impl Double {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let address = format!("http://{}", listener.local_addr().expect("its address"));
         let state = Arc::new(Mutex::new(State {
+            address: address.clone(),
             environment: Some(
                 json!({ "protected_branches": false, "custom_branch_policies": true }),
             ),
@@ -146,7 +156,10 @@ impl Double {
             .collect()
     }
 
+    /// The settings of a run whose builds handed on these artifacts, which
+    /// the double serves from now on.
     fn settings(&self, artifacts: &Handed) -> Settings {
+        self.state().run = artifacts.run.borrow().clone();
         let path = std::env::var_os("PATH").unwrap_or_default();
         Settings {
             github: GitHub {
@@ -157,7 +170,8 @@ impl Double {
                 protocols: "=http".to_owned(),
             },
             summary: None,
-            assets: Some(artifacts.path()),
+            run: RUN,
+            scratch: std::env::temp_dir(),
             crates_io: Registry {
                 api: format!("{}/api", self.address),
                 index: format!("{}/index", self.address),
@@ -208,16 +222,31 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
         authorization,
         body: body.clone(),
     });
-    let (status, answer) = match state.canned.get(&(method.clone(), path.clone())) {
-        Some(canned) => canned.clone(),
-        None => route(&mut state, &method, &path, &body),
+    let below = path
+        .strip_prefix(&format!("/github/repos/{REPOSITORY}/"))
+        .unwrap_or(&path)
+        .to_owned();
+    let canned = state.canned.get(&(method.clone(), path.clone())).cloned();
+    let answer = match canned {
+        Some((status, answer)) => support::artifacts::Answer {
+            status,
+            body: answer.into_bytes(),
+            location: None,
+        },
+        None => state
+            .run
+            .answer(&state.address, &method, &below)
+            .unwrap_or_else(|| {
+                let (status, answer) = route(&mut state, &method, &path, &body);
+                support::artifacts::Answer {
+                    status,
+                    body: answer.into_bytes(),
+                    location: None,
+                }
+            }),
     };
     drop(state);
-    let response = format!(
-        "HTTP/1.1 {status} Answer\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
-        answer.len()
-    );
-    stream.write_all(response.as_bytes()).expect("the answer");
+    stream.write_all(&answer.http()).expect("the answer");
 }
 
 /// The double's own answer.
@@ -347,15 +376,17 @@ fn packed(name: &str, version: &str, manifest: &str) -> Vec<u8> {
     builder.into_inner().unwrap().finish().unwrap()
 }
 
-/// The artifacts of a run's builds, each in a folder named after it.
+/// The artifacts of a run's builds, and a folder of the test's own.
 struct Handed {
     dir: TempDir,
+    run: RefCell<Run>,
 }
 
 impl Handed {
     fn new() -> Self {
         Self {
             dir: tempfile::tempdir().unwrap(),
+            run: RefCell::new(Run::default()),
         }
     }
 
@@ -371,11 +402,12 @@ impl Handed {
         bytes
     }
 
-    /// A file in the artifact of the unit at `path`.
-    fn file(&self, path: &str, version: &str, file: &str, bytes: &[u8]) {
-        let folder = self.path().join(format!("crate-{path}@{version}@{HEAD}"));
-        fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join(file), bytes).unwrap();
+    /// The artifact of the unit at `path`, which holds this file, and its
+    /// number.
+    fn file(&self, path: &str, version: &str, file: &str, bytes: &[u8]) -> u64 {
+        self.run
+            .borrow_mut()
+            .hand_on(&format!("crate-{path}@{version}@{HEAD}"), &[(file, bytes)])
     }
 }
 
@@ -481,6 +513,12 @@ fn the_crates_go_up_in_the_order_they_require_each_other_between_the_drafts_and_
         calls,
         [
             "GET /github/repos/acme/crates/releases?per_page=100&page=1".to_owned(),
+            // The listing is read once for both units.
+            format!("GET /github/repos/acme/crates/{LISTING}"),
+            "GET /github/repos/acme/crates/actions/artifacts/502/zip".to_owned(),
+            "GET /storage/502".to_owned(),
+            "GET /github/repos/acme/crates/actions/artifacts/501/zip".to_owned(),
+            "GET /storage/501".to_owned(),
             environment.to_owned(),
             format!("{environment}/deployment-branch-policies?per_page=100&page=1"),
             "GET /index/3/a/app".to_owned(),
@@ -518,7 +556,7 @@ fn the_crates_go_up_in_the_order_they_require_each_other_between_the_drafts_and_
     // Each token goes to its own host alone.
     for request in double.requests() {
         let authorization = request.authorization.as_deref();
-        if request.path.starts_with("/index/") {
+        if request.path.starts_with("/index/") || request.path.starts_with("/storage/") {
             assert_eq!(authorization, None, "{request:?}");
         } else if request.method == "PUT" {
             assert_eq!(authorization, Some(TOKEN), "{request:?}");
@@ -1716,20 +1754,16 @@ fn a_unit_whose_release_is_a_draft_goes_the_whole_way() {
 }
 
 #[test]
-fn an_oversized_crate_is_refused_before_it_is_read() {
+fn an_oversized_crate_is_refused_before_it_is_fetched_or_unpacked() {
+    let limit = crate_file::Limits::RUN.file;
+    let name = format!("crate-lib@1.0.0@{HEAD}");
+
+    // The listing names an archive larger than a crate may be: it is not
+    // fetched.
     let double = Double::new();
     let handed = Handed::new();
-    handed.file("lib", "1.0.0", "lib-1.0.0.crate", b"");
-    let file = handed
-        .path()
-        .join(format!("crate-lib@1.0.0@{HEAD}"))
-        .join("lib-1.0.0.crate");
-    std::fs::File::options()
-        .write(true)
-        .open(&file)
-        .unwrap()
-        .set_len(crate_file::Limits::RUN.file + 1)
-        .unwrap();
+    handed.krate("lib", "lib", "1.0.0", "");
+    handed.run.borrow_mut().entry(501)["size_in_bytes"] = json!(limit + 1);
 
     let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
 
@@ -1737,11 +1771,124 @@ fn an_oversized_crate_is_refused_before_it_is_read() {
     assert_eq!(
         errors(&text),
         [format!(
-            "component lib: the archive {} is {} bytes, more than the {} it may be",
-            file.display(),
-            crate_file::Limits::RUN.file + 1,
-            crate_file::Limits::RUN.file
+            "component lib: the artifact {name} is {} bytes, more than the {limit} its archive \
+             may be",
+            limit + 1
         )
         .as_str()]
     );
+    assert!(
+        !double.calls().iter().any(|call| call.contains("/zip")),
+        "{:?}",
+        double.calls()
+    );
+
+    // The entry of the archive declares more than a crate may be: it is not
+    // unpacked.
+    let double = Double::new();
+    let handed = Handed::new();
+    let archive = support::artifacts::zipped(&[("lib-1.0.0.crate", b"small")]);
+    let central = archive
+        .windows(4)
+        .position(|window| window == b"PK\x01\x02")
+        .unwrap();
+    let mut lying = archive;
+    lying[central + 24..central + 28]
+        .copy_from_slice(&u32::try_from(limit + 1).unwrap().to_le_bytes());
+    handed.run.borrow_mut().hand_on_archive(&name, lying);
+
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        errors(&text),
+        [format!(
+            "component lib: the archive of the artifact {name} holds lib-1.0.0.crate of {} \
+             bytes, more than the {limit} it may be",
+            limit + 1
+        )
+        .as_str()]
+    );
+}
+
+#[test]
+fn a_run_whose_one_artifact_is_the_crate_is_released() {
+    // One unit builds, so the run hands on exactly one artifact, the crate.
+    let double = Double::new();
+    let handed = Handed::new();
+    let lib = handed.krate("lib", "lib", "1.0.0", "");
+    assert_eq!(handed.run.borrow().listing.len(), 1);
+
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(puts(&double), 1);
+    assert!(lists(&double, &[("lib", &lib)]));
+    assert!(
+        text.contains("component lib: the crate lib 1.0.0 goes up to crates.io.\n"),
+        "{text}"
+    );
+    assert!(
+        double
+            .calls()
+            .iter()
+            .any(|call| call == "PATCH /github/repos/acme/crates/releases/1")
+    );
+}
+
+#[test]
+fn a_listing_of_the_artifacts_that_cannot_be_read_stops_everything() {
+    let double = Double::new();
+    let handed = Handed::new();
+    handed.krate("lib", "lib", "1.0.0", "");
+    let listing = format!("/github/repos/{REPOSITORY}/{LISTING}");
+    double.answer("GET", &listing, 500, r#"{"message": "down"}"#);
+
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.ends_with(&format!(
+            "::error::the artifacts of the run {RUN} cannot be listed: GitHub refused GET \
+             {LISTING} with 500: down\n"
+        )),
+        "{text}"
+    );
+    assert!(!wrote(&double.calls()), "{:?}", double.calls());
+}
+
+#[test]
+fn a_unit_of_both_targets_has_the_releases_and_the_listing_read_once() {
+    let double = Double::new();
+    let handed = Handed::new();
+    handed.krate("lib", "lib", "1.0.0", "");
+    let mut settings = double.settings(&handed);
+    // No token, so that the stage stops before anything is written.
+    settings.crates_io.token = None;
+    let units = [unit("lib", "1.0.0")];
+    let both = [declared("lib")];
+    let mut out = Vec::new();
+    let mut console = Console::new(&mut out, true);
+    let code = release::run(&units, &both, &both, &records(&[]), &settings, &mut console);
+    let code = console.end(code);
+    let text = String::from_utf8(out).unwrap();
+
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("component lib: the archives for lib-v1.0.0 are lib-1.0.0.crate.\n"),
+        "{text}"
+    );
+    let calls = double.calls();
+    let count = |wanted: &str| calls.iter().filter(|call| call.as_str() == wanted).count();
+    assert_eq!(
+        count("GET /github/repos/acme/crates/releases?per_page=100&page=1"),
+        1,
+        "{calls:?}"
+    );
+    assert_eq!(
+        count(&format!("GET /github/repos/acme/crates/{LISTING}")),
+        1,
+        "{calls:?}"
+    );
+    assert!(!wrote(&calls), "{calls:?}");
 }

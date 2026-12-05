@@ -5,6 +5,8 @@
 
 #![allow(clippy::expect_used, dead_code)]
 
+#[cfg(feature = "program")]
+pub mod artifacts;
 pub mod program;
 
 use std::path::Path;

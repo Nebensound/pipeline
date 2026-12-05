@@ -167,9 +167,10 @@ The job grants `contents: write`, `pull-requests: read`, `id-token: write`,
 what today's jobs ask for. No job reads a secret (see
 [Calling the workflow](docs/calling.md#secrets)). Today
 only the job `Publish` asks for more than a read token, `contents: write` to
-write tags and releases after a push to `main`, and `id-token: write` and
-`actions: read` for the publish target `crates.io`; every other job, and every
-job of a pull request, keeps a read token. Why the caller grants more is in
+write tags and releases after a push to `main`, `id-token: write` for the
+publish target `crates.io`, and `actions: read` to fetch the artifacts of the
+run's builds and to read the environment of `crates.io`; every other job, and
+every job of a pull request, keeps a read token. Why the caller grants more is in
 [Calling the workflow](docs/calling.md#permissions).
 
 A run reports as `nebensound / Declare` (the preparing job: phase 0, the
@@ -1401,9 +1402,10 @@ run, after the version writers the unit selects, each through the tool, and
 only when they passed, as the job of a build does. A publish target builds
 every unit the plan gives a version of the run and that publishes there, the
 same way, hands on what each build names as its outputs `artifact` and `path`
-in a folder named after the artifact, as `Publish` fetches it, and calls
-`nebensound-repo release --assets <that folder>`, the call of `Publish`. Its
-GitHub API, crates.io and the index of crates.io are a double in the xtask,
+as an artifact of the run under that name, the file in a ZIP archive, as
+`actions/upload-artifact` hands it on, and calls `nebensound-repo release`,
+the call of `Publish`. Its GitHub API, the storage of the artifacts,
+crates.io and the index of crates.io are a double in the xtask,
 answering plain HTTP on the loopback address, so that no request of a case
 reaches the network and nothing is ever published. A case's `double.toml`,
 which is not part of its repository either, says what the double holds when

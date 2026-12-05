@@ -5,10 +5,11 @@
 //! version of the run and that publishes to the target is built, after the
 //! version writers it selects, the way the job of its build entry builds it.
 //! What the build names as its outputs `artifact` and `path` is handed on as
-//! the job `Publish` fetches it: in a folder of its own named after the
-//! artifact. Then `nebensound-repo release --assets <that folder>` runs, the
-//! call of `Publish`, with the variables of a run whose GitHub API, crates.io
-//! and index of crates.io are the double. The case's [`DOUBLE`] says what they
+//! an artifact of the run, as `actions/upload-artifact` hands it on: under
+//! that name, the file in a ZIP archive, which the double lists and serves.
+//! Then `nebensound-repo release` runs, the call of `Publish`, with the
+//! variables of a run whose GitHub API, storage of artifacts, crates.io and
+//! index of crates.io are the double. The case's [`DOUBLE`] says what they
 //! hold when the stage starts, and with `token = false` the run holds no
 //! token for crates.io.
 
@@ -20,7 +21,7 @@ use std::path::Path;
 
 use crate::Error;
 use crate::cases::{Case, Direct, judge, tool, tool_with, writer_call};
-use crate::double::{DOUBLE, Double, REPOSITORY, TOKEN, sha256};
+use crate::double::{DOUBLE, Double, REPOSITORY, RUN, TOKEN, sha256};
 
 /// Where a case runs.
 pub struct At<'a> {
@@ -102,7 +103,7 @@ pub fn run(
         )));
     }
     let place = (at.workspace, at.runner);
-    let artifacts = at.runner.join("artifacts");
+    let mut artifacts = Vec::new();
     let mut checksums = BTreeMap::new();
     for (index, unit) in units.iter().enumerate() {
         for writer in &unit.writers {
@@ -129,11 +130,8 @@ pub fn run(
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let folder = artifacts.join(&name);
-        fs::create_dir_all(&folder)
-            .and_then(|()| fs::write(folder.join(&base), &bytes))
-            .map_err(|error| Error::new(format!("cannot hand on {name}: {error}")))?;
-        checksums.insert(base, sha256(&bytes));
+        checksums.insert(base.clone(), sha256(&bytes));
+        artifacts.push((name, base, bytes));
     }
     let described = fs::read_to_string(case.dir.join(DOUBLE)).unwrap_or_default();
     let token = described
@@ -142,21 +140,23 @@ pub fn run(
         .and_then(|table| table.get("token").and_then(toml::Value::as_bool))
         != Some(false);
     let double = Double::start(&described, &checksums)?;
+    for (name, file, bytes) in &artifacts {
+        double.hand_on(name, file, bytes);
+    }
     let github = format!("{}/github", double.address);
     let index = format!("{}/index", double.address);
     let given = if token { TOKEN } else { "" };
-    let variables: [(&str, &OsStr); 7] = [
+    let variables: [(&str, &OsStr); 8] = [
         ("GITHUB_REPOSITORY", OsStr::new(REPOSITORY)),
         ("GITHUB_API_URL", OsStr::new(&github)),
         ("GITHUB_TOKEN", OsStr::new("github-token-of-the-case")),
+        ("GITHUB_RUN_ID", OsStr::new(RUN)),
         ("CRATES_IO_TOKEN", OsStr::new(given)),
         ("NEBENSOUND_CRATES_IO_API", OsStr::new(&double.address)),
         ("NEBENSOUND_CRATES_IO_INDEX", OsStr::new(&index)),
         ("GITHUB_STEP_SUMMARY", OsStr::new("")),
     ];
-    let folder = artifacts.to_string_lossy().into_owned();
-    let args = ["release", "--assets", folder.as_str()];
-    let (passed, log) = tool_with(at.bench, place, &args, &variables, out)?;
+    let (passed, log) = tool_with(at.bench, place, &["release"], &variables, out)?;
     Ok(judge(&case.expect, &case.forbidden, passed, &log))
 }
 

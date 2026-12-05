@@ -25,13 +25,15 @@
 //! version is read from them; the versions are the history's.
 //!
 //! A unit that publishes to `release-assets` takes the archives its build
-//! handed on. Before anything is written they are held against what its
-//! release needs ([`assets::found`]): every target of the build is there, and
-//! every archive belongs to the version and the commit of the run. Anything
-//! else stops the stage, named, and nothing is written, unless the unit's
-//! release is published already: it takes no archive, so a re-run after the
-//! run's artifacts expired leaves it as it is. A draft still takes them, so a
-//! re-run that has to finish a draft needs the artifacts.
+//! handed on, which the stage lists and fetches itself ([`artifacts`]).
+//! Before anything is written they are held against what its release needs
+//! ([`assets::found`]): every target of the build is there, and every archive
+//! belongs to the version and the commit of the run. Anything else stops the
+//! stage, named, and nothing is written. A unit whose release is published
+//! already takes no archive, and the stage reads the releases before it asks
+//! for any artifact: a re-run after the run's artifacts expired leaves such a
+//! release as it is. A draft still takes them, so a re-run that has to finish
+//! a draft needs the artifacts.
 //!
 //! Then it writes, in this order: the tag and the release as a draft of every
 //! unit, then the archives attached to the drafts, while the releases still
@@ -47,17 +49,19 @@
 //! Everything it does goes into the log, and the summary of the run lists every
 //! unit with what it got, or why it got nothing.
 
+pub mod artifacts;
 pub mod assets;
 pub mod crate_file;
 pub mod crates_io;
 pub mod curl;
 pub mod github;
 
+use std::cell::OnceCell;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::console::Console;
 use crate::history::Tag;
@@ -65,6 +69,7 @@ use crate::repository::Records;
 use crate::run::{Level, annotation_at};
 use crate::{TagVersion, UnitName, UnitVersion};
 
+pub use artifacts::Artifacts;
 pub use assets::{Archive, Declared};
 pub use crates_io::Registry;
 pub use github::GitHub;
@@ -81,9 +86,11 @@ pub struct Settings {
     pub github: GitHub,
     /// The file the summary of the run is appended to, if there is one.
     pub summary: Option<PathBuf>,
-    /// The folder the artifacts of the run's builds were fetched into, each in
-    /// a folder of its own named after it; [`None`] when none was handed in.
-    pub assets: Option<PathBuf>,
+    /// The number of the workflow run, whose builds' artifacts the stage
+    /// takes.
+    pub run: u64,
+    /// Where the stage creates the folder it unpacks the artifacts into.
+    pub scratch: PathBuf,
     /// How to reach crates.io, for the publish target `crates.io`.
     pub crates_io: Registry,
 }
@@ -92,22 +99,23 @@ impl Settings {
     /// Reads the settings from the variables of a workflow run:
     /// `GITHUB_REPOSITORY` (`owner/name`), `GITHUB_API_URL`, `GITHUB_TOKEN`,
     /// the token that may write to the repository, which the workflow hands
-    /// to this one step, and `GITHUB_STEP_SUMMARY`, which may be missing.
+    /// to this one step, `GITHUB_RUN_ID`, the number of the run, and
+    /// `GITHUB_STEP_SUMMARY`, which may be missing. The folder of the
+    /// artifacts is created in the temporary folder of the computer.
     /// For crates.io, `CRATES_IO_TOKEN`, the token of Trusted Publishing,
     /// which may be missing; the addresses of crates.io are the tool's own
     /// ([`crates_io::API`], [`crates_io::INDEX`]), unless
     /// `NEBENSOUND_CRATES_IO_API` and `NEBENSOUND_CRATES_IO_INDEX` name a
     /// double of them, each a loopback address of the computer with a port
     /// ([`curl::loopback`]) and nothing else. A request may use HTTPS only,
-    /// and plain HTTP to a loopback address alone ([`curl::protocols`]). The folder of the
-    /// artifacts is not a variable: the call names it.
+    /// and plain HTTP to a loopback address alone ([`curl::protocols`]).
     ///
     /// # Errors
     ///
     /// Returns a sentence naming the variable that is missing, empty, holds a
-    /// control character, does not name a repository as `owner/name`, or
-    /// names an address of crates.io that is no loopback address. It never
-    /// repeats a token.
+    /// control character, does not name a repository as `owner/name` or a run
+    /// by its number, or names an address of crates.io that is no loopback
+    /// address. It never repeats a token.
     pub fn read(
         variable: &dyn Fn(&str) -> Option<String>,
         search_path: OsString,
@@ -133,6 +141,16 @@ impl Settings {
         }
         let api = required("GITHUB_API_URL")?.trim_end_matches('/').to_owned();
         let token = required("GITHUB_TOKEN")?;
+        let run = required("GITHUB_RUN_ID")?;
+        let run = run
+            .parse::<u64>()
+            .ok()
+            .filter(|number| *number > 0 && run.bytes().all(|byte| byte.is_ascii_digit()))
+            .ok_or_else(|| {
+                format!(
+                    "GITHUB_RUN_ID is {run:?}, and the release stage needs the run by its number"
+                )
+            })?;
         let optional = |name: &str| -> Result<Option<String>, String> {
             variable(name)
                 .filter(|value| !value.is_empty())
@@ -176,7 +194,8 @@ impl Settings {
             summary: variable("GITHUB_STEP_SUMMARY")
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
-            assets: None,
+            run,
+            scratch: std::env::temp_dir(),
             crates_io,
         })
     }
@@ -326,10 +345,12 @@ pub fn run(
         out,
         summary: String::from("### The release stage on main\n\n"),
     };
+    let artifacts = Artifacts::new(&settings.github, settings.run, &settings.scratch);
     let handed = Handed {
         declared,
         crates,
-        folder: settings.assets.as_deref(),
+        artifacts: &artifacts,
+        existing: Existing::new(&settings.github),
     };
     // The clock starts with the stage: no upload starts once the time
     // for uploads has passed since now.
@@ -362,8 +383,39 @@ struct Handed<'a> {
     declared: &'a [Declared],
     /// The units that publish to `crates.io`.
     crates: &'a [Declared],
-    /// Where the artifacts of the run's builds lie.
-    folder: Option<&'a Path>,
+    /// The artifacts of the run's builds.
+    artifacts: &'a Artifacts<'a>,
+    /// The releases of the repository, as they stand before anything is
+    /// written.
+    existing: Existing<'a>,
+}
+
+/// The releases of the repository, read once, when a unit first asks whether
+/// its release is published, and not at all when none does.
+struct Existing<'a> {
+    github: &'a GitHub,
+    read: OnceCell<Vec<github::Listed>>,
+}
+
+impl<'a> Existing<'a> {
+    fn new(github: &'a GitHub) -> Self {
+        Self {
+            github,
+            read: OnceCell::new(),
+        }
+    }
+
+    /// Every release of the repository.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when the releases cannot be read.
+    fn get(&self) -> Result<&[github::Listed], String> {
+        if self.read.get().is_none() {
+            let _ = self.read.set(self.github.releases()?);
+        }
+        Ok(self.read.get().map_or(&[], Vec::as_slice))
+    }
 }
 
 /// The stage without the summary file.
@@ -427,7 +479,7 @@ fn stage(
         report.say("Nothing is released in this run.");
         return OK;
     }
-    let archives = match archives(&releases, handed, head, github, report) {
+    let archives = match archives(&releases, handed, head, report) {
         Ok(Some(archives)) => archives,
         Ok(None) => {
             report.say(
@@ -444,9 +496,9 @@ fn stage(
     let units: Vec<&Planned> = releases.iter().map(|(unit, _)| *unit).collect();
     let given = crates_io::Given {
         declared: handed.crates,
-        folder: handed.folder,
+        artifacts: handed.artifacts,
+        existing: &handed.existing,
         head,
-        github,
         registry: &settings.crates_io,
     };
     let uploads = match crates_io::prepare(&units, &given, report) {
@@ -490,22 +542,22 @@ type Attached<'p> = Vec<(&'p UnitName, Vec<Archive>)>;
 /// `release-assets`, held against what its release needs; [`None`] when they
 /// are not the ones, each reason named.
 ///
-/// A unit whose archives are refused is looked up among the releases, a
-/// read, so still nothing is written: a release published already takes no
-/// archive, so a re-run after the run's artifacts expired leaves it as it is.
+/// The releases are read first, still writing nothing: a release published
+/// already takes no archive, so its unit asks nothing of the artifacts, and a
+/// re-run after the run's artifacts expired leaves it as it is.
 ///
 /// # Errors
 ///
-/// Returns a sentence when the releases cannot be read.
+/// Returns a sentence when the releases or the artifacts of the run cannot be
+/// listed.
 fn archives<'p>(
     releases: &[(&'p Planned, Option<&str>)],
     handed: &Handed<'_>,
     head: &str,
-    github: &GitHub,
     report: &mut Report<'_, '_>,
 ) -> Result<Option<Attached<'p>>, String> {
     let mut archives = Vec::new();
-    let mut refusals = Vec::new();
+    let mut refused = false;
     for (unit, _) in releases {
         let Some(declared) = handed
             .declared
@@ -514,38 +566,31 @@ fn archives<'p>(
         else {
             continue;
         };
-        match assets::found(handed.folder, declared, &unit.version.to_string(), head) {
-            Ok(found) => {
-                let names: Vec<&str> = found.iter().map(|archive| archive.name.as_str()).collect();
-                report.line(&format!(
-                    "{}: the archives for {} are {}.",
-                    unit.name,
-                    unit.tag,
-                    names.join(", ")
-                ));
-                archives.push((&unit.name, found));
-            }
-            Err(problems) => refusals.push((*unit, problems)),
-        }
-    }
-    if refusals.is_empty() {
-        return Ok(Some(archives));
-    }
-    let existing = github.releases()?;
-    let mut refused = false;
-    for (unit, problems) in refusals {
         let label = &unit.name;
-        if published(&existing, &unit.tag) {
+        if published(handed.existing.get()?, &unit.tag) {
             report.line(&format!(
                 "{label}: the release {} is published already and takes no archive.",
                 unit.tag
             ));
             continue;
         }
-        for problem in problems {
-            report.error(&format!("{label}: {problem}."));
+        match assets::found(handed.artifacts, declared, &unit.version.to_string(), head)? {
+            Ok(found) => {
+                let names: Vec<&str> = found.iter().map(|archive| archive.name.as_str()).collect();
+                report.line(&format!(
+                    "{label}: the archives for {} are {}.",
+                    unit.tag,
+                    names.join(", ")
+                ));
+                archives.push((&unit.name, found));
+            }
+            Err(problems) => {
+                for problem in problems {
+                    report.error(&format!("{label}: {problem}."));
+                }
+                refused = true;
+            }
         }
-        refused = true;
     }
     Ok((!refused).then_some(archives))
 }
