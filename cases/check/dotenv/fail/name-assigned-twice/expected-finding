@@ -1,0 +1,1 @@
+::error file=.env.example,line=3,col=1::"NAME" is assigned already on line 1*

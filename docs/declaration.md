@@ -906,6 +906,11 @@ Exclude it with a reason if nobody should look at it. If it is a kind of file
 that belongs checked, the register needs a check for it, if need be one that
 fails by name until it is written. A `.gitkeep` or `.keep` that holds
 content lands here too: empty it, or give it a name that says what it is.
+A file of a name the register lists as [never
+committed](register.md#never-committed), such as the environment file `.env`,
+lands here with the words the register gives for it: remove it from Git, and
+keep what others need in the example the register names, such as
+`.env.example`.
 
 ### `childless-generator`
 
@@ -1361,6 +1366,9 @@ an allowance with its reason lets it.
 Error. An allowance gives no reason: nothing with a letter or a digit follows
 it on its line. Write behind it why the marker may stay without an issue. The
 markers it stands for stay all the same, so that this is the one finding.
+The check of the example of an environment file reports the same error, in its
+own run, on an allowance `nebensound:allow(R0017)` without a reason (see
+[the tool](tool.md#the-example-of-an-environment-file)).
 
 ### `pointless-allowance`
 

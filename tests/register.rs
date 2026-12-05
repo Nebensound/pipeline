@@ -34,7 +34,8 @@ fn the_register_this_crate_ships_is_sound() {
     let central = Central::builtin().expect("what is compiled in");
     assert_eq!(
         central.base_checks(),
-        ["markdown", "yaml", "json", "toml"].map(|name| CheckName::new(name).expect("a name"))
+        ["markdown", "yaml", "json", "toml", "dotenv"]
+            .map(|name| CheckName::new(name).expect("a name"))
     );
     for name in [
         "none",
@@ -273,6 +274,11 @@ const COVERAGE_TABLE: &[Coverage] = &[
         "dockerfile",
         &[".dockerfile"],
         &["Dockerfile", "Containerfile"],
+    ),
+    (
+        "dotenv",
+        &[],
+        &[".env.example", ".env.sample", ".env.template"],
     ),
     ("html", &[".html", ".htm"], &[]),
     (
@@ -951,4 +957,36 @@ fn every_written_check_names_its_side_and_no_other_does() {
     let wrong =
         BUILTIN_REGISTER.replacen("kind       = \"reading\"", "kind       = \"sideways\"", 1);
     assert!(refuses(&wrong).contains("sideways"), "{}", refuses(&wrong));
+}
+
+#[test]
+fn a_file_that_is_never_committed_is_named_with_its_words_and_no_check_covers_it() {
+    let register = builtin();
+    let words = register
+        .not_committed("deploy/.env")
+        .expect("the register names .env");
+    assert!(
+        words.starts_with("an environment file is not committed"),
+        "{words}"
+    );
+    assert_eq!(register.check_for(".env"), None);
+    assert_eq!(register.not_committed(".env.example"), None);
+    for example in [".env.example", "a/.env.sample", ".env.template"] {
+        assert_eq!(
+            register.check_for(example).map(CheckName::as_str),
+            Some("dotenv"),
+            "{example}"
+        );
+    }
+
+    // A name a check covers cannot be one that is never committed.
+    let refused = refuses(&BUILTIN_REGISTER.replace(
+        "\".env\" = \"an environment file",
+        "\".env.sample\" = \"an environment file",
+    ));
+    assert_eq!(
+        refused,
+        "dotenv names \".env.sample\" as a file that is never committed, and the check dotenv \
+         covers it"
+    );
 }

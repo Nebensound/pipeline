@@ -446,7 +446,15 @@ fn a_python_service_passes_phase_0_without_a_gap() {
     assert_eq!(unit["path"], ".", "{plan}");
     assert_eq!(
         names(&unit["checks"]),
-        ["dockerfile", "json", "markdown", "python", "toml", "yaml"],
+        [
+            "dockerfile",
+            "dotenv",
+            "json",
+            "markdown",
+            "python",
+            "toml",
+            "yaml"
+        ],
         "{plan}"
     );
     assert_eq!(unit["build"], "docker", "{plan}");

@@ -1,0 +1,1 @@
+::error file=.env.example,line=1,col=9::the value goes on after its closing quote*

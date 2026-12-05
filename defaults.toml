@@ -7,12 +7,14 @@
 
 # The base set. What every repository is required to hold has to be checked
 # everywhere as well. README and AGENTS bring Markdown, the workflows and issue
-# forms YAML, repo.toml TOML, the lockfiles TOML or JSON.
+# forms YAML, repo.toml TOML, the lockfiles TOML or JSON. The example of an
+# environment file is one any repository may hold, and its check takes no
+# declaration, so dotenv belongs here as well.
 # github-actions belongs here because every repository has workflows whose
 # actions Dependabot has to keep current — the same construction as with the
 # checks.
 [repo.pipeline]
-check      = ["markdown", "yaml", "json", "toml"]
+check      = ["markdown", "yaml", "json", "toml", "dotenv"]
 dependabot = ["github-actions"]
 
 # The Dependabot policy: how every ecosystem a declaration has watched is

@@ -119,12 +119,30 @@ extensions = [".adoc", ".asciidoc"]
 [check.typst]
 extensions = [".typ"]
 
-# The one check that cannot work from extensions: a Dockerfile has none.
+# A Dockerfile mostly has no extension, so the check names its files as well.
 [check.dockerfile]
 extensions = [".dockerfile"]
 filenames  = ["Dockerfile", "Containerfile"]
 programs   = ["dockerfmt", "hadolint"]
 kind       = "reading"
+
+# The example of an environment file names every variable a program reads when
+# it starts, one `NAME=value` on each line, without a real value. The tool reads
+# it itself and holds it to the core that every reader of the format reads the
+# same way, so the check calls no program. No extension tells its files apart,
+# so it covers them by their names.
+#
+# The environment file itself, `.env`, holds the settings and credentials of one
+# computer and is never committed. No check covers it, so one that Git tracks
+# fails phase 0 as any such file does; `not-committed` gives the words of that
+# finding, in place of the advice to add a check for it.
+[check.dotenv]
+extensions = []
+filenames  = [".env.example", ".env.sample", ".env.template"]
+kind       = "reading"
+
+[check.dotenv.not-committed]
+".env" = "an environment file is not committed: it holds the settings and credentials of one computer. Name its variables, without real values, in an example beside it, .env.example, which the dotenv check covers"
 
 # A build names the version writers it needs: what it produces carries the
 # version they write, and without them it would carry whatever version the

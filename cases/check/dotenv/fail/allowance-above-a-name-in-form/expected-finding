@@ -1,0 +1,1 @@
+::error file=.env.example,line=1,col=1::nebensound:allow(R0017) lets nothing stay: the name on the line below has the form of R0017 (environment-variable-names) already*
