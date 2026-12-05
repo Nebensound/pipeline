@@ -138,7 +138,7 @@ jobs:
   # needs and, for an entry that starts Cargo, its cache. Each job runs to its
   # end whatever another found, so that one run shows every finding.
   checks:
-    name: ${{ matrix.job }}
+    name: ${{ matrix.job || 'No check ran' }}
     needs: declare
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 90
@@ -211,7 +211,7 @@ jobs:
   # business in it. Each job runs to its end whatever another found, so that
   # one run shows every build that fails.
   builds:
-    name: ${{ matrix.job }}
+    name: ${{ matrix.job || 'No build ran' }}
     needs:
       - declare
       - checks
