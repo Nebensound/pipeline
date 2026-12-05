@@ -210,6 +210,96 @@ jobs:
   # a release hands on, and a cache that a pull request can write has no
   # business in it. Each job runs to its end whatever another found, so that
   # one run shows every build that fails.
+  probe-v1:
+    name: "${{ 'No build ran' }}"
+    needs:
+      - declare
+      - checks
+    if: >-
+      ${{ !cancelled()
+      && needs.declare.result == 'success'
+      && needs.checks.result == 'success'
+      && needs.declare.outputs.builds != '[]' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.declare.outputs.builds) }}
+    steps:
+      - run: "true"
+
+  probe-v2:
+    name: "${{ needs.checks.result != 'success' && 'No build ran' || matrix.job }}"
+    needs:
+      - declare
+      - checks
+    if: >-
+      ${{ !cancelled()
+      && needs.declare.result == 'success'
+      && needs.checks.result == 'success'
+      && needs.declare.outputs.builds != '[]' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.declare.outputs.builds) }}
+    steps:
+      - run: "true"
+
+  probe-v3:
+    name: "${{ fromJSON(needs.declare.outputs.builds)[strategy.job-index].job || 'No build ran' }}"
+    needs:
+      - declare
+      - checks
+    if: >-
+      ${{ !cancelled()
+      && needs.declare.result == 'success'
+      && needs.checks.result == 'success'
+      && needs.declare.outputs.builds != '[]' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.declare.outputs.builds) }}
+    steps:
+      - run: "true"
+
+  probe-v4:
+    name: "${{ matrix && matrix.job || 'No build ran' }}"
+    needs:
+      - declare
+      - checks
+    if: >-
+      ${{ !cancelled()
+      && needs.declare.result == 'success'
+      && needs.checks.result == 'success'
+      && needs.declare.outputs.builds != '[]' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.declare.outputs.builds) }}
+    steps:
+      - run: "true"
+
+  probe-v5:
+    name: "Build ${{ matrix.job }}"
+    needs:
+      - declare
+      - checks
+    if: >-
+      ${{ !cancelled()
+      && needs.declare.result == 'success'
+      && needs.checks.result == 'success'
+      && needs.declare.outputs.builds != '[]' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.declare.outputs.builds) }}
+    steps:
+      - run: "true"
+
   builds:
     name: ${{ matrix.job || 'No build ran' }}
     needs:
