@@ -137,8 +137,8 @@ pub struct Archive {
 
 /// The archives of the unit for its release of `version` from `commit`, from
 /// the artifacts of the run, in the order of the targets. The names of the
-/// listing decide first ([`named`]), and only when they give nothing to
-/// refuse are the artifacts the release takes fetched.
+/// listing decide first, and only when they give nothing to refuse are the
+/// artifacts the release takes fetched.
 ///
 /// # Errors
 ///
