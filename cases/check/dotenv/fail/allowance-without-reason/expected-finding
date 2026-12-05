@@ -1,0 +1,2 @@
+::error file=.env.example,line=1,col=3::allowance-without-reason: nebensound:allow(R0017) gives no reason why*
+::error file=.env.example,line=2,col=1::the name "databaseUrl" breaks R0017*

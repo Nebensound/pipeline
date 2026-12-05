@@ -1,0 +1,2 @@
+::error file=.env.example,line=1,col=9::the value holds the control character U+001B, which some readers keep and others drop or end the value at; write the value without it
+::error file=.env.example,line=2,col=7::the value holds the control character U+0000, which some readers keep and others drop or end the value at; write the value without it

@@ -3957,3 +3957,56 @@ fn the_reading_checks_open_a_file_only_through_the_one_place() {
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
+
+#[test]
+fn the_examples_of_an_environment_file_are_read_by_the_tool() {
+    let fixture = Fixture::new();
+    fixture
+        .file(
+            ".env.example",
+            "# nebensound:allow(R0017) an older client\nold=1\n",
+        )
+        .file("deploy/.env.sample", "A = 1\n")
+        .file("deploy/.env.template", "B=1\n");
+    let files = [".env.example", "deploy/.env.sample", "deploy/.env.template"];
+    // No program is needed: the folder of programs is empty.
+    let (code, text) = fixture.run(Check::Dotenv, &files, true);
+    assert_eq!(code, 1, "{text}");
+    has(&text, "3 environment file example(s) to check:");
+    has(
+        &text,
+        "Allowed in .env.example: the name \"old\" on line 2: an older client",
+    );
+    has(
+        &text,
+        "::error file=deploy/.env.sample,line=1,col=2::white space between the name and =, \
+         which not every reader takes; write = right after the name",
+    );
+    assert_eq!(text.matches("::error").count(), 2, "{text}");
+
+    let (code, text) = fixture.run(Check::Dotenv, &[".env.example"], true);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(Check::of("dotenv"), Some(Check::Dotenv));
+    assert_eq!(Check::Dotenv.name(), "dotenv");
+
+    let (code, text) = Fixture::new().run(Check::Dotenv, &[], true);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(
+        text,
+        "No environment file example below '.'; there is nothing to check.\n"
+    );
+
+    let file = fixture.root().join("deploy/.env.template");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&file).is_ok() {
+        // Whoever can read every file reads this one too.
+        return;
+    }
+    let (code, text) = fixture.run(Check::Dotenv, &["deploy/.env.template"], true);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error file=deploy/.env.template::cannot be read: "),
+        "{text}"
+    );
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+}

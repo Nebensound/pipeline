@@ -280,7 +280,7 @@ fn the_defaults_hold_the_policy_for_rust_dependencies() {
 #[test]
 fn what_is_compiled_in_carries_itself() {
     let central = Central::builtin().expect("what is compiled in");
-    assert_eq!(central.base_checks().len(), 4);
+    assert_eq!(central.base_checks().len(), 5);
     assert_eq!(
         central.base_dependabot().len(),
         1,

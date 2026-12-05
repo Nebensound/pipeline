@@ -2369,7 +2369,10 @@ fn the_checks_of_a_plan_are_named_once() {
         .iter()
         .map(ToString::to_string)
         .collect();
-    assert_eq!(names, ["json", "markdown", "rust", "toml", "yaml"]);
+    assert_eq!(
+        names,
+        ["dotenv", "json", "markdown", "rust", "toml", "yaml"]
+    );
 }
 
 #[test]
@@ -2425,7 +2428,7 @@ fn the_binary_checks_this_computer() {
     let text = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert!(
-        text.starts_with("Checks: json, markdown, toml, yaml\n"),
+        text.starts_with("Checks: dotenv, json, markdown, toml, yaml\n"),
         "{text}"
     );
     assert!(
@@ -2512,7 +2515,7 @@ fn the_programs_do_not_depend_on_the_history() {
     // Missing programs, not a refusal.
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert!(
-        text.starts_with("Checks: json, markdown, toml, yaml\n"),
+        text.starts_with("Checks: dotenv, json, markdown, toml, yaml\n"),
         "{text}"
     );
     assert!(

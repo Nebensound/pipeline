@@ -41,7 +41,7 @@ fn findings_for(
     let mut findings = Vec::new();
     paths_exist(resolution, tree, &mut findings);
     findings.extend(crate::control::findings(declaration, tree));
-    every_file_is_covered(annotated, &mut findings);
+    every_file_is_covered(annotated, central, &mut findings);
     every_check_finds_something(resolution, central, tree, &mut findings);
     suppressions_are_used(resolution, &mut findings);
     exclusions_are_used(declaration, tree, &mut findings);
@@ -72,17 +72,23 @@ fn paths_exist(resolution: &Resolution, tree: &Tree, findings: &mut Vec<Finding>
 }
 
 /// The gap in the tree, as a finding. It was decided while annotating; here it
-/// is only reported.
-fn every_file_is_covered(annotated: &Annotated, findings: &mut Vec<Finding>) {
+/// is only reported. A file the register names as never committed gets the
+/// words the register gives for it, in place of the advice to add a check.
+fn every_file_is_covered(annotated: &Annotated, central: &Central, findings: &mut Vec<Finding>) {
     for (node, coverage) in annotated.files() {
         match coverage {
             Coverage::Covered(_) | Coverage::Excluded { .. } => {}
             Coverage::Unknown => findings.push(
                 Finding::error(
                     Rule::LanguageWithoutCheck,
-                    "no check in the register covers this kind of file. Add one centrally, if \
-                     need be one that fails until it is written — then the gap reports itself \
-                     instead of hiding",
+                    central
+                        .register()
+                        .not_committed(&node.path.to_string())
+                        .unwrap_or(
+                            "no check in the register covers this kind of file. Add one \
+                             centrally, if need be one that fails until it is written — then \
+                             the gap reports itself instead of hiding",
+                        ),
                 )
                 .at(node.path.clone()),
             ),

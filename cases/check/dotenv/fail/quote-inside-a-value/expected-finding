@@ -1,0 +1,1 @@
+::error file=.env.example,line=1,col=7::the value holds a quote after its start*

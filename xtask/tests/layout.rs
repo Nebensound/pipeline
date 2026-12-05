@@ -26,6 +26,7 @@ fn this_repository_agrees() {
         [
             "check css",
             "check dockerfile",
+            "check dotenv",
             "check html",
             "check json",
             "check markdown",
