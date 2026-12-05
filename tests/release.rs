@@ -1545,11 +1545,14 @@ fn an_archive_is_fetched_from_an_https_address_alone() {
                  archive of the artifact {name} (exit status: "
             )
         };
+        // Nothing listens on port 9, so curl, taking the address as it is,
+        // cannot connect: exit status 7, whatever the version. Read as a
+        // pattern, `[1-0]` would stop curl earlier with another status.
         assert!(
             refused
                 || errors(&text).iter().any(|error| error.ends_with(
-                    "): its own message is left out, since it can name the address, which is \
-                     secret."
+                    "(exit status: 7): its own message is left out, since it can name the \
+                     address, which is secret."
                 )),
             "{address}: {text}"
         );

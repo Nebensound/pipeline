@@ -66,6 +66,9 @@ struct State {
     /// The artifacts of the run.
     run: Run,
     releases: Vec<Value>,
+    /// The releases the double holds from the second read of the list on,
+    /// if they change after the first.
+    then: Option<Vec<Value>>,
     /// The lines of the index, by crate.
     index: BTreeMap<String, Vec<Value>>,
     /// The answer to the environment `stable`; [`None`] answers 404.
@@ -249,6 +252,15 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
     stream.write_all(&answer.http()).expect("the answer");
 }
 
+/// The list of the releases, which change after it when the test says so.
+fn listed(state: &mut State) -> (u16, String) {
+    let listed = Value::Array(state.releases.clone()).to_string();
+    if let Some(then) = state.then.take() {
+        state.releases = then;
+    }
+    (200, listed)
+}
+
 /// The double's own answer.
 fn route(state: &mut State, method: &str, path: &str, body: &[u8]) -> (u16, String) {
     if let Some(file) = path.strip_prefix("/index/") {
@@ -304,7 +316,7 @@ fn route(state: &mut State, method: &str, path: &str, body: &[u8]) -> (u16, Stri
     let (rest, _) = rest.split_once('?').unwrap_or((rest, ""));
     let request: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     match (method, rest) {
-        ("GET", "releases") => (200, Value::Array(state.releases.clone()).to_string()),
+        ("GET", "releases") => listed(state),
         ("POST", "git/refs") => (201, "{}".to_owned()),
         ("POST", "releases") => {
             let id = state.releases.len() + 1;
@@ -1728,6 +1740,40 @@ fn a_unit_whose_release_is_published_asks_nothing_of_crates_io() {
     assert!(text.contains(
         "component lib: the release lib-v1.0.0 is published already, so nothing goes to crates.io."
     ));
+}
+
+#[test]
+fn a_release_that_is_not_published_any_more_when_the_stage_writes_uploads_nothing() {
+    let double = Double::new();
+    let handed = Handed::new();
+    handed.krate("lib", "lib", "1.0.0", "");
+    double.state().releases.push(json!({
+        "id": 1, "tag_name": "lib-v1.0.0", "draft": false, "upload_url": "x",
+    }));
+    // Between the decision and the write phase, the release is deleted.
+    double.state().then = Some(Vec::new());
+
+    let (text, code) = stage(&[unit("lib", "1.0.0")], &double.settings(&handed));
+
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(
+            "component lib: the release lib-v1.0.0 is published already, so nothing goes to \
+             crates.io."
+        ),
+        "{text}"
+    );
+    assert_eq!(
+        errors(&text),
+        [
+            "component lib: the release lib-v1.0.0 was published when the stage decided what its \
+             publish targets take, and is not published now, so it would be published without \
+             them. Nothing is written; a re-run decides again."
+        ]
+    );
+    let calls = double.calls();
+    assert_eq!(puts(&double), 0, "{calls:?}");
+    assert!(!wrote(&calls), "{calls:?}");
 }
 
 #[test]
