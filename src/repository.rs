@@ -604,9 +604,13 @@ impl Repository {
         if objects.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let input = objects.iter().copied().collect::<Vec<_>>().join("\n");
+        let input: String = objects.iter().flat_map(|object| [*object, "\n"]).collect();
         let output = self.git_fed(&["cat-file", "--batch"], input.as_bytes())?;
-        Ok(batch(objects, &output))
+        batch(objects, &output).map_err(|reason| {
+            self.git_failed(&format!(
+                "cat-file --batch did not hand out a Cargo manifest of the history: {reason}"
+            ))
+        })
     }
 
     /// The records around the commit at hand, as the release stage reads
@@ -912,29 +916,41 @@ fn tags(listing: &[u8]) -> Vec<Tag> {
 }
 
 /// The text of each object from `cat-file --batch`, in the order it was asked
-/// for: a line `<object> <type> <size>`, the object's bytes and a line break.
-fn batch(objects: &BTreeSet<&str>, output: &[u8]) -> BTreeMap<String, String> {
+/// for: for each, a line `<object> blob <size>`, exactly that many bytes and
+/// a line break.
+///
+/// An answer that is not that, for one of the objects, is the reason the
+/// history cannot be read: a `missing` object, an answer for another object,
+/// or one that ends before its bytes do. No empty text stands in for it, since
+/// a manifest that is not there would quietly decide which units a commit
+/// touches.
+fn batch(objects: &BTreeSet<&str>, output: &[u8]) -> Result<BTreeMap<String, String>, String> {
     let mut rest = output;
     let mut texts = BTreeMap::new();
     for object in objects {
-        let header = rest
+        let (header, after) = rest
             .iter()
             .position(|byte| *byte == b'\n')
-            .unwrap_or(rest.len());
-        let size: usize = String::from_utf8_lossy(&rest[..header])
-            .rsplit(' ')
-            .next()
+            .map_or((rest, &[][..]), |end| rest.split_at(end));
+        let after = after.get(1..).unwrap_or_default();
+        let shown = String::from_utf8_lossy(header);
+        let size: usize = shown
+            .strip_prefix(&format!("{object} blob "))
             .and_then(|size| size.parse().ok())
-            .unwrap_or_default();
-        let start = header.saturating_add(1).min(rest.len());
-        let end = start.saturating_add(size).min(rest.len());
+            .ok_or_else(|| format!("git answered {shown:?} for the object {object}"))?;
+        let text = after
+            .get(..size)
+            .filter(|_| after.get(size) == Some(&b'\n'))
+            .ok_or_else(|| {
+                format!("git's answer for the object {object} ends before its {size} bytes")
+            })?;
         texts.insert(
             (*object).to_owned(),
-            String::from_utf8_lossy(&rest[start..end]).into_owned(),
+            String::from_utf8_lossy(text).into_owned(),
         );
-        rest = rest.get(end.saturating_add(1)..).unwrap_or_default();
+        rest = after.get(size.saturating_add(1)..).unwrap_or_default();
     }
-    texts
+    Ok(texts)
 }
 
 /// The parents of every commit, from `rev-list --parents`: one commit per

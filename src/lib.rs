@@ -1981,8 +1981,8 @@ pub enum ReadError {
     },
     /// The declaration is written for an edition this tool does not know.
     #[error(
-        "it is written for edition {edition}, and this tool knows the editions 1 to {EDITION} \
-         only: a newer pipeline is needed to read it"
+        "it is written for edition {edition}, and this tool knows only editions 1 to {EDITION}: \
+         a newer pipeline is needed to read it"
     )]
     UnknownEdition {
         /// The edition it names.

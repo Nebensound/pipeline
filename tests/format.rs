@@ -422,8 +422,8 @@ fn an_edition_this_tool_does_not_know_asks_for_a_newer_pipeline() {
         let message = refuses(source);
         assert_eq!(
             message,
-            "it is written for edition 3, and this tool knows the editions 1 to 2 only: a \
-             newer pipeline is needed to read it",
+            "it is written for edition 3, and this tool knows only editions 1 to 2: a newer \
+             pipeline is needed to read it",
             "{source:?}"
         );
     }

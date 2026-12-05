@@ -2039,6 +2039,9 @@ judge things the repository does not have.
 
 The versions come from Git as well: the line of `main` (the first-parent line
 of `HEAD`) and the declaration and the files each commit of that line held.
+For a commit of the line that changes a `Cargo.toml` or a `Cargo.lock`, it
+also reads every `Cargo.toml` that commit holds, as data and in one batch call
+of Git, to find the Cargo workspaces edition 2 counts by.
 The tags are read only to be held against that history: no version comes from
 them. Where a unit lived is read at each commit from its own declaration, so a
 unit that moves keeps its earlier releases, and a declaration written for an

@@ -581,10 +581,14 @@ would write both units' records under the same names.
   by a pattern, one Cargo takes in as a path dependency inside the
   workspace's folder, and one outside it that names the root in
   `package.workspace` all count, and a package the workspace excludes, or one
-  with a `[workspace]` of its own, does not. A manifest that does not read as
+  with a `[workspace]` of its own, does not. The workspace is read as the
+  commit leaves it, so a commit that only removes a member from the workspace
+  through the root files does not touch it. A manifest that does not read as
   TOML is no workspace Cargo could find: the commit that breaks the root
-  manifest touches no member through it, and the commit that repairs it
-  does. Which edition counts is the one the commit's own declaration names;
+  manifest touches no member it finds by searching, and the commit that
+  repairs it does; a member that names the root in `package.workspace` is
+  touched through the root's files either way, because its root is named,
+  not searched. Which edition counts is the one the commit's own declaration names;
   a commit whose declaration does not read takes it from the commit it takes
   a unit's path from. In edition 1 only the unit's path and the declaration
   touch it. A dependency the root files raise reaches a published crate
@@ -686,7 +690,8 @@ it is read: with which reader, with which meaning of the register's names, and
 with which rules of counting. It is a whole number and optional; left out, it
 is `1`. There are two editions:
 
-- **Edition 1** is the first edition.
+- **Edition 1**: a commit touches a unit only through the unit's path and
+  the declaration.
 - **Edition 2** adds one rule of counting: a commit that changes the root
   `Cargo.toml` or `Cargo.lock` of a Cargo workspace touches every member whose
   version the version writer `cargo` writes (see
