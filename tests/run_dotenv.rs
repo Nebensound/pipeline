@@ -36,7 +36,7 @@ fn kinds(text: &str) -> Vec<String> {
 
 #[test]
 fn every_form_a_line_may_have_passes() {
-    let text = "# A comment\n\nURL=postgres://localhost:5432/app\nEMPTY=\nSINGLE='a # b'\n\
+    let text = "# A comment\n\nURL=postgres://localhost:5432/app\nEMPTY=\nSINGLE='a # b \\ c'\n\
                 DOUBLE=\"a # b\"\nQUOTED=\"\"\n_PRIVATE=1\nLEVEL_2=x\n#\n";
     assert_eq!(found(text.as_bytes()), Vec::<String>::new());
     assert_eq!(found(b""), Vec::<String>::new());
@@ -241,5 +241,92 @@ fn an_allowance_that_allows_nothing_or_gives_no_reason_is_a_finding() {
     assert_eq!(
         kinds(&format!("{other}# xnebensound:allow(R0017) y\nOLD=1\n")).len(),
         1
+    );
+}
+
+#[test]
+fn text_before_the_equals_sign_that_is_not_one_word_is_no_name() {
+    let none = "the line is no empty line, no comment with # as its first character, and no \
+                assignment NAME=value";
+    let nothing = "nebensound:allow(R0017) lets nothing stay: the line below is no assignment \
+                   NAME=value. Remove it, or move it onto the line directly above the assignment \
+                   of a name in another form than R0017 (environment-variable-names) gives";
+    for word in ["MY NAME", "A\"B", "A'B", "A#B", "A\u{1b}B"] {
+        assert_eq!(
+            found(format!("{word}=x\n").as_bytes()),
+            [format!("1:1: {none}")],
+            "{word}"
+        );
+        let allowed = dotenv::judged(
+            format!("# nebensound:allow(R0017) an older client\n{word}=x\n").as_bytes(),
+        );
+        assert!(allowed.allowed.is_empty(), "{word}");
+        let found: Vec<String> = allowed
+            .findings
+            .iter()
+            .map(|finding| finding.message.clone())
+            .collect();
+        // The line is judged before the allowance above it is.
+        assert_eq!(found, [none, nothing], "{word}");
+    }
+    // A word in another form is still the question of R0017, and the
+    // allowance answers it.
+    for word in ["my.name", "my-name", "databaseUrl"] {
+        let allowed = dotenv::judged(
+            format!("# nebensound:allow(R0017) an older client\n{word}=x\n").as_bytes(),
+        );
+        assert_eq!(allowed.findings, [], "{word}");
+        assert_eq!(allowed.allowed.len(), 1, "{word}");
+    }
+}
+
+#[test]
+fn line_ends_of_cr_lf_are_one_finding_at_the_first() {
+    let crlf = "the line ends with CR LF, and the shell keeps the CR in the value while other \
+                readers drop it; save the file with LF line ends";
+    assert_eq!(
+        found(b"# a comment\r\n\r\nA=b\r\nB=\"c\"\r\nC=\r\n"),
+        [format!("1:12: {crlf}")]
+    );
+    // A CR at the end of a last line without a line end is no line end.
+    assert_eq!(
+        kinds("A=1\nB=2\r"),
+        [
+            "2:4: the value holds white space outside quotes, where readers differ in where it \
+             ends",
+            "2:5: the last line has no line end, and a reader may drop it or join it to what \
+             comes after",
+        ]
+    );
+    // One line with CR LF among lines with LF.
+    assert_eq!(found(b"A=1\nB=2\r\n"), [format!("2:4: {crlf}")]);
+}
+
+#[test]
+fn a_control_character_and_a_backslash_outside_single_quotes_are_findings() {
+    let control = |code: &str| {
+        format!(
+            "the value holds the control character U+{code}, which some readers keep and others \
+             drop or end the value at; write the value without it"
+        )
+    };
+    let backslash = "the value holds a backslash outside single quotes, which some readers take \
+                     as the start of an escape and others as it is; put the value in single \
+                     quotes";
+    assert_eq!(
+        found(b"A=a\x1bb\nB=\"a\x00b\"\nC='a\x01b'\nD=a\\b\nE=\"abc\\\"\nF='a\\b'\nG=\"a\tb\"\n"),
+        [
+            format!("1:4: {}", control("001B")),
+            format!("2:5: {}", control("0000")),
+            format!("3:5: {}", control("0001")),
+            format!("4:4: {backslash}"),
+            format!("5:7: {backslash}"),
+            format!("7:5: {}", control("0009")),
+        ]
+    );
+    // A tab outside quotes is white space first.
+    assert_eq!(
+        kinds("A=a\tb\n"),
+        ["1:4: the value holds white space outside quotes, where readers differ in where it ends"]
     );
 }

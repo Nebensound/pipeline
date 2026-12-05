@@ -1648,22 +1648,27 @@ line ends with a line break, and every line is one of these:
 
 - empty;
 - a comment, with `#` as its first character;
-- an assignment `NAME=value`: the name has the form of
+- an assignment `NAME=value`: the name is one word, without white space, a
+  quote, `#` or a control character, and has the form of
   [R0017 (environment-variable-names)](https://github.com/Nebensound/coding-guidelines/blob/main/pages/items/R0017.md)
   of the organization's coding guidelines, uppercase letters, digits and
   underscores and no digit first, and no line before it assigns it; `=` follows
   the name directly; and the value is empty, or text without white space,
   quotes or `#`, or text in one pair of single or double quotes that closes at
-  the end of the line.
+  the end of the line. No value holds a control character, and a backslash
+  stands only inside single quotes, where every reader takes it as it is.
 
 Each of these is an error at its file, line and column: a line that is none of
-the three, among them one that starts with white space; a name in another form,
-which cites `R0017 (environment-variable-names)`; white space before or after
-`=`; `export` in front; a value that opens a quote and does not close it on the
-line, or goes on after the closing quote; a value with white space, `#` or a
-quote outside quotes; a name that an earlier line assigns already; a file that
-is not UTF-8, one that starts with a byte order mark, and a last line without a
-line end.
+the three, among them one that starts with white space and one whose text
+before `=` is not one word; a name in another form, which cites
+`R0017 (environment-variable-names)`; white space before or after `=`; `export`
+in front; a value that opens a quote and does not close it on the line, or goes
+on after the closing quote; a value with white space, `#` or a quote outside
+quotes; a control character in a value; a backslash outside single quotes; a
+name that an earlier line assigns already; a file that is not UTF-8, one that
+starts with a byte order mark, and a last line without a line end. A file whose
+lines end with CR LF gets one finding for it, at the first such line, and every
+line is judged as if the CR were not there.
 
 An older name in another form, one that others rely on, passes where it is
 allowed by itself. The line directly above its assignment is a comment that
@@ -1682,9 +1687,10 @@ The allowance covers that one assignment, and every other rule of the line
 still holds for it. The run lists every name allowed this way with its reason,
 as `Allowed in <file>: the name "<name>" on line <line>: <reason>`. An
 allowance without a reason is the error `allowance-without-reason`, and the
-name below it stays a finding; one above a line that is no assignment, above a
-name that has the form anyway, or on the last line allows nothing and is an
-error as well.
+name below it stays a finding; one above a line that is no assignment (text
+before `=` that is not one word among them: only a word is held to R0017, so
+only a word can the allowance let pass), above a name that has the form anyway,
+or on the last line allows nothing and is an error as well.
 
 The environment file itself, `.env`, is never committed. No check covers it,
 so one Git tracks fails phase 0 as

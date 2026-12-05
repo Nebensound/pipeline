@@ -14,12 +14,19 @@
 //!
 //! - empty;
 //! - a comment, with `#` as its first character;
-//! - an assignment `NAME=value`: the name in the form of R0017
+//! - an assignment `NAME=value`: the name one word, without white space, a
+//!   quote, `#` or a control character, in the form of R0017
 //!   (environment-variable-names) of the organization's coding guidelines,
 //!   uppercase letters, digits and underscores, no digit first, and assigned
 //!   by no line before it; `=` right after the name; and the value empty, or
 //!   text without white space, quotes or `#`, or text in one pair of single
-//!   or double quotes that closes at the end of the line.
+//!   or double quotes that closes at the end of the line. No value holds a
+//!   control character, and a backslash stands only inside single quotes,
+//!   where every reader takes it as it is.
+//!
+//! Text before `=` that is not one word makes the line none of the three. A
+//! file whose lines end with CR LF gets one finding for it, at the first such
+//! line, and each line is judged as if the CR were not there.
 //!
 //! An older name in another form passes where it is allowed by itself: the
 //! line directly above its assignment is a comment that holds the allowance
@@ -30,8 +37,8 @@
 //! still holds for it. The run lists every name allowed this way with its
 //! reason. An allowance without a reason is the error
 //! `allowance-without-reason`, and one that allows nothing is a finding: above
-//! a line that is no assignment, above a name that has the form anyway, or on
-//! the last line.
+//! a line that is no assignment, among them one whose text before `=` is not
+//! one word, above a name that has the form anyway, or on the last line.
 //!
 //! Every other line is a finding at its line, and at the column of what is
 //! wrong. The check changes no file.
@@ -154,8 +161,11 @@ pub fn judged(bytes: &[u8]) -> Judged {
     // The allowance on the line before, with its line and its reason.
     let mut pending: Option<(usize, Option<&str>)> = None;
     let mut number = 0;
+    let mut crlf = false;
+    let last = body.split('\n').count();
     for line in body.split('\n') {
         number += 1;
+        let line = without_cr(line, ended || number < last, &mut crlf, number, findings);
         let allowance = pending.take();
         let allowed = allowance.is_some_and(|(_, reason)| reason.is_some());
         let mut lines = Lines {
@@ -200,6 +210,34 @@ pub fn judged(bytes: &[u8]) -> Judged {
         });
     }
     judged
+}
+
+/// The line without the CR before its LF. Such a CR is said once, at the first
+/// line that ends with one (`crlf` says whether it was), and the line is
+/// judged without it; a CR at the end of a last line without a line end
+/// (`ends` false) is part of that line.
+fn without_cr<'t>(
+    line: &'t str,
+    ends: bool,
+    crlf: &mut bool,
+    number: usize,
+    findings: &mut Vec<Finding>,
+) -> &'t str {
+    match line.strip_suffix('\r') {
+        Some(stripped) if ends => {
+            if !*crlf {
+                *crlf = true;
+                findings.push(Finding {
+                    position: Some((number, column_after(stripped))),
+                    message: "the line ends with CR LF, and the shell keeps the CR in the value \
+                              while other readers drop it; save the file with LF line ends"
+                        .to_owned(),
+                });
+            }
+            stripped
+        }
+        _ => line,
+    }
 }
 
 /// The finding on an allowance on line `at` that allows nothing, and why.
@@ -305,7 +343,9 @@ impl<'t> Lines<'t, '_> {
         };
         let written = &rest[..equals];
         let name = written.trim_end();
-        if name.is_empty() {
+        // A name is one word first; only a word is held to R0017, and only
+        // that question can an allowance answer.
+        if !is_word(name) {
             self.none(start);
             return Line::Other;
         }
@@ -379,6 +419,13 @@ fn value_finding(value: &str) -> Option<(usize, String)> {
                 ),
             ));
         };
+        let inside = &value[1..closing];
+        let refused = inside
+            .char_indices()
+            .find(|&(_, found)| found.is_control() || (quote == '"' && found == '\\'));
+        if let Some((offset, found)) = refused {
+            return Some((1 + offset, refused_message(found)));
+        }
         let end = closing + 1;
         return (end < value.len()).then(|| {
             (
@@ -389,20 +436,51 @@ fn value_finding(value: &str) -> Option<(usize, String)> {
             )
         });
     }
-    let (offset, found) = value
-        .char_indices()
-        .find(|(_, found)| found.is_whitespace() || matches!(found, '#' | '"' | '\''))?;
+    let (offset, found) = value.char_indices().find(|&(_, found)| {
+        found.is_whitespace() || found.is_control() || matches!(found, '#' | '"' | '\'' | '\\')
+    })?;
     let message = if found.is_whitespace() {
         "the value holds white space outside quotes, where readers differ in where it ends; put \
          the value in quotes"
+            .to_owned()
     } else if found == '#' {
         "the value holds # outside quotes, which some readers take as the start of a comment; \
          put the value in quotes"
-    } else {
+            .to_owned()
+    } else if matches!(found, '"' | '\'') {
         "the value holds a quote after its start, and readers differ in what it means there; put \
          the whole value in one pair of quotes"
+            .to_owned()
+    } else {
+        refused_message(found)
     };
-    Some((offset, message.to_owned()))
+    Some((offset, message))
+}
+
+/// The finding on a character no value holds where it stands: a control
+/// character anywhere, a backslash outside single quotes.
+fn refused_message(found: char) -> String {
+    if found == '\\' {
+        "the value holds a backslash outside single quotes, which some readers take as the start \
+         of an escape and others as it is; put the value in single quotes"
+            .to_owned()
+    } else {
+        format!(
+            "the value holds the control character U+{:04X}, which some readers keep and others \
+             drop or end the value at; write the value without it",
+            u32::from(found)
+        )
+    }
+}
+
+/// Whether the text before `=` is one word, as a name has to be before it is
+/// held to [`NAME_RULE`]: not empty, and without white space, a quote, `#` or
+/// a control character.
+fn is_word(text: &str) -> bool {
+    !text.is_empty()
+        && !text.chars().any(|found| {
+            found.is_whitespace() || found.is_control() || matches!(found, '"' | '\'' | '#')
+        })
 }
 
 /// Whether a name has the form of [`NAME_RULE`]: uppercase letters, digits
