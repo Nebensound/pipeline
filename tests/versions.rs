@@ -1623,6 +1623,17 @@ fn a_root_manifest_that_does_not_read_touches_only_a_member_that_names_it() {
     git.write(&[("ws/Cargo.toml", &workspace_manifest("1.0.201", EXCLUDED))]);
     git.commit("fix: the root manifest reads again");
     assert_eq!(touched_prefixes(&git), ["demo-v", "linked-v", "v"]);
+
+    // A manifest that is not UTF-8 does not read either, as the version
+    // writer sees it, whatever the bytes around the invalid one say.
+    let mut bytes = b"# \xff\n".to_vec();
+    bytes.extend(workspace_manifest("1.0.202", EXCLUDED).into_bytes());
+    std::fs::write(git.path().join("ws/Cargo.toml"), bytes).expect("a file in the fixture");
+    git.commit("build: a root manifest that is not UTF-8");
+    assert_eq!(touched_prefixes(&git), ["linked-v", "v"]);
+    git.write(&[("ws/Cargo.toml", &workspace_manifest("1.0.202", EXCLUDED))]);
+    git.commit("fix: the root manifest is UTF-8 again");
+    assert_eq!(touched_prefixes(&git), ["demo-v", "linked-v", "v"]);
 }
 
 #[test]

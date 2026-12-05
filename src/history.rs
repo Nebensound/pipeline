@@ -188,7 +188,8 @@ pub struct History {
     /// removes, they tell what every commit of it held.
     pub files: Vec<String>,
     /// The text of every `Cargo.toml` a commit of the line names in
-    /// [`Commit::manifests`], by the object it is held in.
+    /// [`Commit::manifests`], by the object it is held in. One that is not
+    /// UTF-8 is not here: like one that is not TOML, it does not read.
     pub manifests: BTreeMap<String, String>,
 }
 

@@ -584,7 +584,7 @@ would write both units' records under the same names.
   with a `[workspace]` of its own, does not. The workspace is read as the
   commit leaves it, so a commit that only removes a member from the workspace
   through the root files does not touch it. A manifest that does not read as
-  TOML is no workspace Cargo could find: the commit that breaks the root
+  TOML, text that is not UTF-8 included, is no workspace Cargo could find: the commit that breaks the root
   manifest touches no member it finds by searching, and the commit that
   repairs it does; a member that names the root in `package.workspace` is
   touched through the root's files either way, because its root is named,

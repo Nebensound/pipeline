@@ -923,7 +923,8 @@ fn tags(listing: &[u8]) -> Vec<Tag> {
 /// history cannot be read: a `missing` object, an answer for another object,
 /// or one that ends before its bytes do. No empty text stands in for it, since
 /// a manifest that is not there would quietly decide which units a commit
-/// touches.
+/// touches. An object whose bytes are not UTF-8 is answered whole and left
+/// out of the texts: such a manifest does not read.
 fn batch(objects: &BTreeSet<&str>, output: &[u8]) -> Result<BTreeMap<String, String>, String> {
     let mut rest = output;
     let mut texts = BTreeMap::new();
@@ -944,10 +945,11 @@ fn batch(objects: &BTreeSet<&str>, output: &[u8]) -> Result<BTreeMap<String, Str
             .ok_or_else(|| {
                 format!("git's answer for the object {object} ends before its {size} bytes")
             })?;
-        texts.insert(
-            (*object).to_owned(),
-            String::from_utf8_lossy(text).into_owned(),
-        );
+        // A manifest that is not UTF-8 does not read, as the version writer
+        // reads it: it is left out, like one that is not TOML.
+        if let Ok(text) = std::str::from_utf8(text) {
+            texts.insert((*object).to_owned(), text.to_owned());
+        }
         rest = after.get(size.saturating_add(1)..).unwrap_or_default();
     }
     Ok(texts)
