@@ -6,22 +6,22 @@
 mod support;
 
 use nebensound_repo::conformance::{
-    Identity, Told, branch_from_head, conforming_name, findings, name_from_address, notes,
-    suggested_name,
+    Guidelines, Identity, Told, branch_from_head, conforming_name, findings, located,
+    name_from_address, notes, references, refers, suggested_name,
 };
 use nebensound_repo::finding::{Finding, Position, Rule, Severity};
 use nebensound_repo::output::Output;
 use nebensound_repo::path::RelativePath;
 use nebensound_repo::register::{BUILTIN_DEFAULTS, BUILTIN_REGISTER};
 use nebensound_repo::report;
-use support::{DEPENDABOT, QUIET, analysis, call, git, repository};
+use support::{DEPENDABOT, QUIET, REFERRING, analysis, call, git, repository};
 
 /// Every minimum file, at the place it is written anew.
 const MINIMUM: &[(&str, &str)] = &[
     (".nebensound/repo.toml", QUIET),
-    ("README.md", "# x\n"),
+    ("README.md", REFERRING),
     ("LICENSE", "All rights reserved.\n"),
-    ("AGENTS.md", "# Rules\n"),
+    ("AGENTS.md", REFERRING),
     (".github/CODEOWNERS", "* @example\n"),
     (".github/dependabot.yml", DEPENDABOT),
     (".gitignore", "/target\n"),
@@ -310,7 +310,7 @@ fn what_is_not_known_is_not_checked_and_said_in_one_line() {
 fn the_warnings_never_fail_phase_0() {
     // A non-conforming fixture: capitals and an underscore, master, and no
     // minimum file but the README.
-    let dir = repository(&[(".nebensound/repo.toml", QUIET), ("README.md", "# x\n")]);
+    let dir = repository(&[(".nebensound/repo.toml", QUIET), ("README.md", REFERRING)]);
     let (text, code) = call(&[
         "nebensound-repo",
         "-C",
@@ -497,7 +497,7 @@ fn an_empty_name_or_branch_is_a_wrong_call() {
 fn in_a_run_every_finding_is_an_annotation() {
     let dir = repository(&[
         (".nebensound/repo.toml", QUIET),
-        ("README.md", "# x\n"),
+        ("README.md", REFERRING),
         ("src/main.rs", "fn main() {}\n"),
     ]);
     let mut out = Vec::new();
@@ -607,4 +607,161 @@ fn a_terminal_is_told_before_the_run_it_is_attached_in() {
     assert_eq!(Output::detect(true, true), Output::Terminal);
     assert_eq!(Output::detect(false, true), Output::Terminal);
     assert_eq!(Output::detect(false, false), Output::Elsewhere);
+}
+
+/// The address of the guidelines the tests refer to.
+const GUIDELINES: &str = "https://github.com/Nebensound/coding-guidelines";
+
+fn guidelines() -> Guidelines {
+    Guidelines {
+        addresses: vec![
+            GUIDELINES.to_owned(),
+            "https://guidelines.example.org/".to_owned(),
+        ],
+    }
+}
+
+/// The warnings `references` gives for files with these texts, as the paths
+/// they stand at.
+fn unreferenced(own: Option<&str>, files: &[(&str, &str)]) -> Vec<String> {
+    let listed = paths(&files.iter().map(|(path, _)| *path).collect::<Vec<_>>());
+    let read = |path: &RelativePath| {
+        files
+            .iter()
+            .find(|(written, _)| *written == path.to_string())
+            .map(|(_, text)| (*text).to_owned())
+            .ok_or_else(|| "not readable".to_owned())
+    };
+    references(&guidelines(), own, &listed, &read)
+        .into_iter()
+        .map(|finding| {
+            assert_eq!(finding.rule, Rule::MissingGuidelinesReference);
+            assert_eq!(finding.rule.code(), "missing-guidelines-reference");
+            assert_eq!(finding.severity, Severity::Warning);
+            assert!(finding.message.contains(GUIDELINES), "{finding}");
+            finding.path.expect("the file").to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn a_readme_and_agents_md_without_the_reference_each_get_the_warning() {
+    let without = "# x\n\nNo reference here.\n";
+    assert_eq!(
+        unreferenced(None, &[("README.md", without), ("AGENTS.md", without)]),
+        ["README.md", "AGENTS.md"]
+    );
+    let with = format!("# x\n\nThe [coding guidelines]({GUIDELINES}) hold.\n");
+    assert!(unreferenced(None, &[("README.md", &with), ("AGENTS.md", &with)]).is_empty());
+    assert_eq!(
+        unreferenced(None, &[("README.md", &with), ("AGENTS.md", without)]),
+        ["AGENTS.md"]
+    );
+    assert_eq!(
+        unreferenced(None, &[("README.md", without), ("AGENTS.md", &with)]),
+        ["README.md"]
+    );
+    // A missing file is the matter of `missing-minimum-file`.
+    assert!(unreferenced(None, &[("src/lib.rs", without)]).is_empty());
+    // A file that cannot be read holds no reference that can be shown.
+    let listed = paths(&["AGENTS.md"]);
+    let found = references(&guidelines(), None, &listed, &|_| Err("no".to_owned()));
+    assert_eq!(found.len(), 1);
+}
+
+#[test]
+fn the_readme_that_counts_is_the_first_github_shows() {
+    let with = format!("See {GUIDELINES}.\n");
+    let files = [
+        ("docs/README.md", "none\n"),
+        ("README.md", "none\n"),
+        (".github/README.md", with.as_str()),
+    ];
+    assert!(unreferenced(None, &files).is_empty());
+    assert_eq!(
+        unreferenced(
+            None,
+            &[("docs/README.md", "none\n"), ("README.md", "none\n")]
+        ),
+        ["README.md"]
+    );
+    assert_eq!(
+        unreferenced(None, &[("docs/readme.rst", "none\n")]),
+        ["docs/readme.rst"]
+    );
+}
+
+#[test]
+fn a_reference_leads_to_the_address_or_below_it() {
+    for text in [
+        GUIDELINES,
+        "https://GitHub.com/nebensound/Coding-Guidelines/",
+        "<https://github.com/Nebensound/coding-guidelines/blob/main/README.md>",
+        "[rules](https://github.com/Nebensound/coding-guidelines#rules)",
+        "see https://github.com/Nebensound/coding-guidelines?tab=readme.",
+        "see https://github.com/Nebensound/coding-guidelines.",
+        "see https://github.com/Nebensound/coding-guidelines. Then more.",
+        "[rules](https://guidelines.example.org)",
+    ] {
+        assert!(
+            guidelines()
+                .addresses
+                .iter()
+                .any(|address| refers(text, address)),
+            "{text}"
+        );
+    }
+    for text in [
+        "https://github.com/Nebensound/coding-guidelines-old",
+        "https://github.com/Nebensound/coding-guidelines_draft",
+        "https://github.com/Nebensound/coding-guidelines2",
+        "https://github.com/Nebensound/coding-guidelines.io",
+        "https://github.com/Nebensound/coding",
+        "Nebensound/coding-guidelines",
+    ] {
+        assert!(!refers(text, GUIDELINES), "{text}");
+    }
+    // One occurrence that only begins alike does not hide a later one.
+    assert!(refers(
+        &format!("{GUIDELINES}-old and {GUIDELINES}"),
+        GUIDELINES
+    ));
+}
+
+#[test]
+fn the_guidelines_own_repository_is_not_asked_to_refer_to_itself() {
+    let without = [("README.md", "none\n"), ("AGENTS.md", "none\n")];
+    for own in [
+        "https://github.com/Nebensound/coding-guidelines",
+        "https://github.com/nebensound/coding-guidelines.git",
+        "git@github.com:Nebensound/coding-guidelines.git",
+        "https://x-access-token:secret@github.com/Nebensound/coding-guidelines/",
+    ] {
+        assert!(unreferenced(Some(own), &without).is_empty(), "{own}");
+    }
+    for own in [
+        "https://github.com/Nebensound/coding-guidelines-old",
+        "https://github.com/Nebensound/pipeline",
+        "/tmp/coding-guidelines",
+    ] {
+        assert_eq!(unreferenced(Some(own), &without).len(), 2, "{own}");
+    }
+    assert_eq!(
+        located("git@github.com:Owner/Name.git"),
+        "github.com/owner/name"
+    );
+}
+
+#[test]
+fn without_an_address_in_the_defaults_nothing_is_asked() {
+    let listed = paths(&["README.md"]);
+    let found = references(
+        &Guidelines {
+            addresses: Vec::new(),
+        },
+        None,
+        &listed,
+        &|_| Ok(String::new()),
+    );
+    assert!(found.is_empty());
 }

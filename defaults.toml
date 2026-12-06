@@ -86,6 +86,14 @@ yanked = "error"
 unmaintained = "warning"
 unsound = "warning"
 
+# The organization's coding guidelines. A repository's README and its
+# AGENTS.md each refer to them, with a link whose target is one of these
+# addresses or lies below it; phase 0 warns where one does not. Only the
+# defaults hold this table. A repository at one of these addresses is the
+# guidelines' own and is not asked to refer to itself.
+[guidelines]
+addresses = ["https://github.com/Nebensound/coding-guidelines"]
+
 # What nobody checks. A repository may pull an entry back in with `include`, but
 # may not add one — otherwise it could excuse a whole language in a single line.
 #

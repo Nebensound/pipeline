@@ -815,8 +815,9 @@ stable code; the wording of its message may improve, the code does not change.
 - A **warning** stops nothing. It says that a statement in the declaration is
   not true, not that something is broken, or that the repository departs from
   the organization's conventions (`nonconforming-name`,
-  `nonconforming-default-branch`, `missing-minimum-file`, `stale-dependabot`).
-  `check` reports these four; the other calls do not look for them.
+  `nonconforming-default-branch`, `missing-minimum-file`,
+  `missing-guidelines-reference`, `stale-dependabot`). `check` reports these
+  five; the other calls do not look for them.
 
 The findings about [markers of open tasks](#markers-of-open-tasks),
 [`unresolved-init-marker`](#unresolved-init-marker),
@@ -1297,6 +1298,32 @@ A file counts when Git tracks it, whatever it holds. Add the file.
 The Dependabot configuration is a file every repository holds as well.
 [`stale-dependabot`](#stale-dependabot) reports it missing, since it reports
 whatever else is wrong with it too.
+
+### `missing-guidelines-reference`
+
+Warning. The README or `AGENTS.md` does not refer to the organization's coding
+guidelines, so the general rules are not one link away from where somebody
+starts reading. The finding stands at the file, and its message names the
+address to link to. Each of the two files that is there is asked for the
+reference; a missing one is the matter of
+[`missing-minimum-file`](#missing-minimum-file). The README that counts is the
+first GitHub shows: under `.github/`, else at the root, else under `docs/`.
+
+The addresses stand in the defaults, under `[guidelines]`: today
+`https://github.com/Nebensound/coding-guidelines`. A file refers to them when
+its text holds one of the addresses, in any letter case, and the address ends
+there or goes on below it. It ends where the next character could not continue
+its last segment: anything but a letter, a digit, `-`, `_`, or a `.` that more
+of the segment follows. So a link to the address, to a file or a heading of
+it, or the address written out at the end of a sentence counts, and an address
+that only begins alike, such as `…/coding-guidelines-old`, does not. The text
+is not parsed as Markdown, since GitHub turns an address written out into a
+link as well.
+
+A repository whose own address, the address of `origin`, is one of the list is
+the guidelines' own and gets no such finding. Where Git knows no address of
+`origin`, or cannot tell it, the repository is not taken for the guidelines'
+own.
 
 ### `stale-dependabot`
 

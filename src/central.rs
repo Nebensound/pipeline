@@ -5,12 +5,14 @@
 //! parser, the same rules — with one freedom more: centrally, an exclusion may
 //! be a pattern. The Dependabot policy stands in the defaults as well, as a
 //! table of its own that only they hold, and so does the policy for the
-//! dependencies of a Rust workspace.
+//! dependencies of a Rust workspace, and the addresses of the coding
+//! guidelines.
 
 use serde::Deserialize as _;
 use thiserror::Error;
 
 use crate::ReadError;
+use crate::conformance::Guidelines;
 use crate::dependabot::Policy;
 use crate::model::{Declaration, Pipeline};
 use crate::names::{CheckName, EcosystemName, Reason};
@@ -81,6 +83,13 @@ pub enum CentralError {
         /// What is wrong with it.
         problem: String,
     },
+    /// The defaults hold no addresses of the coding guidelines, or a table of
+    /// them that does not read.
+    #[error("the addresses of the coding guidelines in the defaults {problem}")]
+    Guidelines {
+        /// What is wrong with them.
+        problem: String,
+    },
     /// The defaults name a check the register does not know.
     #[error("the base set names the check {check}, which the register does not know")]
     UnknownBaseCheck {
@@ -98,6 +107,7 @@ pub struct Central {
     base_dependabot: Vec<EcosystemName>,
     dependabot: Policy,
     rust_dependencies: rust_dependencies::Policy,
+    guidelines: Guidelines,
 }
 
 impl Central {
@@ -159,6 +169,20 @@ impl Central {
                 problem: format!("is not readable: {error}"),
             }
         })?;
+        let guidelines =
+            table
+                .get_mut()
+                .remove("guidelines")
+                .ok_or_else(|| CentralError::Guidelines {
+                    problem: "are missing: the defaults hold them under [guidelines]".to_owned(),
+                })?;
+        let guidelines = Guidelines::deserialize(toml::de::ValueDeserializer::from(guidelines))
+            .map_err(|mut error| {
+                error.set_input(Some(defaults));
+                CentralError::Guidelines {
+                    problem: format!("are not readable: {error}"),
+                }
+            })?;
         let defaults = Declaration::from_central_table(table, defaults)?;
 
         let Some(Pipeline::Explicit(written)) = &defaults.repo.pipeline else {
@@ -188,6 +212,7 @@ impl Central {
             base_dependabot,
             dependabot,
             rust_dependencies,
+            guidelines,
         })
     }
 
@@ -225,6 +250,13 @@ impl Central {
     #[must_use]
     pub fn rust_dependencies(&self) -> &rust_dependencies::Policy {
         &self.rust_dependencies
+    }
+
+    /// The organization's coding guidelines, which a README and an
+    /// `AGENTS.md` refer to.
+    #[must_use]
+    pub fn guidelines(&self) -> &Guidelines {
+        &self.guidelines
     }
 
     /// What holds for this file, from the defaults and the declaration
