@@ -456,7 +456,14 @@ unit:
   pipeline's default (see [Linter rules](#linter-rules)). markdownlint's library
   gets the files and the configuration the tool reads from one file at the
   root, and reads nothing else. Its `ignores`, `globs` and `gitignore` take
-  nothing out.
+  nothing out. A file GitHub reads as a template is not held to MD041, the
+  rule that a file starts with a top-level heading: its text becomes the body
+  of a page whose title stands elsewhere, so it rightly starts with a
+  second-level heading or plain text. Such a file is `pull_request_template.md`
+  or a Markdown file directly in `PULL_REQUEST_TEMPLATE/` or `ISSUE_TEMPLATE/`,
+  in `.github/`, at the root or in `docs/`, the names in any letter case. The
+  tool lays `MD041: false` over the file's rules last, so no configuration
+  takes it back, and `explain` names it for such a file.
 - Every link into the repository leads to a file and a heading that exist
   (lychee, `--offline`). Links to the outside are not checked in a pull
   request: it should not turn red because someone else's server does not

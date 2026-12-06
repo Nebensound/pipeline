@@ -415,6 +415,14 @@ pub fn explain(analysis: &Analysis, path: &RelativePath) -> Option<String> {
         feat_types(analysis)
     ));
     lines.push(format!("{}{}", column(2, "Checks"), names(&node.checks)));
+    if crate::linter_config::markdownlint::template(&node.path.to_string()) {
+        lines.push(format!(
+            "{}{} does not apply: GitHub shows this template inside another page, whose \
+             title stands elsewhere",
+            column(2, "Markdownlint"),
+            crate::linter_config::markdownlint::FIRST_LINE_HEADING
+        ));
+    }
     match node.coverage() {
         Some(coverage) => lines.push(format!(
             "{}{}",
