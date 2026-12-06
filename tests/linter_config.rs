@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use nebensound_repo::Register;
 use nebensound_repo::linter_config::markdownlint::{
-    CARRIED, Combine, Handed, Problem, REFUSED, Rules, SET_ASIDE, default_rules, read,
+    CARRIED, Combine, Handed, Problem, REFUSED, Rules, SET_ASIDE, default_rules, read, template,
 };
 use nebensound_repo::linter_config::{Written, findings, locate};
 use nebensound_repo::names::ProgramName;
@@ -236,6 +236,54 @@ fn a_leading_dot_slash_of_a_pattern_names_the_root_as_markdownlint_cli2_read_it(
     assert_eq!(keys("notes.md"), ["MD013"]);
     // The patterns are reported as written.
     assert_eq!(handed.overrides[0].filter, ["./docs/**", "!./docs/keep.md"]);
+}
+
+#[test]
+fn a_template_of_github_is_not_asked_for_a_top_level_heading() {
+    for file in [
+        "pull_request_template.md",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        "docs/Pull_Request_Template.md",
+        ".github/PULL_REQUEST_TEMPLATE/feature.md",
+        "pull_request_template/fix.MD",
+        "docs/ISSUE_TEMPLATE/bug.md",
+        ".github/issue_template/bug.md",
+    ] {
+        assert!(template(file), "{file}");
+    }
+    for file in [
+        "README.md",
+        "src/pull_request_template.md",
+        ".github/ISSUE_TEMPLATE/config.yml",
+        ".github/ISSUE_TEMPLATE/deep/bug.md",
+        ".github/ISSUE_TEMPLATE",
+        "docs/issue_template.md",
+        "issue",
+    ] {
+        assert!(!template(file), "{file}");
+    }
+}
+
+#[test]
+fn a_template_gets_the_rule_switched_off_last_and_a_document_keeps_it() {
+    let (handed, _) = handed(&[(
+        ".markdownlint.jsonc",
+        "{ \"md041\": true, \"first-line-heading\": true }",
+    )]);
+    let default = default_rules(MARKDOWNLINT);
+
+    let laid = handed.rules_for(&default, ".github/pull_request_template.md");
+    assert_eq!(
+        laid.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(),
+        ["MD013", "first-line-heading", "MD041"]
+    );
+    assert_eq!(laid[2].1, Value::Bool(false));
+
+    let kept = handed.rules_for(&default, "README.md");
+    assert_eq!(
+        kept.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(),
+        ["MD013", "md041", "first-line-heading"]
+    );
 }
 
 #[test]
