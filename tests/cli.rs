@@ -6,7 +6,7 @@ mod support;
 
 use nebensound_repo::output::Output;
 use nebensound_repo::register::{BUILTIN_DEFAULTS, BUILTIN_REGISTER};
-use support::{Broken, DEPENDABOT, QUIET, call, directory, repository};
+use support::{Broken, DEPENDABOT, QUIET, REFERRING, call, directory, repository};
 
 /// A repository with nothing wrong with it.
 fn clean() -> tempfile::TempDir {
@@ -18,9 +18,9 @@ fn clean() -> tempfile::TempDir {
 fn conforming() -> tempfile::TempDir {
     repository(&[
         (".nebensound/repo.toml", QUIET),
-        ("README.md", "# x\n"),
+        ("README.md", REFERRING),
         ("LICENSE", "All rights reserved.\n"),
-        ("AGENTS.md", "# Rules\n"),
+        ("AGENTS.md", REFERRING),
         (".github/CODEOWNERS", "* @example\n"),
         (".github/dependabot.yml", DEPENDABOT),
         (".gitignore", "/target\n"),
@@ -128,6 +128,26 @@ fn explain_says_what_holds_for_a_path() {
     assert!(text.starts_with("README.md\n"), "{text}");
     assert!(text.contains("Coverage"), "{text}");
     assert!(text.contains("markdown"), "{text}");
+    assert!(!text.contains("MD041"), "{text}");
+}
+
+#[test]
+fn explain_names_the_rule_a_template_of_github_is_not_held_to() {
+    let dir = repository(&[
+        (".nebensound/repo.toml", QUIET),
+        ("README.md", "# x\n"),
+        (".github/pull_request_template.md", "## Summary\n"),
+    ]);
+    let (text, code) = call(&[
+        "nebensound-repo",
+        "-C",
+        root(&dir),
+        "explain",
+        ".github/pull_request_template.md",
+    ]);
+
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("MD041 does not apply"), "{text}");
 }
 
 #[test]

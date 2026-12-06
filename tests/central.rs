@@ -31,7 +31,11 @@ const POLICY: &str = concat!(
     "\n[rust-dependencies]\nregistries = []\nlicenses = []\n",
     "vulnerability = \"error\"\nyanked = \"error\"\n",
     "unmaintained = \"warning\"\nunsound = \"warning\"\n",
+    "\n[guidelines]\naddresses = []\n",
 );
+
+/// The smallest table of the coding guidelines the defaults can hold.
+const GUIDELINES: &str = "\n[guidelines]\naddresses = []\n";
 
 const REGISTER: &str = "[version]\n[check.rust]\nextensions = [\".rs\"]\n[build]\n[target]\n[preset]\n\
                         [ecosystem.cargo]\npackage-ecosystem = \"cargo\"\n\
@@ -272,8 +276,11 @@ fn the_defaults_hold_the_policy_for_rust_dependencies() {
             .starts_with("the policy for Rust dependencies in the defaults is not readable: "),
         "{unreadable}"
     );
-    let central = Central::parse(REGISTER, &format!("{base}{DEPENDABOT}{RUST_DEPENDENCIES}"))
-        .expect("both policies");
+    let central = Central::parse(
+        REGISTER,
+        &format!("{base}{DEPENDABOT}{RUST_DEPENDENCIES}{GUIDELINES}"),
+    )
+    .expect("both policies");
     assert!(central.rust_dependencies().licenses.is_empty());
 }
 
@@ -284,7 +291,7 @@ fn every_licence_the_defaults_allow_carries_a_reason() {
     let with = |entry: &str| {
         Central::parse(
             REGISTER,
-            &format!("{base}{policy}\n[[rust-dependencies.licenses]]\n{entry}"),
+            &format!("{base}{GUIDELINES}{policy}\n[[rust-dependencies.licenses]]\n{entry}"),
         )
     };
 
@@ -319,6 +326,38 @@ fn every_licence_the_defaults_allow_carries_a_reason() {
         );
         assert!(message.contains(problem), "{message}");
     }
+}
+
+#[test]
+fn the_defaults_hold_the_addresses_of_the_coding_guidelines() {
+    let base = format!("[repo]\npipeline = {{ check = [] }}\n{DEPENDABOT}{RUST_DEPENDENCIES}");
+    let missing = Central::parse(REGISTER, &base).unwrap_err();
+    assert!(matches!(missing, CentralError::Guidelines { .. }));
+    assert_eq!(
+        missing.to_string(),
+        "the addresses of the coding guidelines in the defaults are missing: the defaults hold \
+         them under [guidelines]"
+    );
+    let unreadable = Central::parse(
+        REGISTER,
+        &format!("{base}\n[guidelines]\naddresses = []\nsite = \"x\"\n"),
+    )
+    .unwrap_err();
+    assert!(
+        unreadable.to_string().starts_with(
+            "the addresses of the coding guidelines in the defaults are not readable: "
+        ),
+        "{unreadable}"
+    );
+    let central = Central::parse(REGISTER, &format!("{base}{GUIDELINES}")).expect("the table");
+    assert!(central.guidelines().addresses.is_empty());
+    assert_eq!(
+        Central::builtin()
+            .expect("what is compiled in")
+            .guidelines()
+            .addresses,
+        ["https://github.com/Nebensound/coding-guidelines"]
+    );
 }
 
 #[test]

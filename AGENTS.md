@@ -6,6 +6,10 @@ repository's declaration. Every repository that calls it runs its code, so a cha
 changes what every caller runs. These rules apply to every change, whoever or
 whatever writes it.
 
+The organization's
+[coding guidelines](https://github.com/Nebensound/coding-guidelines) hold here
+as well; the rules below add what is particular to this repository.
+
 ## Principles
 
 Every change is held against these six rules.

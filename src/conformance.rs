@@ -10,6 +10,12 @@
 //! Free of input and output like the rules of the declaration: the name and
 //! the default branch are handed in, by the run or read from Git by
 //! [`crate::repository`], and the files are the paths Git tracks.
+//!
+//! Beside the files themselves, the README and `AGENTS.md` are held to one
+//! thing they say: that they refer to the organization's coding guidelines
+//! ([`references`]).
+
+use serde::Deserialize;
 
 use crate::finding::{Finding, Rule};
 use crate::path::RelativePath;
@@ -146,28 +152,34 @@ impl Minimum {
     }
 }
 
+/// The README, at the places and under the names GitHub honours for it.
+const README: Minimum = Minimum {
+    what: "README",
+    written: "README.md",
+    folders: &["", ".github", "docs"],
+    name: Name::Stem("readme"),
+};
+
+/// The rules for those who work in the repository, people and agents alike.
+const AGENTS: Minimum = Minimum {
+    what: "AGENTS.md",
+    written: "AGENTS.md",
+    folders: &[""],
+    name: Name::Exact(&["AGENTS.md"]),
+};
+
 /// The files every repository holds once. The Dependabot configuration is one
 /// of them too; [`crate::dependabot`] reports it missing, beside a file that
 /// departs from what the declaration gives, with one code for both.
 const MINIMUM_FILES: &[Minimum] = &[
-    Minimum {
-        what: "README",
-        written: "README.md",
-        folders: &["", ".github", "docs"],
-        name: Name::Stem("readme"),
-    },
+    README,
     Minimum {
         what: "licence or proprietary notice",
         written: "LICENSE",
         folders: &[""],
         name: Name::Prefix(&["license", "licence", "copying", "unlicense"]),
     },
-    Minimum {
-        what: "AGENTS.md",
-        written: "AGENTS.md",
-        folders: &[""],
-        name: Name::Exact(&["AGENTS.md"]),
-    },
+    AGENTS,
     Minimum {
         what: "CODEOWNERS",
         written: ".github/CODEOWNERS",
@@ -263,4 +275,151 @@ pub fn notes(identity: &Identity) -> Vec<String> {
         lines.push(format!("The default branch is not checked: {why}."));
     }
     lines
+}
+
+/// The organization's coding guidelines, as the defaults hold them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Guidelines {
+    /// The addresses a reference may lead to: the guidelines' repository and
+    /// any other place they are published. The first is the one a finding
+    /// names.
+    pub addresses: Vec<String>,
+}
+
+/// The folders a README counts in, in the order GitHub shows the first it
+/// finds: the one that counts is the first of them that holds one.
+const README_ORDER: &[&str] = &[".github", "", "docs"];
+
+/// A warning at the README and at `AGENTS.md` for each that is there and
+/// does not refer to the coding guidelines ([`refers`]). A missing file is the
+/// matter of [`findings`]. The README that counts is the first GitHub shows,
+/// from `.github/`, the root, then `docs/`. A repository whose own address,
+/// the address of `origin`, is one of the guidelines' gets none, and neither
+/// does any repository where the defaults name no address.
+#[must_use]
+pub fn references<'a>(
+    guidelines: &Guidelines,
+    own: Option<&str>,
+    files: impl IntoIterator<Item = &'a RelativePath>,
+    read: &dyn Fn(&RelativePath) -> Result<String, String>,
+) -> Vec<Finding> {
+    let Some(first) = guidelines.addresses.first() else {
+        return Vec::new();
+    };
+    if own.is_some_and(|own| {
+        guidelines
+            .addresses
+            .iter()
+            .any(|address| located(address) == located(own))
+    }) {
+        return Vec::new();
+    }
+    let files: Vec<&RelativePath> = files.into_iter().collect();
+    let readme = README_ORDER.iter().find_map(|wanted| {
+        files
+            .iter()
+            .copied()
+            .find(|path| README.held_by(path) && folder(path) == *wanted)
+    });
+    let agents = files.iter().copied().find(|path| AGENTS.held_by(path));
+    readme
+        .into_iter()
+        .chain(agents)
+        .filter(|path| {
+            !read(path).is_ok_and(|text| {
+                guidelines
+                    .addresses
+                    .iter()
+                    .any(|address| refers(&text, address))
+            })
+        })
+        .map(|path| {
+            Finding::warning(
+                Rule::MissingGuidelinesReference,
+                format!(
+                    "the file does not refer to the organization's coding guidelines; link to \
+                     {first}, so that the general rules are one link away"
+                ),
+            )
+            .at(path.clone())
+        })
+        .collect()
+}
+
+/// The folder of a path, `""` at the root.
+fn folder(path: &RelativePath) -> String {
+    let text = path.to_string();
+    text.rsplit_once('/')
+        .map_or_else(String::new, |(folder, _)| folder.to_owned())
+}
+
+/// Whether a text refers to an address where a reader can follow it: outside
+/// an HTML comment (`<!-- … -->`, which runs to the end of the text when it is
+/// not closed), the text holds the address, in any letter case, as an address
+/// of its own that ends there or goes on below it. It is an address of its
+/// own when the text starts with it or the character before it neither
+/// continues a name nor joins it to another address as its path, query or
+/// fragment (`/ = . : ? & # % + @ ~`), so it is no parameter or path of
+/// something else. It ends there or goes on below it when the character
+/// after it is none, or none that continues the last segment of a name: any
+/// character but a letter, a digit, `-` and `_`, and a `.` only when such a
+/// character does not follow it. So `…/coding-guidelines`,
+/// `…/coding-guidelines/blob/…`, `…/coding-guidelines#rules` and
+/// `…/coding-guidelines.)` count, and `…/coding-guidelines-old` and
+/// `…/coding-guidelines.io` do not. The text is not parsed as Markdown:
+/// GitHub turns an address written out into a link as well, and an address
+/// in a code span or a code block counts too.
+#[must_use]
+pub fn refers(text: &str, address: &str) -> bool {
+    let text = uncommented(&text.to_ascii_lowercase());
+    let address = address.trim_end_matches('/').to_ascii_lowercase();
+    text.match_indices(&address).any(|(at, _)| {
+        let starts = text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|before| !(continues(before) || JOINING.contains(before)));
+        let mut after = text[at + address.len()..].chars();
+        let ends = match after.next() {
+            Some('.') => after.next().is_none_or(|next| !continues(next)),
+            next => next.is_none_or(|next| !continues(next)),
+        };
+        starts && ends
+    })
+}
+
+/// The characters that join what follows them to an address before them, as
+/// its path, its query or its fragment.
+const JOINING: &str = "/=.:?&#%+@~";
+
+/// Whether a character continues the last segment of a name.
+fn continues(character: char) -> bool {
+    character.is_ascii_alphanumeric() || character == '-' || character == '_'
+}
+
+/// A text without its HTML comments, each replaced by a space; a comment that
+/// is not closed runs to the end of the text, as in HTML.
+fn uncommented(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, comment)) = rest.split_once("<!--") {
+        kept.push_str(before);
+        kept.push(' ');
+        rest = comment.split_once("-->").map_or("", |(_, after)| after);
+    }
+    kept.push_str(rest);
+    kept
+}
+
+/// An address of a repository, as it is compared: without its scheme, its
+/// user, a trailing `/` and `.git`, in lowercase, with the `:` of an address
+/// for SSH as a `/`. So `https://github.com/Owner/Name` and
+/// `git@github.com:owner/name.git` are the same.
+#[must_use]
+pub fn located(address: &str) -> String {
+    let address = address.trim().trim_end_matches('/');
+    let address = address.strip_suffix(".git").unwrap_or(address);
+    let address = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let address = address.split_once('@').map_or(address, |(_, rest)| rest);
+    address.replacen(':', "/", 1).to_ascii_lowercase()
 }

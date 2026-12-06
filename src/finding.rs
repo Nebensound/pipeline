@@ -154,6 +154,9 @@ pub enum Rule {
     NonconformingDefaultBranch,
     /// A file every repository holds, and this one does not.
     MissingMinimumFile,
+    /// A README or `AGENTS.md` that does not refer to the organization's
+    /// coding guidelines.
+    MissingGuidelinesReference,
     /// A Dependabot configuration that is missing, cannot be read, or departs
     /// from what the declaration and the policy give.
     StaleDependabot,
@@ -220,6 +223,7 @@ impl Rule {
             Self::NonconformingName => "nonconforming-name",
             Self::NonconformingDefaultBranch => "nonconforming-default-branch",
             Self::MissingMinimumFile => "missing-minimum-file",
+            Self::MissingGuidelinesReference => "missing-guidelines-reference",
             Self::StaleDependabot => "stale-dependabot",
             Self::UnresolvedInitMarker => "unresolved-init-marker",
             Self::UnreferencedMarker => "unreferenced-marker",

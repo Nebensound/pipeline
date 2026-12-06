@@ -120,6 +120,14 @@ reason = "the ICU4X crates behind idna (mailctl, Rentman.rs) stand under it alon
 name   = "CDLA-Permissive-2.0"
 reason = "webpki-root-certs (mailctl, Rentman.rs), the root certificates a TLS client ships, stands under it alone; a data licence that asks only that its text be passed on"
 
+# The organization's coding guidelines. A repository's README and its
+# AGENTS.md each refer to them, with a link whose target is one of these
+# addresses or lies below it; phase 0 warns where one does not. Only the
+# defaults hold this table. A repository at one of these addresses is the
+# guidelines' own and is not asked to refer to itself.
+[guidelines]
+addresses = ["https://github.com/Nebensound/coding-guidelines"]
+
 # What nobody checks. A repository may pull an entry back in with `include`, but
 # may not add one — otherwise it could excuse a whole language in a single line.
 #

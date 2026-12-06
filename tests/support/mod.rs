@@ -63,6 +63,11 @@ pub fn git(root: &Path, args: &[&str]) {
     );
 }
 
+/// A README or `AGENTS.md` that refers to the coding guidelines, so that
+/// phase 0 asks nothing more of it.
+pub const REFERRING: &str =
+    "# x\n\nThe [coding guidelines](https://github.com/Nebensound/coding-guidelines) hold.\n";
+
 /// The smallest declaration that passes.
 pub const QUIET: &str = "[repo]\naudience = \"public\"\npipeline = \"none\"\n";
 
