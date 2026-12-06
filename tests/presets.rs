@@ -24,7 +24,11 @@ use support::{Git, call};
 /// The files every repository holds, as a project writes them.
 const MINIMUM: &[(&str, &str)] = &[
     ("LICENSE", "All rights reserved.\n"),
-    ("AGENTS.md", "# Rules\n\nEverything is English.\n"),
+    (
+        "AGENTS.md",
+        "# Rules\n\nThe [coding guidelines](https://github.com/Nebensound/coding-guidelines) \
+         hold, and everything is English.\n",
+    ),
     (".github/CODEOWNERS", "* @example\n"),
     (
         ".editorconfig",
@@ -80,7 +84,8 @@ const PYTHON_SERVICE: &[(&str, &str)] = &[
     ),
     (
         "README.md",
-        "# greeter\n\nA service that greets whoever asks, over HTTP on port 8000.\n",
+        "# greeter\n\nA service that greets whoever asks, over HTTP on port 8000. It follows the \
+         [coding guidelines](https://github.com/Nebensound/coding-guidelines).\n",
     ),
     (".gitignore", ".venv/\n__pycache__/\n"),
     (".dockerignore", ".git/\n.venv/\n**/__pycache__/\n"),

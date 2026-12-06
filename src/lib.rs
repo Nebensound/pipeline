@@ -1770,6 +1770,19 @@ fn check(
             .into_iter()
             .map(|(node, _)| &node.path),
     );
+    // Where Git cannot tell the address of origin, the repository is not
+    // taken for the guidelines' own, and the worst that follows is a warning.
+    let own = repository.origin().unwrap_or_default();
+    found.extend(conformance::references(
+        central.guidelines(),
+        own.as_deref(),
+        analysis
+            .tree
+            .files()
+            .into_iter()
+            .map(|(node, _)| &node.path),
+        &repository.reader(),
+    ));
     if !analysis.failed() {
         found.extend(dependabot::findings(
             analysis,

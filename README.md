@@ -4,6 +4,10 @@ Nebensound's central pipeline. A repository describes itself once, in
 `.nebensound/repo.toml`, and calls the pipeline; the pipeline checks, builds and
 publishes what that declaration says.
 
+Work on it follows the organization's
+[coding guidelines](https://github.com/Nebensound/coding-guidelines) and the
+rules of its own in [AGENTS.md](AGENTS.md).
+
 ## What it is
 
 - **One reusable workflow**, which a repository calls.

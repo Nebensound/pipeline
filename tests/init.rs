@@ -181,7 +181,17 @@ fn a_single_crate_gets_the_three_files_and_passes_phase_0_once_its_markers_are_r
     git.commit("ci: pin the pipeline");
     let (output, code) = call(&checked);
     assert_eq!(code, 0, "{output}");
-    assert!(output.contains("0 errors, 0 warnings"), "{output}");
+    // init does not write the reference to the coding guidelines into the
+    // README and AGENTS.md yet (#238), so phase 0 asks for it in both.
+    assert!(output.contains("0 errors, 2 warnings"), "{output}");
+    for file in ["README.md", "AGENTS.md"] {
+        assert!(
+            output.contains(&format!(
+                "\n  warning[missing-guidelines-reference] at {file}: "
+            )),
+            "{output}"
+        );
+    }
 }
 
 #[test]

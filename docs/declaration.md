@@ -815,8 +815,9 @@ stable code; the wording of its message may improve, the code does not change.
 - A **warning** stops nothing. It says that a statement in the declaration is
   not true, not that something is broken, or that the repository departs from
   the organization's conventions (`nonconforming-name`,
-  `nonconforming-default-branch`, `missing-minimum-file`, `stale-dependabot`).
-  `check` reports these four; the other calls do not look for them.
+  `nonconforming-default-branch`, `missing-minimum-file`,
+  `missing-guidelines-reference`, `stale-dependabot`). `check` reports these
+  five; the other calls do not look for them.
 
 The findings about [markers of open tasks](#markers-of-open-tasks),
 [`unresolved-init-marker`](#unresolved-init-marker),
@@ -1297,6 +1298,35 @@ A file counts when Git tracks it, whatever it holds. Add the file.
 The Dependabot configuration is a file every repository holds as well.
 [`stale-dependabot`](#stale-dependabot) reports it missing, since it reports
 whatever else is wrong with it too.
+
+### `missing-guidelines-reference`
+
+Warning. The README or `AGENTS.md` does not refer to the organization's coding
+guidelines, so the general rules are not one link away from where somebody
+starts reading. The finding stands at the file, and its message names the
+address to link to. Each of the two files that is there is asked for the
+reference; a missing one is the matter of
+[`missing-minimum-file`](#missing-minimum-file). The README that counts is the
+first GitHub shows: under `.github/`, else at the root, else under `docs/`.
+
+The addresses stand in the defaults, under `[guidelines]`: today
+`https://github.com/Nebensound/coding-guidelines`. A file refers to them when,
+outside an HTML comment (`<!-- … -->`), its text holds one of the addresses, in
+any letter case, scheme included, as an address of its own that ends there or
+goes on below it. The character before it, if any, is neither a letter, a
+digit, `-` or `_` nor one of `/ = . : ? & # % + @ ~`, so the address is no
+parameter or path of another one. The character after it, if any, is none of
+a letter, a digit, `-` and `_`, and a `.` only when none of those follows it.
+So a link to the address, to a file or a heading of it, or the address at the
+end of a sentence, as in `….)`, counts, and `…/coding-guidelines-old`,
+`…/coding-guidelines.io` and `https://example.org/?next=…` do not. The text is
+not parsed as Markdown, since GitHub turns an address written out into a link
+as well; an address in a code span or a code block counts too.
+
+A repository whose own address, the address of `origin`, is one of the list is
+the guidelines' own and gets no such finding. Where Git knows no address of
+`origin`, or cannot tell it, the repository is not taken for the guidelines'
+own.
 
 ### `stale-dependabot`
 

@@ -690,7 +690,7 @@ impl Repository {
     ) -> Result<Identity, Error> {
         let name = match name {
             Some(name) => Told::Known(name.to_owned()),
-            None => match self.answer(&["config", "--get", "remote.origin.url"])? {
+            None => match self.origin()? {
                 None => Told::Unknown(
                     "Git knows no address of origin, and the call names none with --name"
                         .to_owned(),
@@ -729,6 +729,16 @@ impl Repository {
             name,
             default_branch,
         })
+    }
+
+    /// The address of `origin`, as Git holds it; [`None`] where it holds
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Git`] when git does not run or does not answer.
+    pub fn origin(&self) -> Result<Option<String>, Error> {
+        self.answer(&["config", "--get", "remote.origin.url"])
     }
 
     /// What git prints for a question it may have no answer to: [`None`] when
