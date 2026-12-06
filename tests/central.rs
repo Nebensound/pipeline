@@ -285,6 +285,50 @@ fn the_defaults_hold_the_policy_for_rust_dependencies() {
 }
 
 #[test]
+fn every_licence_the_defaults_allow_carries_a_reason() {
+    let base = format!("[repo]\npipeline = {{ check = [] }}\n{DEPENDABOT}");
+    let policy = RUST_DEPENDENCIES.replace("licenses = []\n", "");
+    let with = |entry: &str| {
+        Central::parse(
+            REGISTER,
+            &format!("{base}{GUIDELINES}{policy}\n[[rust-dependencies.licenses]]\n{entry}"),
+        )
+    };
+
+    let central = with("name = \"MIT\"\nreason = \"tokio stands under it alone\"\n")
+        .expect("a licence with its reason");
+    let licenses = &central.rust_dependencies().licenses;
+    assert_eq!(licenses.len(), 1);
+    assert_eq!(licenses[0].name, "MIT");
+    assert_eq!(licenses[0].reason.as_str(), "tokio stands under it alone");
+
+    for (entry, problem) in [
+        ("name = \"MIT\"\n", "missing field `reason`"),
+        (
+            "name = \"MIT\"\nreason = \"  \"\n",
+            "a reason must say something, and this one is blank",
+        ),
+        (
+            "name = \"MIT\"\nreason = \"r\"\nwhy = \"r\"\n",
+            "unknown field `why`",
+        ),
+    ] {
+        let error = with(entry).unwrap_err();
+        assert!(
+            matches!(error, CentralError::RustDependencies { .. }),
+            "{error}"
+        );
+        let message = error.to_string();
+        assert!(
+            message
+                .starts_with("the policy for Rust dependencies in the defaults is not readable: "),
+            "{message}"
+        );
+        assert!(message.contains(problem), "{message}");
+    }
+}
+
+#[test]
 fn the_defaults_hold_the_addresses_of_the_coding_guidelines() {
     let base = format!("[repo]\npipeline = {{ check = [] }}\n{DEPENDABOT}{RUST_DEPENDENCIES}");
     let missing = Central::parse(REGISTER, &base).unwrap_err();

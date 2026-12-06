@@ -85,9 +85,9 @@ pub struct Policy {
     /// index. A git source is never allowed, and neither is a dependency by
     /// path outside the repository.
     pub registries: Vec<String>,
-    /// The licences a package may stand under, as SPDX names. The
-    /// repository's own unpublished packages are not judged.
-    pub licenses: Vec<String>,
+    /// The licences a package may stand under, each with the reason it is
+    /// allowed. The repository's own unpublished packages are not judged.
+    pub licenses: Vec<AllowedLicense>,
     /// A known vulnerability.
     pub vulnerability: Severity,
     /// A version its registry has yanked.
@@ -125,6 +125,23 @@ impl Policy {
             .flat_map(|(code, severity)| [severity.option().to_owned(), code.to_owned()])
             .collect()
     }
+}
+
+/// A licence the policy allows, with the reason it is allowed.
+///
+/// One rule decides the list: a licence stands in it when it is permissive,
+/// asking for no more than keeping a notice and putting no condition on the
+/// code that uses it, and a package in the dependencies of a repository of the
+/// organization, whether it calls the pipeline yet or not, offers no other
+/// licence the list allows. The reason
+/// names that package; an entry without one does not read.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AllowedLicense {
+    /// The licence, as an SPDX name.
+    pub name: String,
+    /// Why it is allowed.
+    pub reason: Reason,
 }
 
 /// A repository's exceptions to the policy.
@@ -442,7 +459,16 @@ pub fn configuration(policy: &Policy, exceptions: &Exceptions) -> String {
         (
             "licenses",
             Toml::Table(table([
-                ("allow", texts(&policy.licenses)),
+                (
+                    "allow",
+                    Toml::Array(
+                        policy
+                            .licenses
+                            .iter()
+                            .map(|license| text(&license.name))
+                            .collect(),
+                    ),
+                ),
                 ("include-dev", Toml::Boolean(true)),
                 (
                     "private",

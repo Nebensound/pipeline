@@ -24,8 +24,13 @@ fn the_compiled_in_policy_is_the_one_the_issue_states() {
         policy.registries,
         ["https://github.com/rust-lang/crates.io-index"]
     );
+    let names: Vec<&str> = policy
+        .licenses
+        .iter()
+        .map(|license| license.name.as_str())
+        .collect();
     assert_eq!(
-        policy.licenses,
+        names,
         [
             "MIT",
             "MIT-0",
@@ -40,6 +45,7 @@ fn the_compiled_in_policy_is_the_one_the_issue_states() {
             "CC0-1.0",
             "Unlicense",
             "BSL-1.0",
+            "CDLA-Permissive-2.0",
         ]
     );
     assert_eq!(
@@ -170,7 +176,8 @@ ignore = [{ id = "RUSTSEC-2021-0003", reason = "never called" }]
 
 [licenses]
 allow = ["MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause",
-  "BSD-3-Clause", "ISC", "0BSD", "Zlib", "Unicode-3.0", "CC0-1.0", "Unlicense", "BSL-1.0"]
+  "BSD-3-Clause", "ISC", "0BSD", "Zlib", "Unicode-3.0", "CC0-1.0", "Unlicense", "BSL-1.0",
+  "CDLA-Permissive-2.0"]
 include-dev = true
 private = { ignore = true }
 unused-allowed-license = "allow"

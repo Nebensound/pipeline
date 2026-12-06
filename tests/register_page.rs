@@ -173,6 +173,23 @@ fn the_page_names_what_the_register_says() {
 }
 
 #[test]
+fn the_page_shows_every_licence_allowed_with_its_reason() {
+    let (text, _) = call(&["nebensound-repo", "register"]);
+    let rows = rows(&text);
+    let central = nebensound_repo::Central::builtin().expect("what is compiled in");
+    let licenses = &central.rust_dependencies().licenses;
+
+    assert!(!licenses.is_empty());
+    for license in licenses {
+        let expected = [format!("`{}`", license.name), license.reason.to_string()];
+        assert!(
+            rows.iter().any(|row| row == &expected),
+            "no row {expected:?}:\n{text}"
+        );
+    }
+}
+
+#[test]
 fn every_table_is_aligned_the_way_prettier_aligns_it() {
     let (text, _) = call(&["nebensound-repo", "register"]);
 
