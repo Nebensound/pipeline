@@ -1486,9 +1486,10 @@ change:
   licence, every copyleft licence among them, fails. That holds for every
   dependency, also one that only tests, examples or benchmarks use. The
   repository's own unpublished packages are not judged. A licence is allowed
-  when it is permissive and a package of a repository that calls the pipeline
-  needs it; each stands in the defaults with its reason, and one without a
-  reason fails the reading of the defaults.
+  when it is permissive and a package of a repository of the organization
+  needs it, whether that repository calls the pipeline yet or not; each stands
+  in the defaults with its reason, and one without a reason fails the reading
+  of the defaults.
 - **Advisories**: a known vulnerability and a version its registry has yanked
   fail; an unmaintained or an unsound package is a warning, a direct
   dependency or not.

@@ -131,8 +131,9 @@ impl Policy {
 ///
 /// One rule decides the list: a licence stands in it when it is permissive,
 /// asking for no more than keeping a notice and putting no condition on the
-/// code that uses it, and a package in the dependencies of a repository that
-/// calls the pipeline offers no other licence the list allows. The reason
+/// code that uses it, and a package in the dependencies of a repository of the
+/// organization, whether it calls the pipeline yet or not, offers no other
+/// licence the list allows. The reason
 /// names that package; an entry without one does not read.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

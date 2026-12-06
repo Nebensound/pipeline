@@ -489,13 +489,13 @@ fn rust_dependencies(central: &Central) -> String {
         "{}\n\n\
          A licence is allowed when it is permissive, asking for no more than keeping a\n\
          notice and putting no condition on the code that uses it, and a package in the\n\
-         dependencies of a repository that calls the pipeline offers no other licence\n\
-         allowed here. A licence only ever offered beside one allowed here, as in\n\
-         `MIT OR Apache-2.0`, does not need to be allowed itself. Allowing a licence\n\
-         does not admit it with an exception clause: a package that offers only\n\
-         `Apache-2.0 WITH LLVM-exception` is refused and needs an exception with its\n\
-         reason. Each licence stands with its reason, which names the package that\n\
-         needs it:\n\n{}",
+         dependencies of a repository of the organization, whether it calls the\n\
+         pipeline yet or not, offers no other licence allowed here. A licence only ever\n\
+         offered beside one allowed here, as in `MIT OR Apache-2.0`, does not need to be\n\
+         allowed itself. Allowing a licence does not admit it with an exception clause\n\
+         the list does not name: a package whose licence carries one needs that\n\
+         combination on the list, or an exception with its reason. Each licence stands\n\
+         with its reason, which names the package that needs it:\n\n{}",
         section(
             "Rust dependency policy",
             "What the dependencies of every Rust workspace are held to, in the Rust check,\n\

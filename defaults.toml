@@ -74,15 +74,16 @@ unsound       = "warning"
 
 # One rule holds the list of licences. A licence stands here when it is
 # permissive, asking for no more than keeping a notice and putting no condition
-# on the code that uses it, and a package in the dependencies of a repository
-# that calls the pipeline offers no other licence allowed here. A licence only
-# ever offered beside one of these, as in `MIT OR Apache-2.0`, needs no entry.
-# Allowing a licence does not admit it with an exception clause: a package that
-# offers only `Apache-2.0 WITH LLVM-exception` is refused and needs an exception
-# with its reason.
+# on the code that uses it, and a package in the dependencies of a repository of
+# the organization, whether it calls the pipeline yet or not, offers no other
+# licence allowed here. A licence only ever offered beside one of these, as in
+# `MIT OR Apache-2.0`, needs no entry. Allowing a licence does not admit it with
+# an exception clause the list does not name: a package whose licence carries
+# one needs that combination on the list, or an exception with its reason.
 #
 # A reason answers the question it raises: why is this licence allowed? It names
-# the package that needs it and the repositories it stands in.
+# the package that needs it and the public repositories it stands in; for a
+# repository that is not public it says so instead of naming it.
 
 [[rust-dependencies.licenses]]
 name   = "MIT"
@@ -95,6 +96,14 @@ reason = "borrow-or-share, through jsonschema (pipeline), stands under it alone"
 [[rust-dependencies.licenses]]
 name   = "Apache-2.0"
 reason = "unicode-general-category (pipeline), openssl (mailctl) and sync_wrapper (Rentman.rs) stand under it alone"
+
+[[rust-dependencies.licenses]]
+name   = "Apache-2.0 WITH LLVM-exception"
+reason = "ar_archive_writer and target-lexicon stand under it alone, in a repository of the organization that is not public"
+
+[[rust-dependencies.licenses]]
+name   = "BSD-2-Clause"
+reason = "arrayref and Inflector stand under it alone, in a repository of the organization that is not public"
 
 [[rust-dependencies.licenses]]
 name   = "BSD-3-Clause"
@@ -115,6 +124,18 @@ reason = "foldhash, through hashbrown (pipeline, coding-guidelines, Rentman.rs),
 [[rust-dependencies.licenses]]
 name   = "Unicode-3.0"
 reason = "the ICU4X crates behind idna (mailctl, Rentman.rs) stand under it alone; unicode-ident (every repository) needs it for its data"
+
+[[rust-dependencies.licenses]]
+name   = "CC0-1.0"
+reason = "tiny-keccak, notify, hexf-parse and ppmd-rust stand under it alone, in a repository of the organization that is not public"
+
+[[rust-dependencies.licenses]]
+name   = "Unlicense"
+reason = "pharos, ws_stream_wasm, async_io_stream and ext-sort stand under it alone, in a repository of the organization that is not public"
+
+[[rust-dependencies.licenses]]
+name   = "BSL-1.0"
+reason = "clipboard-win, error-code and lockfree-object-pool stand under it alone, in a repository of the organization that is not public"
 
 [[rust-dependencies.licenses]]
 name   = "CDLA-Permissive-2.0"
