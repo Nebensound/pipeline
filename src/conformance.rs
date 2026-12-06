@@ -354,26 +354,61 @@ fn folder(path: &RelativePath) -> String {
         .map_or_else(String::new, |(folder, _)| folder.to_owned())
 }
 
-/// Whether a text refers to an address: it holds the address, in any letter
-/// case, and the address ends there or goes on below it. It ends where the
-/// next character cannot continue the last segment of the address, which is
-/// any character but a letter, a digit, `-`, `_` and a `.` that more of the
-/// segment follows. So `…/coding-guidelines`, `…/coding-guidelines/blob/…`,
-/// `…/coding-guidelines#rules` and `…/coding-guidelines).` count, and
-/// `…/coding-guidelines-old` does not. The text is not parsed as Markdown:
-/// GitHub turns an address written out into a link as well.
+/// Whether a text refers to an address where a reader can follow it: outside
+/// an HTML comment (`<!-- … -->`, which runs to the end of the text when it is
+/// not closed), the text holds the address, in any letter case, as an address
+/// of its own that ends there or goes on below it. It is an address of its
+/// own when the text starts with it or the character before it neither
+/// continues a name nor joins it to another address as its path, query or
+/// fragment (`/ = . : ? & # % + @ ~`), so it is no parameter or path of
+/// something else. It ends there or goes on below it when the character
+/// after it is none, or none that continues the last segment of a name: any
+/// character but a letter, a digit, `-` and `_`, and a `.` only when such a
+/// character does not follow it. So `…/coding-guidelines`,
+/// `…/coding-guidelines/blob/…`, `…/coding-guidelines#rules` and
+/// `…/coding-guidelines.)` count, and `…/coding-guidelines-old` and
+/// `…/coding-guidelines.io` do not. The text is not parsed as Markdown:
+/// GitHub turns an address written out into a link as well, and an address
+/// in a code span or a code block counts too.
 #[must_use]
 pub fn refers(text: &str, address: &str) -> bool {
-    let text = text.to_ascii_lowercase();
+    let text = uncommented(&text.to_ascii_lowercase());
     let address = address.trim_end_matches('/').to_ascii_lowercase();
     text.match_indices(&address).any(|(at, _)| {
+        let starts = text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|before| !(continues(before) || JOINING.contains(before)));
         let mut after = text[at + address.len()..].chars();
-        match after.next() {
-            Some('.') => after.next().is_none_or(char::is_whitespace),
-            Some(next) => !(next.is_ascii_alphanumeric() || next == '-' || next == '_'),
-            None => true,
-        }
+        let ends = match after.next() {
+            Some('.') => after.next().is_none_or(|next| !continues(next)),
+            next => next.is_none_or(|next| !continues(next)),
+        };
+        starts && ends
     })
+}
+
+/// The characters that join what follows them to an address before them, as
+/// its path, its query or its fragment.
+const JOINING: &str = "/=.:?&#%+@~";
+
+/// Whether a character continues the last segment of a name.
+fn continues(character: char) -> bool {
+    character.is_ascii_alphanumeric() || character == '-' || character == '_'
+}
+
+/// A text without its HTML comments, each replaced by a space; a comment that
+/// is not closed runs to the end of the text, as in HTML.
+fn uncommented(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, comment)) = rest.split_once("<!--") {
+        kept.push_str(before);
+        kept.push(' ');
+        rest = comment.split_once("-->").map_or("", |(_, after)| after);
+    }
+    kept.push_str(rest);
+    kept
 }
 
 /// An address of a repository, as it is compared: without its scheme, its

@@ -729,6 +729,49 @@ fn a_reference_leads_to_the_address_or_below_it() {
 }
 
 #[test]
+fn a_full_stop_ends_the_address_unless_a_name_goes_on_after_it() {
+    for text in [
+        format!("(see {GUIDELINES}.)"),
+        format!("\"{GUIDELINES}.\","),
+        format!("**{GUIDELINES}.**"),
+        format!("{GUIDELINES}./"),
+    ] {
+        assert!(refers(&text, GUIDELINES), "{text}");
+    }
+    for text in [
+        format!("{GUIDELINES}.old"),
+        format!("{GUIDELINES}.io)"),
+        format!("{GUIDELINES}._x"),
+    ] {
+        assert!(!refers(&text, GUIDELINES), "{text}");
+    }
+}
+
+#[test]
+fn the_address_counts_only_where_a_reader_can_follow_it() {
+    for text in [
+        format!("<!-- a note --> {GUIDELINES}"),
+        format!("<!-- {GUIDELINES} --> {GUIDELINES}"),
+        format!("'{GUIDELINES}'"),
+        format!("[the guidelines]: {GUIDELINES}"),
+        format!("\t{GUIDELINES}"),
+        // Code is not told apart: the text is not parsed as Markdown.
+        format!("`{GUIDELINES}`"),
+    ] {
+        assert!(refers(&text, GUIDELINES), "{text}");
+    }
+    for text in [
+        format!("<!-- {GUIDELINES} -->"),
+        format!("text <!-- {GUIDELINES}"),
+        format!("https://example.org/?next={GUIDELINES}"),
+        format!("https://example.org/{GUIDELINES}"),
+        format!("x{GUIDELINES}"),
+    ] {
+        assert!(!refers(&text, GUIDELINES), "{text}");
+    }
+}
+
+#[test]
 fn the_guidelines_own_repository_is_not_asked_to_refer_to_itself() {
     let without = [("README.md", "none\n"), ("AGENTS.md", "none\n")];
     for own in [

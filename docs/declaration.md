@@ -1310,15 +1310,18 @@ reference; a missing one is the matter of
 first GitHub shows: under `.github/`, else at the root, else under `docs/`.
 
 The addresses stand in the defaults, under `[guidelines]`: today
-`https://github.com/Nebensound/coding-guidelines`. A file refers to them when
-its text holds one of the addresses, in any letter case, and the address ends
-there or goes on below it. It ends where the next character could not continue
-its last segment: anything but a letter, a digit, `-`, `_`, or a `.` that more
-of the segment follows. So a link to the address, to a file or a heading of
-it, or the address written out at the end of a sentence counts, and an address
-that only begins alike, such as `…/coding-guidelines-old`, does not. The text
-is not parsed as Markdown, since GitHub turns an address written out into a
-link as well.
+`https://github.com/Nebensound/coding-guidelines`. A file refers to them when,
+outside an HTML comment (`<!-- … -->`), its text holds one of the addresses, in
+any letter case, scheme included, as an address of its own that ends there or
+goes on below it. The character before it, if any, is neither a letter, a
+digit, `-` or `_` nor one of `/ = . : ? & # % + @ ~`, so the address is no
+parameter or path of another one. The character after it, if any, is none of
+a letter, a digit, `-` and `_`, and a `.` only when none of those follows it.
+So a link to the address, to a file or a heading of it, or the address at the
+end of a sentence, as in `….)`, counts, and `…/coding-guidelines-old`,
+`…/coding-guidelines.io` and `https://example.org/?next=…` do not. The text is
+not parsed as Markdown, since GitHub turns an address written out into a link
+as well; an address in a code span or a code block counts too.
 
 A repository whose own address, the address of `origin`, is one of the list is
 the guidelines' own and gets no such finding. Where Git knows no address of
