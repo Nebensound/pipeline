@@ -1,0 +1,6 @@
+::error file=README.adoc::include file has illegal reference to ancestor of jail; recovering automatically
+::error file=README.adoc,line=4::include file not found: outside.adoc
+::error file=README.adoc::include file is outside of jail; recovering automatically
+::error file=README.adoc,line=6::include file not found: etc/hosts
+::error file=README.adoc::image is outside of jail; recovering automatically
+::error file=README.adoc::image to embed not found or not readable: etc/shed.png

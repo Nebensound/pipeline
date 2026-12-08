@@ -1114,7 +1114,8 @@ with `--ignore-scripts`, or pip into a virtual environment of its own, taking
 only wheels, so that no build code of a dependency runs. The installer gets the
 program's companions with it, the packages the register pins beside it that
 are no command (Stylelint's: the configurations the pipeline's default extends
-and the syntax it reads SCSS with), each held against its digest as well.
+and the syntax it reads SCSS with; Asciidoctor's: its library), each held
+against its digest as well.
 
 A download that fails for a reason that can pass is tried again: four attempts
 in all, with a pause of 2, 4 and 8 seconds before the second, third and fourth.
@@ -1211,7 +1212,7 @@ runtime on the computer that is too old for the program is not given.
 
 ## Running a check
 
-`run` carries out the checks for CSS, Dockerfiles, the examples of an
+`run` carries out the checks for AsciiDoc, CSS, Dockerfiles, the examples of an
 environment file, HTML, JSON, Markdown, Python, Rust, TOML and YAML the way the
 jobs of the checks run them, on any computer the programs run on:
 
@@ -1246,7 +1247,8 @@ target of a local link with a fragment (`[x](out.md#heading)`), and whether the
 target of a local link exists; actionlint the metadata of a local action and a
 local reusable workflow, and `.github/actionlint.yaml`; `taplo lint` the schema
 a TOML file names in its first line (`#:schema <address>`) and every `$ref` of
-it; Taplo's formatter `taplo.toml`; dockerfmt `.editorconfig`
+it; Taplo's formatter `taplo.toml`; dockerfmt `.editorconfig`; Asciidoctor
+a file a document includes and an image it embeds
 ([#279](https://github.com/Nebensound/pipeline/issues/279)). lychee and `taplo lint` also
 open a file that a checked file names by an absolute address (`file:///…`),
 which needs no link ([#280](https://github.com/Nebensound/pipeline/issues/280)). A repository with
@@ -1260,7 +1262,11 @@ through their internals, so that the repository's rules are laid over the
 pipeline's default ([The rules](#the-rules)): markdownlint, a library with no
 command, and Stylelint, on Node.js. Of those two only the pinned copy is taken,
 since only its internals are known, and the check fails with a pointer to
-`setup --pinned` otherwise. markdownlint gets the files and, for each group of
+`setup --pinned` otherwise. Asciidoctor.js, a library with no command as well,
+is called the same way, from the pinned copy alone, on Node.js: it loads each
+document in the safe mode `safe` with the repository root as the base
+directory and converts it in memory, with no extension and nothing loaded on
+behalf of a document ([`asciidoc`](../README.md#asciidoc)). markdownlint gets the files and, for each group of
 files with the same rules, the configuration the tool reads ([The configuration
 of a linter](#the-configuration-of-a-linter)), and reads nothing else. What the
 tool judges itself starts no program: whether a JSON, JSONC or YAML file parses,
@@ -1329,7 +1335,9 @@ passed through: the script it runs for Stylelint hands
 its findings over as data, one JSON object per line of a file, which the tool
 writes; the script for markdownlint writes what markdownlint's library returns,
 which the tool reads and writes, a line such as
-`README.md:3 error MD001/heading-increment …` and a finding on its line. This holds
+`README.md:3 error MD001/heading-increment …` and a finding on its line; the
+script for Asciidoctor writes, for each document, what it included and every
+message Asciidoctor logged, which the tool reads and turns into findings. This holds
 for every call in a workflow run, so `plan`, `files` and the other calls that
 print data print it inside such a stretch there too. Outside a workflow run
 nothing is a command, and text goes out as it is. Prettier names

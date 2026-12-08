@@ -1,0 +1,5 @@
+# Two documents that include each other, which no other document
+# includes: the first of them is checked.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"] }

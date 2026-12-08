@@ -1,0 +1,1 @@
+::error file=README.adoc,line=4::cannot include contents of URI: https://example.com/seeds.adoc (allow-uri-read attribute not enabled)

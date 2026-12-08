@@ -1,0 +1,4 @@
+# A document whose first section skips a level.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"] }

@@ -24,6 +24,7 @@ fn this_repository_agrees() {
     assert_eq!(
         owners,
         [
+            "check asciidoc",
             "check css",
             "check dockerfile",
             "check dotenv",

@@ -1,0 +1,6 @@
+# Every include of a document is resolved from the root of the repository,
+# the base directory, so a part beside a document in a folder is named from
+# the root as well.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"] }

@@ -1,0 +1,9 @@
+= Sowing
+
+.When to sow
+|===
+| Crop | Month
+
+| Kale | March
+| Tomatoes | April
+|===

@@ -1,0 +1,8 @@
+= Shed
+:data-uri:
+
+include::../outside.adoc[]
+
+include::/etc/hosts[]
+
+image::/etc/shed.png[Shed]

@@ -1,0 +1,10 @@
+= Watering
+:source-highlighter: highlight.js
+:highlightjs-mode: build
+
+The timer runs this every morning.
+
+[source,python]
+----
+print("water the north bed")
+----

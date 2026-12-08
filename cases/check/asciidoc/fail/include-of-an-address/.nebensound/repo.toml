@@ -1,0 +1,5 @@
+# An include of an address reads nothing from the network, and the
+# document cannot allow it.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"] }
