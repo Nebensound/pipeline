@@ -262,11 +262,17 @@ a secret or a Cargo cache.
 ## The summary
 
 `nebensound / Check` runs after Declare, every job of the checks and every job
-of the builds, whatever their result, also when the run was cancelled. It only
+of the builds, whatever their result, unless the run was cancelled. It only
 gathers: it holds no finding and does not repeat which check or build failed.
 It checks nothing out; it gets the tool as Declare does and calls it with the
 results it is handed and the entries of the builds Declare handed on
 (`nebensound-repo gather`).
+
+When the run is cancelled, by a newer run of the same pull request or by
+hand, `nebensound / Check` does not run and GitHub ends it as cancelled: never
+as failed, and never as skipped, which a ruleset would count as passed. A
+cancelled required check keeps a pull request from merging until a newer run
+reports one.
 
 It fails when the preparing job did not pass, naming it as the place to look,
 and when any job of the checks did not pass: failed, was cancelled, or did not
@@ -523,7 +529,14 @@ as after a push to a pre-branch, and resolves no version, builds nothing and
 publishes nothing. Neither run takes inputs.
 
 A newer push or edit of a pull request cancels its run that is still going:
-only the newest state of a pull request counts. A run after a push, to `main`
+only the newest state of a pull request counts. When two runs of one commit
+overlap, as after a push and an edit of the description close together, the
+pull request lists the checks of both: the jobs of the older run that had
+started and its `nebensound / Check` as cancelled, and the results of the
+newer run beside them. No failure is left behind by the older run, and for a
+required check GitHub takes the newest result of that name, which is the
+newer run's, since the older run's `Check` ends when it is cancelled. A run
+after a push, to `main`
 or to a pre-branch, is never cancelled. It waits in the one queue of the
 repository, the release queue, until the run before it has finished, so the
 runs after two merges publish in the order of their pushes and with two

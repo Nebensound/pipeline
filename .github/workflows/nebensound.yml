@@ -293,13 +293,18 @@ jobs:
   # and Check files writes its table of check by unit into the summary. It
   # checks nothing out and reads nothing of the repository, only the results
   # of the jobs it waits for and the entries of the builds Declare handed on.
+  #
+  # Only a cancelled run ends it otherwise: as cancelled, never as failed and
+  # never as skipped. A newer run of a pull request cancels the older one, and
+  # the older one's Check would otherwise fail beside the newer one's, while
+  # a cancelled required check still keeps a pull request from merging.
   check:
     name: Check
     needs:
       - declare
       - checks
       - builds
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

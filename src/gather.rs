@@ -74,7 +74,8 @@ pub struct Run<'a> {
 /// job of the checks passed, so a build that never started because a check
 /// failed is no success either. A ruleset counts a skipped required check as
 /// passed, so this job runs whatever happened before it and fails unless
-/// everything it waits for passed.
+/// everything it waits for passed. Only when the whole run is cancelled does
+/// it not run: GitHub then ends the job as cancelled.
 pub fn gather(run: &Run<'_>, log: &mut Log<'_>) -> bool {
     if run.declare != Outcome::Success {
         log.error(&format!(
