@@ -262,11 +262,19 @@ a secret or a Cargo cache.
 ## The summary
 
 `nebensound / Check` runs after Declare, every job of the checks and every job
-of the builds, whatever their result, also when the run was cancelled. It only
+of the builds, whatever their result, unless the run was cancelled. It only
 gathers: it holds no finding and does not repeat which check or build failed.
 It checks nothing out; it gets the tool as Declare does and calls it with the
 results it is handed and the entries of the builds Declare handed on
 (`nebensound-repo gather`).
+
+When the run is cancelled, by a newer run of the same pull request or by
+hand, `nebensound / Check` does not run, and GitHub ends it as cancelled: never
+as failed, and never as skipped, which a ruleset would count as passed. Should
+the cancel come while it is running already, GitHub, as its documentation
+says, evaluates its condition again, finds it false and stops it, and it ends
+as cancelled as well. A cancelled required check keeps a pull request from
+merging until a newer run reports one.
 
 It fails when the preparing job did not pass, naming it as the place to look,
 and when any job of the checks did not pass: failed, was cancelled, or did not
@@ -523,22 +531,28 @@ as after a push to a pre-branch, and resolves no version, builds nothing and
 publishes nothing. Neither run takes inputs.
 
 A newer push or edit of a pull request cancels its run that is still going:
-only the newest state of a pull request counts. A run after a push, to `main`
-or to a pre-branch, is never cancelled. It waits in the one queue of the
-repository, the release queue, until the run before it has finished, so the
-runs after two merges publish in the order of their pushes and with two
-different versions, and a run that waits is never replaced by a newer one. A
-scheduled run and a run started by hand join a group of their own per
-repository, outside the release queue: they never hold up a release and are
-never cancelled either. The workflow sets this itself, in its `concurrency`: a
-pull request's group cancels and keeps one run waiting, the release queue and
-the group of the scheduled runs each keep up to 100 runs waiting and cancel
-none, and a run beyond that is cancelled. GitHub gives the waiting runs their turn in the order
-in which they began to wait, and since a run may begin to wait a moment after
-it was started, it does not guarantee that order. Should two runs swap places,
-the versions stay what the history gives each commit; the older run then finds
-its commit held by the newer release and releases nothing (see
-[Publish](#publish)).
+only the newest state of a pull request counts. When two runs of one commit
+overlap, as after a push and an edit of the description close together, the
+pull request lists the checks of both: every job of the older run as cancelled,
+those that never started among them, a matrix that never started under the
+unexpanded name `nebensound / matrix.job`, and the results of the newer run
+beside them. No failure is left behind by the older run, and a required check
+counts only the newest run of the workflow for the commit, so the newer run's
+`nebensound / Check` decides. A run after a push, to `main` or to a pre-branch,
+is never cancelled. It waits in the one queue of the repository, the release
+queue, until the run before it has finished, so the runs after two merges
+publish in the order of their pushes and with two different versions, and a run
+that waits is never replaced by a newer one. A scheduled run and a run started
+by hand join a group of their own per repository, outside the release queue:
+they never hold up a release and are never cancelled either. The workflow sets
+this itself, in its `concurrency`: a pull request's group cancels and keeps one
+run waiting, the release queue and the group of the scheduled runs each keep up
+to 100 runs waiting and cancel none, and a run beyond that is cancelled. GitHub
+gives the waiting runs their turn in the order in which they began to wait, and
+since a run may begin to wait a moment after it was started, it does not
+guarantee that order. Should two runs swap places, the versions stay what the
+history gives each commit; the older run then finds its commit held by the
+newer release and releases nothing (see [Publish](#publish)).
 
 The caller's job grants `contents: write`, `pull-requests: read`,
 `id-token: write`, `packages: write`, `attestations: write`,

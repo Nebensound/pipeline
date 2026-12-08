@@ -136,6 +136,12 @@ fn the_builds_start_after_the_checks_and_check_gathers_every_job() {
         "{condition}"
     );
     assert_eq!(needs("check"), ["declare", "checks", "builds"]);
-    assert_eq!(workflow()["jobs"]["check"]["if"].as_str(), Some("always()"));
+    // Check runs whatever the jobs before it found, but ends as cancelled
+    // with a cancelled run, so that a run a newer one replaced leaves no
+    // failed Check behind.
+    assert_eq!(
+        workflow()["jobs"]["check"]["if"].as_str(),
+        Some("${{ !cancelled() }}")
+    );
     assert_eq!(needs("publish"), ["declare", "check"]);
 }
