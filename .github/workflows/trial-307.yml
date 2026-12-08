@@ -28,8 +28,11 @@ jobs:
         include:
           - job: Work one
           - job: Work two
+            fail: true
     steps:
-      - run: sleep 120
+      - run: sleep 30
+      - if: matrix.fail
+        run: exit 1
 
   not-cancelled:
     name: Closing (not cancelled)
