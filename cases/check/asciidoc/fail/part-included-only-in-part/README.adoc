@@ -1,0 +1,3 @@
+= Pests
+
+include::pests.adoc[tag=aphids]

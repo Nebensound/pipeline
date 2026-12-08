@@ -310,32 +310,40 @@ The check `asciidoc` reads; it checks every `.adoc` and `.asciidoc` file of the
 unit through `nebensound-repo run asciidoc`, with Asciidoctor.js, the
 JavaScript build of Asciidoctor, the reference implementation of the format:
 
-- Every document that no other document includes is loaded in the safe mode
-  `safe`, with its own folder as the base directory, as Asciidoctor loads a
-  document it is called on, and converted to HTML in memory; nothing is written. A document that another includes is
-  checked where it is included, with the attributes and the place it has
-  there, since on its own it is often not a whole document. Where documents
-  include each other and no document outside them includes any of them, the
-  first of them is checked as if nothing included it, so that every document
-  is checked.
+- Every document that no other document includes whole is loaded in the safe
+  mode `safe`, with its own folder as the base directory, as Asciidoctor loads
+  a document it is called on, and converted to HTML in memory; nothing is
+  written. A document that another includes whole is checked where it is
+  included, with the attributes and the place it has there, since on its own
+  it is often not a whole document. A document that another includes only in
+  part (`tag=`, `tags=` or `lines=`) is checked on its own as well, since the
+  rest of it is checked nowhere else. Where documents include each other and
+  no document outside them includes any of them, the first of them is checked
+  as if nothing included it, so that every document is checked.
 - Every message Asciidoctor logs at the level of a warning or above while it
   loads and converts a document fails the check, as an annotation at the file
   and line the message names, which can be a file the document includes, or
   at the document where it names no file. A document Asciidoctor cannot load
   fails the check at that document. A path in a message is written from the
-  root.
+  root. A file that is not UTF-8 fails the check at that file and is not
+  handed to Asciidoctor, which would read every invalid byte as a replacement
+  character without a message, where a build of the document stops.
 - An include is resolved as a build of the document resolves it: from the
   folder of the file that holds it. Safe mode keeps every include inside the
   folder of the document that is loaded, so an include that leaves that folder
   is a finding, also when the file it names lies elsewhere in the repository,
   and with it every path outside the repository: Asciidoctor brings the path
   back inside the folder with a warning, and so it does with the path of an
-  image the document embeds. An include of an address reads nothing from the network and is a
-  finding, and a document cannot allow it: `allow-uri-read` stays unset.
+  image the document embeds. An include of an address reads nothing from the
+  network and is a finding.
 - No extension is registered and no package is loaded on behalf of a
-  document: the tool unsets `source-highlighter` in a way the document cannot
-  change, so a highlighter that runs while the document is converted is never
-  loaded.
+  document. The tool sets three attributes in a way no line of the document,
+  in its header or its body, and no `{set:…}` can change: `allow-uri-read`
+  stays unset, so no include reads from the network; `source-highlighter`
+  stays unset, so a highlighter that runs while the document is converted is
+  never loaded; and `backend` stays `html5`, the built-in HTML converter, so a
+  document that names another backend, such as `docbook5` or `manpage`,
+  neither fails to load nor selects another converter.
 - Asciidoctor has no configuration file, and the check reads none. The format
   has no standard formatter, so the check formats nothing.
 

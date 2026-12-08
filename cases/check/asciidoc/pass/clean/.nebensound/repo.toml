@@ -1,6 +1,8 @@
 # A document that includes a part from a folder below its own. The part
 # opens with a section of the third level, which is wrong on its own and right
-# where it is included, so it is checked only there.
+# where it is included, so it is checked only there. Documents that name
+# another backend, in the header, in the body and with {set:...}, are still
+# loaded and converted to HTML.
 [repo]
 audience = "public"
 pipeline = { check = ["asciidoc"] }

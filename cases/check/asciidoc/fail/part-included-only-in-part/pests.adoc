@@ -1,0 +1,8 @@
+// tag::aphids[]
+Aphids gather under the leaves.
+// end::aphids[]
+
+Slugs come out at night.
+
+----
+Beer traps by the lettuce.

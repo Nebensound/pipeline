@@ -23,20 +23,25 @@ const RESULTS: &str = "asciidoctor-results.json";
 /// base directory, as Asciidoctor loads a document it is called on: an
 /// include resolves from the folder of the file that holds it, and safe mode
 /// keeps every include inside the folder of the document that is loaded. It
-/// is converted in memory, without the header and
-/// footer of a standalone page, and nothing is written. No extension is
-/// registered and no option names a template, a converter or a file.
-/// `allow-uri-read` stays unset, so an include of a URL reads nothing from the
-/// network and is a warning instead, and `source-highlighter` is unset in a
-/// way the document cannot change, so no attribute makes the library require
-/// a package for it. Asciidoctor has no configuration file, so none is read.
+/// is converted in memory, without the header and footer of a standalone
+/// page, and nothing is written. No extension is registered and no option
+/// names a template, a converter or a file. Three attributes are set in a way
+/// no line of the document, in its header or its body, and no `{set:…}` can
+/// change: `allow-uri-read` stays unset, so an include of a URL reads nothing
+/// from the network and is a warning instead; `source-highlighter` stays
+/// unset, so no attribute makes the library require a package for it; and
+/// `backend` stays `html5`, the built-in HTML converter, so a document that
+/// names another backend neither fails to load nor selects another
+/// converter. Asciidoctor has no configuration file, so none is read.
 ///
 /// It reads where the pinned packages lie (`TOOLS`), what it is handed
 /// (`JOB`) and where it writes what Asciidoctor gave (`RESULTS`) from its
 /// environment, and writes for each file, as Asciidoctor gives them, the
-/// files it included, why it could not be loaded where it could not, and every
-/// message logged while it was loaded and converted, for the tool to read
-/// ([`Results`]).
+/// files it included, each with whether it was included whole, why it could
+/// not be loaded where it could not, and every message logged while it was
+/// loaded and converted, for the tool to read ([`Results`]). Asciidoctor
+/// marks an include that took only part of a file (`tag=`, `tags=`,
+/// `lines=`) with `null` in place of `true`.
 pub const ASCIIDOCTOR: &str = r#"
 import fs from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -57,7 +62,7 @@ for (const file of JSON.parse(fs.readFileSync(JOB, "utf8")).files) {
       safe: "safe",
       base_dir: dirname(resolve(file)),
       sourcemap: true,
-      attributes: { "allow-uri-read": null, "source-highlighter": null },
+      attributes: { "allow-uri-read": null, "source-highlighter": null, backend: "html5" },
     });
     await doc.convert();
   } catch (error) {
@@ -69,13 +74,35 @@ for (const file of JSON.parse(fs.readFileSync(JOB, "utf8")).files) {
     file: message.getSourceLocation()?.file ?? null,
     line: message.getSourceLocation()?.lineno ?? null,
   }));
-  documents.push({ file, includes: doc === null ? [] : Object.keys(doc.catalog.includes), failed, messages });
+  const includes = Object.entries(doc === null ? {} : doc.catalog.includes).map(([name, whole]) => ({
+    name,
+    whole: whole === true,
+  }));
+  documents.push({ file, includes, failed, messages });
 }
 fs.writeFileSync(RESULTS, JSON.stringify({ documents }));
 "#;
 
 /// Runs the check; whether it found nothing.
 pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
+    // A file that is not UTF-8 is a finding at it and is not handed to
+    // Asciidoctor, which would read every invalid byte as U+FFFD without a
+    // message, where a build of the document stops.
+    let mut readable = true;
+    let mut files = Vec::new();
+    for file in session.files.clone() {
+        let Some(bytes) = session.contents(&file) else {
+            readable = false;
+            continue;
+        };
+        match super::utf8(&bytes, "AsciiDoc") {
+            Ok(_) => files.push(file),
+            Err(finding) => {
+                session.finding(&file, &finding);
+                readable = false;
+            }
+        }
+    }
     let Some(asciidoctor) = session.tool(NAME, true) else {
         return false;
     };
@@ -89,7 +116,7 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
         );
         return false;
     };
-    let job = serde_json::json!({ "files": session.files }).to_string();
+    let job = serde_json::json!({ "files": files }).to_string();
     let Some(temp) = session.folder(|_| {
         let entries: Vec<Entry> = vec![
             (JOB.to_owned(), Some(job.into_bytes())),
@@ -127,7 +154,7 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
             .log
             .error(Some(&finding.file), position, &finding.message);
     }
-    ran.success && found.is_empty()
+    readable && ran.success && found.is_empty()
 }
 
 /// What the script writes: what Asciidoctor gave for each file, in the order
@@ -145,13 +172,24 @@ pub struct Results {
 pub struct Document {
     /// The file, as a path from the repository root.
     pub file: String,
-    /// Every file it included, at any depth, as a path from its own folder
-    /// without its extension, as Asciidoctor records it.
-    pub includes: Vec<String>,
+    /// Every file it included, at any depth.
+    pub includes: Vec<Include>,
     /// Why it could not be loaded or converted, where it could not.
     pub failed: Option<String>,
     /// Every message logged while it was loaded and converted.
     pub messages: Vec<Message>,
+}
+
+/// One file a document included.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Include {
+    /// The file, as a path from the folder of the document without its
+    /// extension, as Asciidoctor records it.
+    pub name: String,
+    /// Whether it was included whole, and not only a part of it (`tag=`,
+    /// `tags=`, `lines=`), at least once.
+    pub whole: bool,
 }
 
 /// One message Asciidoctor logged.
@@ -180,12 +218,13 @@ pub struct Finding {
     pub message: String,
 }
 
-/// The findings of the documents that are not included by another, each
-/// once.
+/// The findings of the documents that no other includes whole, each once.
 ///
-/// A document included by another is checked inside the one that includes
-/// it, where its attributes and its place are those it has there; on its own
-/// it is often not a whole document. Where documents include each other and
+/// A document included whole by another is checked inside the one that
+/// includes it, where its attributes and its place are those it has there; on
+/// its own it is often not a whole document. A document another includes only
+/// in part (`tag=`, `tags=`, `lines=`) is checked on its own as well, since
+/// the rest of it is checked nowhere else. Where documents include each other and
 /// none of them is included by a document outside them, the first of them is
 /// checked as if nothing included it, so that every document is checked.
 ///
@@ -242,10 +281,13 @@ fn checked(documents: &[Document]) -> Vec<&Document> {
             .file
             .rfind('/')
             .map(|slash| &document.file[..=slash]);
+        // Only a file included whole is checked where it is included: of one
+        // included only in part, the rest is checked nowhere else.
         let names: BTreeSet<String> = document
             .includes
             .iter()
-            .map(|name| format!("{}{name}", folder.unwrap_or_default()))
+            .filter(|include| include.whole)
+            .map(|include| format!("{}{}", folder.unwrap_or_default(), include.name))
             .collect();
         documents
             .iter()

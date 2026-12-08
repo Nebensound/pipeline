@@ -8,14 +8,20 @@
 
 use std::path::Path;
 
-use nebensound_repo::run::asciidoc::{self, Document, Finding, Message, Results};
+use nebensound_repo::run::asciidoc::{self, Document, Finding, Include, Message, Results};
 
 const ROOT: &str = "/work/repo";
 
 fn document(file: &str, includes: &[&str], messages: Vec<Message>) -> Document {
     Document {
         file: file.to_owned(),
-        includes: includes.iter().map(|name| (*name).to_owned()).collect(),
+        includes: includes
+            .iter()
+            .map(|name| Include {
+                name: (*name).to_owned(),
+                whole: true,
+            })
+            .collect(),
         failed: None,
         messages,
     }
@@ -218,6 +224,51 @@ fn an_include_of_a_document_in_a_folder_is_read_from_that_folder() {
         [
             "docs/parts/soil.adoc:2: in the soil part",
             "tools.adoc: the root's tools",
+        ]
+    );
+}
+
+#[test]
+fn a_document_included_only_in_part_is_checked_on_its_own_as_well() {
+    // Asciidoctor marks an include of a part (`tag=`, `tags=`, `lines=`);
+    // only an include of the whole file covers it.
+    let mut guide = document(
+        "guide.adoc",
+        &[],
+        vec![message("WARN", "in the guide", Some(("guide.adoc", 2)))],
+    );
+    guide.includes = vec![
+        Include {
+            name: "parts/intro".to_owned(),
+            whole: false,
+        },
+        Include {
+            name: "parts/whole".to_owned(),
+            whole: true,
+        },
+    ];
+    let documents = vec![
+        guide,
+        document(
+            "parts/intro.adoc",
+            &[],
+            vec![message(
+                "WARN",
+                "outside the tag",
+                Some(("parts/intro.adoc", 9)),
+            )],
+        ),
+        document(
+            "parts/whole.adoc",
+            &[],
+            vec![message("WARN", "whole on its own", None)],
+        ),
+    ];
+    assert_eq!(
+        found(documents),
+        [
+            "guide.adoc:2: in the guide",
+            "parts/intro.adoc:9: outside the tag",
         ]
     );
 }

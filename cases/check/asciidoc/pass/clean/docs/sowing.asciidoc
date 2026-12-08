@@ -1,5 +1,9 @@
 = Sowing
 
+:backend: manpage
+
+{set:backend:manpage}Sow in the spring.
+
 .When to sow
 |===
 | Crop | Month

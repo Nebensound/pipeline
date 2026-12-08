@@ -293,6 +293,12 @@ yet, it says so.
   Asciidoctor to a file a document includes and an image it embeds: #279.
   lychee and `taplo lint` also open a file that a checked file names by an
   absolute address (`file:///…`), which needs no link: #280.
+- **A program of a reading check runs without a time limit** (rule 5). The
+  tool waits for every program it starts until it ends, so the content of a
+  repository decides how long a reading check runs. A document can make
+  Asciidoctor run until the job's limit ends it, a document that includes
+  itself twice for one, and the run then ends without a finding that names
+  the check or the file: #333.
 - **The source of actionlint**, whose upstream stands still, and the growing
   list of its messages the YAML check drops (rules 4 and 5): #169.
 - **The programs the tool may start.** The rule in

@@ -141,7 +141,7 @@ case "$3" in
     case "$(cat "$JOB")" in
       *unreadable*) echo "not JSON" > "$RESULTS" ;;
       *warned*)
-        printf '{"documents":[{"file":"warned.adoc","includes":["part"],"failed":null,"messages":[%s,%s,%s]},{"file":"part.adoc","includes":[],"failed":null,"messages":[%s]}]}' \
+        printf '{"documents":[{"file":"warned.adoc","includes":[{"name":"part","whole":true}],"failed":null,"messages":[%s,%s,%s]},{"file":"part.adoc","includes":[],"failed":null,"messages":[%s]}]}' \
           "{\"severity\":\"WARN\",\"text\":\"include file not found: $PWD/missing.adoc\",\"file\":\"$PWD/warned.adoc\",\"line\":3}" \
           "{\"severity\":\"ERROR\",\"text\":\"unterminated listing block\",\"file\":\"$PWD/part.adoc\",\"line\":2}" \
           '{"severity":"INFO","text":"possible invalid reference: nowhere","file":null,"line":null}' \
@@ -4105,7 +4105,7 @@ fn asciidoctor_needs_a_runtime_from_the_register() {
     let fixture = Fixture::new();
     let source = nebensound_repo::register::BUILTIN_REGISTER;
     let start = source.find("[program.asciidoctor]").unwrap();
-    let end = source.find("# The digests GitHub states for the release assets, the same as the `.sha256`\n# file beside each. Since 0.21").unwrap();
+    let end = source.find("[program.cargo-deny]").unwrap();
     let native = format!(
         "{}[program.asciidoctor]\nversion = \"4.4.0\"\ncommand = \"asciidoctor\"\n\n\
          [program.asciidoctor.download.linux-x86_64]\nurl = \"https://example.invalid/a\"\n\
@@ -4125,4 +4125,29 @@ fn asciidoctor_needs_a_runtime_from_the_register() {
         &text,
         "::error::Asciidoctor runs on Node.js, and the register gives it no runtime to run on",
     );
+}
+
+#[test]
+fn an_asciidoc_file_that_is_not_utf8_is_a_finding_and_not_handed_to_asciidoctor() {
+    let fixture = Fixture::new();
+    fixture.everything().file("clean.adoc", "= Clean\n");
+    fs::write(fixture.root().join("latin.adoc"), b"= Caf\xe9\n").unwrap();
+    let (code, text) = fixture.run(
+        Check::Asciidoc,
+        &["clean.adoc", "latin.adoc", "missing.adoc"],
+        true,
+    );
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(
+            "::error file=latin.adoc::not valid AsciiDoc: it is not UTF-8 (invalid utf-8 sequence"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("::error file=missing.adoc::cannot be read: "),
+        "{text}"
+    );
+    // Only the file that reads is handed over.
+    has(&text, "asciidoctor job: {\"files\":[\"clean.adoc\"]}");
 }

@@ -1,4 +1,5 @@
 = Garden Notes
+:backend: docbook5
 
 Notes on what grows where in the garden.
 

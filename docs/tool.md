@@ -1265,8 +1265,11 @@ since only its internals are known, and the check fails with a pointer to
 `setup --pinned` otherwise. Asciidoctor.js, a library with no command as well,
 is called the same way, from the pinned copy alone, on Node.js: it loads each
 document in the safe mode `safe` with the document's own folder as the base
-directory and converts it in memory, with no extension and nothing loaded on
-behalf of a document ([`asciidoc`](../README.md#asciidoc)). markdownlint gets the files and, for each group of
+directory and converts it in memory to HTML, with no extension, nothing
+loaded on behalf of a document, and `allow-uri-read`, `source-highlighter`
+and `backend` set in a way the document cannot change; a document that
+another includes only in part is checked on its own as well
+([`asciidoc`](../README.md#asciidoc)). markdownlint gets the files and, for each group of
 files with the same rules, the configuration the tool reads ([The configuration
 of a linter](#the-configuration-of-a-linter)), and reads nothing else. What the
 tool judges itself starts no program: whether a JSON, JSONC or YAML file parses,

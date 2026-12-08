@@ -1,0 +1,6 @@
+# A document that is not UTF-8, written in Latin-1. Asciidoctor would read
+# each invalid byte as a replacement character without a message, where a
+# build of the document stops, so the check names the file instead.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"] }
