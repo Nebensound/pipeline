@@ -267,8 +267,8 @@ pub enum Command {
     },
     /// Run one check over the files it covers in one unit, less what
     /// `[[exclude]]` takes out, with the programs `setup` finds or installs:
-    /// what its building block runs. For the checks css, dockerfile, html,
-    /// json, markdown, python, rust, toml and yaml.
+    /// what its building block runs. For the checks asciidoc, css,
+    /// dockerfile, dotenv, html, json, markdown, python, rust, toml and yaml.
     // It starts the programs `setup` finds, so it is part of the feature
     // `program` as well.
     #[cfg(feature = "program")]

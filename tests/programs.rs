@@ -32,7 +32,8 @@ fn check(name: &str) -> CheckName {
 fn every_check_with_a_building_block_names_the_programs_it_calls() {
     let register = builtin();
     for (name, programs) in [
-        ("css", &["prettier", "stylelint"][..]),
+        ("asciidoc", &["asciidoctor"][..]),
+        ("css", &["prettier", "stylelint"]),
         ("dockerfile", &["dockerfmt", "hadolint"]),
         ("html", &["lychee", "prettier"]),
         ("json", &["prettier"]),
@@ -67,6 +68,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
     let register = builtin();
     for (name, version, runtime) in [
         ("actionlint", "1.7.12", None),
+        ("asciidoctor", "4.4.0", Some(("node", "20.0.0"))),
         ("cargo-deny", "0.22.2", None),
         ("cargo-llvm-cov", "0.9.0", None),
         ("coverage", "7.17.4", Some(("python", "3.11.0"))),
@@ -94,8 +96,8 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
             runtime.map(|(_, minimum)| minimum),
             "{name}"
         );
-        // markdownlint is a library, with no command.
-        let command = (name != "markdownlint").then_some(name);
+        // markdownlint and Asciidoctor are libraries, with no command.
+        let command = (!matches!(name, "markdownlint" | "asciidoctor")).then_some(name);
         assert_eq!(program.command.as_deref(), command, "{name}");
         let every = program.download.contains_key(&Platform::Any);
         assert_eq!(every, runtime.is_some(), "{name}");
@@ -104,24 +106,25 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
             assert!(download.url.contains(version), "{name} {platform}");
         }
     }
-    assert_eq!(register.program.len(), 15);
+    assert_eq!(register.program.len(), 16);
 
     // Stylelint brings the configurations the pipeline's default extends and
-    // the syntax it reads SCSS with; no other program brings anything.
+    // the syntax it reads SCSS with, and Asciidoctor its library; no other
+    // program brings anything.
     for (name, program) in &register.program {
         let companions: Vec<(&str, &str)> = program
             .companions
             .iter()
             .map(|companion| (companion.name.as_str(), companion.version.as_str()))
             .collect();
-        let expected: &[(&str, &str)] = if name.as_str() == "stylelint" {
-            &[
+        let expected: &[(&str, &str)] = match name.as_str() {
+            "stylelint" => &[
                 ("stylelint-config-standard", "41.0.0"),
                 ("stylelint-config-standard-scss", "18.0.0"),
                 ("postcss-scss", "4.0.9"),
-            ]
-        } else {
-            &[]
+            ],
+            "asciidoctor" => &[("@asciidoctor/core", "4.4.0")],
+            _ => &[],
         };
         assert_eq!(companions, expected, "{name}");
         for companion in &program.companions {

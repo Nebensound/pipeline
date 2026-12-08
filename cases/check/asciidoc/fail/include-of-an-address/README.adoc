@@ -1,0 +1,4 @@
+= Seeds
+:allow-uri-read:
+
+include::https://example.com/seeds.adoc[]

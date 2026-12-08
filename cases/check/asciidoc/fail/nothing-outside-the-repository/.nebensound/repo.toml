@@ -1,0 +1,6 @@
+# Includes and attributes that point out of the repository: a path above
+# its root, an absolute path, and an image embedded from an absolute path.
+# Each stays inside the repository, where none of the files is.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"] }

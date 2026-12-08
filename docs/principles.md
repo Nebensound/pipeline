@@ -63,7 +63,12 @@ file (see [the tool](tool.md#the-configuration-of-a-linter)). Prettier is
 handed the options the tool read as flags (see [the tool](tool.md#prettier)),
 and Stylelint a configuration object the tool built, holding rules and options
 that are data, and loads only the pinned packages, each named by its place in
-the pinned install (see [the tool](tool.md#stylelint)). The other linters still
+the pinned install (see [the tool](tool.md#stylelint)). Asciidoctor reads no
+configuration: it loads each document in the safe mode `safe`, with the
+document's own folder as the base directory, which keeps every include inside
+that folder, and a document can make it neither
+load a package nor read from the network (see
+[the README](../README.md#asciidoc)). The other linters still
 find and read the repository's configuration themselves.
 
 ## 3. All logic is Rust, in the tool, and tested
@@ -81,7 +86,7 @@ says in its first line that its result can differ, and can differ through
 settings that come as files, such as a rustup override on the checkout or
 Cargo's configuration files, which the tool does not neutralise.
 
-**Today.** The checks for CSS, Dockerfiles, the examples of an environment
+**Today.** The checks for AsciiDoc, CSS, Dockerfiles, the examples of an environment
 file, HTML, JSON, Markdown, Python, Rust, TOML and YAML run from the tool, each job of the checks as one call, and
 so do the builds `cargo-package`, `cargo-release` and `docker` with the version
 writer `cargo`, each job of the builds as one call. Phase 0, the release stage
@@ -284,9 +289,16 @@ yet, it says so.
   file outside the repository: lychee to the target of a local link with a
   fragment, actionlint to the metadata of a local action or a local reusable
   workflow, `taplo lint` to the schema a TOML file names (`#:schema`) and its
-  `$ref`s, Taplo's formatter to `taplo.toml`, dockerfmt to `.editorconfig`:
-  #279. lychee and `taplo lint` also open a file that a checked file names by
-  an absolute address (`file:///…`), which needs no link: #280.
+  `$ref`s, Taplo's formatter to `taplo.toml`, dockerfmt to `.editorconfig`,
+  Asciidoctor to a file a document includes and an image it embeds: #279.
+  lychee and `taplo lint` also open a file that a checked file names by an
+  absolute address (`file:///…`), which needs no link: #280.
+- **A program of a reading check runs without a time limit** (rule 5). The
+  tool waits for every program it starts until it ends, so the content of a
+  repository decides how long a reading check runs. A document can make
+  Asciidoctor run until the job's limit ends it, a document that includes
+  itself twice for one, and the run then ends without a finding that names
+  the check or the file: #333.
 - **The source of actionlint**, whose upstream stands still, and the growing
   list of its messages the YAML check drops (rules 4 and 5): #169.
 - **The programs the tool may start.** The rule in

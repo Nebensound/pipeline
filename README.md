@@ -258,7 +258,8 @@ opens the metadata of a local action (`uses: ./x` reads `x/action.yml`) and a
 local reusable workflow, and finds `.github/actionlint.yaml` itself.
 `taplo lint` loads the schema a TOML file names in its first line
 (`#:schema <address>`) and every `$ref` of that schema. Taplo's formatter finds
-`taplo.toml` at the root, and dockerfmt reads `.editorconfig`. Phase 0 failing
+`taplo.toml` at the root, and dockerfmt reads `.editorconfig`. Asciidoctor
+opens a file a document includes and an image it embeds. Phase 0 failing
 every tracked link that leaves the repository changes that
 ([#279](https://github.com/Nebensound/pipeline/issues/279)). lychee and `taplo lint` also open a file that a checked
 file names by an absolute address (`file:///…`), which needs no link
@@ -294,13 +295,61 @@ nothing: it takes the pinned copy of a program first and the computer's
 otherwise, and fails with a pointer to `setup` where there is neither, while
 the parts of the check whose programs are there still run.
 markdownlint and Stylelint are run through their internals, so that the
-repository's rules are laid over the pipeline's default, and of those two `run`
-takes only the pinned copy; markdownlint is a library with no command. Whether
+repository's rules are laid over the pipeline's default, and Asciidoctor
+through its library; of those three `run` takes only the pinned copy, and
+markdownlint and Asciidoctor are libraries with no command. Whether
 a JSON or a YAML file parses, whether the Dependabot configuration matches its
 schema, and whether an HTML page carries what a page must carry, the tool
 judges itself and starts no program for it. What `run` hands the programs, the
 schemas for Taplo and for the Dependabot configuration and the pipeline's
 linter defaults, is compiled into the tool.
+
+### `asciidoc`
+
+The check `asciidoc` reads; it checks every `.adoc` and `.asciidoc` file of the
+unit through `nebensound-repo run asciidoc`, with Asciidoctor.js, the
+JavaScript build of Asciidoctor, the reference implementation of the format:
+
+- Every document that no other document includes whole is loaded in the safe
+  mode `safe`, with its own folder as the base directory, as Asciidoctor loads
+  a document it is called on, and converted to HTML in memory; nothing is
+  written. A document that another includes whole is checked where it is
+  included, with the attributes and the place it has there, since on its own
+  it is often not a whole document. A document that another includes only in
+  part (`tag=`, `tags=` or `lines=`) is checked on its own as well, since the
+  rest of it is checked nowhere else. Where documents include each other and
+  no document outside them includes any of them, the first of them is checked
+  as if nothing included it, so that every document is checked.
+- Every message Asciidoctor logs at the level of a warning or above while it
+  loads and converts a document fails the check, as an annotation at the file
+  and line the message names, which can be a file the document includes, or
+  at the document where it names no file. A document Asciidoctor cannot load
+  fails the check at that document. A path in a message is written from the
+  root. A file that is not UTF-8 fails the check at that file and is not
+  handed to Asciidoctor, which would read every invalid byte as a replacement
+  character without a message, where a build of the document stops.
+- An include is resolved as a build of the document resolves it: from the
+  folder of the file that holds it. Safe mode keeps every include inside the
+  folder of the document that is loaded, so an include that leaves that folder
+  is a finding, also when the file it names lies elsewhere in the repository,
+  and with it every path outside the repository: Asciidoctor brings the path
+  back inside the folder with a warning, and so it does with the path of an
+  image the document embeds. An include of an address reads nothing from the
+  network and is a finding.
+- No extension is registered and no package is loaded on behalf of a
+  document. The tool sets three attributes in a way no line of the document,
+  in its header or its body, and no `{set:…}` can change: `allow-uri-read`
+  stays unset, so no include reads from the network; `source-highlighter`
+  stays unset, so a highlighter that runs while the document is converted is
+  never loaded; and `backend` stays `html5`, the built-in HTML converter, so a
+  document that names another backend, such as `docbook5` or `manpage`,
+  neither fails to load nor selects another converter.
+- Asciidoctor has no configuration file, and the check reads none. The format
+  has no standard formatter, so the check formats nothing.
+
+Asciidoctor.js is pinned in the register, with its library, `@asciidoctor/core`,
+as its companion, and `setup` installs nothing else. `run` takes only the pinned
+copy, since it calls the library, and starts it on its runtime, Node.js.
 
 ### `css`
 
@@ -1442,7 +1491,7 @@ setup --pinned <name>`, what the call of a job does first: it installs the
 pinned version of every program the check or build calls where it is missing
 (for `cargo-package`, none), so that the cases do not depend on which checks
 and builds ran before the xtask. A runtime one of those programs needs, such as the
-Node.js of Stylelint, Prettier and markdownlint, is the one
+Node.js of Stylelint, Prettier, markdownlint and Asciidoctor, is the one
 `nebensound-repo` finds: a pinned one in the tool's folder first, else the
 computer's, when it is new enough for the programs. On a developer's computer
 the setup goes without `--with-runtimes` and installs no runtime, so a missing

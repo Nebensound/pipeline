@@ -20,9 +20,10 @@
 //! tool's folder first, the one on the computer otherwise. Two of them are
 //! called through their internals, so that the repository's rules are laid
 //! over the pipeline's default: markdownlint, a library with no command, and
-//! Stylelint. Of those two only the pinned copy is taken, since only its
-//! internals are known. A program that is not there fails the check and names
-//! `setup`, which installs it; `run` installs nothing. What the tool can judge
+//! Stylelint. Asciidoctor is called through its library too, which has no
+//! command either ([`asciidoc`]). Of those three only the pinned copy is
+//! taken, since only its internals are known. A program that is not there
+//! fails the check and names `setup`, which installs it; `run` installs nothing. What the tool can judge
 //! itself starts no program: whether a JSON or a YAML file parses, whether a
 //! Dependabot configuration matches its schema, whether a file that names its
 //! schema matches that one ([`schemas`]), whether an HTML page carries what
@@ -54,6 +55,7 @@
 //! refusal or an error before a check starts. In a workflow run that line is
 //! not written.
 
+pub mod asciidoc;
 pub mod css;
 pub mod dockerfile;
 pub mod dotenv;
@@ -107,6 +109,8 @@ pub const OUTSIDE: &str = "Not running in GitHub Actions, so the result can diff
 /// One of the checks `run` carries out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Check {
+    /// `.adoc` and `.asciidoc` files.
+    Asciidoc,
     /// `.css` and `.scss` files.
     Css,
     /// `Dockerfile`, `Containerfile` and `.dockerfile` files.
@@ -134,6 +138,7 @@ impl Check {
     #[must_use]
     pub fn of(name: &str) -> Option<Self> {
         match name {
+            "asciidoc" => Some(Self::Asciidoc),
             "css" => Some(Self::Css),
             "dockerfile" => Some(Self::Dockerfile),
             "dotenv" => Some(Self::Dotenv),
@@ -152,6 +157,7 @@ impl Check {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
+            Self::Asciidoc => "asciidoc",
             Self::Css => "css",
             Self::Dockerfile => "dockerfile",
             Self::Dotenv => "dotenv",
@@ -168,6 +174,7 @@ impl Check {
     /// What one of its files is called in a sentence.
     fn noun(self) -> &'static str {
         match self {
+            Self::Asciidoc => "AsciiDoc document",
             Self::Css => "stylesheet",
             Self::Dockerfile => "Dockerfile",
             Self::Dotenv => "environment file example",
@@ -278,6 +285,7 @@ pub fn run(
         log,
     };
     let passed = match check {
+        Check::Asciidoc => asciidoc::run(&mut session),
         Check::Css => css::run(&mut session),
         Check::Dockerfile => dockerfile::run(&mut session),
         Check::Dotenv => dotenv::run(&mut session),

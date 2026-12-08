@@ -1,0 +1,2 @@
+::error file=docs/guide.adoc::include file has illegal reference to ancestor of jail; recovering automatically
+::error file=docs/guide.adoc,line=3::include file not found: docs/shared.adoc

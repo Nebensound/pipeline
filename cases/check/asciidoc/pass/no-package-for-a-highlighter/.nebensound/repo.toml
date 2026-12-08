@@ -1,0 +1,7 @@
+# A document that asks for highlight.js at build time. The check unsets
+# the highlighter so that the document cannot change it, so no attribute
+# makes Asciidoctor load a package, and the source block is converted
+# without one.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"] }

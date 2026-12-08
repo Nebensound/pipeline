@@ -943,6 +943,7 @@ fn every_written_check_names_its_side_and_no_other_does() {
         assert_eq!(side(name), Some(Side::Executing), "{name}");
     }
     for name in [
+        "asciidoc",
         "css",
         "dockerfile",
         "html",

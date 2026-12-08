@@ -72,7 +72,7 @@ then the check fails by name.
 
 | Check        | Extensions                                               | File names                                                         | Programs                             | Coverage toolchain   | Side            |
 | ------------ | -------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------ | -------------------- | --------------- |
-| `asciidoc`   | `.adoc`, `.asciidoc`                                     | none                                                               | none                                 | none                 | not written yet |
+| `asciidoc`   | `.adoc`, `.asciidoc`                                     | none                                                               | `asciidoctor`                        | none                 | `reading`       |
 | `cpp`        | `.c`, `.h`, `.cpp`, `.hpp`, `.cc`, `.hh`, `.cxx`, `.ino` | none                                                               | none                                 | none                 | not written yet |
 | `css`        | `.css`, `.scss`                                          | none                                                               | `prettier`, `stylelint`              | none                 | `reading`       |
 | `dockerfile` | `.dockerfile`                                            | `Dockerfile`, `Containerfile`                                      | `dockerfmt`, `hadolint`              | none                 | `reading`       |
@@ -121,6 +121,7 @@ without a build only the computer's copy can be used: the default mode of
 | Program          | Version   | Runtime                     | Builds                                                                                                                                       |
 | ---------------- | --------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `actionlint`     | `1.7.12`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                        |
+| `asciidoctor`    | `4.4.0`   | `node`, `20.0.0` or later   | one package for every platform, with `@asciidoctor/core` `4.4.0`                                                                             |
 | `cargo-deny`     | `0.22.2`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `windows-x86_64`                                                                           |
 | `cargo-llvm-cov` | `0.9.0`   | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                        |
 | `coverage`       | `7.17.4`  | `python`, `3.11.0` or later | one package for every platform                                                                                                               |

@@ -113,8 +113,13 @@ extensions = [".css", ".scss"]
 programs   = ["prettier", "stylelint"]
 kind       = "reading"
 
+# Asciidoctor, the reference implementation of the format, loads and converts
+# each document in memory and writes nothing. The format has no standard
+# formatter, so the check formats nothing.
 [check.asciidoc]
 extensions = [".adoc", ".asciidoc"]
+programs   = ["asciidoctor"]
+kind       = "reading"
 
 [check.typst]
 extensions = [".typ"]
@@ -437,6 +442,27 @@ executable = "actionlint.exe"
 url        = "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_windows_arm64.zip"
 digest     = "sha256:cadcf7ea4efe3a68728893813643cebe1185e5b1d4be5b96245f65c9a4d5ea41"
 executable = "actionlint.exe"
+
+# Asciidoctor.js. The npm registry's `dist.integrity`, in hexadecimal, for the
+# package and its one companion; `engines.node` is ">=20" for both. A library,
+# with no command: the AsciiDoc check calls it through Node.js from the pinned
+# copy alone. The package `asciidoctor` holds the command line, and the
+# library is its one dependency, `@asciidoctor/core`, pinned to the same
+# version, installed beside it and needing no package of its own.
+[program.asciidoctor]
+version         = "4.4.0"
+runtime         = "node"
+runtime-minimum = "20.0.0"
+
+[program.asciidoctor.download.any]
+url    = "https://registry.npmjs.org/asciidoctor/-/asciidoctor-4.4.0.tgz"
+digest = "sha512:deb1ade2fd1a35d433f0d01c46252bfb064cee26ffe576d2d13ca189bd6e3ac4493fd14660e946cca53afa7514fbec50cdac96d6cb4bfece7705142a7a63a827"
+
+[[program.asciidoctor.companion]]
+name    = "@asciidoctor/core"
+version = "4.4.0"
+url     = "https://registry.npmjs.org/@asciidoctor/core/-/core-4.4.0.tgz"
+digest  = "sha512:f634ab0aa140048d6bbe937f85c34425a3f19e476d026aeab181f13c7ee98428cd3504379363df2b6d51120b4f0cf02faf0281e17b6553965f43b9fbda341eaa"
 
 # The digests GitHub states for the release assets, the same as the `.sha256`
 # file beside each. Since 0.21 there is no build for macOS on Intel; there a

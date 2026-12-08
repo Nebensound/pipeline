@@ -1,5 +1,5 @@
-//! `nebensound-repo run`: the checks for CSS, Dockerfiles, HTML, JSON,
-//! Markdown, TOML and YAML, run from the tool.
+//! `nebensound-repo run`: the checks for `AsciiDoc`, CSS, Dockerfiles, HTML,
+//! JSON, Markdown, TOML and YAML, run from the tool.
 //!
 //! No real program runs here. Every program is a shell script that acts like
 //! the program on what it is given and prints what it was called with, so
@@ -130,11 +130,26 @@ const BARE: &str = "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta cha
 
 /// Node.js, which prints its version or runs the script it is handed the way
 /// that script would: Stylelint, which hands each finding over as data, or
-/// markdownlint, which writes what it finds for the tool to read.
+/// markdownlint and Asciidoctor, which write what they find for the tool to
+/// read.
 const NODE: &str = r##"#!/bin/sh
 if [ "$1" = "--version" ]; then echo v24.0.0; exit 0; fi
 echo "node $1 $2 TOOLS=$TOOLS"
 case "$3" in
+  *'"@asciidoctor"'*)
+    echo "asciidoctor job: $(cat "$JOB")"
+    case "$(cat "$JOB")" in
+      *unreadable*) echo "not JSON" > "$RESULTS" ;;
+      *warned*)
+        printf '{"documents":[{"file":"warned.adoc","includes":[{"name":"part","whole":true}],"failed":null,"messages":[%s,%s,%s]},{"file":"part.adoc","includes":[],"failed":null,"messages":[%s]}]}' \
+          "{\"severity\":\"WARN\",\"text\":\"include file not found: $PWD/missing.adoc\",\"file\":\"$PWD/warned.adoc\",\"line\":3}" \
+          "{\"severity\":\"ERROR\",\"text\":\"unterminated listing block\",\"file\":\"$PWD/part.adoc\",\"line\":2}" \
+          '{"severity":"INFO","text":"possible invalid reference: nowhere","file":null,"line":null}' \
+          '{"severity":"WARN","text":"section title out of sequence","file":null,"line":null}' > "$RESULTS"
+        exit 1 ;;
+      *) printf '{"documents":[{"file":"clean.adoc","includes":[],"failed":null,"messages":[]}]}' > "$RESULTS" ;;
+    esac
+    exit 0 ;;
   *'load("stylelint"'*)
     echo "stylelint job: $(cat "$JOB")"
     echo "nothing ignored: [$(cat "$NOTHING")]"
@@ -342,6 +357,12 @@ impl Fixture {
                 "18.0.0",
                 "node_modules/.bin/stylelint",
                 "#!/bin/sh\n",
+            )
+            .pinned(
+                "asciidoctor",
+                "4.4.0",
+                "node_modules/asciidoctor/package.json",
+                "{}\n",
             )
     }
 
@@ -1714,6 +1735,7 @@ fn without_a_folder_for_the_programs_nothing_runs() {
     fs::write(&file, "").unwrap();
     let register = Register::builtin().unwrap();
     for (check, name) in [
+        (Check::Asciidoc, "a.adoc"),
         (Check::Css, "a.css"),
         (Check::Dockerfile, "Dockerfile"),
         (Check::Html, "a.html"),
@@ -4007,4 +4029,125 @@ fn the_examples_of_an_environment_file_are_read_by_the_tool() {
         "{text}"
     );
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+#[test]
+fn asciidoc_documents_load_and_convert_without_a_warning() {
+    let fixture = Fixture::new();
+    fixture.everything().file("clean.adoc", "= Clean\n");
+    let (code, text) = fixture.run(Check::Asciidoc, &["clean.adoc"], true);
+    assert_eq!(code, 0, "{text}");
+    // Asciidoctor runs on its runtime, from its pinned folder, through the
+    // script the tool hands it, with the files as its job.
+    let folder = fixture.folder("asciidoctor", "4.4.0");
+    has(
+        &text,
+        &format!("node --input-type=module --eval TOOLS={}", folder.display()),
+    );
+    has(&text, "asciidoctor job: {\"files\":[\"clean.adoc\"]}");
+    assert!(!text.contains("::error"), "{text}");
+}
+
+#[test]
+fn every_message_of_asciidoctor_from_a_warning_up_is_a_finding_at_its_file_and_line() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file("warned.adoc", "= Warned\n")
+        .file("part.adoc", "Part.\n");
+    let (code, text) = fixture.run(Check::Asciidoc, &["part.adoc", "warned.adoc"], true);
+    assert_eq!(code, 1, "{text}");
+    // A path below the root in a message is written from the root.
+    has(
+        &text,
+        "::error file=warned.adoc,line=3::include file not found: missing.adoc",
+    );
+    // A message about an included part is a finding at that part.
+    has(
+        &text,
+        "::error file=part.adoc,line=2::unterminated listing block",
+    );
+    // A message below a warning is none, and the part is checked only where
+    // it is included.
+    assert!(!text.contains("possible invalid reference"), "{text}");
+    assert!(!text.contains("section title out of sequence"), "{text}");
+}
+
+#[test]
+fn what_asciidoctor_gave_has_to_read() {
+    let fixture = Fixture::new();
+    fixture.everything().file("unreadable.adoc", "= x\n");
+    let (code, text) = fixture.run(Check::Asciidoc, &["unreadable.adoc"], true);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::what Asciidoctor gave does not read: "),
+        "{text}"
+    );
+}
+
+#[test]
+fn without_its_pinned_copy_the_asciidoc_check_fails() {
+    let fixture = Fixture::new();
+    // Asciidoctor is taken pinned only: there is no copy on the computer to
+    // take, since it is a library with no command.
+    fixture.computer("node", NODE).file("clean.adoc", "= x\n");
+    let (code, text) = fixture.run(Check::Asciidoc, &["clean.adoc"], true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::asciidoctor 4.4.0 is not pinned in the tool's folder, and the check calls the \
+         internals of the pinned copy only; `nebensound-repo setup --pinned` installs it",
+    );
+}
+
+#[test]
+fn asciidoctor_needs_a_runtime_from_the_register() {
+    let fixture = Fixture::new();
+    let source = nebensound_repo::register::BUILTIN_REGISTER;
+    let start = source.find("[program.asciidoctor]").unwrap();
+    let end = source.find("[program.cargo-deny]").unwrap();
+    let native = format!(
+        "{}[program.asciidoctor]\nversion = \"4.4.0\"\ncommand = \"asciidoctor\"\n\n\
+         [program.asciidoctor.download.linux-x86_64]\nurl = \"https://example.invalid/a\"\n\
+         digest = \"sha256:{}\"\nexecutable = \"asciidoctor\"\n\n{}",
+        &source[..start],
+        "0".repeat(64),
+        &source[end..]
+    );
+    let register = Register::parse(&native).unwrap();
+    fixture
+        .everything()
+        .pinned("asciidoctor", "4.4.0", "asciidoctor", "#!/bin/sh\n")
+        .file("clean.adoc", "= x\n");
+    let (code, text) = fixture.run_with(&register, Check::Asciidoc, &["clean.adoc"], true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::Asciidoctor runs on Node.js, and the register gives it no runtime to run on",
+    );
+}
+
+#[test]
+fn an_asciidoc_file_that_is_not_utf8_is_a_finding_and_not_handed_to_asciidoctor() {
+    let fixture = Fixture::new();
+    fixture.everything().file("clean.adoc", "= Clean\n");
+    fs::write(fixture.root().join("latin.adoc"), b"= Caf\xe9\n").unwrap();
+    let (code, text) = fixture.run(
+        Check::Asciidoc,
+        &["clean.adoc", "latin.adoc", "missing.adoc"],
+        true,
+    );
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(
+            "::error file=latin.adoc::not valid AsciiDoc: it is not UTF-8 (invalid utf-8 sequence"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("::error file=missing.adoc::cannot be read: "),
+        "{text}"
+    );
+    // Only the file that reads is handed over.
+    has(&text, "asciidoctor job: {\"files\":[\"clean.adoc\"]}");
 }

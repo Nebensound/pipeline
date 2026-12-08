@@ -1,0 +1,5 @@
+# A part with a finding, found where it is included and named at its own
+# file and line, once.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"] }

@@ -1,0 +1,6 @@
+# A document that includes only the tagged part of another. The rest of
+# that file is checked nowhere else, so the file is checked on its own as
+# well, and its finding outside the tag is reported.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"] }

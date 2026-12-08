@@ -1,0 +1,7 @@
+# A document in a folder that includes a file above its folder, inside the
+# repository. Safe mode keeps every include inside the folder of the document
+# that is loaded, so the path is brought back into that folder, where the file
+# is not.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"] }
