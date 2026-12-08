@@ -286,6 +286,7 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
             status,
             body: answer.into_bytes(),
             location: None,
+            announced: true,
         },
         None => state
             .run
@@ -296,11 +297,14 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
                     status,
                     body: answer.into_bytes(),
                     location: None,
+                    announced: true,
                 }
             }),
     };
     drop(state);
-    stream.write_all(&answer.http()).expect("the answer");
+    // The stage may stop reading before the end, as it does with an archive
+    // larger than the listing names, and the double serves on.
+    let _ = stream.write_all(&answer.http());
 }
 
 /// The number of the page a query asks for.
@@ -2294,7 +2298,7 @@ fn an_archive_without_the_digest_or_the_size_of_its_listing_fails_by_name() {
             ),
             true,
         ),
-        // The storage serves more than the listing says, and curl stops.
+        // The storage serves more than the listing says, and the stage stops.
         (
             Box::new(|_| {}),
             Some({
@@ -2334,6 +2338,35 @@ fn an_archive_without_the_digest_or_the_size_of_its_listing_fails_by_name() {
         );
         assert!(!double.calls().iter().any(|call| call.starts_with("POST")));
     }
+}
+
+#[test]
+fn an_archive_that_grows_past_its_listing_unannounced_is_stopped_by_the_stage() {
+    let (git, head) = binary();
+    let name = artifact_name("0.0.1", &head, TARGETS[1]);
+    let double = Double::new();
+    double.all("0.0.1", &head);
+    let size = double.state().run.archives[&502].len();
+    // Far more than the listing names, and no length in the head of the
+    // answer: only the end of the connection would end it. A curl that
+    // fetched it whole would leave the stage a size to compare instead.
+    let mut more = double.state().run.archives[&502].clone();
+    more.resize(size + (8 << 20), b'x');
+    double.state().run.served.insert(502, more);
+    double.state().run.unannounced.insert(502);
+
+    let (text, code) = stage(&git, &double.settings(None));
+
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        errors(&text),
+        [format!(
+            "the archive of the artifact {name} is larger than the {size} bytes the listing \
+             names."
+        )],
+        "{text}"
+    );
+    assert!(!double.calls().iter().any(|call| call.starts_with("POST")));
 }
 
 /// The stage on [`binary`] with these artifacts: its log, its exit code, and
@@ -3480,5 +3513,182 @@ fn the_call_writes_its_summary_where_the_run_says() {
             .expect("the summary")
             .starts_with("### The release stage on main\n"),
         "the summary"
+    );
+}
+
+/// What [`release::curl::Counted`] makes of `stream`, curl's output for an
+/// answer with the status behind it, cut into `pieces` at these positions,
+/// with at most `limit` bytes of the answer handed on: what it handed on,
+/// whether it took every piece, how many bytes it counted, and what it held
+/// at the end.
+fn counted(stream: &[u8], cuts: &[usize], limit: u64) -> (Vec<u8>, bool, u64, Vec<u8>) {
+    let mut counted = release::curl::Counted::new(limit);
+    let mut handed = Vec::new();
+    let mut took = true;
+    let mut from = 0;
+    for &to in cuts.iter().chain([stream.len()].iter()) {
+        let mut keep = |piece: &[u8]| {
+            handed.extend_from_slice(piece);
+            Ok(())
+        };
+        took = counted
+            .push(&stream[from..to], &mut keep)
+            .expect("a keep that does not fail");
+        from = to;
+        if !took {
+            break;
+        }
+    }
+    let kept = counted.kept();
+    (handed, took, kept, counted.finish())
+}
+
+/// Every way to cut `stream` into up to three pieces.
+fn cuts(stream: &[u8]) -> Vec<Vec<usize>> {
+    let mut cuts = vec![Vec::new()];
+    for first in 0..=stream.len() {
+        cuts.push(vec![first]);
+        for second in first..=stream.len() {
+            cuts.push(vec![first, second]);
+        }
+    }
+    cuts
+}
+
+#[test]
+fn a_download_hands_on_the_answer_and_holds_back_the_status_wherever_it_is_cut() {
+    let bodies: [&[u8]; 8] = [
+        b"",
+        b"a",
+        b"\n12",
+        b"\n\n\n\n",
+        b"abc\n200",
+        b"x\n2",
+        b"\n",
+        b"PK\x03\x04 an archive\nwith\r\nline breaks\n\n0\n00\n",
+    ];
+    for body in bodies {
+        let mut stream = body.to_vec();
+        stream.extend_from_slice(b"\n200");
+        let size = body.len() as u64;
+        for cut in cuts(&stream) {
+            // Exactly the limit, and more room than needed.
+            for limit in [size, size + 3] {
+                assert_eq!(
+                    counted(&stream, &cut, limit),
+                    (body.to_vec(), true, size, b"\n200".to_vec()),
+                    "{body:?} cut at {cut:?}, limit {limit}"
+                );
+            }
+            // One byte, two and three bytes more than the limit.
+            for over in 1..=3 {
+                let Some(limit) = size.checked_sub(over) else {
+                    continue;
+                };
+                let (handed, took, _, _) = counted(&stream, &cut, limit);
+                assert!(!took, "{body:?} cut at {cut:?}, limit {limit}");
+                assert!(
+                    handed.len() as u64 <= limit,
+                    "{body:?} cut at {cut:?}: {} bytes handed on, limit {limit}",
+                    handed.len()
+                );
+                assert!(body.starts_with(&handed), "{body:?} cut at {cut:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_download_of_a_limit_of_nothing_takes_only_an_empty_answer() {
+    for cut in cuts(b"\n200") {
+        assert_eq!(
+            counted(b"\n200", &cut, 0),
+            (Vec::new(), true, 0, b"\n200".to_vec()),
+            "cut at {cut:?}"
+        );
+    }
+    for cut in cuts(b"x\n200") {
+        let (handed, took, _, _) = counted(b"x\n200", &cut, 0);
+        assert!(!took && handed.is_empty(), "cut at {cut:?}");
+    }
+}
+
+#[test]
+fn a_download_without_a_status_holds_nothing_back_at_its_end() {
+    for stream in [&b""[..], b"no status", b"no status\n12345"] {
+        let (handed, took, kept, held) = counted(stream, &[], 100);
+        assert!(took);
+        assert!(held.is_empty(), "{stream:?}");
+        assert_eq!(handed, stream);
+        assert_eq!(kept, stream.len() as u64);
+    }
+}
+
+#[test]
+fn a_download_whose_answer_cannot_be_written_fails_by_name() {
+    let mut counted = release::curl::Counted::new(100);
+    let mut keep = |_: &[u8]| Err(std::io::Error::other("the disk is full"));
+    assert_eq!(
+        counted.push(b"an archive\n200", &mut keep),
+        Err("what arrives cannot be written to the file system: the disk is full".to_owned())
+    );
+
+    // Through curl, from the double: curl is stopped, and the sentence is
+    // the one of the failed write.
+    let double = Double::new();
+    let id = double.state().run.hand_on("x", &[("x", b"x")]);
+    let search_path = std::env::var_os("PATH").unwrap_or_default();
+    let service = release::curl::Service {
+        name: "The storage of the artifacts",
+        search_path: &search_path,
+        protocols: "=http",
+        headers: &[],
+        max_time: 60,
+        secret_address: true,
+    };
+    let address = format!("{}/storage/{id}", double.address);
+    assert_eq!(
+        release::curl::download(&service, &address, "the archive", 1 << 20, &mut keep),
+        Err("what arrives cannot be written to the file system: the disk is full".to_owned())
+    );
+}
+
+/// A reader that fails.
+struct Failing;
+
+impl std::io::Read for Failing {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("the pipe broke"))
+    }
+}
+
+#[test]
+fn what_curl_prints_is_passed_on_until_it_ends_is_refused_or_cannot_be_read() {
+    let mut pieces = Vec::new();
+    let mut take = |piece: &[u8]| {
+        pieces.extend_from_slice(piece);
+        Ok(true)
+    };
+    assert_eq!(
+        release::curl::pass(&mut &b"all of it"[..], &mut take),
+        Ok(true)
+    );
+    assert_eq!(pieces, b"all of it");
+
+    let mut refuse = |_: &[u8]| Ok(false);
+    assert_eq!(
+        release::curl::pass(&mut &b"too much"[..], &mut refuse),
+        Ok(false)
+    );
+
+    let mut fail = |_: &[u8]| Err("it failed".to_owned());
+    assert_eq!(
+        release::curl::pass(&mut &b"x"[..], &mut fail),
+        Err("it failed".to_owned())
+    );
+
+    assert_eq!(
+        release::curl::pass(&mut Failing, &mut |_: &[u8]| Ok(true)),
+        Err("curl cannot be run: the pipe broke".to_owned())
     );
 }

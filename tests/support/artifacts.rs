@@ -3,7 +3,7 @@
 //! redirects to an archive, and the storage that holds the archives, on the
 //! double's own address, so that one double plays both hosts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 
@@ -18,22 +18,26 @@ pub const RUN: u64 = 4711;
 /// The path of the first page of the run's listing, below the repository.
 pub const LISTING: &str = "actions/runs/4711/artifacts?per_page=100&page=1";
 
-/// An answer of a double: its status, its body and the address it redirects
-/// to, if it does.
+/// An answer of a double: its status, its body, the address it redirects
+/// to, if it does, and whether its head announces the length of its body.
 pub struct Answer {
     pub status: u16,
     pub body: Vec<u8>,
     pub location: Option<String>,
+    pub announced: bool,
 }
 
 impl Answer {
-    /// The answer as HTTP, with the connection closed after it.
+    /// The answer as HTTP, with the connection closed after it. Without a
+    /// length in its head, the end of the connection ends the body.
     pub fn http(&self) -> Vec<u8> {
         let mut head = format!(
-            "HTTP/1.1 {} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
-            self.status,
-            self.body.len()
+            "HTTP/1.1 {} Answer\r\nContent-Type: application/json\r\n",
+            self.status
         );
+        if self.announced {
+            let _ = write!(head, "Content-Length: {}\r\n", self.body.len());
+        }
         if let Some(location) = &self.location {
             let _ = write!(head, "Location: {location}\r\n");
         }
@@ -57,6 +61,9 @@ pub struct Run {
     /// The bytes the storage serves for an archive instead of the archive,
     /// by the number of the artifact.
     pub served: BTreeMap<u64, Vec<u8>>,
+    /// The artifacts whose archive the storage serves without announcing
+    /// its length.
+    pub unannounced: BTreeSet<u64>,
 }
 
 impl Run {
@@ -135,6 +142,7 @@ impl Run {
                 status: 302,
                 body: Vec::new(),
                 location: Some(location),
+                announced: true,
             });
         }
         let id: u64 = path.strip_prefix("/storage/")?.parse().expect("a number");
@@ -148,6 +156,7 @@ impl Run {
             status: 200,
             body,
             location: None,
+            announced: !self.unannounced.contains(&id),
         })
     }
 }
@@ -157,6 +166,7 @@ fn json_answer(status: u16, body: &Value) -> Answer {
         status,
         body: body.to_string().into_bytes(),
         location: None,
+        announced: true,
     }
 }
 

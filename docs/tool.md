@@ -547,8 +547,9 @@ anything is written:
   holds: 64 MiB for a crate of `crates.io`; it is not fetched then;
 - the API refuses the first call or answers without a redirect, or the
   storage answers with another status than `200`;
-- the archive is larger than the listing says: curl refuses an answer that
-  announces more and stops one that grows past it; or it is smaller;
+- the archive is larger than the listing says: the tool counts the bytes as
+  they arrive and stops the download once more arrived than the listing
+  names, whether the answer announced its size or not; or it is smaller;
 - its SHA-256 is not the one the listing names;
 - it does not read as ZIP, or holds anything but exactly one entry: a plain
   file at its top, whose name is UTF-8 text without a control character, and
@@ -561,10 +562,13 @@ anything is written:
 - the file unpacks to more than its entry declares, or its checksum does not
   match: the reader of the archive stops there.
 
-The file is unpacked under its name, each into a folder of its own named by a
-number, in a folder the tool creates for the call in the temporary folder of
-the computer, outside the checkout, which only its user may read and which is
-removed when the call ends. Nothing of an artifact is started.
+An archive is written, as it arrives, to a file of its own in a folder the
+tool creates for the call in the temporary folder of the computer, outside the
+checkout, which only its user may read and which is removed when the call
+ends. Its SHA-256 is taken on the way, so no call holds an archive in memory
+whole. Its one file is unpacked from there under its name, each into a folder
+of its own named by a number in the same folder, and the archive is removed
+then. Nothing of an artifact is started.
 
 ### The publish target `crates.io`
 
