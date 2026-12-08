@@ -235,6 +235,7 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
             status,
             body: answer.into_bytes(),
             location: None,
+            announced: true,
         },
         None => state
             .run
@@ -245,6 +246,7 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
                     status,
                     body: answer.into_bytes(),
                     location: None,
+                    announced: true,
                 }
             }),
     };

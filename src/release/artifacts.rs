@@ -19,7 +19,11 @@
 //! own message about the second call left out. Before the download, the
 //! listing has to name a SHA-256 of the archive, and its size has to be within
 //! the limit of the unit; the download is bounded by that size, and what
-//! arrives has to have that size and that digest. The archive is a ZIP archive
+//! arrives has to have that size and that digest. No call holds the archive in
+//! memory whole: it is written to a file of its own in the folder below as it
+//! arrives, its digest taken on the way, the tool counts its bytes itself and
+//! stops the download once more arrived than the listing names, and it is
+//! unpacked from that file, which is removed then. The archive is a ZIP archive
 //! that holds exactly one entry, a plain file at its top whose name is text
 //! without a control character and exactly one normal part of a path, without
 //! a backslash. That file is unpacked under that name, each into a folder of
@@ -33,11 +37,11 @@ use std::cell::{Cell, OnceCell};
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{self, Cursor, Read};
+use std::io::{self, Read, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
-use tempfile::TempDir;
+use tempfile::{NamedTempFile, TempDir};
 
 use super::assets::Archive;
 use super::curl::{self, Downloaded, Service};
@@ -136,41 +140,59 @@ impl<'a> Artifacts<'a> {
             max_time: DOWNLOAD_TIME,
             secret_address: true,
         };
-        let bytes = match curl::download(&service, &address, &label, size).map_err(unfetched)? {
-            Downloaded::TooLarge => {
-                return Err(format!(
-                    "{label} is larger than the {size} bytes the listing names"
-                ));
-            }
-            Downloaded::Answer(200, bytes) => bytes,
-            Downloaded::Answer(status, _) => {
-                return Err(unfetched(format!(
-                    "the storage of the artifacts answered with {status}"
-                )));
-            }
+        // The archive goes to a file of its own in the folder of the
+        // archives as it arrives, its digest taken on the way, and is removed
+        // once it was unpacked.
+        let unpackable = |error: io::Error| format!("{label} cannot be unpacked: {error}");
+        let (folder, mut file) = self.archive().map_err(unpackable)?;
+        let mut sha256 = Sha256::new();
+        let mut keep = |piece: &[u8]| {
+            sha256.update(piece);
+            file.write_all(piece)
         };
-        let got = bytes.len();
-        if u64::try_from(got).ok() != Some(size) {
+        let got =
+            match curl::download(&service, &address, &label, size, &mut keep).map_err(unfetched)? {
+                Downloaded::TooLarge => {
+                    return Err(format!(
+                        "{label} is larger than the {size} bytes the listing names"
+                    ));
+                }
+                Downloaded::Answer(200, got) => got,
+                Downloaded::Answer(status, _) => {
+                    return Err(unfetched(format!(
+                        "the storage of the artifacts answered with {status}"
+                    )));
+                }
+            };
+        if got != size {
             return Err(format!(
                 "{label} is {got} bytes, and the listing names {size}"
             ));
         }
-        let hashed = hex(&Sha256::digest(&bytes));
+        let hashed = hex(&sha256.finalize());
         if hashed != digest {
             return Err(format!(
                 "{label} has the SHA-256 {hashed}, and the listing names {digest}"
             ));
         }
-        self.unpack(&label, bytes, limit)
+        self.unpack(&label, folder, file, limit, unpackable)
     }
 
-    /// Unpacks the one file of the archive `bytes`, called `label`, under its
-    /// name into a folder of its own in the folder of the archives: the
-    /// archive a release takes, whose name the stage checks further.
-    fn unpack(&self, label: &str, bytes: Vec<u8>, limit: Option<u64>) -> Result<Archive, String> {
+    /// Unpacks the one file of the archive in `file`, called `label`, under
+    /// its name into a folder of its own in `folder`, the folder of the
+    /// archives: the archive a release takes, whose name the stage checks
+    /// further. `unpackable` words an error of the file system.
+    fn unpack(
+        &self,
+        label: &str,
+        folder: &Path,
+        file: NamedTempFile,
+        limit: Option<u64>,
+        unpackable: impl Fn(io::Error) -> String,
+    ) -> Result<Archive, String> {
         let not_zip =
             |error: zip::result::ZipError| format!("{label} does not read as ZIP: {error}");
-        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(not_zip)?;
+        let mut archive = zip::ZipArchive::new(file).map_err(not_zip)?;
         let one = |what: &str| {
             format!(
                 "{label} holds {what}, and the archive of an artifact holds exactly one plain \
@@ -233,9 +255,9 @@ impl<'a> Artifacts<'a> {
             hasher: Sha256::new(),
         };
         let path = self
-            .file(&file_name)
+            .file(folder, &file_name)
             .and_then(|(path, mut file)| io::copy(&mut hashing, &mut file).map(|_| path))
-            .map_err(|error| format!("{label} cannot be unpacked: {error}"))?;
+            .map_err(unpackable)?;
         Ok(Archive {
             name: file_name,
             file: path,
@@ -243,28 +265,42 @@ impl<'a> Artifacts<'a> {
         })
     }
 
+    /// The folder of the archives, which the first call creates, and a new
+    /// file in it for an archive as it arrives, removed when it is dropped.
+    fn archive(&self) -> io::Result<(&Path, NamedTempFile)> {
+        let folder = self.folder()?;
+        tempfile::Builder::new()
+            .prefix("archive-")
+            .suffix(".zip")
+            .tempfile_in(folder)
+            .map(|file| (folder, file))
+    }
+
     /// A new file named `name` in a folder of its own, named by a number,
-    /// in the folder of the archives, which the first call creates. `name`
-    /// is one part of a path, neither `.` nor `..`.
-    fn file(&self, name: &str) -> io::Result<(PathBuf, File)> {
-        let folder = if let Some(folder) = self.folder.get() {
-            folder
-        } else {
-            let mut builder = tempfile::Builder::new();
-            builder.prefix("nebensound-artifacts-");
-            // Readable by the user of the job alone.
-            #[cfg(unix)]
-            builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
-            let created = builder.tempdir_in(self.scratch)?;
-            self.folder.get_or_init(|| created)
-        };
+    /// in `folder`, the folder of the archives. `name` is one part of a path,
+    /// neither `.` nor `..`.
+    fn file(&self, folder: &Path, name: &str) -> io::Result<(PathBuf, File)> {
         let number = self.unpacked.get() + 1;
         self.unpacked.set(number);
-        let own = folder.path().join(number.to_string());
+        let own = folder.join(number.to_string());
         let path = own.join(name);
         fs::create_dir(&own)
             .and_then(|()| File::create_new(&path))
             .map(|file| (path, file))
+    }
+
+    /// The folder of the archives, which the first call creates.
+    fn folder(&self) -> io::Result<&Path> {
+        if let Some(folder) = self.folder.get() {
+            return Ok(folder.path());
+        }
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("nebensound-artifacts-");
+        // Readable by the user of the job alone.
+        #[cfg(unix)]
+        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        let created = builder.tempdir_in(self.scratch)?;
+        Ok(self.folder.get_or_init(|| created).path())
     }
 }
 

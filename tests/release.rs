@@ -286,6 +286,7 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
             status,
             body: answer.into_bytes(),
             location: None,
+            announced: true,
         },
         None => state
             .run
@@ -296,11 +297,14 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
                     status,
                     body: answer.into_bytes(),
                     location: None,
+                    announced: true,
                 }
             }),
     };
     drop(state);
-    stream.write_all(&answer.http()).expect("the answer");
+    // The stage may stop reading before the end, as it does with an archive
+    // larger than the listing names, and the double serves on.
+    let _ = stream.write_all(&answer.http());
 }
 
 /// The number of the page a query asks for.
@@ -2294,7 +2298,7 @@ fn an_archive_without_the_digest_or_the_size_of_its_listing_fails_by_name() {
             ),
             true,
         ),
-        // The storage serves more than the listing says, and curl stops.
+        // The storage serves more than the listing says, and the stage stops.
         (
             Box::new(|_| {}),
             Some({
@@ -2334,6 +2338,35 @@ fn an_archive_without_the_digest_or_the_size_of_its_listing_fails_by_name() {
         );
         assert!(!double.calls().iter().any(|call| call.starts_with("POST")));
     }
+}
+
+#[test]
+fn an_archive_that_grows_past_its_listing_unannounced_is_stopped_by_the_stage() {
+    let (git, head) = binary();
+    let name = artifact_name("0.0.1", &head, TARGETS[1]);
+    let double = Double::new();
+    double.all("0.0.1", &head);
+    let size = double.state().run.archives[&502].len();
+    // Far more than the listing names, and no length in the head of the
+    // answer: only the end of the connection would end it. A curl that
+    // fetched it whole would leave the stage a size to compare instead.
+    let mut more = double.state().run.archives[&502].clone();
+    more.resize(size + (8 << 20), b'x');
+    double.state().run.served.insert(502, more);
+    double.state().run.unannounced.insert(502);
+
+    let (text, code) = stage(&git, &double.settings(None));
+
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        errors(&text),
+        [format!(
+            "the archive of the artifact {name} is larger than the {size} bytes the listing \
+             names."
+        )],
+        "{text}"
+    );
+    assert!(!double.calls().iter().any(|call| call.starts_with("POST")));
 }
 
 /// The stage on [`binary`] with these artifacts: its log, its exit code, and
