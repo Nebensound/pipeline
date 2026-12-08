@@ -1,0 +1,48 @@
+name: trial-307
+
+# A trial for #307, never to be merged: what GitHub reports for a closing job
+# when a newer run of the same pull request cancels the run it belongs to.
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+
+concurrency:
+  group: trial-307-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  work:
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job: Work one
+          - job: Work two
+    steps:
+      - run: sleep 120
+
+  not-cancelled:
+    name: Closing (not cancelled)
+    needs: work
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "work ${{ needs.work.result }}"; test "${{ needs.work.result }}" = success
+
+  always:
+    name: Closing (always)
+    needs: work
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "work ${{ needs.work.result }}"; test "${{ needs.work.result }}" = success
