@@ -109,7 +109,7 @@ pub fn request(
     path: &str,
     body: &Body<'_>,
 ) -> Result<(u16, String), String> {
-    let config = config(service, method, url, body, Taken::Text);
+    let config = config(service, method, url, body, Taken::Answer);
     let printed = printed(service, &config, method, path)?;
     let (status, answer) = status_behind(service, method, path, printed)?;
     Ok((status, String::from_utf8_lossy(&answer).into_owned()))
@@ -165,33 +165,86 @@ pub fn download(
     limit: u64,
     keep: &mut dyn FnMut(&[u8]) -> io::Result<()>,
 ) -> Result<Downloaded, String> {
-    let config = config(service, "GET", url, &Body::None, Taken::Text);
-    // curl writes the status behind the answer, on a line of its own: a line
-    // break among the last bytes stays here with what follows it, until more
-    // of the answer follows them.
-    let mut held = Vec::new();
-    let mut kept = 0_u64;
+    let config = config(service, "GET", url, &Body::None, Taken::Answer);
+    let mut counted = Counted::new(limit);
     let whole = run(service, &config, "GET", path, &mut |piece| {
-        held.extend_from_slice(piece);
-        let tail = held.len().saturating_sub(STATUS);
-        let answer = held[tail..]
-            .iter()
-            .rposition(|byte| *byte == b'\n')
-            .map_or(held.len(), |at| tail + at);
-        kept += answer as u64;
-        if kept > limit {
-            return Ok(false);
-        }
-        let kept_piece = keep(&held[..answer]);
-        held.drain(..answer);
-        kept_piece.map(|()| true)
+        counted.push(piece, keep)
     })?;
     if !whole {
         return Ok(Downloaded::TooLarge);
     }
-    // What is held is the status line alone, or nothing.
-    let (status, _) = status_behind(service, "GET", path, held)?;
+    let kept = counted.kept();
+    let (status, _) = status_behind(service, "GET", path, counted.finish())?;
     Ok(Downloaded::Answer(status, kept))
+}
+
+/// The answer of a download as curl prints it, with the status behind it on
+/// a line of its own: the answer is handed on as it arrives, at most `limit`
+/// bytes of it, and the status is held back.
+#[derive(Debug)]
+pub struct Counted {
+    /// How many bytes of the answer may be handed on.
+    limit: u64,
+    /// The last bytes that arrived and may be the status: a line break among
+    /// the last [`STATUS`] bytes and what follows it.
+    held: Vec<u8>,
+    /// How many bytes of the answer were handed on.
+    kept: u64,
+}
+
+impl Counted {
+    /// Nothing arrived yet, and at most `limit` bytes of the answer are
+    /// handed on.
+    #[must_use]
+    pub fn new(limit: u64) -> Self {
+        Self {
+            limit,
+            held: Vec::new(),
+            kept: 0,
+        }
+    }
+
+    /// Takes the next `piece` of what curl prints and hands what is sure to
+    /// be answer to `keep`: whether it takes more. Once the answer grew past
+    /// the limit it hands on nothing of the piece and takes no more.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when `keep` fails.
+    pub fn push(
+        &mut self,
+        piece: &[u8],
+        keep: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+    ) -> Result<bool, String> {
+        self.held.extend_from_slice(piece);
+        let tail = self.held.len().saturating_sub(STATUS);
+        let answer = self.held[tail..]
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(self.held.len(), |at| tail + at);
+        let kept = self.kept + answer as u64;
+        if kept > self.limit {
+            return Ok(false);
+        }
+        self.kept = kept;
+        let handed = keep(&self.held[..answer])
+            .map_err(|error| format!("what arrives cannot be written to the file system: {error}"));
+        self.held.drain(..answer);
+        handed.map(|()| true)
+    }
+
+    /// How many bytes of the answer were handed on.
+    #[must_use]
+    pub fn kept(&self) -> u64 {
+        self.kept
+    }
+
+    /// What is held at the end: the status line, a line break and what
+    /// follows it, or nothing when what curl printed ends without one.
+    #[must_use]
+    pub fn finish(self) -> Vec<u8> {
+        self.held
+    }
 }
 
 /// The most bytes the status takes behind an answer: a line break and the
@@ -208,22 +261,22 @@ fn printed(
     let mut printed = Vec::new();
     run(service, config, method, path, &mut |piece| {
         printed.extend_from_slice(piece);
-        Ok(true)
+        Ok::<_, String>(true)
     })?;
     Ok(printed)
 }
 
 /// Runs curl with `config` on its standard input and hands what it prints to
 /// `take` piece by piece, as it arrives. `take` says whether it takes more:
-/// when it does not, curl is stopped. Returns whether curl ran to its end;
-/// the error is a curl that is missing, cannot be run, or fails, or a `take`
-/// that fails.
+/// when it does not, or fails, curl is stopped. Returns whether curl ran to
+/// its end; the error is a curl that is missing, cannot be run, or fails, or
+/// a `take` that fails.
 fn run(
     service: &Service<'_>,
     config: &str,
     method: &str,
     path: &str,
-    take: &mut dyn FnMut(&[u8]) -> io::Result<bool>,
+    take: &mut dyn FnMut(&[u8]) -> Result<bool, String>,
 ) -> Result<bool, String> {
     let name = service.name;
     let curl = find::search("curl", service.search_path, cfg!(windows))
@@ -243,17 +296,23 @@ fn run(
         .stdin
         .take()
         .map_or(Ok(()), |mut stdin| stdin.write_all(config.as_bytes()));
-    let taken = written.and_then(|()| stdout.map_or(Ok(true), |stdout| pass(stdout, take)));
-    let stopped = if matches!(taken, Ok(false)) {
-        child.kill()
+    let taken = if written.is_ok() {
+        stdout.map_or(Ok(true), |mut stdout| pass(&mut stdout, take))
     } else {
-        Ok(())
+        Ok(true)
     };
-    let output = child.wait_with_output();
-    let (whole, output) = taken
-        .and_then(|whole| stopped.map(|()| whole))
-        .and_then(|whole| output.map(|output| (whole, output)))
+    // A kill that fails ends up as an error of running curl, as one of the
+    // configuration or of the wait does.
+    let stopped = if matches!(taken, Ok(true)) {
+        Ok(())
+    } else {
+        child.kill()
+    };
+    let output = written
+        .and(stopped)
+        .and(child.wait_with_output())
         .map_err(|error| unstartable(&error))?;
+    let whole = taken?;
     if whole && !output.status.success() {
         let said = if service.secret_address {
             "its own message is left out, since it can name the address, which is secret".to_owned()
@@ -270,19 +329,22 @@ fn run(
 
 /// Hands what `from` delivers to `take` piece by piece until it ends or
 /// `take` takes no more: whether it ended.
-fn pass(mut from: impl Read, take: &mut dyn FnMut(&[u8]) -> io::Result<bool>) -> io::Result<bool> {
+///
+/// # Errors
+///
+/// Returns a sentence when `from` cannot be read or `take` fails.
+pub fn pass(
+    from: &mut dyn Read,
+    take: &mut dyn FnMut(&[u8]) -> Result<bool, String>,
+) -> Result<bool, String> {
     let mut piece = vec![0; 1 << 16];
     loop {
-        // What follows: nothing yet, or the end, and whether it was reached.
-        let step = from.read(&mut piece).and_then(|read| {
-            if read == 0 {
-                Ok(Some(true))
-            } else {
-                take(&piece[..read]).map(|more| if more { None } else { Some(false) })
-            }
-        });
-        if !matches!(step, Ok(None)) {
-            return step.map(|ended| ended == Some(true));
+        let read = from.read(&mut piece).map_err(|error| unstartable(&error))?;
+        if read == 0 {
+            return Ok(true);
+        }
+        if !take(&piece[..read])? {
+            return Ok(false);
         }
     }
 }
@@ -312,8 +374,8 @@ fn status_behind(
 /// behind it.
 #[derive(Clone, Copy)]
 enum Taken {
-    /// Nothing.
-    Text,
+    /// Nothing: the answer as it is, text or not.
+    Answer,
     /// It writes the address a redirect names on a line before the status,
     /// and follows no redirect.
     Redirect,
@@ -343,7 +405,7 @@ fn config(service: &Service<'_>, method: &str, url: &str, body: &Body<'_>, taken
     lines.push(format!("max-time = {}", service.max_time));
     let write_out = match taken {
         Taken::Redirect => "\n%{redirect_url}\n%{http_code}",
-        Taken::Text => "\n%{http_code}",
+        Taken::Answer => "\n%{http_code}",
     };
     lines.push(format!("write-out = {}", quoted(write_out)));
     match body {
