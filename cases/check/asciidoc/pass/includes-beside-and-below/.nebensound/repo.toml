@@ -1,0 +1,7 @@
+# A document in a folder that includes a file beside it and one below it,
+# each resolved from the folder of the document, as a build resolves them. The
+# part below opens with a section of the third level, which is wrong on its own
+# and right where it is included, so it is checked only there.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"] }

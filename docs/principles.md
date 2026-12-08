@@ -65,7 +65,8 @@ and Stylelint a configuration object the tool built, holding rules and options
 that are data, and loads only the pinned packages, each named by its place in
 the pinned install (see [the tool](tool.md#stylelint)). Asciidoctor reads no
 configuration: it loads each document in the safe mode `safe`, with the
-repository root as the base directory, and a document can make it neither
+document's own folder as the base directory, which keeps every include inside
+that folder, and a document can make it neither
 load a package nor read from the network (see
 [the README](../README.md#asciidoc)). The other linters still
 find and read the repository's configuration themselves.

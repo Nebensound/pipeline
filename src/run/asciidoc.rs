@@ -19,9 +19,11 @@ const RESULTS: &str = "asciidoctor-results.json";
 
 /// What runs Asciidoctor on Node.js, through its library.
 ///
-/// Each file is loaded in the safe mode `safe` with the repository root,
-/// where the script starts, as the base directory: an include resolves there
-/// and stays inside it. It is converted in memory, without the header and
+/// Each file is loaded in the safe mode `safe` with its own folder as the
+/// base directory, as Asciidoctor loads a document it is called on: an
+/// include resolves from the folder of the file that holds it, and safe mode
+/// keeps every include inside the folder of the document that is loaded. It
+/// is converted in memory, without the header and
 /// footer of a standalone page, and nothing is written. No extension is
 /// registered and no option names a template, a converter or a file.
 /// `allow-uri-read` stays unset, so an include of a URL reads nothing from the
@@ -37,7 +39,7 @@ const RESULTS: &str = "asciidoctor-results.json";
 /// ([`Results`]).
 pub const ASCIIDOCTOR: &str = r#"
 import fs from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const { TOOLS, JOB, RESULTS } = process.env;
@@ -53,7 +55,7 @@ for (const file of JSON.parse(fs.readFileSync(JOB, "utf8")).files) {
   try {
     doc = await loadFile(file, {
       safe: "safe",
-      base_dir: process.cwd(),
+      base_dir: dirname(resolve(file)),
       sourcemap: true,
       attributes: { "allow-uri-read": null, "source-highlighter": null },
     });
@@ -143,8 +145,8 @@ pub struct Results {
 pub struct Document {
     /// The file, as a path from the repository root.
     pub file: String,
-    /// Every file it included, at any depth, as a path from the repository
-    /// root without its extension, as Asciidoctor records it.
+    /// Every file it included, at any depth, as a path from its own folder
+    /// without its extension, as Asciidoctor records it.
     pub includes: Vec<String>,
     /// Why it could not be loaded or converted, where it could not.
     pub failed: Option<String>,
@@ -234,7 +236,17 @@ pub fn findings(results: &Results, root: &Path) -> Vec<Finding> {
 /// then, in order, every one not included by a document checked before it.
 fn checked(documents: &[Document]) -> Vec<&Document> {
     let covers = |document: &Document| -> BTreeSet<String> {
-        let names: BTreeSet<&str> = document.includes.iter().map(String::as_str).collect();
+        // Asciidoctor records an include from the folder of the document it
+        // loaded, its base directory.
+        let folder = document
+            .file
+            .rfind('/')
+            .map(|slash| &document.file[..=slash]);
+        let names: BTreeSet<String> = document
+            .includes
+            .iter()
+            .map(|name| format!("{}{name}", folder.unwrap_or_default()))
+            .collect();
         documents
             .iter()
             .filter(|other| names.contains(without_extension(&other.file)))

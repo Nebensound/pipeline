@@ -311,8 +311,8 @@ unit through `nebensound-repo run asciidoc`, with Asciidoctor.js, the
 JavaScript build of Asciidoctor, the reference implementation of the format:
 
 - Every document that no other document includes is loaded in the safe mode
-  `safe`, with the repository root as the base directory, and converted to
-  HTML in memory; nothing is written. A document that another includes is
+  `safe`, with its own folder as the base directory, as Asciidoctor loads a
+  document it is called on, and converted to HTML in memory; nothing is written. A document that another includes is
   checked where it is included, with the attributes and the place it has
   there, since on its own it is often not a whole document. Where documents
   include each other and no document outside them includes any of them, the
@@ -324,12 +324,13 @@ JavaScript build of Asciidoctor, the reference implementation of the format:
   at the document where it names no file. A document Asciidoctor cannot load
   fails the check at that document. A path in a message is written from the
   root.
-- An include in a document is resolved from the root of the repository, the
-  base directory, also in a document that lies in a folder; an include in an
-  included file is resolved from that file's folder, as Asciidoctor resolves
-  it. A path that leads out of the repository is brought back inside it, with
-  a warning from Asciidoctor, and so is the path of an image the document
-  embeds. An include of an address reads nothing from the network and is a
+- An include is resolved as a build of the document resolves it: from the
+  folder of the file that holds it. Safe mode keeps every include inside the
+  folder of the document that is loaded, so an include that leaves that folder
+  is a finding, also when the file it names lies elsewhere in the repository,
+  and with it every path outside the repository: Asciidoctor brings the path
+  back inside the folder with a warning, and so it does with the path of an
+  image the document embeds. An include of an address reads nothing from the network and is a
   finding, and a document cannot allow it: `allow-uri-read` stays unset.
 - No extension is registered and no package is loaded on behalf of a
   document: the tool unsets `source-highlighter` in a way the document cannot

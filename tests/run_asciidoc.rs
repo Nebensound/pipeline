@@ -182,3 +182,42 @@ fn an_include_is_matched_by_the_path_without_its_extension() {
     ];
     assert!(found(documents).is_empty());
 }
+
+#[test]
+fn an_include_of_a_document_in_a_folder_is_read_from_that_folder() {
+    // Asciidoctor records what a document includes from the document's own
+    // folder, its base directory.
+    let documents = vec![
+        document(
+            "docs/guide.adoc",
+            &["tools", "parts/soil"],
+            vec![message(
+                "WARN",
+                "in the soil part",
+                Some(("docs/parts/soil.adoc", 2)),
+            )],
+        ),
+        document(
+            "docs/tools.adoc",
+            &[],
+            vec![message("WARN", "tools on their own", None)],
+        ),
+        document(
+            "docs/parts/soil.adoc",
+            &[],
+            vec![message("WARN", "soil on its own", None)],
+        ),
+        document(
+            "tools.adoc",
+            &[],
+            vec![message("WARN", "the root's tools", None)],
+        ),
+    ];
+    assert_eq!(
+        found(documents),
+        [
+            "docs/parts/soil.adoc:2: in the soil part",
+            "tools.adoc: the root's tools",
+        ]
+    );
+}

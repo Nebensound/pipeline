@@ -1,7 +1,6 @@
-# A document that includes a part from the root, as every include of a
-# document is resolved. The part opens with a section of the second level,
-# which is wrong on its own and right where it is included, so it is checked
-# only there.
+# A document that includes a part from a folder below its own. The part
+# opens with a section of the third level, which is wrong on its own and right
+# where it is included, so it is checked only there.
 [repo]
 audience = "public"
 pipeline = { check = ["asciidoc"] }
