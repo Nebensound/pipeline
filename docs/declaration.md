@@ -245,6 +245,11 @@ only once.
 | `path`   | path   | required | The file, or the folder whose files are taken out.                         |
 | `reason` | string | required | Why nobody looks there. It must say something: a blank reason is an error. |
 
+An `[[exclude]]` entry is one of the three forms of an
+[exception](#exceptions) and holds to their rules: an entry that takes out no
+file is the warning [`pointless-exclusion`](#pointless-exclusion), and every
+entry that takes out a file stands in the list of exceptions of phase 0.
+
 An exclusion takes the file out of phase 0 and out of its check alike: every
 check checks exactly the files `nebensound-repo files <check> <unit>`
 names, and those are the unit's files less what `[[exclude]]` takes out.
@@ -735,6 +740,84 @@ else of the file, so a declaration written for a newer pipeline says so instead
 of failing on a field this reader does not know. It is a failure to read the
 file, not a finding (see [When the file cannot be read](#when-the-file-cannot-be-read)).
 
+## Exceptions
+
+A check holds every place it covers to its rule. Where a rule does not hold, or
+does not apply, at one place, an exception says so. There are three forms, one
+for each kind of thing that is excepted, and they follow one model: the
+exception stands as near as it can to what it excepts, names exactly that, and
+gives its reason. A reader who knows one form understands the others.
+
+| What is excepted                                                                                | Form                                                                  | Where it stands                                                                   |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| A place in a file                                                                               | an allowance: `nebensound:allow(<rule>)` and the reason, in a comment | on the line or directly above it, as the check that takes it says                 |
+| A whole file                                                                                    | an [`[[exclude]]`](#exclude) entry with `path` and `reason`           | in `.nebensound/repo.toml`                                                        |
+| Something that is no file of the repository, such as an advisory or the licence of a dependency | an entry of the check's policy file, with `reason`                    | in that file: `rust-dependencies.toml` for the [Rust check](tool.md#dependencies) |
+
+**An allowance** names, in its parentheses, the rule the place departs from: the
+identifier of the organization's coding guidelines where the finding enforces
+one of their rules, and the tool's own name otherwise. Two exist:
+`nebensound:allow(todo)` for a [marker of an open task](#markers-of-open-tasks)
+that names no issue, and `nebensound:allow(R0017)` for an older name in an
+[example of an environment file](tool.md#the-example-of-an-environment-file).
+The tool reads every allowance with one reader
+([`src/exception.rs`](../src/exception.rs)), whichever check takes it: the
+directive counts where it stands as a word and is followed by white space or
+the end of the line, and its reason is the rest of the line, which has to hold
+a letter or a digit, so that the mark that closes a comment, such as `-->` or
+`*/`, is no reason. Which lines an allowance reaches is the check's to say.
+Where a linter has to understand the exception itself, the programming
+language's own form with a reason stands in for an allowance, such as
+`#[expect(clippy::todo, reason = "…")]` in Rust (see
+[the tool](tool.md#todo-unimplemented-and-dbg)); the language holds it to
+these rules as far as it can, and the list below does not show it.
+
+The three forms share these rules:
+
+- **Every exception gives its reason**: why the rule does not hold or does not
+  apply at this place. A program checks that the reason is there; whether it
+  is a good one is judged in review. An exception without one is an error: an
+  allowance without one is
+  [`allowance-without-reason`](#allowance-without-reason), an `[[exclude]]`
+  entry without one, or with a blank one, makes the declaration unreadable
+  (see [When the file cannot be read](#when-the-file-cannot-be-read)), and an
+  entry of `rust-dependencies.toml` without one fails the Rust check by name.
+- **An exception names no issue.** It is not unfinished work. A problem that is
+  put off is something else: it gets an issue, and a marker of an open task
+  that names it.
+- **An exception that excepts nothing is a finding**, so that dead exceptions
+  do not pile up: an allowance with nothing to allow is an error
+  ([`pointless-allowance`](#pointless-allowance), and the same error of the
+  check of the example of an environment file), an `[[exclude]]` entry that
+  takes out no file the warning
+  [`pointless-exclusion`](#pointless-exclusion), and an entry of
+  `rust-dependencies.toml` that no package needs a warning of the Rust check
+  on that file (see [the tool](tool.md#dependencies)).
+- **Phase 0 lists every exception that takes effect**, with its reason, in one
+  list: `Exceptions`, in its report between the tree and the findings, and so
+  in the log of `nebensound / Declare`. Each line names the file the exception
+  stands in, with its line where it has one, what it excepts and its reason:
+
+  ```text
+  Exceptions
+
+    .env.example:3: nebensound:allow(R0017) for the name "databaseUrl": an older client reads this name
+    .nebensound/repo.toml: [[exclude]] vendor/parser: a vendored copy, kept as upstream wrote it
+    rust-dependencies.toml: the advisory RUSTSEC-2021-0003 is ignored: the crate never calls insert_many
+    src/parse.rs:12: nebensound:allow(todo): the test holds the line the parser has to find
+  ```
+
+  An allowance takes effect when it gives a reason and allows something, and
+  its reason is shown up to the mark that closes its comment. An `[[exclude]]`
+  entry of the declaration takes effect when it takes out a file; the
+  exclusions of the defaults ([Excluded everywhere](register.md#excluded-everywhere))
+  are the organization's, not the repository's, and are not listed. The entries
+  of `rust-dependencies.toml` are listed when a unit runs the Rust check and
+  the file reads; whether cargo-deny met each of them only the Rust check
+  knows, and it warns about one it did not, as above.
+
+A check that needs an exception uses one of the three forms and adds none.
+
 ## Markers of open tasks
 
 No open task hides in a comment: `check` holds every `TODO` and `FIXME` in the
@@ -773,26 +856,23 @@ parentheses is free.
 **An allowance** lets a marker stay without an issue, such as in an example or
 in a test that shows one. It is `nebensound:allow(todo)` followed by white space
 and the reason, inside whatever comment the language of the file has, on the
-marker's line or on the line directly above it:
+marker's line or on the line directly above it, and it follows the rules of
+every [exception](#exceptions):
 
 ```rust
 // nebensound:allow(todo) the test holds the line the parser has to find
 let line = "// TODO: read the rest";
 ```
 
-- It counts where it stands as a word, like a marker, and is followed by white
-  space or the end of the line. Inside a string or a code span that it ends,
-  as in this paragraph, it is none.
-- Its reason is the rest of its line, and has to hold a letter or a digit, so
-  that the mark that closes a comment, such as `-->` or `*/`, is no reason. An
-  allowance without one is the error
+- Inside a string or a code span that it ends, as in this paragraph, it is
+  none.
+- An allowance without a reason is the error
   [`allowance-without-reason`](#allowance-without-reason); the markers it
   stands for stay, so that the one finding names what is missing.
 - It reaches its own line and the line directly below, no further: a blank line
   or another line between it and the marker breaks the tie. An allowance with no
   marker on its line or the line below is the error
-  [`pointless-allowance`](#pointless-allowance), so that dead allowances do not
-  pile up.
+  [`pointless-allowance`](#pointless-allowance).
 - It allows a single place, never a whole file. A file is taken out only by an
   `[[exclude]]` entry, with its reason, and then out of every check.
 
@@ -947,7 +1027,8 @@ Remove the entry.
 ### `pointless-exclusion`
 
 Warning. An `[[exclude]]` entry matches no file Git tracks, so its reason
-excuses nothing. Remove the entry, or correct its path.
+excuses nothing (see [Exceptions](#exceptions)). Remove the entry, or correct
+its path.
 
 ### `missing-schema`
 
@@ -1404,8 +1485,8 @@ own run, on an allowance `nebensound:allow(R0017)` without a reason (see
 
 Error. An allowance stands on no line with a marker and above none, so it lets
 nothing stay: the marker it was written for is gone, or a blank line or another
-line stands between them. Remove it, or move it onto the marker's line or the
-line directly above it.
+line stands between them (see [Exceptions](#exceptions)). Remove it, or move it
+onto the marker's line or the line directly above it.
 
 ### When the file cannot be read
 

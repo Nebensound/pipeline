@@ -3973,10 +3973,8 @@ fn the_examples_of_an_environment_file_are_read_by_the_tool() {
     let (code, text) = fixture.run(Check::Dotenv, &files, true);
     assert_eq!(code, 1, "{text}");
     has(&text, "3 environment file example(s) to check:");
-    has(
-        &text,
-        "Allowed in .env.example: the name \"old\" on line 2: an older client",
-    );
+    // Phase 0 lists the name an allowance lets pass; the check does not.
+    assert!(!text.contains("Allowed in"), "{text}");
     has(
         &text,
         "::error file=deploy/.env.sample,line=1,col=2::white space between the name and =, \

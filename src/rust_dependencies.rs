@@ -21,7 +21,20 @@ use serde::Deserialize;
 use serde_json::Value;
 use toml::{Table, Value as Toml};
 
-use crate::names::Reason;
+use crate::Analysis;
+use crate::exception::Exception;
+use crate::ignored::Read;
+use crate::linter_config;
+use crate::names::{ProgramName, Reason};
+use crate::path::RelativePath;
+use crate::register::Register;
+
+/// The program of the register that checks the dependencies, whose file of
+/// configuration holds a repository's exceptions.
+pub const PROGRAM: &str = "cargo-deny";
+
+/// The check that holds the dependencies of a Rust workspace to the policy.
+const CHECK: &str = "rust";
 
 /// The keys of cargo-deny's own configuration and of the policy, which a
 /// repository's exceptions cannot hold: each would change the policy.
@@ -348,31 +361,144 @@ impl Exceptions {
         }
     }
 
-    /// Each exception in words, with its reason, for the log.
+    /// Each exception, with its reason, as it stands in `file`, the file of
+    /// exceptions, for the list of phase 0.
     #[must_use]
-    pub fn named(&self) -> Vec<String> {
+    pub fn excepted(&self, file: &str) -> Vec<Exception> {
+        let exception = |what: String, reason: &Reason| Exception {
+            file: file.to_owned(),
+            line: None,
+            what,
+            reason: reason.as_str().to_owned(),
+        };
         let advisories = self.advisories.iter().map(|advisory| {
-            format!(
-                "the advisory {} is ignored: {}",
-                advisory.id, advisory.reason
+            exception(
+                format!("the advisory {} is ignored", advisory.id),
+                &advisory.reason,
             )
         });
         let licenses = self.licenses.iter().map(|license| {
-            format!(
-                "{} may stand under {} as well: {}",
-                license.package,
-                license.allow.join(", "),
-                license.reason
+            exception(
+                format!(
+                    "{} may stand under {} as well",
+                    license.package,
+                    license.allow.join(", ")
+                ),
+                &license.reason,
             )
         });
         let clarifications = self.clarifications.iter().map(|clarification| {
-            format!(
-                "{} is taken to stand under {}: {}",
-                clarification.package, clarification.expression, clarification.reason
+            exception(
+                format!(
+                    "{} is taken to stand under {}",
+                    clarification.package, clarification.expression
+                ),
+                &clarification.reason,
             )
         });
         advisories.chain(licenses).chain(clarifications).collect()
     }
+
+    /// The clarifications that name no package of the workspace's lockfile,
+    /// whose text is `lockfile`: each excepts nothing. A package is named as
+    /// cargo-deny reads it: `name` for every version, `name@version` for that
+    /// version alone, `name:requirement` for the versions the requirement of
+    /// Cargo matches. A lockfile that does not read, and a version or a
+    /// requirement that does not, are left to cargo-deny, which refuses them
+    /// itself.
+    #[cfg(feature = "program")]
+    #[must_use]
+    pub fn unmatched_clarifications(&self, lockfile: &str) -> Vec<&Clarification> {
+        let Ok(lock) = lockfile.parse::<Table>() else {
+            return Vec::new();
+        };
+        let packages: Vec<(&str, &str)> = lock
+            .get("package")
+            .and_then(Toml::as_array)
+            .map(|packages| {
+                packages
+                    .iter()
+                    .filter_map(|package| {
+                        Some((
+                            package.get("name")?.as_str()?,
+                            package.get("version")?.as_str()?,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.clarifications
+            .iter()
+            .filter(|clarification| {
+                !packages
+                    .iter()
+                    .any(|&(name, version)| names_package(&clarification.package, name, version))
+            })
+            .collect()
+    }
+}
+
+/// Whether `spec`, as cargo-deny reads the name of a package, names the
+/// package `name` at `version`. A version or a requirement that does not read
+/// names every version, so that no finding stands on what cargo-deny refuses.
+#[cfg(feature = "program")]
+fn names_package(spec: &str, name: &str, version: &str) -> bool {
+    let (wanted, requirement) = match spec.split_once('@') {
+        Some((wanted, exact)) => (wanted, format!("={exact}")),
+        None => match spec.split_once(':') {
+            Some((wanted, requirement)) => (wanted, requirement.to_owned()),
+            None => return spec == name,
+        },
+    };
+    if wanted != name {
+        return false;
+    }
+    match (
+        semver::VersionReq::parse(&requirement),
+        semver::Version::parse(version),
+    ) {
+        (Ok(requirement), Ok(version)) => requirement.matches(&version),
+        _ => true,
+    }
+}
+
+/// The file of exceptions among the files Git tracks: the one at the root of
+/// the repository that the register names for [`PROGRAM`].
+#[must_use]
+pub fn exceptions_file<'a>(
+    tracked: &[&'a RelativePath],
+    register: &Register,
+) -> Option<&'a RelativePath> {
+    let (name, program) = ProgramName::new(PROGRAM)
+        .ok()
+        .and_then(|name| register.program.get_key_value(&name))?;
+    linter_config::locate(tracked, &|_| true, name, program).file
+}
+
+/// The exceptions of the repository's file of exceptions, for the list of
+/// phase 0: none when no unit runs the Rust check, which alone reads the file,
+/// and none when the file does not read, which the Rust check reports.
+#[must_use]
+pub fn excepted(analysis: &Analysis, register: &Register, read: &Read<'_>) -> Vec<Exception> {
+    let checked = analysis.units.iter().any(|unit| {
+        unit.pipeline
+            .checks
+            .iter()
+            .any(|check| check.as_str() == CHECK)
+    });
+    if !checked {
+        return Vec::new();
+    }
+    let files = analysis.tree.files();
+    let tracked: Vec<&RelativePath> = files.iter().map(|(node, _)| &node.path).collect();
+    let Some(file) = exceptions_file(&tracked, register) else {
+        return Vec::new();
+    };
+    read(file)
+        .ok()
+        .and_then(|text| Exceptions::read(&text).ok())
+        .map(|exceptions| exceptions.excepted(&file.to_string()))
+        .unwrap_or_default()
 }
 
 /// A string as a value of TOML.
@@ -498,6 +624,10 @@ pub enum Reported {
     Error(String),
     /// A finding that fails nothing.
     Warning(String),
+    /// An exception of the repository's file of exceptions that excepts
+    /// nothing: a finding on that file that fails nothing, as cargo-deny
+    /// makes it.
+    Pointless(String),
     /// Text for the log.
     Text(String),
 }
@@ -507,7 +637,9 @@ pub enum Reported {
 /// `registries` the ones the policy allows. A diagnostic that is an error or
 /// a warning is a finding that names the package and its version; any other
 /// line is text: a note or a help, a line of its log, and a line that is no
-/// JSON, as it stands.
+/// JSON, as it stands. An exception that excepts nothing, an advisory
+/// ignored that no package carries or an exception to a licence that no
+/// package needs, is [`Reported::Pointless`], with the way out.
 #[must_use]
 pub fn reported(line: &str, file: &str, registries: &[String]) -> Reported {
     let Ok(object) = serde_json::from_str::<Value>(line) else {
@@ -543,6 +675,20 @@ pub fn reported(line: &str, file: &str, registries: &[String]) -> Reported {
         })
         .unwrap_or_default();
     let first_span = fields["labels"][0]["span"].as_str().unwrap_or_default();
+    let pointless = match code {
+        "advisory-not-detected" => Some(format!(
+            "the advisory {first_span} is ignored, and no package carries it, so the exception \
+             excepts nothing: remove it from `{file}`"
+        )),
+        "license-exception-not-encountered" => Some(format!(
+            "the exception for the licence of {first_span} excepts nothing: no package it names \
+             stands under a licence that only the exception allows. Remove it from `{file}`"
+        )),
+        _ => None,
+    };
+    if let Some(text) = pointless {
+        return Reported::Pointless(text);
+    }
     let text = match code {
         "vulnerability" | "unmaintained" | "unsound" | "notice" => format!(
             "{package}: the advisory {}, {message} ({code}): raise or replace the package, or \

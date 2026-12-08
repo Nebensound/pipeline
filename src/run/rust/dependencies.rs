@@ -34,11 +34,10 @@ use crate::linter_config;
 use crate::names::ProgramName;
 use crate::path::RelativePath;
 use crate::run::Session;
-use crate::rust_dependencies::{Exceptions, Reported, configuration, reported};
+use crate::rust_dependencies::{
+    Exceptions, PROGRAM, Reported, configuration, exceptions_file, reported,
+};
 use crate::setup::find;
-
-/// The program the step runs.
-const PROGRAM: &str = "cargo-deny";
 
 /// Holds the dependencies of the workspace in `dir` to the policy, with the
 /// members of `locals` that are out left out: whether they hold.
@@ -76,13 +75,14 @@ pub(super) fn dependencies(
         found += 1;
     }
     let tracked: Vec<&RelativePath> = session.context.packages.tracked.iter().collect();
-    let file = linter_config::locate(&tracked, &|_| true, name, program)
-        .file
-        .map(ToString::to_string);
+    let file = exceptions_file(&tracked, register).map(ToString::to_string);
     let exceptions = match &file {
         None => Exceptions::default(),
         Some(file) => exceptions(session, file, &mut found),
     };
+    if let Some(file) = &file {
+        unmatched(session, &exceptions, file, &lockfile);
+    }
     if found > 0 {
         session.log.line(&format!(
             "cargo-deny is not started: {found} finding(s) above come first."
@@ -152,9 +152,9 @@ fn outside(session: &mut Session<'_, '_, '_>, locals: &[Local], lockfile: &str) 
     found
 }
 
-/// The repository's exceptions, read from `file`, each named in the log; or
-/// none, with every reason the file does not read a finding on it, counted in
-/// `found`.
+/// The repository's exceptions, read from `file`; or none, with every reason
+/// the file does not read a finding on it, counted in `found`. Phase 0 lists
+/// them with the other exceptions ([`crate::rust_dependencies::excepted`]).
 fn exceptions(session: &mut Session<'_, '_, '_>, file: &str, found: &mut usize) -> Exceptions {
     let read = session
         .context
@@ -164,12 +164,7 @@ fn exceptions(session: &mut Session<'_, '_, '_>, file: &str, found: &mut usize) 
         .map_err(|error| vec![format!("cannot be read: {error}")])
         .and_then(|text| Exceptions::read(&text));
     match read {
-        Ok(exceptions) => {
-            for named in exceptions.named() {
-                session.log.line(&format!("Excepted in {file}: {named}"));
-            }
-            exceptions
-        }
+        Ok(exceptions) => exceptions,
         Err(reasons) => {
             for reason in &reasons {
                 session.log.error(Some(file), None, reason);
@@ -177,6 +172,33 @@ fn exceptions(session: &mut Session<'_, '_, '_>, file: &str, found: &mut usize) 
             *found += reasons.len();
             Exceptions::default()
         }
+    }
+}
+
+/// Every clarification of `exceptions` that names no package of the
+/// workspace's `lockfile`, as a warning on `file`, the file of exceptions:
+/// it excepts nothing. cargo-deny says so of an advisory ignored and of an
+/// exception to a licence, and not of a clarification. A lockfile that
+/// cannot be read is left to cargo-deny, which refuses to run without it.
+fn unmatched(
+    session: &mut Session<'_, '_, '_>,
+    exceptions: &Exceptions,
+    file: &str,
+    lockfile: &str,
+) {
+    let Ok(text) = session.context.packages.repository.read(lockfile) else {
+        return;
+    };
+    for clarification in exceptions.unmatched_clarifications(&text) {
+        session.log.warning(
+            Some(file),
+            None,
+            &format!(
+                "the clarification of the licence of {} excepts nothing: no package of \
+                 `{lockfile}` is {}. Remove it from `{file}`",
+                clarification.package, clarification.package
+            ),
+        );
     }
 }
 
@@ -234,6 +256,7 @@ fn deny(
                 errors += 1;
             }
             Reported::Warning(text) => session.log.warning(Some(lockfile), None, &text),
+            Reported::Pointless(text) => session.log.warning(Some(file), None, &text),
             Reported::Text(text) => session.log.line(&text),
         }
     }

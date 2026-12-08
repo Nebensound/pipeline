@@ -56,7 +56,9 @@ it start from. It writes nothing and tags nothing. It is one call,
    is given the visibility GitHub shows for the repository, taken from the event
    or, where the event does not carry it, from the API, and holds the declared
    audience against it (see [Audience](declaration.md#audience)). It prints the
-   resolved configuration, the annotated tree, the findings, each as an
+   resolved configuration, the annotated tree, every exception that takes
+   effect with its reason, in one list (see
+   [Exceptions](declaration.md#exceptions)), the findings, each as an
    annotation of the run, and a summary line.
    [The reference of the declaration](declaration.md) describes every field and
    every finding.

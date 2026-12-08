@@ -161,7 +161,7 @@ fn suppressions_are_used(resolution: &Resolution, findings: &mut Vec<Finding>) {
 
 fn exclusions_are_used(declaration: &Declaration, tree: &Tree, findings: &mut Vec<Finding>) {
     for entry in &declaration.exclude {
-        if !tree.files().any(|file| entry.path.matches(file)) {
+        if !crate::exception::takes_out(entry, tree.files()) {
             findings.push(Finding::warning(
                 Rule::PointlessExclusion,
                 format!(
