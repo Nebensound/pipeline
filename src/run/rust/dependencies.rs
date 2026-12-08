@@ -35,7 +35,7 @@ use crate::names::ProgramName;
 use crate::path::RelativePath;
 use crate::run::Session;
 use crate::rust_dependencies::{
-    Exceptions, PROGRAM, Reported, configuration, exceptions_file, reported,
+    Exceptions, PROGRAM, Reported, configuration, exceptions_file, reported, unless_needed,
 };
 use crate::setup::find;
 
@@ -81,7 +81,7 @@ pub(super) fn dependencies(
         Some(file) => exceptions(session, file, &mut found),
     };
     if let Some(file) = &file {
-        unmatched(session, &exceptions, file, &lockfile);
+        unmatched(session, &exceptions, (file, &unit), &lockfile);
     }
     if found > 0 {
         session.log.line(&format!(
@@ -176,14 +176,16 @@ fn exceptions(session: &mut Session<'_, '_, '_>, file: &str, found: &mut usize) 
 }
 
 /// Every clarification of `exceptions` that names no package of the
-/// workspace's `lockfile`, as a warning on `file`, the file of exceptions:
-/// it excepts nothing. cargo-deny says so of an advisory ignored and of an
-/// exception to a licence, and not of a clarification. A lockfile that
-/// cannot be read is left to cargo-deny, which refuses to run without it.
+/// workspace's `lockfile`, as a warning on `file`, the file of exceptions,
+/// that names `unit`: it excepts nothing for this unit, and another unit that
+/// runs the Rust check may need it. cargo-deny says so of an advisory ignored
+/// and of an exception to a licence, and not of a clarification. A lockfile
+/// that cannot be read is left to cargo-deny, which refuses to run without
+/// it.
 fn unmatched(
     session: &mut Session<'_, '_, '_>,
     exceptions: &Exceptions,
-    file: &str,
+    (file, unit): (&str, &str),
     lockfile: &str,
 ) {
     let Ok(text) = session.context.packages.repository.read(lockfile) else {
@@ -194,9 +196,11 @@ fn unmatched(
             Some(file),
             None,
             &format!(
-                "the clarification of the licence of {} excepts nothing: no package of \
-                 `{lockfile}` is {}. Remove it from `{file}`",
-                clarification.package, clarification.package
+                "the clarification of the licence of {} excepts nothing for the unit at `{unit}`: \
+                 no package of `{lockfile}` is {}. {}",
+                clarification.package,
+                clarification.package,
+                unless_needed(file)
             ),
         );
     }
@@ -250,7 +254,7 @@ fn deny(
     session.log.lines(&String::from_utf8_lossy(&output.stdout));
     let mut errors = 0_usize;
     for line in String::from_utf8_lossy(&output.stderr).lines() {
-        match reported(line, file, &policy.registries) {
+        match reported(line, file, &unit, &policy.registries) {
             Reported::Error(text) => {
                 session.log.error(Some(lockfile), None, &text);
                 errors += 1;

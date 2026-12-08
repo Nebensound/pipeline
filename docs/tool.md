@@ -1524,11 +1524,14 @@ among the exceptions. An exception without a reason, a key that would change
 the policy (such as `licenses`, `sources` or `advisories`, cargo-deny's own
 tables), and a key it does not know fail the step by name. A yanked version
 cannot be excepted, and neither can a source. An exception that excepts nothing
-is a warning on `rust-dependencies.toml`: an advisory ignored that no package
-carries and an exception to a licence that no package needs, as cargo-deny
-reports them, and a clarification of a package that the workspace's
-`Cargo.lock` does not hold, which the tool finds itself, reading the package
-as cargo-deny does (`name`, `name@version`, `name:requirement`).
+for the unit the check runs at is a warning on `rust-dependencies.toml` that
+names the unit: an advisory ignored that no package of the unit carries and an
+exception to a licence that no package of it needs, as cargo-deny reports them,
+and a clarification of a package that the unit's `Cargo.lock` does not hold,
+which the tool finds itself, reading the package as cargo-deny does (`name`,
+`name@version`, `name:requirement`). The file serves every unit that runs the
+Rust check, and the job of one unit knows only its own, so the warning says to
+remove the entry if no other unit that runs the Rust check needs it.
 
 cargo-deny reads its configuration and its exceptions to licences by itself
 from `deny.toml`, `.deny.toml`, `.cargo/deny.toml` and `.config/deny.toml`, and

@@ -213,7 +213,7 @@ fn diagnostic(severity: &str, code: &str, name: &str, extra: &str) -> String {
 #[test]
 fn each_finding_names_the_package_and_the_way_out() {
     let registries = policy().registries;
-    let read = |line: &str| reported(line, "rust-dependencies.toml", &registries);
+    let read = |line: &str| reported(line, "rust-dependencies.toml", ".", &registries);
     let advisory = r#","advisory":{"id":"RUSTSEC-2021-0003"}"#;
     assert_eq!(
         read(&diagnostic("error", "vulnerability", "smallvec", advisory)),
@@ -284,15 +284,19 @@ fn each_finding_names_the_package_and_the_way_out() {
 
 #[test]
 fn an_exception_that_excepts_nothing_is_a_finding_on_the_file_of_exceptions() {
-    let read = |line: &str| reported(line, "rust-dependencies.toml", &[]);
+    // The file serves every unit that runs the Rust check, and the job of one
+    // unit knows only its own: the finding names the unit and removes the
+    // entry only where no other unit needs it.
+    let read = |line: &str| reported(line, "rust-dependencies.toml", "tools", &[]);
     // As cargo-deny 0.21 prints them, for the configuration the tool wrote.
     assert_eq!(
         read(
             r#"{"fields":{"code":"advisory-not-detected","graphs":[],"labels":[{"column":19,"line":4,"message":"no crate matched advisory criteria","span":"RUSTSEC-2021-0003"},{"column":49,"line":4,"message":"ignore reason","span":"x"}],"message":"advisory was not encountered","severity":"warning"},"type":"diagnostic"}"#
         ),
         Reported::Pointless(
-            "the advisory RUSTSEC-2021-0003 is ignored, and no package carries it, so the \
-             exception excepts nothing: remove it from `rust-dependencies.toml`"
+            "the advisory RUSTSEC-2021-0003 is ignored, and no package of the unit at `tools` \
+             carries it, so the exception excepts nothing there. Remove it from \
+             `rust-dependencies.toml` if no other unit that runs the Rust check needs it"
                 .to_owned()
         )
     );
@@ -301,9 +305,10 @@ fn an_exception_that_excepts_nothing_is_a_finding_on_the_file_of_exceptions() {
             r#"{"fields":{"code":"license-exception-not-encountered","graphs":[],"labels":[{"column":79,"line":11,"message":"unmatched license exception","span":"smallvec"}],"message":"license exception was not encountered","severity":"warning"},"type":"diagnostic"}"#
         ),
         Reported::Pointless(
-            "the exception for the licence of smallvec excepts nothing: no package it names \
-             stands under a licence that only the exception allows. Remove it from \
-             `rust-dependencies.toml`"
+            "the exception for the licence of smallvec excepts nothing for the unit at `tools`: \
+             no package it names there stands under a licence that only the exception allows. \
+             Remove it from `rust-dependencies.toml` if no other unit that runs the Rust check \
+             needs it"
                 .to_owned()
         )
     );
@@ -394,7 +399,7 @@ reason     = "a name the lockfile does not hold"
 
 #[test]
 fn what_is_no_finding_is_text() {
-    let read = |line: &str| reported(line, "rust-dependencies.toml", &[]);
+    let read = |line: &str| reported(line, "rust-dependencies.toml", ".", &[]);
     assert_eq!(read("not json"), Reported::Text("not json".to_owned()));
     assert_eq!(
         read(r#"{"type":"log","fields":{"level":"ERROR","message":"failed to fetch\n"}}"#),

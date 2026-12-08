@@ -791,8 +791,10 @@ The three forms share these rules:
   check of the example of an environment file), an `[[exclude]]` entry that
   takes out no file the warning
   [`pointless-exclusion`](#pointless-exclusion), and an entry of
-  `rust-dependencies.toml` that no package needs a warning of the Rust check
-  on that file (see [the tool](tool.md#dependencies)).
+  `rust-dependencies.toml` that no package of a unit needs a warning of the
+  Rust check of that unit on that file, which names the unit, since another
+  unit that runs the Rust check may need the entry (see
+  [the tool](tool.md#dependencies)).
 - **Phase 0 lists every exception that takes effect**, with its reason, in one
   list: `Exceptions`, in its report between the tree and the findings, and so
   in the log of `nebensound / Declare`. Each line names the file the exception
@@ -813,8 +815,8 @@ The three forms share these rules:
   exclusions of the defaults ([Excluded everywhere](register.md#excluded-everywhere))
   are the organization's, not the repository's, and are not listed. The entries
   of `rust-dependencies.toml` are listed when a unit runs the Rust check and
-  the file reads; whether cargo-deny met each of them only the Rust check
-  knows, and it warns about one it did not, as above.
+  the file reads; whether cargo-deny met each of them only the Rust check of
+  each unit knows, and it warns about one it did not meet there, as above.
 
 A check that needs an exception uses one of the three forms and adds none.
 

@@ -617,6 +617,15 @@ pub fn configuration(policy: &Policy, exceptions: &Exceptions) -> String {
     configuration.to_string()
 }
 
+/// The way out of an exception of `file`, the file of exceptions, that
+/// excepts nothing for one unit. The file holds the exceptions of every unit
+/// that runs the Rust check, and the job of one unit knows only its own, so
+/// the entry goes only where no other unit needs it.
+#[must_use]
+pub fn unless_needed(file: &str) -> String {
+    format!("Remove it from `{file}` if no other unit that runs the Rust check needs it")
+}
+
 /// One line cargo-deny printed, as the check reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reported {
@@ -637,11 +646,12 @@ pub enum Reported {
 /// `registries` the ones the policy allows. A diagnostic that is an error or
 /// a warning is a finding that names the package and its version; any other
 /// line is text: a note or a help, a line of its log, and a line that is no
-/// JSON, as it stands. An exception that excepts nothing, an advisory
-/// ignored that no package carries or an exception to a licence that no
-/// package needs, is [`Reported::Pointless`], with the way out.
+/// JSON, as it stands. An exception that excepts nothing for the workspace
+/// of `unit`, an advisory ignored that no package of it carries or an
+/// exception to a licence that no package of it needs, is
+/// [`Reported::Pointless`], with the way out ([`unless_needed`]).
 #[must_use]
-pub fn reported(line: &str, file: &str, registries: &[String]) -> Reported {
+pub fn reported(line: &str, file: &str, unit: &str, registries: &[String]) -> Reported {
     let Ok(object) = serde_json::from_str::<Value>(line) else {
         return Reported::Text(line.to_owned());
     };
@@ -677,12 +687,15 @@ pub fn reported(line: &str, file: &str, registries: &[String]) -> Reported {
     let first_span = fields["labels"][0]["span"].as_str().unwrap_or_default();
     let pointless = match code {
         "advisory-not-detected" => Some(format!(
-            "the advisory {first_span} is ignored, and no package carries it, so the exception \
-             excepts nothing: remove it from `{file}`"
+            "the advisory {first_span} is ignored, and no package of the unit at `{unit}` carries \
+             it, so the exception excepts nothing there. {}",
+            unless_needed(file)
         )),
         "license-exception-not-encountered" => Some(format!(
-            "the exception for the licence of {first_span} excepts nothing: no package it names \
-             stands under a licence that only the exception allows. Remove it from `{file}`"
+            "the exception for the licence of {first_span} excepts nothing for the unit at \
+             `{unit}`: no package it names there stands under a licence that only the exception \
+             allows. {}",
+            unless_needed(file)
         )),
         _ => None,
     };

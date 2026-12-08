@@ -1814,15 +1814,32 @@ fn the_exceptions_are_read_and_handed_over_and_one_that_excepts_nothing_is_named
     has(
         &text,
         "::warning file=rust-dependencies.toml::the advisory RUSTSEC-2021-0003 is ignored, and no \
-         package carries it, so the exception excepts nothing: remove it from \
-         `rust-dependencies.toml`",
+         package of the unit at `.` carries it, so the exception excepts nothing there. Remove \
+         it from `rust-dependencies.toml` if no other unit that runs the Rust check needs it",
     );
     has(
         &text,
         "::warning file=rust-dependencies.toml::the clarification of the licence of gone excepts \
-         nothing: no package of `Cargo.lock` is gone. Remove it from `rust-dependencies.toml`",
+         nothing for the unit at `.`: no package of `Cargo.lock` is gone. Remove it from \
+         `rust-dependencies.toml` if no other unit that runs the Rust check needs it",
     );
     assert_eq!(text.matches("the clarification of").count(), 1, "{text}");
+
+    // Two units share the file: the clarification of demo, which the lockfile
+    // of the repository holds, excepts nothing for a unit whose lockfile does
+    // not, and the warning names that unit alone.
+    fixture.file(
+        "inner/Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"inner\"\nversion = \"0.0.0\"\n",
+    );
+    let (_, text) = fixture.run_in("inner");
+    has(
+        &text,
+        "::warning file=rust-dependencies.toml::the clarification of the licence of demo excepts \
+         nothing for the unit at `inner`: no package of `inner/Cargo.lock` is demo. Remove it \
+         from `rust-dependencies.toml` if no other unit that runs the Rust check needs it",
+    );
+    assert!(!text.contains("the unit at `.`"), "{text}");
 
     // Without a lockfile no clarification is judged: cargo-deny refuses to
     // run without one.
