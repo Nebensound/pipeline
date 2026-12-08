@@ -92,6 +92,39 @@ fn an_empty_marker_keeps_its_folder_without_an_exclusion() {
 }
 
 #[test]
+fn the_project_file_of_adoc_studio_is_left_to_the_editor() {
+    let dir = repository(&[
+        (".nebensound/repo.toml", QUIET),
+        ("README.md", REFERRING),
+        ("LICENSE", "All rights reserved.\n"),
+        ("AGENTS.md", REFERRING),
+        (".github/CODEOWNERS", "* @example\n"),
+        (".github/dependabot.yml", DEPENDABOT),
+        (".gitignore", "/target\n"),
+        (".editorconfig", "root = true\n"),
+        (
+            "Project Plan.ads/Project Plan.adocproject",
+            "{\n  \"documents\" : []\n}\n",
+        ),
+    ]);
+    let (text, code) = call(&["nebensound-repo", "-C", root(&dir), "check"]);
+
+    assert_eq!(code, 0, "{text}");
+    // The tree lists the file under its folder, with the pattern that takes it
+    // out and the reason.
+    assert!(text.contains("Project Plan.ads/\n"), "{text}");
+    assert!(text.contains("Project Plan.adocproject  ",), "{text}");
+    assert!(
+        text.contains(
+            "– *.adocproject: project file of the editor adoc Studio; \
+             written by the editor on every save"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("Findings\n\n  none"), "{text}");
+}
+
+#[test]
 fn without_a_declaration_it_says_which_file_is_missing() {
     let dir = repository(&[("README.md", "# x\n")]);
     let (text, code) = call(&["nebensound-repo", "-C", root(&dir)]);
