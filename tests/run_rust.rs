@@ -1778,21 +1778,27 @@ fn each_finding_of_cargo_deny_is_one_of_the_tool_on_the_lockfile() {
 }
 
 #[test]
-fn the_exceptions_are_read_named_and_handed_over() {
+fn the_exceptions_are_read_and_handed_over_and_one_that_excepts_nothing_is_named() {
     let mut fixture = Fixture::new();
     fixture.tracked.push("rust-dependencies.toml");
     fixture.file(
         "rust-dependencies.toml",
-        "[[advisory]]\nid = \"RUSTSEC-2021-0003\"\nreason = \"never called\"\n",
+        "[[advisory]]\nid = \"RUSTSEC-2021-0003\"\nreason = \"never called\"\n\n[[clarify]]\n\
+         package = \"demo\"\nexpression = \"MIT\"\nfiles = []\nreason = \"in the lockfile\"\n\n\
+         [[clarify]]\npackage = \"gone\"\nexpression = \"MIT\"\nfiles = []\nreason = \"gone\"\n",
     );
-    fixture.mark("deny", &finding("error", "rejected", "option-ext"));
+    let not_detected = r#"{"type":"diagnostic","fields":{"severity":"warning","code":"advisory-not-detected","message":"advisory was not encountered","graphs":[],"labels":[{"message":"no crate matched advisory criteria","span":"RUSTSEC-2021-0003"}]}}"#;
+    fixture.mark(
+        "deny",
+        &format!(
+            "{}\n{not_detected}\n",
+            finding("error", "rejected", "option-ext")
+        ),
+    );
     let (code, text) = fixture.run();
     assert_eq!(code, 1, "{text}");
-    has(
-        &text,
-        "Excepted in rust-dependencies.toml: the advisory RUSTSEC-2021-0003 is ignored: never \
-         called",
-    );
+    // Phase 0 lists the exceptions; the step does not list them again.
+    assert!(!text.contains("Excepted in"), "{text}");
     let handed = fs::read_to_string(fixture.base.path().join("handed.toml")).unwrap();
     assert!(handed.contains("id = \"RUSTSEC-2021-0003\""), "{handed}");
     // The way out names the file the repository writes.
@@ -1802,6 +1808,44 @@ fn the_exceptions_are_read_named_and_handed_over() {
          allow: raise or replace the package, or except its licence in `rust-dependencies.toml` \
          with a reason",
     );
+    // An exception that excepts nothing is a warning on the file of
+    // exceptions: what cargo-deny reports, and a clarification of a package
+    // the lockfile does not hold.
+    has(
+        &text,
+        "::warning file=rust-dependencies.toml::the advisory RUSTSEC-2021-0003 is ignored, and no \
+         package of the unit at `.` carries it, so the exception excepts nothing there. Remove \
+         it from `rust-dependencies.toml` if no other unit that runs the Rust check needs it",
+    );
+    has(
+        &text,
+        "::warning file=rust-dependencies.toml::the clarification of the licence of gone excepts \
+         nothing for the unit at `.`: no package of `Cargo.lock` is gone. Remove it from \
+         `rust-dependencies.toml` if no other unit that runs the Rust check needs it",
+    );
+    assert_eq!(text.matches("the clarification of").count(), 1, "{text}");
+
+    // Two units share the file: the clarification of demo, which the lockfile
+    // of the repository holds, excepts nothing for a unit whose lockfile does
+    // not, and the warning names that unit alone.
+    fixture.file(
+        "inner/Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"inner\"\nversion = \"0.0.0\"\n",
+    );
+    let (_, text) = fixture.run_in("inner");
+    has(
+        &text,
+        "::warning file=rust-dependencies.toml::the clarification of the licence of demo excepts \
+         nothing for the unit at `inner`: no package of `inner/Cargo.lock` is demo. Remove it \
+         from `rust-dependencies.toml` if no other unit that runs the Rust check needs it",
+    );
+    assert!(!text.contains("the unit at `.`"), "{text}");
+
+    // Without a lockfile no clarification is judged: cargo-deny refuses to
+    // run without one.
+    fs::remove_file(fixture.root().join("Cargo.lock")).unwrap();
+    let (_, text) = fixture.run();
+    assert!(!text.contains("the clarification of"), "{text}");
 }
 
 #[test]

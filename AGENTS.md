@@ -60,6 +60,9 @@ the issue that changes it, or says that none exists yet.
   says on which side a check is (`kind`). A check or a build added to the
   register and the tool changes no workflow file. A publish target is carried
   out by the tool's release stage, in the job `Publish`.
+- A check that needs an exception uses one of the three forms of
+  [the exceptions](docs/declaration.md#exceptions), a place in a file, a whole
+  file or an entry of its policy file, each with its reason, and adds none.
 - A check, a build, a version writer or a publish target that does not exist
   yet fails by name instead of being left out. A missing one reports nothing
   and leaves a pull request without a signal.

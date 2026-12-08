@@ -4,8 +4,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use nebensound_repo::Central;
+use nebensound_repo::path::RelativePath;
+use nebensound_repo::register::Register;
 use nebensound_repo::rust_dependencies::{
-    Exceptions, Policy, Reported, Severity, configuration, reported,
+    self, Exceptions, Policy, Reported, Severity, configuration, exceptions_file, reported,
 };
 
 fn policy() -> Policy {
@@ -88,13 +90,20 @@ reason     = "its licence file holds three texts"
 "#,
     )
     .expect("read");
+    let listed: Vec<String> = exceptions
+        .excepted("rust-dependencies.toml")
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     assert_eq!(
-        exceptions.named(),
+        listed,
         [
-            "the advisory RUSTSEC-2021-0003 is ignored: insert_many is never called",
-            "option-ext@0.2.0 may stand under MPL-2.0 as well: used unchanged, as a library",
-            "ring is taken to stand under MIT AND ISC AND OpenSSL: its licence file holds three \
-             texts",
+            "rust-dependencies.toml: the advisory RUSTSEC-2021-0003 is ignored: insert_many is \
+             never called",
+            "rust-dependencies.toml: option-ext@0.2.0 may stand under MPL-2.0 as well: used \
+             unchanged, as a library",
+            "rust-dependencies.toml: ring is taken to stand under MIT AND ISC AND OpenSSL: its \
+             licence file holds three texts",
         ]
     );
     assert_eq!(Exceptions::read("").unwrap(), Exceptions::default());
@@ -204,7 +213,7 @@ fn diagnostic(severity: &str, code: &str, name: &str, extra: &str) -> String {
 #[test]
 fn each_finding_names_the_package_and_the_way_out() {
     let registries = policy().registries;
-    let read = |line: &str| reported(line, "rust-dependencies.toml", &registries);
+    let read = |line: &str| reported(line, "rust-dependencies.toml", ".", &registries);
     let advisory = r#","advisory":{"id":"RUSTSEC-2021-0003"}"#;
     assert_eq!(
         read(&diagnostic("error", "vulnerability", "smallvec", advisory)),
@@ -262,25 +271,135 @@ fn each_finding_names_the_package_and_the_way_out() {
         )
     );
     assert_eq!(
-        read(&diagnostic(
-            "note",
-            "license-exception-not-encountered",
-            "y",
-            ""
-        )),
-        Reported::Text("y 1.0.0: what it says (license-exception-not-encountered)".to_owned())
+        read(&diagnostic("note", "license-not-encountered", "y", "")),
+        Reported::Text("y 1.0.0: what it says (license-not-encountered)".to_owned())
     );
     assert_eq!(
         read(
-            r#"{"type":"diagnostic","fields":{"severity":"warning","code":"advisory-not-detected","message":"never seen"}}"#
+            r#"{"type":"diagnostic","fields":{"severity":"warning","code":"duplicate","message":"twice"}}"#
         ),
-        Reported::Warning("never seen (advisory-not-detected)".to_owned())
+        Reported::Warning("twice (duplicate)".to_owned())
+    );
+}
+
+#[test]
+fn an_exception_that_excepts_nothing_is_a_finding_on_the_file_of_exceptions() {
+    // The file serves every unit that runs the Rust check, and the job of one
+    // unit knows only its own: the finding names the unit and removes the
+    // entry only where no other unit needs it.
+    let read = |line: &str| reported(line, "rust-dependencies.toml", "tools", &[]);
+    // As cargo-deny 0.21 prints them, for the configuration the tool wrote.
+    assert_eq!(
+        read(
+            r#"{"fields":{"code":"advisory-not-detected","graphs":[],"labels":[{"column":19,"line":4,"message":"no crate matched advisory criteria","span":"RUSTSEC-2021-0003"},{"column":49,"line":4,"message":"ignore reason","span":"x"}],"message":"advisory was not encountered","severity":"warning"},"type":"diagnostic"}"#
+        ),
+        Reported::Pointless(
+            "the advisory RUSTSEC-2021-0003 is ignored, and no package of the unit at `tools` \
+             carries it, so the exception excepts nothing there. Remove it from \
+             `rust-dependencies.toml` if no other unit that runs the Rust check needs it"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        read(
+            r#"{"fields":{"code":"license-exception-not-encountered","graphs":[],"labels":[{"column":79,"line":11,"message":"unmatched license exception","span":"smallvec"}],"message":"license exception was not encountered","severity":"warning"},"type":"diagnostic"}"#
+        ),
+        Reported::Pointless(
+            "the exception for the licence of smallvec excepts nothing for the unit at `tools`: \
+             no package it names there stands under a licence that only the exception allows. \
+             Remove it from `rust-dependencies.toml` if no other unit that runs the Rust check \
+             needs it"
+                .to_owned()
+        )
+    );
+}
+
+// Versions and requirements are read with the program's reader of them.
+#[cfg(feature = "program")]
+#[test]
+fn a_clarification_that_names_no_package_of_the_lockfile_excepts_nothing() {
+    let exceptions = Exceptions::read(
+        r#"
+[[clarify]]
+package    = "ring"
+expression = "MIT"
+files      = []
+reason     = "every version"
+
+[[clarify]]
+package    = "ring@0.17.8"
+expression = "MIT"
+files      = []
+reason     = "this version"
+
+[[clarify]]
+package    = "ring@0.16.0"
+expression = "MIT"
+files      = []
+reason     = "a version the lockfile does not hold"
+
+[[clarify]]
+package    = "ring:^0.17"
+expression = "MIT"
+files      = []
+reason     = "a requirement"
+
+[[clarify]]
+package    = "ring:^0.18"
+expression = "MIT"
+files      = []
+reason     = "a requirement the lockfile does not meet"
+
+[[clarify]]
+package    = "other"
+expression = "MIT"
+files      = []
+reason     = "a name the lockfile holds with a version that does not read"
+
+[[clarify]]
+package    = "ring@x"
+expression = "MIT"
+files      = []
+reason     = "a version that does not read is left to cargo-deny"
+
+[[clarify]]
+package    = "other@1.0.0"
+expression = "MIT"
+files      = []
+reason     = "a version in the lockfile that does not read is left to cargo-deny"
+
+[[clarify]]
+package    = "absent"
+expression = "MIT"
+files      = []
+reason     = "a name the lockfile does not hold"
+"#,
+    )
+    .expect("read");
+    let lockfile = "version = 4\n\n[[package]]\nname = \"ring\"\nversion = \"0.17.8\"\n\n\
+                    [[package]]\nname = \"broken\"\n\n[[package]]\nversion = \"1.0.0\"\n\n\
+                    [[package]]\nname = 1\nversion = \"1.0.0\"\n\n[[package]]\nname = \"other\"\n\
+                    version = 1\n\n[[package]]\nname = \"other\"\nversion = \"x\"\n";
+    let unmatched: Vec<&str> = exceptions
+        .unmatched_clarifications(lockfile)
+        .iter()
+        .map(|clarification| clarification.package.as_str())
+        .collect();
+    assert_eq!(unmatched, ["ring@0.16.0", "ring:^0.18", "absent"]);
+    assert!(
+        exceptions
+            .unmatched_clarifications("not = [toml")
+            .is_empty()
+    );
+    assert_eq!(
+        exceptions.unmatched_clarifications("version = 4\n").len(),
+        exceptions.clarifications.len()
     );
 }
 
 #[test]
 fn what_is_no_finding_is_text() {
-    let read = |line: &str| reported(line, "rust-dependencies.toml", &[]);
+    let read = |line: &str| reported(line, "rust-dependencies.toml", ".", &[]);
     assert_eq!(read("not json"), Reported::Text("not json".to_owned()));
     assert_eq!(
         read(r#"{"type":"log","fields":{"level":"ERROR","message":"failed to fetch\n"}}"#),
@@ -288,4 +407,21 @@ fn what_is_no_finding_is_text() {
     );
     let summary = r#"{"type":"summary","fields":{"advisories":{"errors":0}}}"#;
     assert_eq!(read(summary), Reported::Text(summary.to_owned()));
+}
+
+#[test]
+fn the_file_of_exceptions_is_the_one_the_register_names_at_the_root() {
+    let at_root = RelativePath::new("rust-dependencies.toml").unwrap();
+    let below = RelativePath::new("sub/rust-dependencies.toml").unwrap();
+    let mut register = Register::builtin().unwrap();
+    assert_eq!(
+        exceptions_file(&[&below, &at_root], &register),
+        Some(&at_root)
+    );
+    assert_eq!(exceptions_file(&[&below], &register), None);
+    // A register that does not know the program names no file.
+    register
+        .program
+        .retain(|name, _| name.as_str() != rust_dependencies::PROGRAM);
+    assert_eq!(exceptions_file(&[&at_root], &register), None);
 }

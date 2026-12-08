@@ -1516,13 +1516,22 @@ files      = [{ path = "LICENSE", hash = 0xbd0eed23 }]
 reason     = "its licence file holds three texts"
 ```
 
-The tool reads the file key by key
-([`src/rust_dependencies.rs`](../src/rust_dependencies.rs)), names each
-exception with its reason in the log, and writes the configuration cargo-deny
-gets itself. An exception without a reason, a key that would change the
-policy (such as `licenses`, `sources` or `advisories`, cargo-deny's own
+Each entry is an [exception](declaration.md#exceptions) to the policy and
+holds to the rules every exception holds to. The tool reads the file key by key
+([`src/rust_dependencies.rs`](../src/rust_dependencies.rs)) and writes the
+configuration cargo-deny gets itself; phase 0 lists each entry with its reason
+among the exceptions. An exception without a reason, a key that would change
+the policy (such as `licenses`, `sources` or `advisories`, cargo-deny's own
 tables), and a key it does not know fail the step by name. A yanked version
-cannot be excepted, and neither can a source.
+cannot be excepted, and neither can a source. An exception that excepts nothing
+for the unit the check runs at is a warning on `rust-dependencies.toml` that
+names the unit: an advisory ignored that no package of the unit carries and an
+exception to a licence that no package of it needs, as cargo-deny reports them,
+and a clarification of a package that the unit's `Cargo.lock` does not hold,
+which the tool finds itself, reading the package as cargo-deny does (`name`,
+`name@version`, `name:requirement`). The file serves every unit that runs the
+Rust check, and the job of one unit knows only its own, so the warning says to
+remove the entry if no other unit that runs the Rust check needs it.
 
 cargo-deny reads its configuration and its exceptions to licences by itself
 from `deny.toml`, `.deny.toml`, `.cargo/deny.toml` and `.config/deny.toml`, and
@@ -1676,11 +1685,10 @@ line is judged as if the CR were not there.
 
 An older name in another form, one that others rely on, passes where it is
 allowed by itself. The line directly above its assignment is a comment that
-holds `nebensound:allow(R0017)` and the reason, read the way the
-[allowance](declaration.md#markers-of-open-tasks) of a marker of an open task
-is read; what stands in the parentheses is the identifier of the rule the line
-departs from. It cannot stand on the assignment's own line, since a value
-takes no comment after it.
+holds `nebensound:allow(R0017)` and the reason, an allowance as every
+[exception](declaration.md#exceptions) of a place in a file is one, named after
+the rule the line departs from. It cannot stand on the assignment's own line,
+since a value takes no comment after it.
 
 ```sh
 # nebensound:allow(R0017) an older client reads this name
@@ -1688,8 +1696,9 @@ databaseUrl=postgres://localhost/app
 ```
 
 The allowance covers that one assignment, and every other rule of the line
-still holds for it. The run lists every name allowed this way with its reason,
-as `Allowed in <file>: the name "<name>" on line <line>: <reason>`. An
+still holds for it. Phase 0 lists every name allowed this way with its reason
+among the exceptions, as
+`.env.example:3: nebensound:allow(R0017) for the name "databaseUrl": <reason>`. An
 allowance without a reason is the error `allowance-without-reason`, and the
 name below it stays a finding; one above a line that is no assignment (text
 before `=` that is not one word among them: only a word is held to R0017, so
@@ -2216,6 +2225,10 @@ In square brackets a unit stands **where it begins**, and not again at every
 line below it. A finding hangs at the path it is about; what hangs at none — a
 check without a find, an unreachable target, a path the repository does not have
 — stands under `Findings`.
+
+Between the tree and the findings stands `Exceptions`: every exception that
+takes effect, with its reason, in one list (see
+[Exceptions](declaration.md#exceptions)).
 
 ## The interface
 

@@ -2,7 +2,7 @@
 //! issue that tracks it, or `check` fails on it.
 //!
 //! Phase 0 reads every file Git tracks that is text and that no `[[exclude]]`
-//! entry takes out, each once, and judges every marker in it ([`findings`]).
+//! entry takes out, each once, and judges every marker in it ([`search`]).
 //! It starts no program and uses no network, so whether the issue a marker
 //! names exists, or is still open, is not asked here.
 //!
@@ -21,7 +21,8 @@
 //!   covers it. Every other marker without a reference is the error
 //!   `unreferenced-marker`.
 //! - **An allowance** is [`ALLOWANCE`] followed by white space and its reason,
-//!   inside whatever comment the file's language has. It lets every marker on
+//!   inside whatever comment the file's language has, read by the one reader
+//!   of allowances ([`exception::allowances`]). It lets every marker on
 //!   its own line and on the line directly below stay; a blank line or another
 //!   line between them breaks the tie. It counts where it stands as a word,
 //!   like a marker, and is followed by white space or the end of the line.
@@ -30,13 +31,15 @@
 //!   reason. An allowance without a reason is the error
 //!   `allowance-without-reason`, and one with no marker on its line or the
 //!   line below the error `pointless-allowance`, so that dead allowances do
-//!   not pile up.
+//!   not pile up. One that gives a reason and allows a marker takes effect
+//!   and stands in the list of exceptions of phase 0 ([`Judged::excepted`]).
 //! - **A file is text** when no NUL byte stands among its first
 //!   [`BINARY_PREFIX`] bytes, as Git decides it, and it is valid UTF-8
 //!   ([`text`]). Any other file is passed over, as is one that cannot be read:
 //!   the findings about that file say why.
 
 use crate::annotate::Coverage;
+use crate::exception::{self, Exception, allowances, starts_word};
 use crate::finding::{Finding, Position, Rule};
 use crate::path::RelativePath;
 use crate::report::shown;
@@ -53,44 +56,6 @@ const INIT_NAME: &str = "init";
 /// The directive that lets a marker stay without an issue, written on the
 /// marker's line or on the line directly above it and followed by its reason.
 pub const ALLOWANCE: &str = "nebensound:allow(todo)";
-
-/// The directive of an allowance for `rule`: the rule a line departs from,
-/// such as `todo` for a marker without an issue, or the identifier of a rule
-/// of the coding guidelines. [`ALLOWANCE`] is the one for `todo`.
-#[must_use]
-pub fn directive(rule: &str) -> String {
-    format!("nebensound:allow({rule})")
-}
-
-/// Every allowance of `directive` in a line, in the order they stand: where
-/// it starts, and its reason, the rest of the line without the white space
-/// around it, when that holds a letter or a digit. It counts where it stands
-/// as a word and is followed by white space or the end of the line.
-#[must_use]
-pub fn allowances<'l>(line: &'l str, directive: &str) -> Vec<(usize, Option<&'l str>)> {
-    line.match_indices(directive)
-        .filter_map(|(offset, _)| {
-            let after = line.get(offset + directive.len()..).unwrap_or_default();
-            if !starts_word(line, offset)
-                || after.chars().next().is_some_and(|c| !c.is_whitespace())
-            {
-                return None;
-            }
-            let reason = after
-                .chars()
-                .any(char::is_alphanumeric)
-                .then(|| after.trim());
-            Some((offset, reason))
-        })
-        .collect()
-}
-
-/// The words of the error `allowance-without-reason` on an allowance of
-/// `directive`, which says `why` the line it allows may stay.
-#[must_use]
-pub fn without_reason(directive: &str, why: &str) -> String {
-    format!("{directive} gives no reason why {why}. Write the reason behind it, on the same line")
-}
 
 /// How many bytes at the start of a file decide whether it is binary: a NUL
 /// among them makes it so. Git decides it the same way.
@@ -112,14 +77,11 @@ enum Marker {
 
 /// What stands at a place in a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+enum Kind<'a> {
     /// A marker.
     Marker(Marker),
-    /// An allowance, and whether it gives a reason.
-    Allowance {
-        /// Whether the rest of its line holds a letter or a digit.
-        reasoned: bool,
-    },
+    /// An allowance, with its reason when it gives one.
+    Allowance(Option<&'a str>),
 }
 
 /// A marker or an allowance, where it starts in its line.
@@ -128,7 +90,7 @@ struct Mark<'a> {
     /// The byte offset in the line.
     offset: usize,
     /// What it is.
-    kind: Kind,
+    kind: Kind<'a>,
     /// The line from the start of the mark on.
     from: &'a str,
 }
@@ -139,7 +101,7 @@ impl Mark<'_> {
     }
 
     fn is_allowance(&self) -> bool {
-        matches!(self.kind, Kind::Allowance { .. })
+        matches!(self.kind, Kind::Allowance(_))
     }
 }
 
@@ -178,18 +140,8 @@ pub fn is_reference(inside: &str) -> bool {
     number_reads && repository_reads
 }
 
-/// Whether a mark that starts at `offset` in `line` stands as a word: the start
-/// of the line or a character that is no letter, digit or `_` before it.
-fn starts_word(line: &str, offset: usize) -> bool {
-    line.get(..offset)
-        .unwrap_or_default()
-        .chars()
-        .next_back()
-        .is_none_or(|before| !(before.is_alphanumeric() || before == '_'))
-}
-
 /// What a marker of this word says, given what follows its `(`.
-fn judged(word: &'static str, after: &str) -> Marker {
+fn marker_of(word: &'static str, after: &str) -> Marker {
     match after.split_once(')') {
         Some((inside, _)) if word == INIT_WORD && inside == INIT_NAME => Marker::Init,
         Some((inside, _)) if is_reference(inside) => Marker::Referenced,
@@ -207,7 +159,7 @@ fn marks(line: &str) -> Vec<Mark<'_>> {
             }
             let after = line.get(offset + word.len()..).unwrap_or_default();
             let marker = if let Some(inside) = after.strip_prefix('(') {
-                judged(word, inside)
+                marker_of(word, inside)
             } else if after.starts_with(':') {
                 Marker::Unreferenced(word)
             } else {
@@ -223,9 +175,7 @@ fn marks(line: &str) -> Vec<Mark<'_>> {
     for (offset, reason) in allowances(line, ALLOWANCE) {
         found.push(Mark {
             offset,
-            kind: Kind::Allowance {
-                reasoned: reason.is_some(),
-            },
+            kind: Kind::Allowance(reason),
             from: line.get(offset..).unwrap_or_default(),
         });
     }
@@ -283,12 +233,31 @@ pub fn init_markers(text: &str) -> Vec<(Position, String)> {
     found
 }
 
+/// What the search makes of the markers and allowances of one file or of
+/// several.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Judged {
+    /// The findings, in the order they stand.
+    pub findings: Vec<Finding>,
+    /// The allowances that take effect: each gives a reason and stands on a
+    /// line with a marker or directly above one.
+    pub excepted: Vec<Exception>,
+}
+
 /// The findings about the markers and allowances in the text of the file at
 /// `path`, in the order they stand.
 #[must_use]
 pub fn judge(path: &RelativePath, text: &str) -> Vec<Finding> {
+    judged(path, text).findings
+}
+
+/// The findings about the markers and allowances in the text of the file at
+/// `path`, and the allowances that take effect, each in the order they stand.
+#[must_use]
+pub fn judged(path: &RelativePath, text: &str) -> Judged {
     let lines = lines(text);
     let mut found = Vec::new();
+    let mut excepted = Vec::new();
     let allows = |marks: &[Mark<'_>]| marks.iter().any(Mark::is_allowance);
     let marked = |marks: &[Mark<'_>]| marks.iter().any(Mark::is_marker);
     for (index, (number, line, marks)) in lines.iter().enumerate() {
@@ -304,12 +273,22 @@ pub fn judge(path: &RelativePath, text: &str) -> Vec<Finding> {
         for mark in marks {
             let at = |finding: Finding| finding.at(path.clone()).on(position(*number, line, mark));
             match mark.kind {
-                Kind::Allowance { reasoned } => {
-                    if !reasoned {
-                        found.push(at(Finding::error(
+                Kind::Allowance(reason) => {
+                    match reason {
+                        Some(reason) if allows_something => excepted.push(Exception {
+                            file: path.to_string(),
+                            line: Some(*number),
+                            what: ALLOWANCE.to_owned(),
+                            reason: exception::listed_reason(reason).to_owned(),
+                        }),
+                        Some(_) => {}
+                        None => found.push(at(Finding::error(
                             Rule::AllowanceWithoutReason,
-                            without_reason(ALLOWANCE, "the marker may stay without an issue"),
-                        )));
+                            exception::without_reason(
+                                ALLOWANCE,
+                                "the marker may stay without an issue",
+                            ),
+                        ))),
                     }
                     if !allows_something {
                         found.push(at(Finding::error(
@@ -355,18 +334,22 @@ pub fn judge(path: &RelativePath, text: &str) -> Vec<Finding> {
             }
         }
     }
-    found
+    Judged {
+        findings: found,
+        excepted,
+    }
 }
 
 /// The findings about the markers and allowances in every file that is text
-/// and that no `[[exclude]]` entry takes out, each file read once. A file that
-/// cannot be read is passed over: the findings about that file say why.
+/// and that no `[[exclude]]` entry takes out, and the allowances that take
+/// effect, each file read once. A file that cannot be read is passed over:
+/// the findings about that file say why.
 #[must_use]
-pub fn findings<'a>(
+pub fn search<'a>(
     files: impl IntoIterator<Item = (&'a RelativePath, &'a Coverage)>,
     read: &ReadBytes<'_>,
-) -> Vec<Finding> {
-    let mut found = Vec::new();
+) -> Judged {
+    let mut found = Judged::default();
     for (path, coverage) in files {
         if matches!(coverage, Coverage::Excluded { .. }) {
             continue;
@@ -375,7 +358,9 @@ pub fn findings<'a>(
             continue;
         };
         if let Some(text) = text(&bytes) {
-            found.extend(judge(path, text));
+            let one = judged(path, text);
+            found.findings.extend(one.findings);
+            found.excepted.extend(one.excepted);
         }
     }
     found

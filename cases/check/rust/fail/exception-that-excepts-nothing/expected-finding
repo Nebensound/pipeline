@@ -1,0 +1,4 @@
+::error file=Cargo.lock::smallvec 1.6.0: the advisory RUSTSEC-2021-0003, *
+::warning file=rust-dependencies.toml::the advisory RUSTSEC-2020-0071 is ignored, and no package of the unit at `.` carries it, so the exception excepts nothing there. Remove it from `rust-dependencies.toml` if no other unit that runs the Rust check needs it
+::warning file=rust-dependencies.toml::the exception for the licence of smallvec excepts nothing for the unit at `.`: *
+::warning file=rust-dependencies.toml::the clarification of the licence of ring excepts nothing for the unit at `.`: no package of `Cargo.lock` is ring. Remove it from `rust-dependencies.toml` if no other unit that runs the Rust check needs it

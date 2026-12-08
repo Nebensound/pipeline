@@ -40,6 +40,7 @@ pub mod draw;
 pub mod edit;
 #[cfg(feature = "program")]
 pub mod entry;
+pub mod exception;
 pub mod files;
 pub mod finding;
 #[cfg(feature = "program")]
@@ -1792,20 +1793,19 @@ fn check(
     }
     // After the comparison, so that a marker left in the Dependabot
     // configuration does not hide how the rest of it departs.
-    found.extend(marker::findings(
-        analysis
-            .tree
-            .files()
-            .into_iter()
-            .map(|(node, coverage)| (&node.path, coverage)),
+    let files = analysis.tree.files();
+    let searched = marker::search(
+        files.iter().map(|(node, coverage)| (&node.path, *coverage)),
         &repository.byte_reader(),
-    ));
+    );
+    found.extend(searched.findings);
+    let exceptions = exceptions(repository, analysis, central, searched.excepted);
     let loose = analysis.tree.attach(found);
     analysis.loose.extend(loose);
     say(
         out,
         &format!(
-            "{}\n\n{}\n\n{}\n\n",
+            "{}\n\n{}\n\n{}\n\n{}\n\n",
             report::configuration(analysis, central),
             rules::report(
                 analysis,
@@ -1813,7 +1813,8 @@ fn check(
                 rules::Defaults::BUILT_IN,
                 central.register()
             ),
-            report::tree(analysis)
+            report::tree(analysis),
+            exception::report(&exceptions)
         ),
     );
     // In a run every finding is an annotation, so that it shows on the run
@@ -1835,6 +1836,40 @@ fn check(
     }
     say(out, &format!("{notes}{}\n", report::summary(analysis)));
     Ok(())
+}
+
+/// Every exception that takes effect in the repository, in one list
+/// ([`exception`]): the `[[exclude]]` entries of its declaration that take
+/// out a file, the allowances that let a place stay, those of markers of open
+/// tasks (`allowed`) and those of the example of an environment file, and the
+/// entries of its file of exceptions to the policy for the dependencies of
+/// Rust. Phase 0 has read the declaration before; should it no longer read,
+/// that read has said why, and the list holds no exclusion.
+fn exceptions(
+    repository: &Repository,
+    analysis: &Analysis,
+    central: &Central,
+    allowed: Vec<exception::Exception>,
+) -> Vec<exception::Exception> {
+    let files = analysis.tree.files();
+    let tracked: Vec<&RelativePath> = files.iter().map(|(node, _)| &node.path).collect();
+    let exclude = repository
+        .declaration()
+        .map(|declaration| declaration.exclude)
+        .unwrap_or_default();
+    let mut exceptions = exception::excluded(&exclude, &tracked);
+    exceptions.extend(allowed);
+    #[cfg(feature = "program")]
+    exceptions.extend(run::dotenv::excepted(
+        files.iter().map(|(node, coverage)| (&node.path, *coverage)),
+        &repository.byte_reader(),
+    ));
+    exceptions.extend(rust_dependencies::excepted(
+        analysis,
+        central.register(),
+        &repository.reader(),
+    ));
+    exceptions
 }
 
 /// The plan as one line of JSON, for the pull request if there is one.

@@ -1,0 +1,16 @@
+# Every exception below excepts nothing; the advisory smallvec 1.6.0 carries
+# fails the case.
+[[advisory]]
+id     = "RUSTSEC-2020-0071"
+reason = "a test case: no package carries the advisory"
+
+[[license]]
+package = "smallvec"
+allow   = ["MPL-2.0"]
+reason  = "a test case: smallvec stands under a licence the policy allows"
+
+[[clarify]]
+package    = "ring"
+expression = "MIT"
+files      = []
+reason     = "a test case: the workspace has no package ring"

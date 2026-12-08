@@ -30,24 +30,28 @@
 //!
 //! An older name in another form passes where it is allowed by itself: the
 //! line directly above its assignment is a comment that holds the allowance
-//! `nebensound:allow(R0017)` and its reason, read as the allowance of a marker
-//! of an open task is read ([`marker::allowances`]). It cannot stand on the
+//! `nebensound:allow(R0017)` and its reason, read by the one reader of
+//! allowances ([`exception::allowances`]). It cannot stand on the
 //! assignment's own line, since a value takes no comment after it. The
 //! allowance covers that one assignment, and every other rule of the line
-//! still holds for it. The run lists every name allowed this way with its
-//! reason. An allowance without a reason is the error
-//! `allowance-without-reason`, and one that allows nothing is a finding: above
-//! a line that is no assignment, among them one whose text before `=` is not
-//! one word, above a name that has the form anyway, or on the last line.
+//! still holds for it. Phase 0 lists every name allowed this way with its
+//! reason among the exceptions ([`excepted`]). An allowance without a reason
+//! is the error `allowance-without-reason`, and one that allows nothing is a
+//! finding: above a line that is no assignment, among them one whose text
+//! before `=` is not one word, above a name that has the form anyway, or on
+//! the last line.
 //!
 //! Every other line is a finding at its line, and at the column of what is
 //! wrong. The check changes no file.
 
 use std::collections::BTreeMap;
 
-use super::{BOM, Finding, Session};
+use super::{BOM, Check, Finding, Session};
+use crate::annotate::Coverage;
+use crate::exception::{self, Exception};
 use crate::finding::Rule;
-use crate::marker;
+use crate::marker::ReadBytes;
+use crate::path::RelativePath;
 
 /// The rule of the coding guidelines a name is held to, as they cite it.
 pub const NAME_RULE: &str = "R0017 (environment-variable-names)";
@@ -101,19 +105,42 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
             passed = false;
             continue;
         };
-        let judged = judged(&bytes);
-        for allowed in &judged.allowed {
-            session.log.line(&format!(
-                "Allowed in {file}: the name {:?} on line {}: {}",
-                allowed.name, allowed.line, allowed.reason
-            ));
-        }
-        for finding in &judged.findings {
+        for finding in &judged(&bytes).findings {
             session.finding(file, finding);
             passed = false;
         }
     }
     passed
+}
+
+/// The names an allowance lets pass in every file the check covers, each as
+/// an exception, for the list of phase 0. A file that cannot be read is
+/// passed over: the check says why when it runs.
+#[must_use]
+pub fn excepted<'a>(
+    files: impl IntoIterator<Item = (&'a RelativePath, &'a Coverage)>,
+    read: &ReadBytes<'_>,
+) -> Vec<Exception> {
+    let directive = exception::directive(NAME_RULE_ID);
+    files
+        .into_iter()
+        .filter(|(_, coverage)| {
+            matches!(coverage, Coverage::Covered(check) if check.as_str() == Check::Dotenv.name())
+        })
+        .filter_map(|(path, _)| read(path).ok().map(|bytes| (path, bytes)))
+        .flat_map(|(path, bytes)| {
+            judged(&bytes)
+                .allowed
+                .into_iter()
+                .map(|allowed| Exception {
+                    file: path.to_string(),
+                    line: Some(allowed.line - 1),
+                    what: format!("{directive} for the name {:?}", allowed.name),
+                    reason: allowed.reason,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// What the check makes of the example of an environment file: what is wrong,
@@ -156,7 +183,7 @@ pub fn judged(bytes: &[u8]) -> Judged {
     if body.is_empty() && ended {
         return judged;
     }
-    let directive = marker::directive(NAME_RULE_ID);
+    let directive = exception::directive(NAME_RULE_ID);
     let mut assigned: BTreeMap<&str, usize> = BTreeMap::new();
     // The allowance on the line before, with its line and its reason.
     let mut pending: Option<(usize, Option<&str>)> = None;
@@ -242,7 +269,7 @@ fn without_cr<'t>(
 
 /// The finding on an allowance on line `at` that allows nothing, and why.
 fn pointless(at: usize, why: &str) -> Finding {
-    let directive = marker::directive(NAME_RULE_ID);
+    let directive = exception::directive(NAME_RULE_ID);
     Finding {
         position: Some((at, 1)),
         message: format!(
@@ -285,7 +312,7 @@ impl<'t> Lines<'t, '_> {
     /// `allowance-without-reason` where that gives no reason. The first
     /// allowance of the comment counts; one comment allows one assignment.
     fn comment(&mut self, directive: &str) -> Line<'t> {
-        let Some(&(offset, reason)) = marker::allowances(self.line, directive).first() else {
+        let Some(&(offset, reason)) = exception::allowances(self.line, directive).first() else {
             return Line::Other;
         };
         if reason.is_none() {
@@ -295,7 +322,7 @@ impl<'t> Lines<'t, '_> {
                 format!(
                     "{}: {}",
                     Rule::AllowanceWithoutReason.code(),
-                    marker::without_reason(directive, &why)
+                    exception::without_reason(directive, &why)
                 ),
             );
         }
