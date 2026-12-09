@@ -340,9 +340,7 @@ impl Offline {
             // Without the wake-up connection the thread may wait in `accept`
             // for good, so it is joined only when the connection was made,
             // and otherwise let go.
-            if TcpStream::connect(self.address).is_ok() {
-                let _ = thread.join();
-            }
+            let _ = TcpStream::connect(self.address).map(|_| thread.join());
         }
     }
 }
