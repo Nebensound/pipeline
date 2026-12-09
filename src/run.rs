@@ -547,7 +547,7 @@ pub struct Finding {
 
 /// A file's content as text, without the byte order mark it may open with,
 /// or the finding that it is not UTF-8, which `format` has to be.
-fn utf8<'b>(bytes: &'b [u8], format: &str) -> Result<&'b str, Finding> {
+pub(crate) fn utf8<'b>(bytes: &'b [u8], format: &str) -> Result<&'b str, Finding> {
     match std::str::from_utf8(bytes) {
         Ok(text) => Ok(text.strip_prefix(BOM).unwrap_or(text)),
         Err(error) => Err(Finding {

@@ -1,0 +1,6 @@
+# One document that names no stylesheet: the page embeds Asciidoctor's
+# default stylesheet without the web fonts it would load, and loads nothing
+# by an address. A link the reader follows is no address the page loads.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

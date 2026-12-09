@@ -287,18 +287,21 @@ pub enum Command {
         unit: String,
     },
     /// Run one build of one unit, as the job of its entry runs it after the
-    /// version writers: for the builds cargo-package, cargo-release and
-    /// docker. Names the artifact it leaves as outputs of the step.
-    // It starts Cargo and the Rust toolchain, or Docker and Trivy, and unpacks
-    // what it built, so it is part of the feature `program`.
+    /// version writers: for the builds asciidoctor, cargo-package,
+    /// cargo-release and docker. Names the artifact it leaves as outputs of
+    /// the step.
+    // It starts Cargo and the Rust toolchain, Docker and Trivy, or Node.js
+    // with Asciidoctor.js, and unpacks what it built, so it is part of the
+    // feature `program`.
     #[cfg(feature = "program")]
     Build {
         /// The unit's version of the run, which the build docker labels the
-        /// image with and the build cargo-release holds the binary's
-        /// `--version` to: from a plan `nebensound-repo plan` printed, for a
-        /// checkout without the history to resolve it from. Without it, it is
-        /// resolved from the history, as `plan` resolves it, for the pull
-        /// request the variables of a run name, as `declare` reads it.
+        /// image with, the build cargo-release holds the binary's `--version`
+        /// to and the build asciidoctor names the site after: from a plan
+        /// `nebensound-repo plan` printed, for a checkout without the history
+        /// to resolve it from. Without it, it is resolved from the history, as
+        /// `plan` resolves it, for the pull request the variables of a run
+        /// name, as `declare` reads it.
         #[arg(long, value_name = "FILE")]
         plan: Option<PathBuf>,
         /// The build, as the register names it.
@@ -440,8 +443,8 @@ pub enum Failure {
     /// The build that was named is not one `build` carries out.
     #[cfg(feature = "program")]
     #[error(
-        "`build` carries out the builds cargo-package, cargo-release and docker; {build:?} is \
-         not one of them"
+        "`build` carries out the builds asciidoctor, cargo-package, cargo-release and docker; \
+         {build:?} is not one of them"
     )]
     NotBuilt {
         /// What was named.
@@ -1698,8 +1701,16 @@ fn build_unit(
         .and_then(|order| order.version.clone());
     let temp = workflow::given(context.variables, "RUNNER_TEMP")
         .map_or_else(std::env::temp_dir, PathBuf::from);
+    // What a check covers below the unit, as `files` lists it.
+    let covered = |check: &str| -> Vec<RelativePath> {
+        files::covered(analysis, check, unit)
+            .into_iter()
+            .cloned()
+            .collect()
+    };
     let settings = build::Context {
         repository,
+        covered: &covered,
         root: &root,
         search_path: &search_path,
         temp: &temp,

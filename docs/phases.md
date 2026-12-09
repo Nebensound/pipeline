@@ -253,8 +253,8 @@ three things, each only after the one before passed:
    artifact itself and names it as the outputs `artifact` and `path` of the
    step.
 
-A generic step after the call uploads that file as an artifact of the run,
-under that name. An artifact built from versions that were not written would
+A generic step after the call uploads that file, or that folder with what it
+holds, as an artifact of the run, under that name. An artifact built from versions that were not written would
 be the wrong one. Tests of the source belong to Check; the build tests what it
 hands on. Every job of the builds holds a token that only reads, and none gets
 a secret or a Cargo cache.

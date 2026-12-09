@@ -1,0 +1,7 @@
+= Visits
+
+How many came to the garden.
+
+++++
+<script>document.title = "Visits";</script>
+++++

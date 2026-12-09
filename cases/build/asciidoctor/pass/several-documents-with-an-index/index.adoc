@@ -1,0 +1,7 @@
+= Garden Notes
+
+Notes on what grows where in the garden.
+
+== Beds
+
+include::parts/beds.adoc[]

@@ -1,0 +1,5 @@
+# One document that shows an image by its address on the network: the page
+# would load it, and nothing is read from the network to embed it.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

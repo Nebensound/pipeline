@@ -1,0 +1,5 @@
+# One document that names a stylesheet the repository does not hold: there is
+# nothing to embed, and the page would not stand alone.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

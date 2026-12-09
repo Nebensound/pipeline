@@ -1,0 +1,4 @@
+= Spacing
+:stem:
+
+Plant rows stem:[d = 2r] apart.

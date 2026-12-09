@@ -1,0 +1,10 @@
+# One document and a template an [[exclude]] takes out of the check: the
+# template is no document, so it gets no page, its section out of sequence
+# fails nothing, and the one document becomes index.html.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }
+
+[[exclude]]
+path   = "template.adoc"
+reason = "a template whose sections are filled in by hand; it is copied, never published"
