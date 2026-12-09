@@ -1,0 +1,4 @@
+# ShellCheck's directive excepts the place, and gives no reason for it.
+[repo]
+audience = "public"
+pipeline = { check = ["shell"] }

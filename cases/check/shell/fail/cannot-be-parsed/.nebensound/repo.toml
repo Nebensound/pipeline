@@ -1,0 +1,5 @@
+# A script with an `if` that holds nothing. Both programs say where they stop
+# reading it.
+[repo]
+audience = "public"
+pipeline = { check = ["shell"] }

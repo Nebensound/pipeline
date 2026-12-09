@@ -191,6 +191,10 @@ name              = "run_asciidoc"
 required-features = ["program"]
 
 [[test]]
+name              = "run_shell"
+required-features = ["program"]
+
+[[test]]
 name              = "run_dotenv"
 required-features = ["program"]
 

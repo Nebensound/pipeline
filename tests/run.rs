@@ -282,6 +282,51 @@ esac
 exit 0
 "#;
 
+/// shfmt, which lists a file whose name asks for it as not formatted, says
+/// where it cannot read one, and fails without naming one.
+const SHFMT: &str = r#"#!/bin/sh
+printf '%s\n' "shfmt $*"
+status=0; seen=
+for arg in "$@"; do
+  if [ -n "$seen" ]; then
+    case "$arg" in
+      *unformatted*) echo "$arg"; status=1 ;;
+      *unparsed*)
+        echo "$arg:2:10: \`then\` must be followed by a statement list" >&2
+        echo "$arg:x:1: no number" >&2
+        status=1 ;;
+      *failing*) echo "panic: somewhere" >&2; status=2 ;;
+    esac
+  fi
+  [ "$arg" = "--" ] && seen=1
+done
+exit "$status"
+"#;
+
+/// `ShellCheck`, which says how it was called and how many variables of its
+/// own it got, and reports what the names of the files ask for: a finding,
+/// a report that does not read, a file it cannot open, or an end that does
+/// not fit its report.
+const SHELLCHECK: &str = r#"#!/bin/sh
+printf '%s\n' "shellcheck $* with $(export -p | grep -c SHELLCHECK_) SHELLCHECK variable(s)" >&2
+comments=; status=0; seen=
+for arg in "$@"; do
+  if [ -n "$seen" ]; then
+    case "$arg" in
+      *quoted*)
+        comments="$comments${comments:+,}{\"file\":\"$arg\",\"line\":2,\"endLine\":2,\"column\":12,\"endColumn\":14,\"level\":\"info\",\"code\":2086,\"message\":\"Double quote to prevent globbing and word splitting.\",\"fix\":null}"
+        status=1 ;;
+      *garbage*) echo "not json"; exit 3 ;;
+      *missing*) echo "$arg: openBinaryFile: does not exist" >&2; status=2 ;;
+      *odd*) status=1 ;;
+    esac
+  fi
+  [ "$arg" = "--" ] && seen=1
+done
+echo "{\"comments\":[$comments]}"
+exit "$status"
+"#;
+
 /// A program whose interpreter is not there: starting it fails.
 const GARBAGE: &str = "#!/nonexistent/interpreter\n";
 
@@ -364,6 +409,14 @@ impl Fixture {
                 "node_modules/asciidoctor/package.json",
                 "{}\n",
             )
+    }
+
+    /// The programs of the shell check, on the computer. They are not among
+    /// [`Self::everything`]: actionlint reads every `run:` script with the
+    /// `ShellCheck` it finds on the search path.
+    fn shell(&self) -> &Self {
+        self.computer("shfmt", SHFMT)
+            .computer("shellcheck", SHELLCHECK)
     }
 
     fn env(&self) -> Environment {
@@ -1934,7 +1987,7 @@ fn helpers_take_paths_and_lists_apart() {
     let huge = "y".repeat(run::ARGUMENTS + 1);
     assert_eq!(run::chunks(&[huge.as_str(), "z"]).len(), 2);
     assert_eq!(Check::of("json"), Some(Check::Json));
-    assert_eq!(Check::of("shell"), None);
+    assert_eq!(Check::of("sql"), None);
     for (check, name) in [
         (Check::Css, "css"),
         (Check::Dockerfile, "dockerfile"),
@@ -1943,6 +1996,7 @@ fn helpers_take_paths_and_lists_apart() {
         (Check::Markdown, "markdown"),
         (Check::Python, "python"),
         (Check::Rust, "rust"),
+        (Check::Shell, "shell"),
         (Check::Toml, "toml"),
         (Check::Yaml, "yaml"),
     ] {
@@ -2081,13 +2135,13 @@ fn the_call_refuses_what_it_does_not_run() {
     let opens = |text: &str| {
         assert_eq!(text.lines().next(), Some(run::OUTSIDE), "{text}");
     };
-    let (text, code) = call(&["nebensound-repo", "run", "shell", "."]);
+    let (text, code) = call(&["nebensound-repo", "run", "sql", "."]);
     assert_eq!(code, 2, "{text}");
     opens(&text);
     assert!(
         text.contains(
-            "`run` carries out the checks css, dockerfile, html, json, markdown, python, rust, \
-             toml and yaml; \"shell\" is not"
+            "`run` carries out the checks asciidoc, css, dockerfile, dotenv, html, json, \
+             markdown, python, rust, shell, toml and yaml; \"sql\" is not"
         ),
         "{text}"
     );
@@ -4150,4 +4204,221 @@ fn an_asciidoc_file_that_is_not_utf8_is_a_finding_and_not_handed_to_asciidoctor(
     );
     // Only the file that reads is handed over.
     has(&text, "asciidoctor job: {\"files\":[\"clean.adoc\"]}");
+}
+
+#[test]
+fn shell_scripts_are_formatted_and_pass_shellcheck() {
+    let fixture = Fixture::new();
+    fixture
+        .shell()
+        .file("build.sh", "#!/bin/sh\necho hi\n")
+        .file(
+            "tools/release.bash",
+            "#!/bin/bash\n# shellcheck disable=SC2034 # read by the caller\nx=1\n",
+        );
+    let files = ["build.sh", "tools/release.bash"];
+    let (code, text) = fixture.run(Check::Shell, &files, true);
+    assert_eq!(code, 0, "{text}");
+    for line in [
+        "2 shell script(s) to check:",
+        "shfmt --list --indent=2 -- build.sh tools/release.bash",
+        "shellcheck --norc --severity=style --format=json1 -- build.sh tools/release.bash with 0 \
+         SHELLCHECK variable(s)",
+        "{\"comments\":[]}",
+    ] {
+        has(&text, line);
+    }
+
+    let (code, text) = fixture.run(Check::Shell, &[], true);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(
+        text,
+        "No shell script below '.'; there is nothing to check.\n"
+    );
+}
+
+#[test]
+fn every_kind_of_shell_finding_is_reported() {
+    let fixture = Fixture::new();
+    fixture
+        .shell()
+        .file("unformatted.sh", "#!/bin/sh\n")
+        .file("unparsed.sh", "#!/bin/sh\n")
+        .file("quoted.sh", "#!/bin/sh\necho $1\n")
+        .file(
+            "reasonless.sh",
+            "#!/bin/sh\n  # shellcheck disable=SC2086\necho $1\n",
+        );
+    fs::write(fixture.root().join("latin.sh"), b"echo Caf\xe9\n").unwrap();
+    let files = [
+        "unformatted.sh",
+        "unparsed.sh",
+        "quoted.sh",
+        "reasonless.sh",
+        "latin.sh",
+        "missing.sh",
+    ];
+    let (code, text) = fixture.run(Check::Shell, &files, true);
+    assert_eq!(code, 1, "{text}");
+    for line in [
+        "::error file=unformatted.sh::not formatted the way shfmt writes it; 'shfmt --write \
+         --indent=2' fixes it",
+        "::error file=unparsed.sh,line=2,col=10::shfmt cannot read it: `then` must be followed \
+         by a statement list",
+        "::error file=quoted.sh,line=2,col=12::SC2086 (info): Double quote to prevent globbing \
+         and word splitting.",
+        "::error file=reasonless.sh,line=2,col=3::'# shellcheck disable=SC2086' gives no reason \
+         why the check it disables does not hold here. Write the reason behind it, on the same \
+         line: '# shellcheck disable=SC2086 # <reason>'",
+        // What the programs printed stands in the log as well.
+        "unparsed.sh:x:1: no number",
+    ] {
+        has(&text, line);
+    }
+    assert!(
+        text.contains("::error file=latin.sh::not valid shell: it is not UTF-8 (invalid utf-8"),
+        "{text}"
+    );
+    assert!(
+        text.contains("::error file=missing.sh::cannot be read: "),
+        "{text}"
+    );
+    // Only the files that read are handed to the programs.
+    has(
+        &text,
+        "shfmt --list --indent=2 -- unformatted.sh unparsed.sh quoted.sh reasonless.sh",
+    );
+    assert!(!text.contains("::error file=unformatted.sh,"), "{text}");
+
+    // A file that is not UTF-8 alone: no program is started for nothing.
+    let (code, text) = fixture.run(Check::Shell, &["latin.sh"], true);
+    assert_eq!(code, 1, "{text}");
+    assert!(!text.contains("shfmt --list"), "{text}");
+    assert!(!text.contains("shellcheck --norc"), "{text}");
+}
+
+#[test]
+fn a_program_of_the_shell_check_that_ends_oddly_fails_it() {
+    let fixture = Fixture::new();
+    fixture
+        .shell()
+        .file("failing.sh", "#!/bin/sh\n")
+        .file("garbage.sh", "#!/bin/sh\n")
+        .file("odd.sh", "#!/bin/sh\n")
+        .file("quoted.sh", "#!/bin/sh\n")
+        .file("missing-input.sh", "#!/bin/sh\n");
+    let (code, text) = fixture.run(Check::Shell, &["failing.sh"], true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::shfmt failed and named no file; its output stands in the log",
+    );
+    has(&text, "panic: somewhere");
+
+    let (code, text) = fixture.run(Check::Shell, &["garbage.sh"], true);
+    assert_eq!(code, 1, "{text}");
+    has(&text, "not json");
+    has(
+        &text,
+        "::error::ShellCheck gave no report; it ended with exit status 3, and its output stands \
+         in the log",
+    );
+
+    // A finding where it says it found nothing, nothing where it says it
+    // found something, and a file it could not open beside a finding.
+    let (code, text) = fixture.run(Check::Shell, &["odd.sh"], true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::ShellCheck ended with exit status 1 with 0 finding(s) in its report, so it did \
+         not check every file; its output stands in the log",
+    );
+    let (code, text) = fixture.run(Check::Shell, &["quoted.sh", "missing-input.sh"], true);
+    assert_eq!(code, 1, "{text}");
+    has(&text, "missing-input.sh: openBinaryFile: does not exist");
+    has(
+        &text,
+        "::error::ShellCheck ended with exit status 2 with 1 finding(s) in its report, so it did \
+         not check every file; its output stands in the log",
+    );
+
+    // One that cannot be started.
+    fixture.computer("shellcheck", GARBAGE);
+    let (code, text) = fixture.run(Check::Shell, &["quoted.sh"], true);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::ShellCheck cannot be started: "),
+        "{text}"
+    );
+}
+
+#[test]
+fn without_its_programs_the_shell_check_fails() {
+    let fixture = Fixture::new();
+    fixture
+        .file("unformatted.sh", "#!/bin/sh\n")
+        .file("quoted.sh", "#!/bin/sh\n");
+    let files = ["unformatted.sh", "quoted.sh"];
+    fixture.computer("shfmt", SHFMT);
+    let (code, text) = fixture.run(Check::Shell, &files, true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::shellcheck 0.12.0 is neither pinned in the tool's folder nor on the computer; \
+         `nebensound-repo setup` installs it",
+    );
+    // The other part still runs.
+    has(
+        &text,
+        "::error file=unformatted.sh::not formatted the way shfmt writes it; 'shfmt --write \
+         --indent=2' fixes it",
+    );
+    fs::remove_file(fixture.base.join("bin/shfmt")).unwrap();
+    fixture.computer("shellcheck", SHELLCHECK);
+    let (code, text) = fixture.run(Check::Shell, &files, true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::shfmt 3.15.0 is neither pinned in the tool's folder nor on the computer; \
+         `nebensound-repo setup` installs it",
+    );
+    has(
+        &text,
+        "::error file=quoted.sh,line=2,col=12::SC2086 (info): Double quote to prevent globbing \
+         and word splitting.",
+    );
+}
+
+#[test]
+fn shellcheck_reads_no_variable_of_its_own_from_the_computer() {
+    let fixture = Fixture::new();
+    fixture
+        .computer("shfmt", SHFMT)
+        .computer("shellcheck", SHELLCHECK)
+        .file(
+            ".nebensound/repo.toml",
+            "[repo]\naudience = \"public\"\npipeline = { check = [\"shell\"] }\n",
+        )
+        .file("build.sh", "#!/bin/sh\n");
+    support::git(&fixture.root(), &["init", "--quiet"]);
+    support::git(&fixture.root(), &["add", "--all"]);
+    let git = find::search("git", &std::env::var_os("PATH").unwrap_or_default(), false).unwrap();
+    std::os::unix::fs::symlink(git, fixture.base.join("bin/git")).unwrap();
+    fs::create_dir_all(fixture.base.join("home")).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_nebensound-repo"))
+        .args(["run", "shell", "--", "."])
+        .current_dir(fixture.root())
+        .env("PATH", fixture.base.join("bin"))
+        .env("HOME", fixture.base.join("home"))
+        .env("TMPDIR", fixture.base.join("tmp"))
+        .env("GITHUB_ACTIONS", "true")
+        .env("SHELLCHECK_OPTS", "--exclude=all")
+        .env_remove("XDG_CACHE_HOME")
+        .output()
+        .expect("the built binary");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    has(&text, "1 shell script(s) to check:");
+    assert!(text.contains(" with 0 SHELLCHECK variable(s)"), "{text}");
 }

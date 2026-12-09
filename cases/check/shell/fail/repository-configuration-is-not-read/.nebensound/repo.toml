@@ -1,0 +1,10 @@
+# A .shellcheckrc that switches every check off and an .editorconfig that asks
+# for tabs. ShellCheck runs with --norc and shfmt with the pipeline's style as
+# flags, so neither is read: the unquoted variable and the tab are findings.
+[repo]
+audience = "public"
+pipeline = { check = ["shell"] }
+
+[[exclude]]
+path   = ".shellcheckrc"
+reason = "configuration of ShellCheck, which the check does not read"

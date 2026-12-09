@@ -1,0 +1,6 @@
+# The repository's .editorconfig asks for tabs. shfmt is handed the pipeline's
+# style as flags and reads no .editorconfig, so the script, indented by two
+# spaces, passes.
+[repo]
+audience = "public"
+pipeline = { check = ["shell"] }

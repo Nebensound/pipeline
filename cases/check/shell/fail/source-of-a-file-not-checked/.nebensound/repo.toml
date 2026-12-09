@@ -1,0 +1,5 @@
+# A script that sources a file the check does not cover. ShellCheck does not
+# follow it, and says so.
+[repo]
+audience = "public"
+pipeline = { check = ["shell"] }

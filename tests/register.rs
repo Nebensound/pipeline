@@ -949,6 +949,7 @@ fn every_written_check_names_its_side_and_no_other_does() {
         "html",
         "json",
         "markdown",
+        "shell",
         "toml",
         "yaml",
     ] {

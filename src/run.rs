@@ -66,6 +66,7 @@ pub mod markdown;
 pub mod python;
 pub mod rust;
 pub mod schemas;
+pub mod shell;
 pub mod toml;
 mod written;
 pub mod yaml;
@@ -127,6 +128,8 @@ pub enum Check {
     Python,
     /// `.rs` files, the Cargo workspace at the unit's path.
     Rust,
+    /// `.sh` and `.bash` files.
+    Shell,
     /// `.toml` files and the TOML lockfiles.
     Toml,
     /// `.yml` and `.yaml` files.
@@ -147,6 +150,7 @@ impl Check {
             "markdown" => Some(Self::Markdown),
             "python" => Some(Self::Python),
             "rust" => Some(Self::Rust),
+            "shell" => Some(Self::Shell),
             "toml" => Some(Self::Toml),
             "yaml" => Some(Self::Yaml),
             _ => None,
@@ -166,6 +170,7 @@ impl Check {
             Self::Markdown => "markdown",
             Self::Python => "python",
             Self::Rust => "rust",
+            Self::Shell => "shell",
             Self::Toml => "toml",
             Self::Yaml => "yaml",
         }
@@ -183,6 +188,7 @@ impl Check {
             Self::Markdown => "Markdown file",
             Self::Python => "Python file",
             Self::Rust => "Rust file",
+            Self::Shell => "shell script",
             Self::Toml => "TOML file",
             Self::Yaml => "YAML file",
         }
@@ -294,6 +300,7 @@ pub fn run(
         Check::Markdown => markdown::run(&mut session),
         Check::Python => python::run(&mut session),
         Check::Rust => rust::run(&mut session),
+        Check::Shell => shell::run(&mut session),
         Check::Toml => toml::run(&mut session),
         Check::Yaml => yaml::run(&mut session),
     };

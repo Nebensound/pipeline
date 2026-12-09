@@ -40,6 +40,7 @@ fn every_check_with_a_building_block_names_the_programs_it_calls() {
         ("markdown", &["lychee", "markdownlint", "prettier"]),
         ("python", &["coverage", "pyright", "ruff", "uv"]),
         ("rust", &["cargo-deny", "cargo-llvm-cov"]),
+        ("shell", &["shellcheck", "shfmt"]),
         ("toml", &["taplo"]),
         ("yaml", &["actionlint", "prettier"]),
     ] {
@@ -79,6 +80,8 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
         ("prettier", "3.9.6", Some(("node", "14.0.0"))),
         ("pyright", "1.1.414", Some(("node", "14.0.0"))),
         ("ruff", "0.17.6", None),
+        ("shellcheck", "0.12.0", None),
+        ("shfmt", "3.15.0", None),
         ("stylelint", "18.0.0", Some(("node", "22.22.2"))),
         ("taplo", "0.10.0", None),
         ("trivy", "0.76.2", None),
@@ -106,7 +109,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
             assert!(download.url.contains(version), "{name} {platform}");
         }
     }
-    assert_eq!(register.program.len(), 16);
+    assert_eq!(register.program.len(), 18);
 
     // Stylelint brings the configurations the pipeline's default extends and
     // the syntax it reads SCSS with, and Asciidoctor its library; no other
