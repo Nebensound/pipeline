@@ -105,7 +105,7 @@ toml_edit    = "0.25"
 yaml-rust2   = "0.13"
 
 [dependencies.jsonschema]
-version          = "0.63"
+version          = "0.64"
 default-features = false
 optional         = true
 
