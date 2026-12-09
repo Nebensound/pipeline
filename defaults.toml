@@ -217,6 +217,14 @@ path   = "*.otf"
 reason = "font, binary; no tool has an opinion about it"
 
 [[exclude]]
+path   = "*.ttc"
+reason = "font, binary; no tool has an opinion about it"
+
+[[exclude]]
+path   = "*.otc"
+reason = "font, binary; no tool has an opinion about it"
+
+[[exclude]]
 path   = "*.zip"
 reason = "archive; its content is reachable by no check"
 

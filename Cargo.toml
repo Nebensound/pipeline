@@ -58,16 +58,16 @@ include = [
 # against its digest, flate2 and tar unpack a .gz or .tar.gz build, lzma-rust2
 # (pure Rust, with only sha2 beside it, which is in the tree already) the xz of
 # a .tar.xz build, zip a .zip build (Windows), and the Python check reads a
-# wheel with it. The download
-# itself goes through curl, so no HTTP or TLS library is linked. roxmltree
-# reads the report of the tests the Python check runs. schemars derives the
-# JSON Schema of the declaration. jsonschema validates the Dependabot
-# configuration in the YAML check against the schema the tool compiles in, and
-# a YAML or JSON file against the schema it names; without its default features
-# it fetches no schema over HTTP or from a file, so it links no HTTP or TLS
-# library either, and only the tool's resolver hands it documents. html5ever parses the files of the
-# HTML check by the HTML standard, as a browser does, so that the tool reads the
-# page rules off the document itself.
+# wheel with it. The download itself goes through curl, so no HTTP or TLS
+# library is linked. roxmltree reads the report of the tests the Python check
+# runs. schemars derives the JSON Schema of the declaration. jsonschema
+# validates the Dependabot configuration in the YAML check against the schema
+# the tool compiles in, and a YAML or JSON file against the schema it names;
+# without its default features it fetches no schema over HTTP or from a file,
+# so it links no HTTP or TLS library either, and only the tool's resolver hands
+# it documents. html5ever parses the files of the HTML check by the HTML
+# standard, as a browser does, so that the tool reads the page rules off the
+# document itself.
 # getrandom draws the token of each stretch in which the runner of GitHub
 # Actions processes no workflow command (see `console`): the randomness of the
 # operating system, in every build. It is in the tree already through tempfile.
@@ -90,7 +90,6 @@ globset      = "0.4"
 html5ever    = { version = "0.40", optional = true }
 ignore       = "0.4"
 jsonc-parser = { version = "0.34", features = ["serde"] }
-lzma-rust2   = { version = "0.26", default-features = false, features = ["std", "xz"], optional = true }
 ratatui      = { version = "0.30", optional = true }
 regex        = "1"
 roxmltree    = { version = "0.21", optional = true }
@@ -108,6 +107,12 @@ yaml-rust2   = "0.13"
 [dependencies.jsonschema]
 version          = "0.63"
 default-features = false
+optional         = true
+
+[dependencies.lzma-rust2]
+version          = "0.26"
+default-features = false
+features         = ["std", "xz"]
 optional         = true
 
 [dependencies.proc-macro2]
@@ -139,9 +144,13 @@ rustix = { version = "1", features = ["process"], optional = true }
 
 [dev-dependencies]
 portable-pty = "0.9"
-# The tests of `setup` pack a .tar.xz build to unpack.
-lzma-rust2   = { version = "0.26", default-features = false, features = ["std", "xz", "encoder"] }
 tempfile     = "3"
+
+# The tests of `setup` pack a .tar.xz build to unpack.
+[dev-dependencies.lzma-rust2]
+version          = "0.26"
+default-features = false
+features         = ["std", "xz", "encoder"]
 
 # `program` is what only the program needs: the downloading and unpacking of
 # `setup`, the programs `run` starts, and the JSON Schema while the call

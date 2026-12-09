@@ -845,6 +845,18 @@ attaching it to a release is the build `typst`, which is not written yet.
   folder itself, and is handed every file by name.
 - Every document is UTF-8. One that is not is a finding at it and is handed to
   neither program.
+- What a document can do. Typst's language is a programming language: the
+  compiler interprets the document, and a WebAssembly plugin the document
+  loads from the repository (`plugin("…")`), inside its own sandbox, and no
+  flag of the pinned version turns plugins off. Compiled this way, a document
+  can read every file below its root, tracked or not, for the root unit the
+  folder `.git` included, and what it reads it can print into the log and the
+  annotations. It writes nothing but the one output, outside the repository,
+  reaches no network and starts no program. The job that compiles it,
+  `Check files`, holds a token that only reads and no secret, and its checkout
+  keeps no credentials. Neither the time nor the memory a document takes is
+  limited yet ([#333](https://github.com/Nebensound/pipeline/issues/333),
+  [#342](https://github.com/Nebensound/pipeline/issues/342)).
 
 Every part runs even when another failed, so one run shows every finding.
 

@@ -237,3 +237,15 @@ fn the_proxy_refuses_every_request_and_notes_it() {
     assert_eq!(Offline::start().unwrap().finish(), Vec::<String>::new());
     drop(Offline::start().unwrap());
 }
+
+#[test]
+fn an_end_that_does_not_fit_is_said_in_words() {
+    assert_eq!(typst::counted(0, "error"), "no error");
+    assert_eq!(typst::counted(1, "file"), "1 file(s)");
+    assert_eq!(typst::counted(3, "file"), "3 file(s)");
+    assert_eq!(
+        typst::unfit("Typst", "with exit status 2", "printed no error"),
+        "Typst ended with exit status 2 although it printed no error, so its result cannot be \
+         trusted; its output stands in the log"
+    );
+}

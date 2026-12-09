@@ -4642,8 +4642,8 @@ fn a_program_of_the_typst_check_that_ends_oddly_fails_it() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error::typstyle ended with exit status 2 with 0 file(s) to reformat, so it did not \
-         check every file; its output stands in the log",
+        "::error::typstyle ended with exit status 2 although it named no file to reformat, so its \
+         result cannot be trusted; its output stands in the log",
     );
     has(&text, "error: failed to read /somewhere/failing.typ");
 
@@ -4651,14 +4651,14 @@ fn a_program_of_the_typst_check_that_ends_oddly_fails_it() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=odd.typ::Typst ended with exit status 1 with 0 error(s) among what it \
-         printed; its output stands in the log",
+        "::error file=odd.typ::Typst ended with exit status 1 although it printed no error, so \
+         its result cannot be trusted; its output stands in the log",
     );
     has(&text, "::error file=crashed.typ,line=1,col=1::internal");
     has(
         &text,
-        "::error file=crashed.typ::Typst ended with exit status 101 with 1 error(s) among what it \
-         printed; its output stands in the log",
+        "::error file=crashed.typ::Typst ended with exit status 101 although it printed 1 \
+         error(s), so its result cannot be trusted; its output stands in the log",
     );
 
     // Programs that cannot be started.
@@ -4669,7 +4669,7 @@ fn a_program_of_the_typst_check_that_ends_oddly_fails_it() {
     assert_eq!(code, 1, "{text}");
     for start in [
         "::error::typstyle cannot be started: ",
-        "::error::typstyle ended without an exit status with 0 file(s) to reformat",
+        "::error::typstyle ended without an exit status although it named no file to reformat",
         "::error::Typst cannot be started: ",
     ] {
         assert!(

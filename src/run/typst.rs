@@ -217,6 +217,26 @@ pub fn network(asked: &[String]) -> String {
     )
 }
 
+/// The finding on a program that ended in a way that does not fit what it
+/// printed: `ended` is how it ended, as [`super::ended`] says it, and
+/// `printed` what it printed.
+#[must_use]
+pub fn unfit(program: &str, ended: &str, printed: &str) -> String {
+    format!(
+        "{program} ended {ended} although it {printed}, so its result cannot be trusted; its \
+         output stands in the log"
+    )
+}
+
+/// A number of things, in words: `no file`, `1 file(s)`, `2 file(s)`.
+#[must_use]
+pub fn counted(count: usize, noun: &str) -> String {
+    match count {
+        0 => format!("no {noun}"),
+        count => format!("{count} {noun}(s)"),
+    }
+}
+
 /// What typstyle says about a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Said<'l> {
@@ -279,7 +299,10 @@ impl Offline {
                 std::thread::Builder::new()
                     .name("offline".to_owned())
                     .spawn(move || {
-                        for stream in listener.incoming().flatten() {
+                        // An error of `accept` ends the loop instead of being
+                        // tried again at once: Typst then reaches nobody, and
+                        // fails at the import with an error of its own.
+                        for stream in listener.incoming().map_while(Result::ok) {
                             if halted.load(Ordering::SeqCst) {
                                 break;
                             }
@@ -314,8 +337,12 @@ impl Offline {
     fn halt(&mut self) {
         if let Some(thread) = self.thread.take() {
             self.stop.store(true, Ordering::SeqCst);
-            let _ = TcpStream::connect(self.address);
-            let _ = thread.join();
+            // Without the wake-up connection the thread may wait in `accept`
+            // for good, so it is joined only when the connection was made,
+            // and otherwise let go.
+            if TcpStream::connect(self.address).is_ok() {
+                let _ = thread.join();
+            }
         }
     }
 }
@@ -421,14 +448,13 @@ fn formatted(session: &mut Session<'_, '_, '_>, typstyle: &Tool, files: &[&str])
             session.log.error(
                 None,
                 None,
-                &format!(
-                    "typstyle ended {} with {} file(s) to reformat, so it did not check every \
-                     file; its output stands in the log",
-                    ran.code.map_or_else(
+                &unfit(
+                    "typstyle",
+                    &ran.code.map_or_else(
                         || "without an exit status".to_owned(),
-                        |code| format!("with exit status {code}")
+                        |code| format!("with exit status {code}"),
                     ),
-                    unformatted
+                    &format!("named {} to reformat", counted(unformatted, "file")),
                 ),
             );
         }
@@ -545,10 +571,10 @@ fn judged(
         session.log.error(
             Some(file),
             None,
-            &format!(
-                "Typst ended {} with {errors} error(s) among what it printed; its output stands \
-                 in the log",
-                ended(output.status)
+            &unfit(
+                "Typst",
+                &ended(output.status),
+                &format!("printed {}", counted(errors, "error")),
             ),
         );
     }

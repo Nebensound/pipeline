@@ -423,6 +423,8 @@ const UNCHECKED_TABLE: &[(&str, &str)] = &[
     ("*.woff2", FONT),
     ("*.ttf", FONT),
     ("*.otf", FONT),
+    ("*.ttc", FONT),
+    ("*.otc", FONT),
     ("*.zip", ARCHIVE),
     ("*.gz", ARCHIVE),
     ("*.tar", ARCHIVE),

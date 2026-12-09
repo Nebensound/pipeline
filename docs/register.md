@@ -353,6 +353,8 @@ while the file is empty excuses nothing once the file holds content.
 | `*.woff2`            | font, binary; no tool has an opinion about it                                 |
 | `*.ttf`              | font, binary; no tool has an opinion about it                                 |
 | `*.otf`              | font, binary; no tool has an opinion about it                                 |
+| `*.ttc`              | font, binary; no tool has an opinion about it                                 |
+| `*.otc`              | font, binary; no tool has an opinion about it                                 |
 | `*.zip`              | archive; its content is reachable by no check                                 |
 | `*.gz`               | archive; its content is reachable by no check                                 |
 | `*.tar`              | archive; its content is reachable by no check                                 |

@@ -75,8 +75,17 @@ typstyle, which reads no configuration file at all, and the Typst compiler,
 which runs with fixed flags and without its own variables, with no font of the
 computer, and behind a proxy of the tool's own that refuses every request, so
 that a document can make it fetch no package (see
-[the README](../README.md#typst)). The other linters still find and read the
-repository's configuration themselves.
+[the README](../README.md#typst)). A Typst document is more than data, though:
+Typst's language is a programming language, and the compiler interprets the
+document, and a WebAssembly plugin the document loads from the repository,
+inside its own sandbox; no flag of the pinned version turns plugins off.
+Compiled this way, a document can read every file below its root, tracked or
+not, for the root unit the folder `.git` included, and what it reads it can
+print into the log and the annotations. It writes nothing but the one output,
+outside the repository, reaches no network and starts no program. The job
+that compiles it, `Check files`, holds a token that only reads and no secret,
+and its checkout keeps no credentials. The other linters still find and read
+the repository's configuration themselves.
 
 ## 3. All logic is Rust, in the tool, and tested
 
@@ -301,13 +310,15 @@ yet, it says so.
   to a file a document includes, imports or reads and an image it shows: #279.
   lychee and `taplo lint` also open a file that a checked file names by an
   absolute address (`file:///…`), which needs no link: #280.
-- **A program of a reading check runs without a time limit** (rule 5). The
-  tool waits for every program it starts until it ends, so the content of a
-  repository decides how long a reading check runs. A document can make
-  Asciidoctor run until the job's limit ends it, a document that includes
-  itself twice for one, a Typst document can keep the compiler busy as long,
-  and the run then ends without a finding that names the check or the file:
-  #333.
+- **A program of a reading check runs without a limit of time or memory**
+  (rule 5). The tool waits for every program it starts until it ends, so the
+  content of a repository decides how long a reading check runs. A document
+  can make Asciidoctor run until the job's limit ends it, a document that
+  includes itself twice for one, a Typst document can keep the compiler busy
+  as long, and the run then ends without a finding that names the check or the
+  file: #333. Nor does the tool limit the memory a program of a reading check
+  takes, so the content of a repository can make one take all the job has:
+  #342.
 - **The source of actionlint**, whose upstream stands still, and the growing
   list of its messages the YAML check drops (rules 4 and 5): #169.
 - **The programs the tool may start.** The rule in

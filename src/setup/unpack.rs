@@ -2,8 +2,8 @@
 //!
 //! A build comes as a single file, a single file compressed with gzip, a tar
 //! archive compressed with gzip or with xz, or a zip archive; which one, its
-//! address says by its ending. Archives are unpacked whole, and the program is the path the
-//! register names inside them.
+//! address says by its ending. Archives are unpacked whole, and the program
+//! is the path the register names inside them.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
