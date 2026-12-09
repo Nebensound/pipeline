@@ -1,0 +1,8 @@
+# A script that sources another script the check covers, named by a
+# directive since its path is worked out when it runs, and a Bash script.
+# ShellCheck follows the source, since both are checked in the same call. The
+# library without a shebang names its shell with a directive. Every directive
+# gives its reason.
+[repo]
+audience = "public"
+pipeline = { check = ["shell"] }

@@ -1,0 +1,4 @@
+# A script indented with a tab, where shfmt indents by two spaces.
+[repo]
+audience = "public"
+pipeline = { check = ["shell"] }

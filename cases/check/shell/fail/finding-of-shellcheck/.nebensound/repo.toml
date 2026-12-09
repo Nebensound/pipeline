@@ -1,0 +1,5 @@
+# A variable expanded without quotes. ShellCheck rates the finding `info`,
+# and every finding fails the check, whatever its level.
+[repo]
+audience = "public"
+pipeline = { check = ["shell"] }

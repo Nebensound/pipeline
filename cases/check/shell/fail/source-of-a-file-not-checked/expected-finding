@@ -1,0 +1,1 @@
+::error file=env.sh,line=2,col=3::SC1091 (info): Not following: /etc/profile was not specified as input*

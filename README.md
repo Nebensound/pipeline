@@ -689,6 +689,60 @@ the summary of the run with its reason, as a notice. Each package is judged on
 its own: one that lies inside an excluded package and that the declaration
 keeps in with an `[[include]]` is checked in every step, coverage included.
 
+### `shell`
+
+The check `shell` reads; it checks every `.sh` and `.bash` file of the unit
+with ShellCheck 0.12.0 and shfmt 3.15.0, the release binaries the register
+pins by SHA-256, through `nebensound-repo run shell`. No script runs. A script
+without one of the two extensions, such as one that carries only a shebang,
+is not covered, and the `run:` scripts of a workflow belong to
+[`yaml`](#yaml).
+
+- Formatted the way shfmt writes it (`shfmt --list`), with the one style of
+  the pipeline: indented by two spaces, as the pipeline's own `.editorconfig`
+  has it, and shfmt's defaults beyond that. The style is handed over as a
+  flag, and with a flag of its style shfmt reads no `.editorconfig`, so the
+  repository's does not change it. shfmt picks the dialect from the shebang
+  and the extension. A script it cannot parse is a finding at the line and
+  column it names.
+- No ShellCheck finding, whatever its level: `error`, `warning`, `info` and
+  `style` each fail the check, as an annotation at the line and column with
+  the code, such as `SC2086 (info): …`. ShellCheck runs with `--norc`, so a
+  `.shellcheckrc` in the repository, above it or in a user's home folder is
+  not read, and without every `SHELLCHECK_*` variable of the computer, so
+  `SHELLCHECK_OPTS` is not read either. Every script of the unit is handed to
+  the same call, so ShellCheck follows a `source` to another script the check
+  covers and to no other file: a `source` it does not follow, such as one of
+  a file outside the unit or one an `[[exclude]]` entry takes out, is its own
+  finding, `SC1091`. Where the path of a `source` is worked out when the
+  script runs, `# shellcheck source=<path> # <reason>` on the line before it
+  names the file, from the repository root.
+- A script tells ShellCheck something about itself only with ShellCheck's own
+  directive, and every directive gives its reason behind a second `#` on the
+  same line, whatever its kind: `disable=`, which says that a check does not
+  hold at a place, `source=` and `source-path=`, which say where a sourced
+  file lies or, as `source=/dev/null`, that it is not followed, `shell=` and
+  `enable=` alike. This is how a script departs from a rule of ShellCheck, as
+  every [exception](docs/declaration.md#exceptions) gives its reason:
+
+  ```sh
+  # shellcheck disable=SC2086 # the flags are meant to split into words
+  exec tool $flags "$@"
+  ```
+
+  A directive without a reason is a finding at its line and column. Whether
+  the reason is a good one is judged in review. ShellCheck honours a directive
+  on a line of its own and behind `then`, `do`, `{`, `(`, `$(` or `;` on the
+  same line, so the tool reads one at every `#` of a line; it does not parse
+  the shell, so a line of a here-document or of a string that reads like a
+  directive needs a reason as well.
+
+- Every script is UTF-8. One that is not is a finding at it and is handed to
+  neither program: shfmt refuses it, and ShellCheck would read it without a
+  word.
+
+Every part runs even when another failed, so one run shows every finding.
+
 ### `toml`
 
 The check `toml` reads; it checks every `.toml` file and every `Pipfile` of the unit, and `Cargo.lock`, `uv.lock`,
@@ -952,6 +1006,7 @@ repository's configuration themselves, or follow a file it names: Hadolint,
 actionlint, the Dockerfile formatter, Ruff, Taplo's
 formatter and Pyright (see
 [what does not hold yet](docs/principles.md#what-does-not-hold-yet)).
+ShellCheck and shfmt read no configuration at all (see [`shell`](#shell)).
 
 Stylelint never looks for its configuration either: the tool reads the first
 of `.stylelintrc`, `.stylelintrc.json`, `.stylelintrc.yaml` and
@@ -1129,7 +1184,10 @@ that switches a rule off for some files, such as markdownlint-cli2's
 repository's rule configuration. lychee's `.lycheeignore` leaves out addresses,
 not files, so phase 0 does not judge it. dockerfmt and Hadolint have no setting
 that takes a file out: `# dockerfmt-ignore` leaves one instruction as written,
-and Hadolint's `ignored` and ignore pragmas switch rules off.
+and Hadolint's `ignored` and ignore pragmas switch rules off. Neither has
+ShellCheck, whose `.shellcheckrc` is not read, nor shfmt, which reads the
+`ignore` of an `.editorconfig` only when it walks a folder itself, and is
+handed every file by name.
 
 ## The builds and the version writer
 

@@ -33,6 +33,7 @@ fn this_repository_agrees() {
             "check markdown",
             "check python",
             "check rust",
+            "check shell",
             "check toml",
             "check yaml",
             "version writer cargo",

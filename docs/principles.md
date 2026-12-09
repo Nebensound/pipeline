@@ -68,8 +68,10 @@ configuration: it loads each document in the safe mode `safe`, with the
 document's own folder as the base directory, which keeps every include inside
 that folder, and a document can make it neither
 load a package nor read from the network (see
-[the README](../README.md#asciidoc)). The other linters still
-find and read the repository's configuration themselves.
+[the README](../README.md#asciidoc)). ShellCheck and shfmt read none either:
+ShellCheck runs with `--norc`, and shfmt gets the pipeline's style as flags,
+so it reads no `.editorconfig` (see [the README](../README.md#shell)). The
+other linters still find and read the repository's configuration themselves.
 
 ## 3. All logic is Rust, in the tool, and tested
 
@@ -87,7 +89,7 @@ settings that come as files, such as a rustup override on the checkout or
 Cargo's configuration files, which the tool does not neutralise.
 
 **Today.** The checks for AsciiDoc, CSS, Dockerfiles, the examples of an environment
-file, HTML, JSON, Markdown, Python, Rust, TOML and YAML run from the tool, each job of the checks as one call, and
+file, HTML, JSON, Markdown, Python, Rust, shell scripts, TOML and YAML run from the tool, each job of the checks as one call, and
 so do the builds `cargo-package`, `cargo-release` and `docker` with the version
 writer `cargo`, each job of the builds as one call. Phase 0, the release stage
 in `Publish` and every other step of `nebensound.yml` are one call of the tool

@@ -1,0 +1,6 @@
+# A script that is not UTF-8, written in Latin-1. shfmt refuses it and
+# ShellCheck would read it without a word, so the check names the file and
+# hands it to neither.
+[repo]
+audience = "public"
+pipeline = { check = ["shell"] }
