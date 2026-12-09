@@ -624,3 +624,37 @@ fn outputs_that_cannot_be_written_fail_the_build() {
         "{text}"
     );
 }
+
+#[test]
+fn a_page_that_would_load_anything_by_an_address_fails_the_build() {
+    let fixture = Fixture::new();
+    fixture
+        .results(
+            "{\"file\":\"site/report.adoc\",\"includes\":[],\"failed\":null,\"messages\":[],\
+             \"asks\":[\"icons\",\"stem\"]}",
+        )
+        .converted(&["<!doctype html><img src=\"https://example.org/pond.png\" alt=\"\">\n"]);
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=site/report.adoc::it asks for icons from a font (:icons: font), which its \
+         page could only load by an address: set :icons: without a value and keep the icon \
+         images beside it, where they are embedded, or leave the icons out.",
+    );
+    has(
+        &text,
+        "::error file=site/report.adoc::it asks for formulas (:stem:), which its page could only \
+         show with MathJax loaded by an address: leave :stem: out and show the formulas another \
+         way, such as images beside it.",
+    );
+    has(
+        &text,
+        "::error file=site/report.adoc::its page index.html would load <img src> by the address \
+         https://example.org/pond.png: a page of the site loads nothing by an address, so embed \
+         what it names or leave it out.",
+    );
+    // Nothing is placed, and nothing is handed on.
+    assert!(!text.contains("report.adoc -> index.html"), "{text}");
+    assert_eq!(fixture.outputs(), "");
+}

@@ -1,0 +1,5 @@
+# One document whose stylesheet imports another by its address: the
+# stylesheet is embedded, and the page would still load the one it imports.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc", "css"], build = "asciidoctor" }

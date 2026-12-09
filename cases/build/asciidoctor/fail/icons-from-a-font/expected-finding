@@ -1,0 +1,2 @@
+::error file=index.adoc::it asks for icons from a font (:icons: font), which its page could only load by an address: set :icons: without a value and keep the icon images beside it, where they are embedded, or leave the icons out.
+::error file=index.adoc::its page index.html would load <link href> by the address https://cdnjs.cloudflare.com/*: a page of the site loads nothing by an address, so embed what it names or leave it out.

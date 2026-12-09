@@ -30,6 +30,9 @@
 //! Nothing in the file switches a rule off: no configuration of the
 //! repository is read, and no comment reaches them. Only an `[[exclude]]`
 //! entry of the declaration takes a page out.
+//!
+//! The same tree tells the build `asciidoctor` what a page it built would
+//! load by an address ([`loads`]).
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -593,4 +596,283 @@ pub fn findings(bytes: &[u8]) -> Vec<Finding> {
     let text = String::from_utf8_lossy(bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     parse(text).findings(&Lines::new(text))
+}
+
+/// One thing a page would load by itself to be shown, named by an address
+/// rather than embedded in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Load {
+    /// Where the page names it: an element with the attribute, such as
+    /// `<img src>`, or `@import` or `url()` in the style of an element.
+    pub what: String,
+    /// The address, as the page writes it.
+    pub address: String,
+}
+
+/// The values of `rel` that only name a link the reader follows, or say
+/// something about one, and load nothing by themselves. A `<link>` whose
+/// `rel` holds any other value, such as `stylesheet`, `icon` or `preload`,
+/// loads what it names.
+pub const FOLLOWED: &[&str] = &[
+    "alternate",
+    "author",
+    "bookmark",
+    "canonical",
+    "external",
+    "help",
+    "license",
+    "me",
+    "next",
+    "nofollow",
+    "noopener",
+    "noreferrer",
+    "opener",
+    "prev",
+    "search",
+    "tag",
+];
+
+/// The HTML elements whose attributes name what the browser loads by itself
+/// to show the page, with those attributes. An attribute that holds a list of
+/// candidates (`srcset`) is read as one.
+pub const LOADING: &[(&str, &[&str])] = &[
+    ("audio", &["src"]),
+    ("embed", &["src"]),
+    ("frame", &["src"]),
+    ("iframe", &["src"]),
+    ("img", &["src", "srcset"]),
+    ("input", &["src"]),
+    ("object", &["data"]),
+    ("script", &["src"]),
+    ("source", &["src", "srcset"]),
+    ("track", &["src"]),
+    ("video", &["src", "poster"]),
+];
+
+/// The SVG elements that load what their `href` or `xlink:href` names.
+pub const SVG_LOADING: &[&str] = &["feImage", "image", "use"];
+
+/// What a value names when it is an address: [`None`] for a value that is
+/// empty, that is a fragment of the page itself (`#…`), or that embeds what
+/// it names (`data:`).
+fn address(value: &str) -> Option<&str> {
+    let value = value.trim();
+    let embedded = value
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"));
+    (!value.is_empty() && !value.starts_with('#') && !embedded).then_some(value)
+}
+
+/// The addresses of a `srcset`: each candidate is an address up to the next
+/// white space, with a comma at its end taken off, and the descriptors after
+/// it up to the next comma.
+fn candidates(srcset: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = srcset;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
+        if rest.is_empty() {
+            return found;
+        }
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let candidate = rest[..end].trim_end_matches(',');
+        found.push(candidate);
+        rest = if rest[..end].ends_with(',') {
+            &rest[end..]
+        } else {
+            rest[end..]
+                .find(',')
+                .map_or("", |comma| &rest[end + comma..])
+        };
+    }
+}
+
+/// A string of CSS that opens at `chars[at]`, its quote: what it holds, with
+/// every escaped character taken as written, and where it ends.
+fn string(chars: &[char], at: usize) -> (String, usize) {
+    let quote = chars[at];
+    let mut value = String::new();
+    let mut next = at + 1;
+    while let Some(&c) = chars.get(next) {
+        match c {
+            '\\' => {
+                value.extend(chars.get(next + 1));
+                next += 2;
+            }
+            _ if c == quote => return (value, next + 1),
+            _ => {
+                value.push(c);
+                next += 1;
+            }
+        }
+    }
+    (value, next)
+}
+
+/// Whether `chars` holds `word` at `at`, in any case.
+fn holds(chars: &[char], at: usize, word: &str) -> bool {
+    word.chars().enumerate().all(|(index, w)| {
+        chars
+            .get(at + index)
+            .is_some_and(|c| c.eq_ignore_ascii_case(&w))
+    })
+}
+
+/// Where the white space that starts at `at` ends.
+fn blank(chars: &[char], at: usize) -> usize {
+    let mut next = at;
+    while chars.get(next).is_some_and(|c| c.is_whitespace()) {
+        next += 1;
+    }
+    next
+}
+
+/// What the argument of a `url(` that ends at `at` names, and where it ends.
+fn argument(chars: &[char], at: usize) -> (String, usize) {
+    let mut next = blank(chars, at);
+    if matches!(chars.get(next), Some('"' | '\'')) {
+        return string(chars, next);
+    }
+    let mut value = String::new();
+    while let Some(&c) = chars.get(next) {
+        if c == ')' || c.is_whitespace() {
+            break;
+        }
+        value.push(c);
+        next += 1;
+    }
+    (value, next)
+}
+
+/// What a text of CSS loads: the argument of every `url(` and the string of
+/// every `@import`, outside comments and strings, each with how it is named.
+/// A name written with an escape, such as `u\72l(`, is not seen.
+fn css(text: &str) -> Vec<(&'static str, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(&c) = chars.get(at) {
+        if c == '/' && chars.get(at + 1) == Some(&'*') {
+            let mut end = at + 2;
+            while end < chars.len() && !holds(&chars, end, "*/") {
+                end += 1;
+            }
+            at = end + 2;
+        } else if c == '"' || c == '\'' {
+            at = string(&chars, at).1;
+        } else if c == '\\' {
+            at += 2;
+        } else if holds(&chars, at, "url(") {
+            let (value, end) = argument(&chars, at + 4);
+            found.push(("url()", value));
+            at = end;
+        } else if holds(&chars, at, "@import") {
+            let next = blank(&chars, at + 7);
+            // `@import url(…)` is read as a `url(` next.
+            if matches!(chars.get(next), Some('"' | '\'')) {
+                let (value, end) = string(&chars, next);
+                found.push(("@import", value));
+                at = end;
+            } else {
+                at = next;
+            }
+        } else {
+            at += 1;
+        }
+    }
+    found
+}
+
+impl Node {
+    /// The value of an attribute of this local name, in any namespace, such
+    /// as `href` or `xlink:href`.
+    fn attribute_named(&self, local: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|attribute| &*attribute.name.local == local)
+            .map(|attribute| &*attribute.value)
+    }
+
+    /// Whether a `<link>` loads what it names: its `rel` holds a value that is
+    /// not only about a link the reader follows.
+    fn loads(&self) -> bool {
+        self.attribute("rel").is_none_or(|rel| {
+            rel.split_ascii_whitespace()
+                .any(|value| !FOLLOWED.contains(&value.to_ascii_lowercase().as_str()))
+        })
+    }
+}
+
+/// Everything a page would load by itself to be shown that it names by an
+/// address rather than embeds, in the order of the page:
+///
+/// - the address of a `<link>` that loads what it names, such as a
+///   stylesheet or an icon, but not one the reader follows ([`FOLLOWED`]);
+/// - the address in an attribute of an element that loads it ([`LOADING`]),
+///   and in the `href` or `xlink:href` of an SVG element that loads it
+///   ([`SVG_LOADING`]);
+/// - the address in a `background` attribute;
+/// - the address of every `@import` and `url()` in a `<style>` element and in
+///   a `style` attribute, read outside comments and strings.
+///
+/// What a value embeds (`data:`), an empty value and a fragment of the page
+/// itself (`#…`) are no address. A file that is not UTF-8 is read with every
+/// byte that is not replaced.
+#[must_use]
+pub fn loads(bytes: &[u8]) -> Vec<Load> {
+    let text = String::from_utf8_lossy(bytes);
+    let parsed = parse(&text);
+    let mut found = Vec::new();
+    let mut add = |what: String, value: &str| {
+        if let Some(address) = address(value) {
+            found.push(Load {
+                what,
+                address: address.to_owned(),
+            });
+        }
+    };
+    for &index in &parsed.order() {
+        let node = &parsed.nodes[index];
+        let local = &*node.name.local;
+        if node.is("link") && node.loads() {
+            add(
+                "<link href>".to_owned(),
+                node.attribute("href").unwrap_or_default(),
+            );
+        }
+        if node.name.ns == ns!(html) {
+            for (element, attributes) in LOADING.iter().filter(|(element, _)| *element == local) {
+                for attribute in *attributes {
+                    let value = node.attribute(attribute).unwrap_or_default();
+                    let what = format!("<{element} {attribute}>");
+                    if *attribute == "srcset" {
+                        for candidate in candidates(value) {
+                            add(what.clone(), candidate);
+                        }
+                    } else {
+                        add(what, value);
+                    }
+                }
+            }
+            let background = node.attribute("background").unwrap_or_default();
+            add(format!("<{local} background>"), background);
+        }
+        if node.name.ns == ns!(svg) && SVG_LOADING.contains(&local) {
+            let href = node.attribute_named("href").unwrap_or_default();
+            add(format!("<{local} href>"), href);
+        }
+        let mut styles = Vec::new();
+        if local == "style" {
+            styles.push((format!("<{local}>"), parsed.text(index)));
+        }
+        if let Some(style) = node.attribute("style") {
+            styles.push((format!("<{local} style>"), style.to_owned()));
+        }
+        for (place, style) in styles {
+            for (name, value) in css(&style) {
+                add(format!("{name} in {place}"), &value);
+            }
+        }
+    }
+    found
 }

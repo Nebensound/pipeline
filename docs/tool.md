@@ -886,6 +886,28 @@ group of the log, up to the first that fails:
    builds one, else the document's path from the unit's folder with `.html` in
    place of its extension, where one of them has to be `index.adoc` at the
    unit's root. Two documents that would become the same page fail the build.
+   Before a page is placed, it is judged as it was built: a page loads nothing
+   by an address. The script leaves `webfonts` unset as well, so Asciidoctor's
+   default stylesheet loads no web fonts, and it names what a document asks
+   for that a page can only load from the network: icons from a font
+   (`:icons: font`) and formulas (`:stem:`); each fails the build at the
+   document with what to do instead. The page itself is read with html5ever,
+   as the page rules of the HTML check read one, and every address it would
+   load by itself to be shown is a finding at the document: the `href` of a
+   `<link>` whose `rel` holds anything other than a link the reader follows
+   (`alternate`, `author`, `bookmark`, `canonical`, `external`, `help`,
+   `license`, `me`, `next`, `nofollow`, `noopener`, `noreferrer`, `opener`,
+   `prev`, `search`, `tag`); `src` of `<script>`, `<img>`, `<source>`,
+   `<video>`, `<audio>`, `<track>`, `<iframe>`, `<frame>`, `<embed>` and
+   `<input>`, `data` of `<object>`, `poster` of `<video>`, every candidate of a
+   `srcset`, a `background` attribute, and `href` or `xlink:href` of the SVG
+   elements `image`, `use` and `feImage`; and in a `<style>` element and a
+   `style` attribute, every `url()` and every `@import` of a string, found by
+   a search that passes over comments and strings and does not parse the
+   style, so that a name written with an escape and an address outside
+   `url()`, such as a string in `image-set()`, are not seen. An empty value, a
+   fragment of the page (`#…`) and a `data:` address load nothing by an
+   address.
 
 Then it names the artifact and the folder of the site as the outputs `artifact`
 and `path` of the step, for the step that uploads what the folder holds with

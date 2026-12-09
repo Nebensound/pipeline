@@ -1311,6 +1311,29 @@ the version writer `asciidoc` beside it, which the tool does not carry out yet.
   and nothing else. A stylesheet or an image that is not found, or that lies
   where the document may not read, such as above its folder, is a message of
   Asciidoctor.
+- A page loads nothing by an address. Whatever a browser would fetch by itself
+  to show the page, a stylesheet, a script, a font, an image or a frame, has
+  to be embedded; a page that names one by an address instead fails the build
+  at its document, whether the address is on the network or beside the page,
+  where the site holds nothing but pages. The build judges the page it built,
+  so what reaches it through a passthrough block or a docinfo file counts as
+  well. It counts a `<link>` that loads what it names, such as a stylesheet or
+  an icon, but not one the reader follows; the address of `<script>`, `<img>`,
+  `<source>`, `<video>`, `<audio>`, `<track>`, `<iframe>`, `<frame>`,
+  `<embed>`, `<object>` and `<input>`, every candidate of a `srcset`, a
+  `background` attribute, and the `href` of the SVG elements `image`, `use` and
+  `feImage`; and every `@import` and `url()` in a `<style>` element and a
+  `style` attribute, read outside comments and strings. A `data:` address is
+  embedded and passes, and so does a fragment of the page itself (`#…`); a
+  link the reader follows, `<a href>`, is no address the page loads. The style
+  is searched, not parsed: a name written with an escape, such as `u\72l(`,
+  and an address in a function other than `url()`, such as a string in
+  `image-set()`, are not seen.
+- What Asciidoctor adds itself counts too. The tool leaves `webfonts` unset in
+  the same way, so a page with Asciidoctor's default stylesheet loads no web
+  fonts. A document that asks for icons from a font (`:icons: font`) or for
+  formulas (`:stem:`), which a page can only load from the network, fails with
+  a finding that says what it asked for and what to do instead.
 - Every message Asciidoctor logs for a document that becomes a page fails the
   build, whatever its level, at the file and line it names, or else at the
   document; so does a document it cannot load.

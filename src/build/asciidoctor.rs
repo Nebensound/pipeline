@@ -30,7 +30,13 @@
 //!    message Asciidoctor logs for a document built, whatever its level, at
 //!    the file and line it names, or else at the document: among them a
 //!    stylesheet or an image that is not found, or that lies where the
-//!    document may not read. The pages go where [`pages`] puts them.
+//!    document may not read. Then a page loads nothing by an address: a
+//!    document that asks for icons from a font or for formulas, which a page
+//!    can only load from the network, fails, and so does a page that would
+//!    load anything by itself by an address
+//!    ([`loads`](crate::run::html::page::loads)), each at its document;
+//!    `webfonts` is unset like `linkcss`, so the default
+//!    stylesheet loads no web fonts. The pages go where [`pages`] puts them.
 //!
 //! The artifact is named after the unit's path, its version and the commit:
 //! `site-<path>@<version>@<sha>`, the path percent-encoded as for a crate
@@ -358,6 +364,36 @@ fn convert(
     }
 }
 
+/// Why the page `page` of the document `built`, which holds `bytes`, does
+/// not stand alone, one sentence each: what the document asks for that a page
+/// can only load from the network, and everything the page would load by an
+/// address ([`loads`](crate::run::html::page::loads)).
+fn loaded(built: &asciidoc::Document, page: &str, bytes: &[u8]) -> Vec<String> {
+    let mut found: Vec<String> = built
+        .asks
+        .iter()
+        .map(|asked| match asked.as_str() {
+            "icons" => "it asks for icons from a font (:icons: font), which its page could only \
+                        load by an address: set :icons: without a value and keep the icon \
+                        images beside it, where they are embedded, or leave the icons out."
+                .to_owned(),
+            _ => format!(
+                "it asks for formulas (:{asked}:), which its page could only show with MathJax \
+                 loaded by an address: leave :{asked}: out and show the formulas another way, \
+                 such as images beside it."
+            ),
+        })
+        .collect();
+    found.extend(crate::run::html::page::loads(bytes).into_iter().map(|load| {
+        format!(
+            "its page {page} would load {} by the address {}: a page of the site loads nothing by \
+             an address, so embed what it names or leave it out.",
+            load.what, load.address
+        )
+    }));
+    found
+}
+
 /// The page of every document built moved from the folder [`CONVERTED`] of
 /// the build's folder `dir` to its place in the folder [`SITE`] beside it,
 /// which [`pages`] decides, and the pages of the other documents removed;
@@ -400,6 +436,19 @@ fn place(
         }
     };
     let converted = dir.join(CONVERTED);
+    let mut loading = false;
+    for ((_, page), built) in pages.iter().zip(built) {
+        let from = converted.join(format!("{}.html", placed[built.file.as_str()]));
+        // A page that cannot be read is named when it is moved.
+        let bytes = fs::read(&from).unwrap_or_default();
+        for message in loaded(built, page, &bytes) {
+            log.annotate(&crate::run::annotation(Some(&built.file), None, &message));
+            loading = true;
+        }
+    }
+    if loading {
+        return None;
+    }
     for ((document, page), built) in pages.iter().zip(built) {
         let from = converted.join(format!("{}.html", placed[built.file.as_str()]));
         let to = dir.join(SITE).join(page);

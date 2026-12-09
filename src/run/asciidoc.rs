@@ -39,9 +39,13 @@ pub(crate) const RESULTS: &str = "asciidoctor-results.json";
 /// footer of a standalone page, and nothing is written. For the build, the job
 /// names a folder (`pages`): each file is converted into a standalone page,
 /// written there as `<n>.html`, `n` its place in the job counted from 0, and
-/// two more attributes are set the same way, so that the page stands alone:
-/// `data-uri`, which embeds every image the page shows, and `linkcss` unset,
-/// which embeds the stylesheet the document names instead of linking it.
+/// three more attributes are set the same way, so that the page stands alone:
+/// `data-uri`, which embeds every image the page shows, `linkcss` unset,
+/// which embeds the stylesheet the document names instead of linking it, and
+/// `webfonts` unset, which leaves out the web fonts the default stylesheet
+/// would load from the network. For each file it also writes what the
+/// document asks for that a page can only load from the network (`asks`):
+/// `icons` for icons from a font (`:icons: font`), `stem` for formulas.
 ///
 /// It reads where the pinned packages lie (`TOOLS`), what it is handed
 /// (`JOB`) and where it writes what Asciidoctor gave (`RESULTS`) from its
@@ -62,7 +66,7 @@ const { loadFile, LoggerManager, MemoryLogger } = await import(
 );
 const { files, pages = null } = JSON.parse(fs.readFileSync(JOB, "utf8"));
 const standalone = pages === null ? {} : { standalone: true };
-const embedded = pages === null ? {} : { "data-uri": "", linkcss: null };
+const embedded = pages === null ? {} : { "data-uri": "", linkcss: null, webfonts: null };
 const documents = [];
 for (const [index, file] of files.entries()) {
   const logger = new MemoryLogger();
@@ -99,7 +103,13 @@ for (const [index, file] of files.entries()) {
     name,
     whole: whole === true,
   }));
-  documents.push({ file, includes, failed, messages });
+  const entry = { file, includes, failed, messages };
+  if (pages !== null) {
+    entry.asks = [];
+    if (doc?.getAttribute("icons") === "font") entry.asks.push("icons");
+    if (doc?.hasAttribute("stem")) entry.asks.push("stem");
+  }
+  documents.push(entry);
 }
 fs.writeFileSync(RESULTS, JSON.stringify({ documents }));
 "#;
@@ -211,6 +221,11 @@ pub struct Document {
     pub failed: Option<String>,
     /// Every message logged while it was loaded and converted.
     pub messages: Vec<Message>,
+    /// For a page, what the document asks for that a page can only load from
+    /// the network: `icons` for icons from a font, `stem` for formulas.
+    /// Nothing for the check.
+    #[serde(default)]
+    pub asks: Vec<String>,
 }
 
 /// One file a document included.

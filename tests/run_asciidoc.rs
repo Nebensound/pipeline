@@ -24,6 +24,7 @@ fn document(file: &str, includes: &[&str], messages: Vec<Message>) -> Document {
             .collect(),
         failed: None,
         messages,
+        asks: Vec::new(),
     }
 }
 

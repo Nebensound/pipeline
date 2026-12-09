@@ -1,0 +1,5 @@
+# One document that asks for icons from a font: the page would load the
+# font's stylesheet by its address.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

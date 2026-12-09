@@ -1,0 +1,2 @@
+::error file=index.adoc::it asks for formulas (:stem:), which its page could only show with MathJax loaded by an address: leave :stem: out and show the formulas another way, such as images beside it.
+::error file=index.adoc::its page index.html would load <script src> by the address https://cdnjs.cloudflare.com/*: a page of the site loads nothing by an address, so embed what it names or leave it out.

@@ -1,0 +1,3 @@
+= Seeds
+
+Which seeds to keep, as https://example.org/seeds[the seed library] says.

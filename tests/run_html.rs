@@ -256,3 +256,81 @@ fn the_tree_takes_what_html_parsing_never_hands_it() {
     assert_eq!(tree.get_template_contents(&table), table);
     assert!(format!("{:?}", tree.finish()).contains("parent: Some(0)"));
 }
+
+/// What a page would load by an address, each as `what address`.
+fn loaded(text: &str) -> Vec<String> {
+    page::loads(text.as_bytes())
+        .iter()
+        .map(|load| format!("{} {}", load.what, load.address))
+        .collect()
+}
+
+#[test]
+fn a_page_that_embeds_everything_loads_nothing_by_an_address() {
+    let embedded = "<!doctype html><html><head><title>x</title>\
+        <link rel=\"stylesheet\" href=\"data:text/css,body{}\">\
+        <link rel=\"canonical next\" href=\"https://example.org/\">\
+        <link rel=\"stylesheet\">\
+        <style>/* @import \"https://example.org/a.css\"; url(https://example.org/b.png) */\
+        body { content: \"url(https://example.org/c.png)\"; background: url( data:image/png;base64,AA ); }\
+        @import url(\"DATA:text/css,x\");</style></head>\
+        <body><a href=\"https://example.org/\">a link to follow</a>\
+        <img src=\"data:image/png;base64,AA\" srcset=\"data:image/png;base64,A,B 1x\">\
+        <img src=\"\"><svg><use href=\"#dot\"/></svg><p style=\"color: red\">x</p></body></html>";
+    assert_eq!(loaded(embedded), Vec::<String>::new());
+}
+
+#[test]
+fn every_address_a_page_would_load_by_itself_is_named() {
+    let text = "<!doctype html><html><head>\
+        <link rel=\"Stylesheet\" href=\"https://example.org/site.css\">\
+        <link rel=\"alternate stylesheet\" href=\"other.css\">\
+        <link href=\"no-rel.css\">\
+        <link rel=\"icon\" href=\"favicon.ico\">\
+        <script src=\"https://example.org/app.js\"></script>\
+        <style>@import \"fonts.css\"; @import url(more.css); \
+        a { background: url( 'bg\\'s.png' ) } b { background: url(x.png\n) } i { x: \\\"; }\
+        </style></head><body background=\"paper.png\">\
+        <img src=\"a.png\" srcset=\"b.png, c.png,d.png 2x,, data:image/png;base64,A 3x\">\
+        <picture><source srcset=\"e.png\"></picture>\
+        <video src=\"v.mp4\" poster=\"p.png\"><track src=\"t.vtt\"></video>\
+        <audio src=\"a.mp3\"></audio><iframe src=\"f.html\"></iframe><embed src=\"e.swf\">\
+        <object data=\"o.svg\"></object><input type=\"image\" src=\"i.png\">\
+        <svg><image href=\"s.png\"/><use xlink:href=\"u.svg#x\"/><style>@import 'svg.css';</style></svg>\
+        <p style=\"background: URL(p.png)\">x</p><template><img src=\"t.png\"></template>\
+        <style>a { x: url(\"open</style><style>/* open</style></body></html>";
+    assert_eq!(
+        loaded(text),
+        [
+            "<link href> https://example.org/site.css",
+            "<link href> other.css",
+            "<link href> no-rel.css",
+            "<link href> favicon.ico",
+            "<script src> https://example.org/app.js",
+            "@import in <style> fonts.css",
+            "url() in <style> more.css",
+            "url() in <style> bg's.png",
+            "url() in <style> x.png",
+            "<body background> paper.png",
+            "<img src> a.png",
+            "<img srcset> b.png",
+            // As the standard reads it: an address runs up to white space.
+            "<img srcset> c.png,d.png",
+            "<source srcset> e.png",
+            "<video src> v.mp4",
+            "<video poster> p.png",
+            "<track src> t.vtt",
+            "<audio src> a.mp3",
+            "<iframe src> f.html",
+            "<embed src> e.swf",
+            "<object data> o.svg",
+            "<input src> i.png",
+            "<image href> s.png",
+            "<use href> u.svg#x",
+            "@import in <style> svg.css",
+            "url() in <p style> p.png",
+            "<img src> t.png",
+            "url() in <style> open",
+        ]
+    );
+}
