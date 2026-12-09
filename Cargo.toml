@@ -258,6 +258,10 @@ name              = "build"
 required-features = ["program"]
 
 [[test]]
+name              = "build_asciidoctor"
+required-features = ["program"]
+
+[[test]]
 name              = "build_docker"
 required-features = ["program"]
 

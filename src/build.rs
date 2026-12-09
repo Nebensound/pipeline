@@ -16,11 +16,15 @@
 //! Rust toolchain under the rule the Rust check starts them under
 //! ([`crate::toolchain`]): without the variables that steer them, and without
 //! hunting down the settings that come as files. The image build starts
-//! Docker and Trivy under a rule of the same kind ([`docker::steers`]).
+//! Docker and Trivy under a rule of the same kind ([`docker::steers`]). The
+//! build of a site starts Node.js with Asciidoctor.js as the check `asciidoc`
+//! starts it.
 //!
-//! The builds are `cargo-package` ([`cargo_package`]), `cargo-release`
-//! ([`cargo_release`]) and `docker` ([`docker`](mod@docker)).
+//! The builds are `asciidoctor` ([`asciidoctor`](mod@asciidoctor)),
+//! `cargo-package` ([`cargo_package`]), `cargo-release` ([`cargo_release`])
+//! and `docker` ([`docker`](mod@docker)).
 
+pub mod asciidoctor;
 pub mod cargo_package;
 pub mod cargo_release;
 pub mod docker;
@@ -38,6 +42,9 @@ use crate::workflow::{Log, Variables};
 /// One of the builds `build` carries out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Build {
+    /// A page of every `AsciiDoc` document of the unit that no other includes,
+    /// each standing alone, in a site.
+    Asciidoctor,
     /// The one Cargo package at the unit's path, packaged and tested from its
     /// own contents.
     CargoPackage,
@@ -54,6 +61,7 @@ impl Build {
     #[must_use]
     pub fn of(name: &str) -> Option<Self> {
         match name {
+            "asciidoctor" => Some(Self::Asciidoctor),
             "cargo-package" => Some(Self::CargoPackage),
             "cargo-release" => Some(Self::CargoRelease),
             "docker" => Some(Self::Docker),
@@ -65,6 +73,7 @@ impl Build {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
+            Self::Asciidoctor => "asciidoctor",
             Self::CargoPackage => "cargo-package",
             Self::CargoRelease => "cargo-release",
             Self::Docker => "docker",
@@ -72,12 +81,13 @@ impl Build {
     }
 
     /// Whether it takes the unit's version of the run from the plan: the
-    /// image build labels the image with it, and the release build holds what
-    /// the binary's `--version` prints to it. A crate carries the version the
-    /// writer wrote into its manifest instead.
+    /// image build labels the image with it, the release build holds what
+    /// the binary's `--version` prints to it, and the build of a site names
+    /// its artifact after it. A crate carries the version the writer wrote
+    /// into its manifest instead.
     #[must_use]
     pub fn takes_version(self) -> bool {
-        matches!(self, Self::Docker | Self::CargoRelease)
+        matches!(self, Self::Asciidoctor | Self::Docker | Self::CargoRelease)
     }
 }
 
@@ -120,6 +130,11 @@ impl Machine {
 pub struct Context<'a> {
     /// The repository: the commit the artifact is built from.
     pub repository: &'a Repository,
+    /// The files of the repository that a check of the register, by its
+    /// name, covers below the unit, less what `[[exclude]]` takes out, in
+    /// path order, as `nebensound-repo files` lists them for the unit that
+    /// runs the check.
+    pub covered: &'a dyn Fn(&str) -> Vec<RelativePath>,
     /// The repository root, as an absolute path without links.
     pub root: &'a Path,
     /// Where the programs are looked for: the `PATH`.
@@ -147,6 +162,7 @@ pub struct Context<'a> {
 /// the exit code: 0 when it passed, 1 otherwise.
 pub fn run(context: &Context<'_>, build: Build, unit: &RelativePath, log: &mut Log<'_>) -> u8 {
     let passed = match build {
+        Build::Asciidoctor => asciidoctor::run(context, unit, log),
         Build::CargoPackage => cargo_package::run(context, unit, log),
         Build::CargoRelease => cargo_release::run(context, unit, log),
         Build::Docker => docker::run(context, unit, log),

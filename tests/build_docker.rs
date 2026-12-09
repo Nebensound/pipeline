@@ -406,6 +406,7 @@ impl Run<'_> {
         let read = |name: &str| self.variables.get(name).cloned();
         let context = Context {
             repository: &repository,
+            covered: &|_| Vec::new(),
             root: &root,
             search_path: &search_path,
             temp: &self.temp,

@@ -1,0 +1,8 @@
+# Two documents and a part: index.adoc at the root becomes index.html,
+# guide/sowing.adoc becomes guide/sowing.html, and the part index.adoc
+# includes gets no page. The part opens with a section of the third level,
+# which is wrong on its own and right where it is included, so a page of its
+# own would fail the build.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

@@ -1,0 +1,7 @@
+# One document that tries to undo what makes its page stand alone, in its
+# header and in its body: it sets linkcss and webfonts and unsets data-uri.
+# The tool holds the three, so the stylesheet and the image are still
+# embedded and the page loads nothing by an address.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc", "css"], build = "asciidoctor" }

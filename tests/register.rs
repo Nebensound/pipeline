@@ -853,6 +853,8 @@ fn a_build_names_the_programs_it_calls() {
 
     // The image is scanned before it is handed on.
     assert_eq!(calls("docker"), ["trivy"]);
+    // The pages are built with the Asciidoctor.js the check asciidoc calls.
+    assert_eq!(calls("asciidoctor"), ["asciidoctor"]);
     assert!(calls("cargo-package").is_empty());
 }
 

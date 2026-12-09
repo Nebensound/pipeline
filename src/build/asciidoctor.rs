@@ -1,0 +1,473 @@
+//! The build `asciidoctor` of one unit: a page of HTML for every `AsciiDoc`
+//! document of the unit that no other document of the unit includes, built
+//! with Asciidoctor.js, the program the register pins, into a site of pages
+//! that each stand alone, and named for the action that hands the site on as
+//! an artifact of the run.
+//!
+//! The steps run in this order, each in a group of the log, and the first that
+//! fails ends the build:
+//!
+//! 1. **The documents of the unit**: every file below the unit's path that
+//!    the check `asciidoc` checks, as `nebensound-repo files` lists it
+//!    ([`Context::covered`]): a file an `[[exclude]]` takes out of the check
+//!    is no document and gets no page, so what is published has been
+//!    checked. Each is read as that check reads it. A symbolic link, or a file behind one, is left out with a line
+//!    in the log; a file that cannot be read, or that is not UTF-8, fails by
+//!    name, since Asciidoctor would read every invalid byte as U+FFFD without a
+//!    message. A unit without a document fails. The version is the unit's
+//!    version of the run, as the plan gives it ([`Context::version`]), and the
+//!    commit the one the checkout holds, `HEAD`.
+//! 2. **The pages built**: Asciidoctor.js, the pinned copy with the Node.js it
+//!    runs on, loads and converts every document through the script the check
+//!    `asciidoc` runs ([`ASCIIDOCTOR`](crate::run::asciidoc::ASCIIDOCTOR)), with
+//!    the same limits: the safe mode `safe` with the document's own folder as
+//!    the base, no extension, `allow-uri-read` unset, so nothing is read from
+//!    the network. Each document becomes a standalone page with the stylesheet
+//!    it names and every image it shows embedded (`linkcss` unset, `data-uri`
+//!    set, neither of which the document can change), so that the site holds
+//!    pages and nothing else. The documents built are those the check checks
+//!    ([`checked`](crate::run::asciidoc::checked)): every one that no other
+//!    includes whole, and of documents that include each other the first. A
+//!    document that cannot be loaded fails the build, and so does every
+//!    message Asciidoctor logs for a document built, whatever its level, at
+//!    the file and line it names, or else at the document: among them a
+//!    stylesheet or an image that is not found, or that lies where the
+//!    document may not read. Then a page loads nothing by an address: a
+//!    document that asks for icons from a font or for formulas, which a page
+//!    can only load from the network, fails, and so does a page that would
+//!    load anything by itself by an address
+//!    ([`loads`](crate::run::html::page::loads)), each at its document;
+//!    `webfonts` is unset like `linkcss`, so the default
+//!    stylesheet loads no web fonts. The pages go where [`pages`] puts them.
+//!
+//! The artifact is named after the unit's path, its version and the commit:
+//! `site-<path>@<version>@<sha>`, the path percent-encoded as for a crate
+//! ([`encoded`]). It holds the pages and nothing else, at their paths in the
+//! site. The step's outputs `artifact` and `path` give the name and the folder
+//! of the site, which stays in the build's folder in the temporary directory
+//! once the build passed.
+//!
+//! Node.js starts in the repository root, with the search path of the run and
+//! its own folder in front, as it starts for the check.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use super::Context;
+use super::cargo_package::encoded;
+use crate::path::RelativePath;
+use crate::repository::read_plain;
+use crate::run::asciidoc;
+use crate::run::html::page::Load;
+use crate::setup::find;
+use crate::workflow::{self, Log};
+
+/// The document whose page is the front page of a site of several pages, at
+/// the unit's root.
+pub const FRONT: &str = "index.adoc";
+
+/// The front page of a site, at its root.
+pub const INDEX: &str = "index.html";
+
+/// The folder of the build's folder Asciidoctor writes every page into, by
+/// the place of its document in the job.
+const CONVERTED: &str = "converted";
+
+/// The folder of the build's folder that holds the site.
+const SITE: &str = "site";
+
+/// The name of the artifact of the unit at `path`: see [`encoded`].
+#[must_use]
+pub fn artifact(path: &str, version: &str, commit: &str) -> String {
+    format!("site-{}@{version}@{commit}", encoded(path))
+}
+
+/// The page of a document at this path: the same path with `.html` in place
+/// of the extension of its last part, or behind it where it has none.
+#[must_use]
+pub fn page(document: &str) -> String {
+    format!("{}.html", asciidoc::without_extension(document))
+}
+
+/// Where the page of each document built goes in the site, each with its
+/// document, both as paths from the unit's folder, in the order given.
+///
+/// A site has `index.html` at its root. A unit that builds exactly one
+/// document gets that document as `index.html`, whatever it is called. Of
+/// several, each becomes a page at its own path ([`page`]), and one of them
+/// has to be [`FRONT`] at the unit's root, whose page is `index.html`.
+///
+/// # Errors
+///
+/// Returns a sentence that names the unit, `unit` as it is shown, when
+/// several documents are built and none of them is [`FRONT`], or when two
+/// documents would become the same page.
+pub fn pages<'d>(unit: &str, documents: &[&'d str]) -> Result<Vec<(&'d str, String)>, String> {
+    let pages: Vec<(&str, String)> = match documents {
+        [only] => vec![(*only, INDEX.to_owned())],
+        several => {
+            if !several.contains(&FRONT) {
+                return Err(format!(
+                    "'{unit}' builds {} documents, and none of them is {FRONT} at its root: a site \
+                     of several pages has the page of {FRONT} as its front page, {INDEX}.",
+                    several.len()
+                ));
+            }
+            several
+                .iter()
+                .map(|document| (*document, page(document)))
+                .collect()
+        }
+    };
+    let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+    for (document, page) in &pages {
+        if let Some(other) = seen.insert(page, document) {
+            return Err(format!(
+                "'{other}' and '{document}' of '{unit}' would both become the page {page}."
+            ));
+        }
+    }
+    Ok(pages)
+}
+
+/// The documents of the unit, as the build carries them from step to step.
+struct Found {
+    /// The documents, as paths from the repository root, in path order.
+    files: Vec<String>,
+    artifact: String,
+}
+
+/// Asciidoctor.js, the pinned copy, and how to start it.
+struct Library {
+    /// The Node.js it runs on.
+    node: PathBuf,
+    /// The search path it gets: the run's, with the folder of Node.js in
+    /// front.
+    search_path: std::ffi::OsString,
+    /// The folder of the pinned copy.
+    folder: PathBuf,
+}
+
+/// Runs the build; whether it passed.
+pub(super) fn run(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> bool {
+    steps(context, unit, log).is_some()
+}
+
+fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option<()> {
+    let found = log.step("Find the documents of the unit", |log| {
+        documents(context, unit, log)
+    })?;
+    let site = log.step("Build the pages", |log| build(context, unit, &found, log))?;
+    match workflow::output(
+        context.variables,
+        &[
+            ("artifact", &found.artifact),
+            ("path", &site.to_string_lossy()),
+        ],
+    ) {
+        Ok(()) => Some(()),
+        Err(message) => {
+            log.error(&message);
+            None
+        }
+    }
+}
+
+/// The documents of the unit, read as the check reads them, and the name of
+/// the artifact.
+fn documents(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option<Found> {
+    let shown = unit.to_string();
+    let commit = match context.repository.head() {
+        Ok(commit) => commit,
+        Err(error) => {
+            log.error(&format!("The commit of the build is not known: {error}"));
+            return None;
+        }
+    };
+    let mut files = Vec::new();
+    let mut readable = true;
+    for file in (context.covered)(crate::run::Check::Asciidoc.name()) {
+        let path = file.to_string();
+        match read_plain(context.root, &path) {
+            Ok(bytes) => match crate::run::utf8(&bytes, "AsciiDoc") {
+                Ok(_) => files.push(path),
+                Err(finding) => {
+                    log.error_on(&path, &finding.message);
+                    readable = false;
+                }
+            },
+            Err(refused) if refused.refused() => {
+                log.line(&crate::run::left_out(&path, &refused));
+            }
+            Err(error) => {
+                log.error_on(&path, &format!("cannot be read: {error}"));
+                readable = false;
+            }
+        }
+    }
+    if !readable {
+        return None;
+    }
+    if files.is_empty() {
+        log.error(&format!(
+            "'{shown}' builds asciidoctor but holds no AsciiDoc document the check asciidoc \
+             checks."
+        ));
+        return None;
+    }
+    let Some(version) = context.version else {
+        log.error(&format!(
+            "The plan gives '{shown}' no version of this run, so there is no version to name its \
+             site after."
+        ));
+        return None;
+    };
+    let artifact = artifact(&shown, version, &commit);
+    log.line(&format!(
+        "'{shown}' holds {} AsciiDoc file(s) at {version}; its artifact is '{artifact}'.",
+        files.len()
+    ));
+    Some(Found { files, artifact })
+}
+
+/// Asciidoctor.js, the pinned copy, with the Node.js it runs on; or nothing,
+/// with why written.
+fn library(context: &Context<'_>, log: &mut Log<'_>) -> Option<Library> {
+    let register = context.register;
+    let env = context.env;
+    let entry = register
+        .program
+        .iter()
+        .find(|(name, _)| name.as_str() == asciidoc::NAME);
+    let location = entry
+        .and_then(|(name, _)| find::locate(register, name, env))
+        .filter(|location| location.pinned);
+    let version = entry.map_or_else(String::new, |(_, program)| format!(" {}", program.version));
+    let Some(location) = location else {
+        log.error(&format!(
+            "asciidoctor{version} is not pinned in the tool's folder, and the build calls the \
+             internals of the pinned copy only; `nebensound-repo setup --pinned asciidoctor` \
+             installs it"
+        ));
+        return None;
+    };
+    let Some(node) = location.runtime else {
+        log.error(&format!(
+            "asciidoctor{version} runs on Node.js, and there is none it can run on; \
+             `nebensound-repo setup --pinned --with-runtimes asciidoctor` installs it"
+        ));
+        return None;
+    };
+    let folder = entry
+        .zip(env.folder.as_deref())
+        .map(|((name, program), folder)| find::program_folder(folder, name, &program.version))
+        .unwrap_or_default();
+    Some(Library {
+        search_path: crate::setup::install::search_path_with(&node, env),
+        node,
+        folder,
+    })
+}
+
+/// The pages of the documents built, in the folder of the site, which is
+/// returned; or nothing, with why written.
+fn build(
+    context: &Context<'_>,
+    unit: &RelativePath,
+    found: &Found,
+    log: &mut Log<'_>,
+) -> Option<PathBuf> {
+    let (dir, results) = convert(context, found, log)?;
+    let built = asciidoc::checked(&results.documents);
+    let findings = asciidoc::found(&built, context.root, true);
+    for finding in &findings {
+        let line = finding.line.map(|line| line.to_string());
+        let position = line.as_deref().map(|line| (line, None));
+        log.annotate(&crate::run::annotation(
+            Some(&finding.file),
+            position,
+            &finding.message,
+        ));
+    }
+    if !findings.is_empty() {
+        return None;
+    }
+    place(unit, dir.path(), &results, &built, log)?;
+    Some(dir.keep().join(SITE))
+}
+
+/// Every document converted into a page by Asciidoctor, in the folder
+/// [`CONVERTED`] of a folder of the build, which is returned with what
+/// Asciidoctor gave; or nothing, with why written.
+fn convert(
+    context: &Context<'_>,
+    found: &Found,
+    log: &mut Log<'_>,
+) -> Option<(tempfile::TempDir, asciidoc::Results)> {
+    let library = library(context, log)?;
+    let made = tempfile::Builder::new()
+        .prefix("build-asciidoctor-")
+        .tempdir_in(context.temp)
+        .and_then(|dir| {
+            let converted = dir.path().join(CONVERTED);
+            let job = serde_json::json!({ "files": found.files, "pages": converted });
+            fs::create_dir(&converted)
+                .and_then(|()| fs::create_dir(dir.path().join(SITE)))
+                .and_then(|()| fs::write(dir.path().join(asciidoc::JOB), job.to_string()))
+                .map(|()| dir)
+        });
+    let dir = match made {
+        Ok(dir) => dir,
+        Err(error) => {
+            log.error(&format!(
+                "no folder can be made in {} for the site: {error}",
+                context.temp.display()
+            ));
+            return None;
+        }
+    };
+    let mut command = Command::new(&library.node);
+    command
+        .current_dir(context.root)
+        .env("PATH", &library.search_path)
+        .stdin(Stdio::null());
+    asciidoc::started(&mut command, &library.folder, dir.path());
+    let Some(printed) = log.capture(command, "Asciidoctor") else {
+        log.error("Asciidoctor failed, so no page is built.");
+        return None;
+    };
+    log.lines(&String::from_utf8_lossy(&printed));
+    let results = fs::read_to_string(dir.path().join(asciidoc::RESULTS))
+        .map_err(|error| format!("what Asciidoctor gave cannot be read: {error}"))
+        .and_then(|text| asciidoc::read(&text));
+    match results {
+        Ok(results) => Some((dir, results)),
+        Err(message) => {
+            log.error(&message);
+            None
+        }
+    }
+}
+
+/// Why the page `page` of the document `built`, which holds `bytes`, does
+/// not stand alone, one sentence each.
+///
+/// What the document asks for that a page can only load from the network,
+/// icons from a font or formulas, is said with what to do instead, and the
+/// page is judged only once its document asks for nothing of the kind: the
+/// stylesheet, the scripts and the fonts Asciidoctor then adds would only
+/// repeat the same cause. Otherwise every script the page runs and every
+/// address it would load ([`loads`](crate::run::html::page::loads)).
+fn loaded(built: &asciidoc::Document, page: &str, bytes: &[u8]) -> Vec<String> {
+    let asked: Vec<String> = built
+        .asks
+        .iter()
+        .map(|asked| match asked.as_str() {
+            "icons" => "it asks for icons from a font (:icons: font), which its page could only \
+                        load by an address: set :icons: without a value and keep the icon \
+                        images beside it, where they are embedded, or leave the icons out."
+                .to_owned(),
+            _ => format!(
+                "it asks for formulas (:{asked}:), which its page could only show with MathJax \
+                 loaded by an address: leave :{asked}: out and show the formulas another way, \
+                 such as images beside it."
+            ),
+        })
+        .collect();
+    if !asked.is_empty() {
+        return asked;
+    }
+    crate::run::html::page::loads(bytes)
+        .into_iter()
+        .map(|load| match load {
+            Load::Address { what, address } => format!(
+                "its page {page} would load {what} by the address {address}: a page of the site \
+                 loads nothing by an address, so embed what it names or leave it out."
+            ),
+            Load::Script { what } => format!(
+                "its page {page} holds a script, {what}: a page of the site runs no script, \
+                 since the build cannot judge what a script loads."
+            ),
+        })
+        .collect()
+}
+
+/// The page of every document built moved from the folder [`CONVERTED`] of
+/// the build's folder `dir` to its place in the folder [`SITE`] beside it,
+/// which [`pages`] decides, and the pages of the other documents removed;
+/// or nothing, with why written.
+fn place(
+    unit: &RelativePath,
+    dir: &std::path::Path,
+    results: &asciidoc::Results,
+    built: &[&asciidoc::Document],
+    log: &mut Log<'_>,
+) -> Option<()> {
+    let shown = unit.to_string();
+    let prefix = if unit.is_root() {
+        String::new()
+    } else {
+        format!("{shown}/")
+    };
+    // The script writes the page of a document under its place in the job,
+    // which is its place among the results.
+    let placed: BTreeMap<&str, usize> = results
+        .documents
+        .iter()
+        .enumerate()
+        .map(|(index, document)| (document.file.as_str(), index))
+        .collect();
+    let documents: Vec<&str> = built
+        .iter()
+        .map(|document| {
+            document
+                .file
+                .strip_prefix(&prefix)
+                .unwrap_or(&document.file)
+        })
+        .collect();
+    let pages = match pages(&shown, &documents) {
+        Ok(pages) => pages,
+        Err(message) => {
+            log.error(&message);
+            return None;
+        }
+    };
+    let converted = dir.join(CONVERTED);
+    let mut loading = false;
+    for ((_, page), built) in pages.iter().zip(built) {
+        let from = converted.join(format!("{}.html", placed[built.file.as_str()]));
+        // A page that cannot be read is named when it is moved.
+        let bytes = fs::read(&from).unwrap_or_default();
+        for message in loaded(built, page, &bytes) {
+            log.annotate(&crate::run::annotation(Some(&built.file), None, &message));
+            loading = true;
+        }
+    }
+    if loading {
+        return None;
+    }
+    for ((document, page), built) in pages.iter().zip(built) {
+        let from = converted.join(format!("{}.html", placed[built.file.as_str()]));
+        let to = dir.join(SITE).join(page);
+        let moved = to
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::rename(&from, &to));
+        if let Err(error) = moved {
+            log.error(&format!(
+                "the page {page} of '{document}' cannot be written: {error}"
+            ));
+            return None;
+        }
+        log.line(&format!("{document} -> {page}"));
+    }
+    let _ = fs::remove_dir_all(&converted);
+    log.line(&format!(
+        "The site of '{shown}' holds {} page(s).",
+        pages.len()
+    ));
+    Some(())
+}

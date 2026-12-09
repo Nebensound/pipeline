@@ -1,0 +1,5 @@
+# One document that asks for formulas: the page would load the script that
+# renders them, MathJax, by its address.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

@@ -1,0 +1,1 @@
+::error file=index.adoc::its page index.html holds a script, <script>: a page of the site runs no script, since the build cannot judge what a script loads.

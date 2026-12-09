@@ -1,0 +1,1 @@
+::error file=index.adoc::its page index.html would load @import in <style> by the address https://example.org/fonts.css: a page of the site loads nothing by an address, so embed what it names or leave it out.

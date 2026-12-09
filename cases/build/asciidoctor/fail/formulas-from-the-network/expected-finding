@@ -1,0 +1,1 @@
+::error file=index.adoc::it asks for formulas (:stem:), which its page could only show with MathJax loaded by an address: leave :stem: out and show the formulas another way, such as images beside it.

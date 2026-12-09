@@ -1,0 +1,5 @@
+# One document whose passthrough block writes a script into the page: a
+# script can load whatever it likes, so a page runs none.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

@@ -1,0 +1,5 @@
+# Two documents and no index.adoc at the root: the site would have no front
+# page.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

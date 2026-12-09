@@ -1,0 +1,6 @@
+= Harvest Report
+:stylesheet: report.css
+
+What the garden gave this year.
+
+image::basket.svg[A basket]
