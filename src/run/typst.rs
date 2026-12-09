@@ -218,7 +218,7 @@ pub fn network(asked: &[String]) -> String {
 }
 
 /// The finding on a program that ended in a way that does not fit what it
-/// printed: `ended` is how it ended, as [`super::ended`] says it, and
+/// printed: `ended` is how it ended, such as `with exit status 2`, and
 /// `printed` what it printed.
 #[must_use]
 pub fn unfit(program: &str, ended: &str, printed: &str) -> String {
