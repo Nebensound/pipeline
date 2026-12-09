@@ -68,6 +68,7 @@ pub mod rust;
 pub mod schemas;
 pub mod shell;
 pub mod toml;
+pub mod typst;
 mod written;
 pub mod yaml;
 
@@ -132,6 +133,8 @@ pub enum Check {
     Shell,
     /// `.toml` files and the TOML lockfiles.
     Toml,
+    /// `.typ` files.
+    Typst,
     /// `.yml` and `.yaml` files.
     Yaml,
 }
@@ -152,6 +155,7 @@ impl Check {
             "rust" => Some(Self::Rust),
             "shell" => Some(Self::Shell),
             "toml" => Some(Self::Toml),
+            "typst" => Some(Self::Typst),
             "yaml" => Some(Self::Yaml),
             _ => None,
         }
@@ -172,6 +176,7 @@ impl Check {
             Self::Rust => "rust",
             Self::Shell => "shell",
             Self::Toml => "toml",
+            Self::Typst => "typst",
             Self::Yaml => "yaml",
         }
     }
@@ -190,6 +195,7 @@ impl Check {
             Self::Rust => "Rust file",
             Self::Shell => "shell script",
             Self::Toml => "TOML file",
+            Self::Typst => "Typst document",
             Self::Yaml => "YAML file",
         }
     }
@@ -302,6 +308,7 @@ pub fn run(
         Check::Rust => rust::run(&mut session),
         Check::Shell => shell::run(&mut session),
         Check::Toml => toml::run(&mut session),
+        Check::Typst => typst::run(&mut session),
         Check::Yaml => yaml::run(&mut session),
     };
     u8::from(!passed)

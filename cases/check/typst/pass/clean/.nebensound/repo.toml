@@ -1,0 +1,6 @@
+# A document that includes a chapter, each of which compiles on its own, with
+# the fonts Typst carries itself. Both are formatted the way typstyle writes
+# them.
+[repo]
+audience = "public"
+pipeline = { check = ["typst"] }

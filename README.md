@@ -259,7 +259,8 @@ local reusable workflow, and finds `.github/actionlint.yaml` itself.
 `taplo lint` loads the schema a TOML file names in its first line
 (`#:schema <address>`) and every `$ref` of that schema. Taplo's formatter finds
 `taplo.toml` at the root, and dockerfmt reads `.editorconfig`. Asciidoctor
-opens a file a document includes and an image it embeds. Phase 0 failing
+opens a file a document includes and an image it embeds, and Typst a file a
+document includes, imports or reads and an image it shows. Phase 0 failing
 every tracked link that leaves the repository changes that
 ([#279](https://github.com/Nebensound/pipeline/issues/279)). lychee and `taplo lint` also open a file that a checked
 file names by an absolute address (`file:///…`), which needs no link
@@ -795,6 +796,72 @@ first key or table of `.nebensound/repo.toml`:
 #:schema https://raw.githubusercontent.com/Nebensound/pipeline/main/schemas/nebensound-declaration.json
 ```
 
+### `typst`
+
+The check `typst` reads; it checks every `.typ` file of the unit with the
+Typst compiler 0.15.1 and typstyle 0.15.4, the formatter the common editor
+tooling for Typst builds on, the release binaries the register pins by
+SHA-256, through `nebensound-repo run typst`. Building the document and
+attaching it to a release is the build `typst`, which is not written yet.
+
+- Formatted the way typstyle writes it (`typstyle --check`), with its own
+  defaults: typstyle reads no configuration file, so its style is the one of
+  the pinned version. Nothing is rewritten; `typstyle --inplace` formats a
+  document. A `// @typstyle off` comment leaves the part that follows it as
+  written, as `# dockerfmt-ignore` does for an instruction. A document
+  typstyle cannot parse is a finding at it; the compiler says where it is
+  broken.
+- Every document compiles on its own, with the unit's folder as the root, so
+  that it reads no file outside the unit, even one that lies elsewhere in the
+  repository: a path that leaves the folder is Typst's error. What it writes
+  goes into a folder outside the repository that is thrown away. A part that
+  only works inside another document and does not compile on its own is not
+  supported.
+- Every diagnostic of Typst fails the check, a warning as an error does, as an
+  annotation at the file, line and column it names; a diagnostic in a part
+  that several documents include is reported once.
+- Fonts are the same on every computer: Typst gets the fonts it carries itself
+  (Libertinus Serif, New Computer Modern, New Computer Modern Math and DejaVu
+  Sans Mono) and copies of the font files Git tracks in the unit (`.ttf`,
+  `.otf`, `.ttc` and `.otc`), and none of the computer's. A font a document
+  names and Typst does not find is Typst's warning, `unknown font family`, and
+  so a finding: commit the font file to the unit, under a licence that allows
+  it. A font file the tool does not read, such as one behind a link, is left
+  out with a line in the log.
+- Nothing is fetched. Typst fetches a package from `@preview` from the
+  network, and offers no flag against it, so it runs behind a proxy of the
+  tool's own on the loopback address, which refuses every request before it
+  leaves the computer; with a proxy set, Typst asks the proxy for the
+  connection and does not even look the address up. A document that imports a
+  package fails with Typst's error at the import and a finding of the tool that
+  names the address Typst asked for, whether the document names the package or
+  works its name out while it is compiled. Typst gets an empty folder of local
+  packages and an empty cache, so that no package of the computer resolves an
+  import either.
+- Neither program takes configuration from the repository or the computer.
+  Each runs with fixed flags; Typst without any `TYPST_*` variable, without
+  `SOURCE_DATE_EPOCH` and without any proxy setting of the computer
+  (`no_proxy` included), typstyle without `CLICOLOR` and `CLICOLOR_FORCE`.
+  Neither looks for a file of its own: Typst reads a `typst.toml` only in a
+  package, and typstyle reads `.gitignore` and `.ignore` only when it walks a
+  folder itself, and is handed every file by name.
+- Every document is UTF-8. One that is not is a finding at it and is handed to
+  neither program.
+- What a document can do. Typst's language is a programming language: the
+  compiler interprets the document, and a WebAssembly plugin the document
+  loads from the repository (`plugin("…")`), inside its own sandbox, and no
+  flag of the pinned version turns plugins off. Compiled this way, a document
+  can read every file below its root, tracked or not, for the root unit the
+  folder `.git` included, and what it reads it can print into the log and the
+  annotations. It writes nothing but the one output, outside the repository,
+  reaches no network and starts no program. The job that compiles it,
+  `Check files`, holds a token that only reads and no secret, and its checkout
+  keeps no credentials. Neither the time nor the memory a document takes is
+  limited yet ([#333](https://github.com/Nebensound/pipeline/issues/333),
+  [#342](https://github.com/Nebensound/pipeline/issues/342)).
+
+Every part runs even when another failed, so one run shows every finding.
+
 ### `yaml`
 
 The check `yaml` reads; it checks every `.yml` and `.yaml` file of the unit,
@@ -1008,7 +1075,8 @@ repository's configuration themselves, or follow a file it names: Hadolint,
 actionlint, the Dockerfile formatter, Ruff, Taplo's
 formatter and Pyright (see
 [what does not hold yet](docs/principles.md#what-does-not-hold-yet)).
-ShellCheck and shfmt read no configuration at all (see [`shell`](#shell)).
+ShellCheck and shfmt read no configuration at all (see [`shell`](#shell)), and
+neither do Typst and typstyle (see [`typst`](#typst)).
 
 Stylelint never looks for its configuration either: the tool reads the first
 of `.stylelintrc`, `.stylelintrc.json`, `.stylelintrc.yaml` and
@@ -1189,7 +1257,8 @@ that takes a file out: `# dockerfmt-ignore` leaves one instruction as written,
 and Hadolint's `ignored` and ignore pragmas switch rules off. Neither has
 ShellCheck, whose `.shellcheckrc` is not read, nor shfmt, which reads the
 `ignore` of an `.editorconfig` only when it walks a folder itself, and is
-handed every file by name.
+handed every file by name; nor typstyle, which reads `.gitignore` and
+`.ignore` only when it walks a folder itself, nor Typst.
 
 ## The builds and the version writer
 

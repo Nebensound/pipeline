@@ -1,0 +1,4 @@
+# A document in Latin-1: a finding of the tool, handed to neither program.
+[repo]
+audience = "public"
+pipeline = { check = ["typst"] }

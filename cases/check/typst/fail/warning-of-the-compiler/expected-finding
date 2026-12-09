@@ -1,0 +1,1 @@
+::error file=notes.typ,line=3,col=25::no text within stars (a warning of Typst, which fails the check as an error does)

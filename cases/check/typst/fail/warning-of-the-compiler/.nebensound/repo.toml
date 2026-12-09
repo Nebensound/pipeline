@@ -1,0 +1,5 @@
+# A document Typst compiles with a warning, which fails the check as an error
+# does.
+[repo]
+audience = "public"
+pipeline = { check = ["typst"] }

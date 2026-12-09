@@ -42,6 +42,7 @@ fn every_check_with_a_building_block_names_the_programs_it_calls() {
         ("rust", &["cargo-deny", "cargo-llvm-cov"]),
         ("shell", &["shellcheck", "shfmt"]),
         ("toml", &["taplo"]),
+        ("typst", &["typst", "typstyle"]),
         ("yaml", &["actionlint", "prettier"]),
     ] {
         assert_eq!(
@@ -85,6 +86,8 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
         ("stylelint", "18.0.0", Some(("node", "22.22.2"))),
         ("taplo", "0.10.0", None),
         ("trivy", "0.76.2", None),
+        ("typst", "0.15.1", None),
+        ("typstyle", "0.15.4", None),
         ("uv", "0.13.9", None),
     ] {
         let program = &register.program[&ProgramName::new(name).expect("a name")];
@@ -109,7 +112,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
             assert!(download.url.contains(version), "{name} {platform}");
         }
     }
-    assert_eq!(register.program.len(), 18);
+    assert_eq!(register.program.len(), 20);
 
     // Stylelint brings the configurations the pipeline's default extends and
     // the syntax it reads SCSS with, and Asciidoctor its library; no other

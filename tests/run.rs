@@ -327,6 +327,63 @@ echo "{\"comments\":[$comments]}"
 exit "$status"
 "#;
 
+/// typstyle, which says how it was called and how many `CLICOLOR` variables
+/// it got, lists a file whose name asks for it as to be reformatted, says
+/// where it cannot parse one, and fails on one it cannot read.
+const TYPSTYLE: &str = r#"#!/bin/sh
+printf '%s\n' "typstyle $* with $(export -p | grep -c CLICOLOR) CLICOLOR variable(s)"
+status=0; seen=
+for arg in "$@"; do
+  if [ -n "$seen" ]; then
+    case "$arg" in
+      *unformatted*) echo "Would reformat: $arg"; status=1 ;;
+      *unparsed*) echo "warn: Failed to parse $arg. The source is erroneous." >&2 ;;
+      *failing*) echo "error: failed to read /somewhere/$arg" >&2; status=2 ;;
+    esac
+  fi
+  [ "$arg" = "--" ] && seen=1
+done
+exit "$status"
+"#;
+
+/// The Typst compiler, which says how it was called and what of its
+/// environment it got, and does what the name of the document asks for: list
+/// the fonts it was given, warn, fail with an error at a place and one without,
+/// report an error in a part, ask the network for a package through the
+/// proxy it was pointed at, or end in a way that does not fit what it printed.
+const TYPST: &str = r#"#!/bin/sh
+printf '%s\n' "typst $*"
+printf '%s\n' "with $(export -p | grep -c TYPST_) TYPST variable(s), SOURCE_DATE_EPOCH ${SOURCE_DATE_EPOCH-unset}, no_proxy ${no_proxy-unset}, NO_PROXY ${NO_PROXY-unset}, https_proxy ${https_proxy-unset}"
+fonts=; file=; next=
+for arg in "$@"; do
+  case "$next" in
+    fonts) fonts=$arg ;;
+    file) file=$arg; break ;;
+  esac
+  next=
+  case "$arg" in
+    --font-path) next=fonts ;;
+    --) next=file ;;
+  esac
+done
+case "$file" in
+  *fonts*) ls "$fonts" ;;
+  *warned*) echo "$file:1:15: warning: unknown font family: arial" >&2 ;;
+  *broken*)
+    echo "$file:2:4: error: unknown variable: x" >&2
+    echo "error: failed to write PDF file" >&2
+    exit 1 ;;
+  *part*) echo "part.typ:1:0: error: unknown variable: y" >&2; exit 1 ;;
+  *network*)
+    curl --silent --max-time 10 https://packages.typst.org/preview/cetz-0.3.4.tar.gz
+    echo "$file:1:7: error: failed to download package" >&2
+    exit 1 ;;
+  *odd*) exit 1 ;;
+  *crashed*) echo "$file:1:0: error: internal" >&2; exit 101 ;;
+esac
+exit 0
+"#;
+
 /// A program whose interpreter is not there: starting it fails.
 const GARBAGE: &str = "#!/nonexistent/interpreter\n";
 
@@ -417,6 +474,21 @@ impl Fixture {
     fn shell(&self) -> &Self {
         self.computer("shfmt", SHFMT)
             .computer("shellcheck", SHELLCHECK)
+    }
+
+    /// The programs of the Typst check, on the computer, with curl, through
+    /// which the stand-in of Typst asks the network, and ls, with which it
+    /// lists its fonts.
+    fn typst(&self) -> &Self {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        for tool in ["curl", "ls"] {
+            let link = self.base.join("bin").join(tool);
+            if !link.exists() {
+                let found = find::search(tool, &path, false).expect("a tool of the system");
+                std::os::unix::fs::symlink(found, link).expect("a link");
+            }
+        }
+        self.computer("typstyle", TYPSTYLE).computer("typst", TYPST)
     }
 
     fn env(&self) -> Environment {
@@ -524,6 +596,26 @@ fn every_file(root: &Path) -> Vec<RelativePath> {
     }
     found.sort();
     found
+}
+
+/// Whether a whole line matches a pattern in which `*` stands for any text.
+fn like(pattern: &str, line: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = line.strip_prefix(first) else {
+        return false;
+    };
+    let parts: Vec<&str> = parts.collect();
+    let Some((last, middle)) = parts.split_last() else {
+        return rest.is_empty();
+    };
+    for part in middle {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    rest.ends_with(last)
 }
 
 fn has(text: &str, line: &str) {
@@ -1998,6 +2090,7 @@ fn helpers_take_paths_and_lists_apart() {
         (Check::Rust, "rust"),
         (Check::Shell, "shell"),
         (Check::Toml, "toml"),
+        (Check::Typst, "typst"),
         (Check::Yaml, "yaml"),
     ] {
         assert_eq!(check.name(), name);
@@ -2141,7 +2234,7 @@ fn the_call_refuses_what_it_does_not_run() {
     assert!(
         text.contains(
             "`run` carries out the checks asciidoc, css, dockerfile, dotenv, html, json, \
-             markdown, python, rust, shell, toml and yaml; \"sql\" is not"
+             markdown, python, rust, shell, toml, typst and yaml; \"sql\" is not"
         ),
         "{text}"
     );
@@ -4421,4 +4514,268 @@ fn shellcheck_reads_no_variable_of_its_own_from_the_computer() {
     assert_eq!(output.status.code(), Some(0), "{text}");
     has(&text, "1 shell script(s) to check:");
     assert!(text.contains(" with 0 SHELLCHECK variable(s)"), "{text}");
+}
+
+#[test]
+fn typst_documents_are_formatted_and_compile_with_the_fonts_of_the_unit() {
+    let fixture = Fixture::new();
+    fixture
+        .typst()
+        .file("main.typ", "= Notes\n")
+        .file("fonts.typ", "= Fonts\n")
+        .file("brand/Brand.ttf", "a font\n")
+        .file("brand/Upper.OTF", "a font\n")
+        .file("brand/notes.txt", "not a font\n");
+    std::os::unix::fs::symlink("Brand.ttf", fixture.root().join("brand/link.ttc")).unwrap();
+    let files = ["main.typ", "fonts.typ"];
+    let (code, text) = fixture.run(Check::Typst, &files, true);
+    assert_eq!(code, 0, "{text}");
+    let root = fixture.root();
+    for line in [
+        "2 Typst document(s) to check:",
+        "typstyle --check -- main.typ fonts.typ with 0 CLICOLOR variable(s)",
+        "with 0 TYPST variable(s), SOURCE_DATE_EPOCH unset, no_proxy unset, NO_PROXY unset, \
+         https_proxy http://127.0.0.1:*",
+        "typst --color never compile --root . --ignore-system-fonts --font-path */fonts \
+         --package-path */packages --package-cache-path */cache --diagnostic-format short \
+         --format pdf -- main.typ */document.pdf",
+        // The fonts the unit tracks, under names of their own, and nothing
+        // else; a link is left out.
+        "0-Brand.ttf",
+        "1-Upper.OTF",
+        "brand/link.ttc is left out: *",
+    ] {
+        assert!(
+            text.lines().any(|printed| like(line, printed)),
+            "{line}\n{text}"
+        );
+    }
+    assert!(!text.contains("notes.txt"), "{text}");
+    assert!(!text.contains(&root.display().to_string()), "{text}");
+
+    let (code, text) = fixture.run(Check::Typst, &[], true);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(
+        text,
+        "No Typst document below '.'; there is nothing to check.\n"
+    );
+}
+
+#[test]
+fn every_kind_of_typst_finding_is_reported() {
+    let fixture = Fixture::new();
+    fixture
+        .typst()
+        .file("unformatted.typ", "= A\n")
+        .file("unparsed.typ", "= A\n")
+        .file("warned.typ", "= A\n")
+        .file("broken.typ", "= A\n")
+        .file("part-a.typ", "= A\n")
+        .file("part-b.typ", "= A\n")
+        .file("network.typ", "= A\n");
+    fs::write(fixture.root().join("latin.typ"), b"= Caf\xe9\n").unwrap();
+    let files = [
+        "unformatted.typ",
+        "unparsed.typ",
+        "warned.typ",
+        "broken.typ",
+        "part-a.typ",
+        "part-b.typ",
+        "network.typ",
+        "latin.typ",
+        "missing.typ",
+    ];
+    let (code, text) = fixture.run(Check::Typst, &files, true);
+    assert_eq!(code, 1, "{text}");
+    for line in [
+        "::error file=unformatted.typ::not formatted the way typstyle writes it; 'typstyle \
+         --inplace' fixes it",
+        "::error file=unparsed.typ::typstyle cannot parse it, so its layout is not checked; the \
+         compiler names where it is broken",
+        "::error file=warned.typ,line=1,col=16::unknown font family: arial; Typst has its own \
+         fonts here and the font files the unit tracks, and none of the computer's: commit the \
+         font file to the unit (a warning of Typst, which fails the check as an error does)",
+        "::error file=broken.typ,line=2,col=5::unknown variable: x",
+        "::error file=broken.typ::failed to write PDF file",
+        "::error file=part.typ,line=1,col=1::unknown variable: y",
+        "::error file=network.typ,line=1,col=8::failed to download package",
+        "::error file=network.typ::imports a package, which Typst would fetch from the network, \
+         and the check fetches nothing: Typst asked to reach packages.typst.org:443, and the \
+         request was refused before it left the computer",
+    ] {
+        has(&text, line);
+    }
+    // A part two documents include is reported once.
+    assert_eq!(text.matches("::error file=part.typ,").count(), 1, "{text}");
+    assert!(
+        text.contains("::error file=latin.typ::not valid Typst: it is not UTF-8 (invalid utf-8"),
+        "{text}"
+    );
+    assert!(
+        text.contains("::error file=missing.typ::cannot be read: "),
+        "{text}"
+    );
+    // Only the files that read are handed to the programs.
+    assert!(!text.contains("-- latin.typ"), "{text}");
+    assert!(!text.contains("::error::typstyle ended"), "{text}");
+    assert!(
+        !text.contains("::error file=broken.typ::Typst ended"),
+        "{text}"
+    );
+
+    // A file that is not UTF-8 alone: no program is started for nothing.
+    let (code, text) = fixture.run(Check::Typst, &["latin.typ"], true);
+    assert_eq!(code, 1, "{text}");
+    assert!(!text.contains("typstyle --check"), "{text}");
+    assert!(!text.contains("typst --color"), "{text}");
+}
+
+#[test]
+fn a_program_of_the_typst_check_that_ends_oddly_fails_it() {
+    let fixture = Fixture::new();
+    fixture
+        .typst()
+        .file("failing.typ", "= A\n")
+        .file("odd.typ", "= A\n")
+        .file("crashed.typ", "= A\n");
+    let (code, text) = fixture.run(Check::Typst, &["failing.typ"], true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::typstyle ended with exit status 2 although it named no file to reformat, so its \
+         result cannot be trusted; its output stands in the log",
+    );
+    has(&text, "error: failed to read /somewhere/failing.typ");
+
+    let (code, text) = fixture.run(Check::Typst, &["odd.typ", "crashed.typ"], true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=odd.typ::Typst ended with exit status 1 although it printed no error, so \
+         its result cannot be trusted; its output stands in the log",
+    );
+    has(&text, "::error file=crashed.typ,line=1,col=1::internal");
+    has(
+        &text,
+        "::error file=crashed.typ::Typst ended with exit status 101 although it printed 1 \
+         error(s), so its result cannot be trusted; its output stands in the log",
+    );
+
+    // Programs that cannot be started.
+    fixture
+        .computer("typstyle", GARBAGE)
+        .computer("typst", GARBAGE);
+    let (code, text) = fixture.run(Check::Typst, &["odd.typ"], true);
+    assert_eq!(code, 1, "{text}");
+    for start in [
+        "::error::typstyle cannot be started: ",
+        "::error::typstyle ended without an exit status although it named no file to reformat",
+        "::error::Typst cannot be started: ",
+    ] {
+        assert!(
+            text.lines().any(|line| line.starts_with(start)),
+            "{start}\n{text}"
+        );
+    }
+}
+
+#[test]
+fn without_its_programs_the_typst_check_fails() {
+    let fixture = Fixture::new();
+    fixture
+        .file("unformatted.typ", "= A\n")
+        .file("broken.typ", "= A\n");
+    let files = ["unformatted.typ", "broken.typ"];
+    fixture.computer("typstyle", TYPSTYLE);
+    let (code, text) = fixture.run(Check::Typst, &files, true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::typst 0.15.1 is neither pinned in the tool's folder nor on the computer; \
+         `nebensound-repo setup` installs it",
+    );
+    // The other part still runs.
+    has(
+        &text,
+        "::error file=unformatted.typ::not formatted the way typstyle writes it; 'typstyle \
+         --inplace' fixes it",
+    );
+    fs::remove_file(fixture.base.join("bin/typstyle")).unwrap();
+    fixture.typst();
+    fs::remove_file(fixture.base.join("bin/typstyle")).unwrap();
+    let (code, text) = fixture.run(Check::Typst, &files, true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::typstyle 0.15.4 is neither pinned in the tool's folder nor on the computer; \
+         `nebensound-repo setup` installs it",
+    );
+    has(
+        &text,
+        "::error file=broken.typ,line=2,col=5::unknown variable: x",
+    );
+
+    // Without a folder for what Typst is handed, nothing is compiled.
+    let (code, text) = fixture.run_in(
+        &Register::builtin().unwrap(),
+        &fixture.base.join("nowhere"),
+        Check::Typst,
+        &files,
+        true,
+    );
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::no folder can be made in "),
+        "{text}"
+    );
+    assert!(!text.contains("typst --color"), "{text}");
+}
+
+#[test]
+fn typst_reads_no_variable_of_its_own_and_no_proxy_of_the_computer() {
+    let fixture = Fixture::new();
+    fixture
+        .typst()
+        .file(
+            ".nebensound/repo.toml",
+            "[repo]\naudience = \"public\"\npipeline = { check = [\"typst\"] }\n",
+        )
+        .file("main.typ", "= Notes\n");
+    support::git(&fixture.root(), &["init", "--quiet"]);
+    support::git(&fixture.root(), &["add", "--all"]);
+    let git = find::search("git", &std::env::var_os("PATH").unwrap_or_default(), false).unwrap();
+    std::os::unix::fs::symlink(git, fixture.base.join("bin/git")).unwrap();
+    fs::create_dir_all(fixture.base.join("home")).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_nebensound-repo"))
+        .args(["run", "typst", "--", "."])
+        .current_dir(fixture.root())
+        .env("PATH", fixture.base.join("bin"))
+        .env("HOME", fixture.base.join("home"))
+        .env("TMPDIR", fixture.base.join("tmp"))
+        .env("GITHUB_ACTIONS", "true")
+        .env("TYPST_FONT_PATHS", "/")
+        .env("SOURCE_DATE_EPOCH", "0")
+        .env("no_proxy", "*")
+        .env("NO_PROXY", "*")
+        .env("HTTPS_PROXY", "http://proxy.example:3128")
+        .env("CLICOLOR_FORCE", "1")
+        .env_remove("XDG_CACHE_HOME")
+        .output()
+        .expect("the built binary");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    has(&text, "1 Typst document(s) to check:");
+    assert!(
+        text.contains("typstyle --check -- main.typ with 0 CLICOLOR variable(s)"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "with 0 TYPST variable(s), SOURCE_DATE_EPOCH unset, no_proxy unset, NO_PROXY unset, \
+             https_proxy http://127.0.0.1:"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("proxy.example"), "{text}");
 }

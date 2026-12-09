@@ -1,0 +1,1 @@
+::error file=handbook/handbook.typ,line=3,col=8::path `"../logo.png"` would escape the project root

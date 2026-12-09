@@ -35,6 +35,7 @@ fn this_repository_agrees() {
             "check rust",
             "check shell",
             "check toml",
+            "check typst",
             "check yaml",
             "version writer cargo",
             "build asciidoctor",

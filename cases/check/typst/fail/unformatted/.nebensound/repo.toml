@@ -1,0 +1,4 @@
+# A document that compiles but is not laid out the way typstyle writes it.
+[repo]
+audience = "public"
+pipeline = { check = ["typst"] }
