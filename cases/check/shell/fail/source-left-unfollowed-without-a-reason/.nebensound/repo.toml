@@ -1,0 +1,5 @@
+# A directive that tells ShellCheck not to follow a source, and gives no
+# reason. Every directive gives its reason, whatever its kind.
+[repo]
+audience = "public"
+pipeline = { check = ["shell"] }

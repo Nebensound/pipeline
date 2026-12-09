@@ -18,12 +18,17 @@
 //! started with `--external-sources`, which a script cannot switch on, and it
 //! names a `source` it does not follow as a finding of its own (`SC1091`).
 //!
-//! A place in a script that departs from a rule of `ShellCheck` says so with
-//! `ShellCheck`'s own directive, `# shellcheck disable=<code>`, on the line
-//! before it or at the top of the file, and the directive gives its reason
-//! after a `#` on the same line, as every exception does (see the exceptions
-//! in `docs/declaration.md`). A directive that
-//! disables a check without a reason is a finding of the tool, at its line.
+//! A script tells `ShellCheck` something about itself with a directive,
+//! `# shellcheck <key>=<value>`: that a check does not hold at a place
+//! (`disable=`), where a sourced file lies or that it is not to be followed
+//! (`source=`, `source-path=`), which shell it is written for (`shell=`), or
+//! that an optional check holds (`enable=`). Every directive, of whatever kind,
+//! gives its reason after a second `#` on the same line, as every exception
+//! does (see the exceptions in `docs/declaration.md`), and one without a reason
+//! is a finding of the tool, at its line. The tool reads a directive wherever
+//! `ShellCheck` can honour one, at every `#` of a line, and does not parse the
+//! shell: a line of a here-document or of a string that reads like a directive
+//! needs a reason as well.
 //!
 //! A file that is not UTF-8 is a finding at it and is handed to neither
 //! program: shfmt refuses it, and `ShellCheck` would read it without a word.
@@ -86,62 +91,74 @@ pub fn report(text: &str) -> Option<Report> {
     serde_json::from_str(text).ok()
 }
 
-/// A directive of `ShellCheck` in a line that disables one of its checks: where
-/// its `#` stands, and its reason, the text after the next `#` without the
-/// white space around it, when that holds a letter or a digit. Nothing when
-/// the line is no such directive.
-///
-/// The line is read as `ShellCheck` reads a directive: a comment that is all
-/// of its line, `shellcheck` after its `#` and any white space, then white
-/// space and the pairs of the directive, `disable=…` among them, up to the
-/// next `#`.
-#[must_use]
-pub fn disabling(line: &str) -> Option<(usize, Option<&str>)> {
-    let offset = line.len() - line.trim_start().len();
-    let rest = line[offset..]
-        .strip_prefix('#')?
-        .trim_start()
-        .strip_prefix("shellcheck")?;
-    if !rest.starts_with(char::is_whitespace) {
-        return None;
-    }
-    let (pairs, reason) = match rest.split_once('#') {
-        Some((pairs, reason)) => (pairs, Some(reason.trim())),
-        None => (rest, None),
-    };
-    pairs
-        .split_whitespace()
-        .any(|pair| pair.starts_with("disable="))
-        .then(|| {
-            (
-                offset,
-                reason.filter(|reason| reason.chars().any(char::is_alphanumeric)),
-            )
-        })
+/// A directive of `ShellCheck` in a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Directive<'l> {
+    /// Where its `#` stands in the line, in bytes from 0.
+    pub offset: usize,
+    /// The directive as written, from its `#` up to the next `#`, without the
+    /// white space at its end.
+    pub written: &'l str,
+    /// Its reason: the text after the next `#`, without the white space
+    /// around it, when that holds a letter or a digit.
+    pub reason: Option<&'l str>,
 }
 
-/// The directives of `ShellCheck` in `text` that disable a check and give no
-/// reason: the line, from 1, and the column of the `#`, from 1, of each,
-/// with the directive as written.
+/// The first directive of `ShellCheck` in a line, of any kind: `disable=`,
+/// `enable=`, `source=`, `source-path=`, `shell=` and whatever a later
+/// version adds alike. Nothing when the line holds none.
+///
+/// `ShellCheck` honours a directive in a comment that fills its line and in
+/// one behind `then`, `do`, `{`, `(`, `$(` or `;`, so every `#` of the line is
+/// read as the start of one, whatever stands before it: `shellcheck` after the
+/// `#` and any white space, then white space. The tool does not parse the
+/// shell, so a line of a here-document or of a string that reads like a
+/// directive is taken for one as well; reading too much is the safe side.
+/// Everything after the directive's `#` is its own, its reason included, so
+/// the search ends at the first directive.
 #[must_use]
-pub fn unexplained(text: &str) -> Vec<(usize, usize, &str)> {
+pub fn directive(line: &str) -> Option<Directive<'_>> {
+    line.match_indices('#').find_map(|(offset, _)| {
+        let rest = line[offset + 1..].trim_start().strip_prefix("shellcheck")?;
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let after = line.len() - rest.len();
+        let (end, reason) = match rest.find('#') {
+            Some(at) => (after + at, Some(rest[at + 1..].trim())),
+            None => (line.len(), None),
+        };
+        Some(Directive {
+            offset,
+            written: line[offset..end].trim_end(),
+            reason: reason.filter(|reason| reason.chars().any(char::is_alphanumeric)),
+        })
+    })
+}
+
+/// The directives of `ShellCheck` in `text` that give no reason: the line,
+/// from 1, and the column of the `#`, from 1, of each, with the directive as
+/// written.
+#[must_use]
+pub fn reasonless(text: &str) -> Vec<(usize, usize, &str)> {
     text.lines()
         .enumerate()
-        .filter_map(|(index, line)| match disabling(line) {
-            Some((offset, None)) => Some((index + 1, offset + 1, line[offset..].trim_end())),
-            _ => None,
+        .filter_map(|(index, line)| {
+            directive(line)
+                .filter(|directive| directive.reason.is_none())
+                .map(|directive| (index + 1, directive.offset + 1, directive.written))
         })
         .collect()
 }
 
-/// The finding on a directive that disables a check without a reason.
+/// The finding on a directive that gives no reason.
 #[must_use]
 pub fn without_reason(directive: &str) -> String {
     format!(
         "{}: '{directive} # <reason>'",
         exception::without_reason(
             &format!("'{directive}'"),
-            "the check it disables does not hold here"
+            "the script tells ShellCheck this here"
         )
     )
 }
@@ -232,7 +249,7 @@ fn read(session: &mut Session<'_, '_, '_>) -> (bool, Vec<String>) {
                 continue;
             }
         };
-        for (line, column, directive) in unexplained(text) {
+        for (line, column, directive) in reasonless(text) {
             session.log.error(
                 Some(&file),
                 Some((&line.to_string(), Some(&column.to_string()))),

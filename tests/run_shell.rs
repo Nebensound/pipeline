@@ -9,40 +9,108 @@
 
 use nebensound_repo::run::shell::{self, Comment, Report, Said};
 
+/// A directive as `(offset, written, reason)`.
+type Read<'l> = Option<(usize, &'l str, Option<&'l str>)>;
+
 #[test]
-fn a_directive_that_disables_a_check_is_read_as_shellcheck_reads_it() {
-    for (line, read) in [
+fn a_directive_of_any_kind_is_read_wherever_shellcheck_can_honour_one() {
+    let cases: &[(&str, Read<'_>)] = &[
         // With a reason after the next `#`, in any spacing ShellCheck takes.
         (
             "# shellcheck disable=SC2086 # the words are meant to split",
-            Some((0, Some("the words are meant to split"))),
+            Some((
+                0,
+                "# shellcheck disable=SC2086",
+                Some("the words are meant to split"),
+            )),
         ),
         (
             "#shellcheck disable=SC2086#split on purpose",
-            Some((0, Some("split on purpose"))),
+            Some((0, "#shellcheck disable=SC2086", Some("split on purpose"))),
         ),
         (
             "  #  shellcheck   enable=all disable=SC2034,SC2086 # 2 reasons",
-            Some((2, Some("2 reasons"))),
+            Some((
+                2,
+                "#  shellcheck   enable=all disable=SC2034,SC2086",
+                Some("2 reasons"),
+            )),
         ),
-        ("\t# shellcheck disable=all # x", Some((1, Some("x")))),
-        // Without one: none at all, an empty one, or one without a letter or
-        // a digit.
-        ("# shellcheck disable=SC2086", Some((0, None))),
-        ("# shellcheck disable=SC2086 #", Some((0, None))),
-        ("# shellcheck disable=SC2086 # -- ", Some((0, None))),
-        // No directive that disables: another directive, another word, a
-        // comment behind a command, or no comment.
-        ("# shellcheck source=lib.sh", None),
-        ("# shellcheck source=lib.sh # disable=SC1091", None),
+        // Every kind, not only `disable=`.
+        (
+            "# shellcheck source=/dev/null # not ours to check",
+            Some((
+                0,
+                "# shellcheck source=/dev/null",
+                Some("not ours to check"),
+            )),
+        ),
+        (
+            "# shellcheck shell=sh",
+            Some((0, "# shellcheck shell=sh", None)),
+        ),
+        (
+            "# shellcheck source-path=SCRIPTDIR",
+            Some((0, "# shellcheck source-path=SCRIPTDIR", None)),
+        ),
+        // Without a reason: none at all, an empty one, or one without a
+        // letter or a digit.
+        (
+            "# shellcheck disable=SC2086  ",
+            Some((0, "# shellcheck disable=SC2086", None)),
+        ),
+        (
+            "# shellcheck disable=SC2086 #",
+            Some((0, "# shellcheck disable=SC2086", None)),
+        ),
+        (
+            "# shellcheck disable=SC2086 # -- ",
+            Some((0, "# shellcheck disable=SC2086", None)),
+        ),
+        // Behind a keyword, a bracket, a `;` or a command, as ShellCheck
+        // honours it or reports it, and inside a string or a word: every `#`
+        // counts.
+        (
+            "if true; then # shellcheck disable=SC2086",
+            Some((14, "# shellcheck disable=SC2086", None)),
+        ),
+        (
+            "x=$( # shellcheck disable=SC2086 # split",
+            Some((5, "# shellcheck disable=SC2086", Some("split"))),
+        ),
+        (
+            "true;# shellcheck disable=SC2086",
+            Some((5, "# shellcheck disable=SC2086", None)),
+        ),
+        (
+            "echo '# shellcheck disable=SC2086'",
+            Some((6, "# shellcheck disable=SC2086'", None)),
+        ),
+        (
+            "echo a#b # shellcheck disable=SC2086",
+            Some((9, "# shellcheck disable=SC2086", None)),
+        ),
+        // The first directive ends the search: what follows its `#` is its
+        // reason, even when it names ShellCheck.
+        (
+            "# shellcheck disable=SC2086 # shellcheck misreads this",
+            Some((
+                0,
+                "# shellcheck disable=SC2086",
+                Some("shellcheck misreads this"),
+            )),
+        ),
+        // No directive: another word, no white space after it, or no `#`.
         ("# ShellCheck disable=SC2086", None),
         ("# shellcheckdisable=SC2086", None),
         ("# shellcheck", None),
-        ("echo $1 # shellcheck disable=SC2086", None),
-        ("echo '# shellcheck disable=SC2086'", None),
+        ("echo hi # a comment", None),
         ("", None),
-    ] {
-        assert_eq!(shell::disabling(line), read, "{line:?}");
+    ];
+    for (line, read) in cases {
+        let found = shell::directive(line)
+            .map(|directive| (directive.offset, directive.written, directive.reason));
+        assert_eq!(found, *read, "{line:?}");
     }
 }
 
@@ -53,20 +121,26 @@ fn every_directive_without_a_reason_is_found_with_its_place() {
                 x=1\n  \
                 # shellcheck disable=SC2086  \n\
                 echo $1\n\
-                # shellcheck disable=SC2016 #\n\
-                echo '$x'\n";
+                # shellcheck source=/dev/null #\n\
+                . ./other.sh\n\
+                if true; then # shellcheck disable=SC2086\n\
+                cat <<EOF\n\
+                # shellcheck enable=all\n\
+                EOF\n";
     assert_eq!(
-        shell::unexplained(text),
+        shell::reasonless(text),
         [
             (4, 3, "# shellcheck disable=SC2086"),
-            (6, 1, "# shellcheck disable=SC2016 #"),
+            (6, 1, "# shellcheck source=/dev/null"),
+            (8, 15, "# shellcheck disable=SC2086"),
+            (10, 1, "# shellcheck enable=all"),
         ]
     );
-    assert_eq!(shell::unexplained("#!/bin/sh\necho hi\n"), []);
+    assert_eq!(shell::reasonless("#!/bin/sh\necho hi\n"), []);
     assert_eq!(
-        shell::without_reason("# shellcheck disable=SC2086"),
-        "'# shellcheck disable=SC2086' gives no reason why the check it disables does not hold \
-         here. Write the reason behind it, on the same line: '# shellcheck disable=SC2086 # \
+        shell::without_reason("# shellcheck source=/dev/null"),
+        "'# shellcheck source=/dev/null' gives no reason why the script tells ShellCheck this \
+         here. Write the reason behind it, on the same line: '# shellcheck source=/dev/null # \
          <reason>'"
     );
 }

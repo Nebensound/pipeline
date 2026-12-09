@@ -1,0 +1,1 @@
+::error file=env.sh,line=2,col=1::'# shellcheck source=/dev/null' gives no reason why*

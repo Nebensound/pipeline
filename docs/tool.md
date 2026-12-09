@@ -1303,7 +1303,9 @@ what Hadolint prints with `--verbose` and judges every finding of its JSON
 report against it. ShellCheck runs with `--norc` and none of the
 `SHELLCHECK_*` variables of the computer, and shfmt with its style as flags, so
 neither reads a configuration of the repository or of the computer
-([`shell`](../README.md#shell)).
+([`shell`](../README.md#shell)). Every directive of
+ShellCheck in a script, of whatever kind, gives its reason behind a second `#`,
+and the tool reads one at every `#` of a line without parsing the shell.
 
 Every part of a check runs even when one before it failed, so one run reports
 every finding; the Rust check is the exception ([below](#the-rust-check)), and

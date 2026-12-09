@@ -4268,7 +4268,7 @@ fn every_kind_of_shell_finding_is_reported() {
         "::error file=quoted.sh,line=2,col=12::SC2086 (info): Double quote to prevent globbing \
          and word splitting.",
         "::error file=reasonless.sh,line=2,col=3::'# shellcheck disable=SC2086' gives no reason \
-         why the check it disables does not hold here. Write the reason behind it, on the same \
+         why the script tells ShellCheck this here. Write the reason behind it, on the same \
          line: '# shellcheck disable=SC2086 # <reason>'",
         // What the programs printed stands in the log as well.
         "unparsed.sh:x:1: no number",

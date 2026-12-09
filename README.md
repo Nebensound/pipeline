@@ -715,20 +715,27 @@ is not covered, and the `run:` scripts of a workflow belong to
   covers and to no other file: a `source` it does not follow, such as one of
   a file outside the unit or one an `[[exclude]]` entry takes out, is its own
   finding, `SC1091`. Where the path of a `source` is worked out when the
-  script runs, `# shellcheck source=<path>` on the line before it names the
-  file, from the repository root.
-- A place that departs from a rule of ShellCheck says so with ShellCheck's own
-  directive, on the line before the command or, for the whole file, at its
-  top, and gives its reason behind a second `#` on the same line, as every
-  [exception](docs/declaration.md#exceptions) does:
+  script runs, `# shellcheck source=<path> # <reason>` on the line before it
+  names the file, from the repository root.
+- A script tells ShellCheck something about itself only with ShellCheck's own
+  directive, and every directive gives its reason behind a second `#` on the
+  same line, whatever its kind: `disable=`, which says that a check does not
+  hold at a place, `source=` and `source-path=`, which say where a sourced
+  file lies or, as `source=/dev/null`, that it is not followed, `shell=` and
+  `enable=` alike. This is how a script departs from a rule of ShellCheck, as
+  every [exception](docs/declaration.md#exceptions) gives its reason:
 
   ```sh
   # shellcheck disable=SC2086 # the flags are meant to split into words
   exec tool $flags "$@"
   ```
 
-  A directive that disables a check and gives no reason is a finding at its
-  line. Whether the reason is a good one is judged in review.
+  A directive without a reason is a finding at its line and column. Whether
+  the reason is a good one is judged in review. ShellCheck honours a directive
+  on a line of its own and behind `then`, `do`, `{`, `(`, `$(` or `;` on the
+  same line, so the tool reads one at every `#` of a line; it does not parse
+  the shell, so a line of a here-document or of a string that reads like a
+  directive needs a reason as well.
 
 - Every script is UTF-8. One that is not is a finding at it and is handed to
   neither program: shfmt refuses it, and ShellCheck would read it without a

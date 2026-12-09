@@ -1,1 +1,2 @@
 ::error file=run.sh,line=3,col=1::'# shellcheck disable=SC2086' gives no reason why*
+::error file=check.sh,line=2,col=26::'# shellcheck disable=SC2086' gives no reason why*

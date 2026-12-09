@@ -1,4 +1,6 @@
-# ShellCheck's directive excepts the place, and gives no reason for it.
+# ShellCheck's directive excepts a place and gives no reason for it: on the
+# line before the command, and behind `then` on the same line, where ShellCheck
+# honours it as well.
 [repo]
 audience = "public"
 pipeline = { check = ["shell"] }
