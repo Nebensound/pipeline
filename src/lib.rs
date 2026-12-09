@@ -1703,14 +1703,10 @@ fn build_unit(
         .map_or_else(std::env::temp_dir, PathBuf::from);
     // What a check covers below the unit, as `files` lists it.
     let covered = |check: &str| -> Vec<RelativePath> {
-        names::CheckName::new(check)
-            .map(|check| {
-                files::covered(analysis, &check, unit)
-                    .into_iter()
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
+        files::covered(analysis, check, unit)
+            .into_iter()
+            .cloned()
+            .collect()
     };
     let settings = build::Context {
         repository,

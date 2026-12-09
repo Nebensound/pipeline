@@ -24,12 +24,12 @@ use nebensound_repo::build::asciidoctor::{artifact, page, pages};
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
 use nebensound_repo::files;
-use nebensound_repo::names::CheckName;
+use nebensound_repo::output::Output;
 use nebensound_repo::path::RelativePath;
 use nebensound_repo::repository::Repository;
 use nebensound_repo::setup::Environment;
 use nebensound_repo::setup::find;
-use support::{Git, program::executable};
+use support::{Git, call_with, program::executable};
 use tempfile::TempDir;
 
 /// Node.js: its version, or the script it is handed run the way the fixture
@@ -179,7 +179,7 @@ impl Fixture {
             .unwrap();
         let unit = RelativePath::new(call.unit).unwrap();
         let covered = |check: &str| -> Vec<RelativePath> {
-            files::covered(&analysis, &CheckName::new(check).unwrap(), &unit)
+            files::covered(&analysis, check, &unit)
                 .into_iter()
                 .cloned()
                 .collect()
@@ -724,4 +724,45 @@ fn a_page_that_loads_by_an_address_or_runs_a_script_fails_the_build() {
     // Nothing is placed, and nothing is handed on.
     assert!(!text.contains("report.adoc -> index.html"), "{text}");
     assert_eq!(fixture.outputs(), "");
+}
+
+#[test]
+fn the_call_hands_the_build_the_documents_the_check_covers() {
+    // Through the tool's entry, which hands the build what the check
+    // asciidoc covers below the unit: the draft an `[[exclude]]` takes out
+    // is none of them. Whether Asciidoctor.js is pinned on this computer is
+    // the computer's business, so only the step that finds the documents is
+    // held to its result.
+    let fixture = Fixture::new();
+    fixture
+        .git
+        .write(&[("site/draft.adoc", "= Draft\n\n=== {placeholder}\n")]);
+    fixture.git.commit("docs: a draft");
+    let root = fixture.root().display().to_string();
+    let search_path =
+        std::env::join_paths([fixture.base().join("bin"), fixture.base().join("utilities")])
+            .unwrap();
+    let outputs = fixture.base().join("outputs");
+    let variables = [
+        ("PATH", search_path.to_str().unwrap()),
+        ("GITHUB_OUTPUT", outputs.to_str().unwrap()),
+    ];
+    let (text, _) = call_with(
+        &[
+            "nebensound-repo",
+            "-C",
+            &root,
+            "build",
+            "asciidoctor",
+            "--",
+            "site",
+        ],
+        &variables,
+        Output::Workflow,
+    );
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with("'site' holds 1 AsciiDoc file(s) at ")),
+        "{text}"
+    );
 }

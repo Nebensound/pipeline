@@ -13,7 +13,6 @@
 use std::fmt;
 
 use crate::annotate::Coverage;
-use crate::names::CheckName;
 use crate::path::RelativePath;
 use crate::{Analysis, Central};
 
@@ -79,7 +78,7 @@ pub fn files<'a>(
             unit: unit.clone(),
         });
     }
-    Ok(covered(analysis, check, unit))
+    Ok(covered(analysis, check.as_str(), unit))
 }
 
 /// The files below this path that the check covers, less what `[[exclude]]`
@@ -90,7 +89,7 @@ pub fn files<'a>(
 #[must_use]
 pub fn covered<'a>(
     analysis: &'a Analysis,
-    check: &CheckName,
+    check: &str,
     unit: &RelativePath,
 ) -> Vec<&'a RelativePath> {
     analysis
@@ -98,7 +97,8 @@ pub fn covered<'a>(
         .files()
         .into_iter()
         .filter(|(node, coverage)| {
-            unit.contains(&node.path) && **coverage == Coverage::Covered(check.clone())
+            unit.contains(&node.path)
+                && matches!(coverage, Coverage::Covered(name) if name.as_str() == check)
         })
         .map(|(node, _)| &node.path)
         .collect()
