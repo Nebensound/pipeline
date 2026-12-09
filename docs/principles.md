@@ -70,8 +70,13 @@ that folder, and a document can make it neither
 load a package nor read from the network (see
 [the README](../README.md#asciidoc)). ShellCheck and shfmt read none either:
 ShellCheck runs with `--norc`, and shfmt gets the pipeline's style as flags,
-so it reads no `.editorconfig` (see [the README](../README.md#shell)). The
-other linters still find and read the repository's configuration themselves.
+so it reads no `.editorconfig` (see [the README](../README.md#shell)). Nor do
+typstyle, which reads no configuration file at all, and the Typst compiler,
+which runs with fixed flags and without its own variables, with no font of the
+computer, and behind a proxy of the tool's own that refuses every request, so
+that a document can make it fetch no package (see
+[the README](../README.md#typst)). The other linters still find and read the
+repository's configuration themselves.
 
 ## 3. All logic is Rust, in the tool, and tested
 
@@ -89,7 +94,7 @@ settings that come as files, such as a rustup override on the checkout or
 Cargo's configuration files, which the tool does not neutralise.
 
 **Today.** The checks for AsciiDoc, CSS, Dockerfiles, the examples of an environment
-file, HTML, JSON, Markdown, Python, Rust, shell scripts, TOML and YAML run from the tool, each job of the checks as one call, and
+file, HTML, JSON, Markdown, Python, Rust, shell scripts, TOML, Typst and YAML run from the tool, each job of the checks as one call, and
 so do the builds `cargo-package`, `cargo-release` and `docker` with the version
 writer `cargo`, each job of the builds as one call. Phase 0, the release stage
 in `Publish` and every other step of `nebensound.yml` are one call of the tool
@@ -292,15 +297,17 @@ yet, it says so.
   fragment, actionlint to the metadata of a local action or a local reusable
   workflow, `taplo lint` to the schema a TOML file names (`#:schema`) and its
   `$ref`s, Taplo's formatter to `taplo.toml`, dockerfmt to `.editorconfig`,
-  Asciidoctor to a file a document includes and an image it embeds: #279.
+  Asciidoctor to a file a document includes and an image it embeds, Typst
+  to a file a document includes, imports or reads and an image it shows: #279.
   lychee and `taplo lint` also open a file that a checked file names by an
   absolute address (`file:///…`), which needs no link: #280.
 - **A program of a reading check runs without a time limit** (rule 5). The
   tool waits for every program it starts until it ends, so the content of a
   repository decides how long a reading check runs. A document can make
   Asciidoctor run until the job's limit ends it, a document that includes
-  itself twice for one, and the run then ends without a finding that names
-  the check or the file: #333.
+  itself twice for one, a Typst document can keep the compiler busy as long,
+  and the run then ends without a finding that names the check or the file:
+  #333.
 - **The source of actionlint**, whose upstream stands still, and the growing
   list of its messages the YAML check drops (rules 4 and 5): #169.
 - **The programs the tool may start.** The rule in

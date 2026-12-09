@@ -1,0 +1,7 @@
+# Two documents that import a package Typst would fetch from the network: one
+# names it, the other works its name out while it is compiled, so that no
+# reading of the text can tell. Both are refused before a request leaves the
+# computer. The package exists, so the import would succeed if it were fetched.
+[repo]
+audience = "public"
+pipeline = { check = ["typst"] }

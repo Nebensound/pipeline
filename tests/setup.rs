@@ -126,6 +126,17 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
 }
 
 fn tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    gzip(&tar(entries))
+}
+
+fn tar_xz(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(6))
+        .expect("an encoder");
+    writer.write_all(&tar(entries)).expect("compressed");
+    writer.finish().expect("compressed")
+}
+
+fn tar(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut builder = tar::Builder::new(Vec::new());
     for (path, bytes) in entries {
         let mut header = tar::Header::new_gnu();
@@ -136,7 +147,7 @@ fn tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
             .append_data(&mut header, path, *bytes)
             .expect("an entry");
     }
-    gzip(&builder.into_inner().expect("an archive"))
+    builder.into_inner().expect("an archive")
 }
 
 fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -415,9 +426,10 @@ fn every_packing_is_unpacked() {
     let fixture = Fixture::new();
     let program = |name: &str| prints(&format!("{name} 1.0.0"));
     let zipped = zip(&[("inner/zipped", program("zipped").as_bytes())]);
+    let xz = tar_xz(&[("inner/xz", program("xz").as_bytes())]);
     let register = register(
         &[
-            check(&["plain", "zipped"]),
+            check(&["plain", "zipped", "xz"]),
             native(
                 "plain",
                 "1.0.0",
@@ -432,6 +444,13 @@ fn every_packing_is_unpacked() {
                 &sha256(&zipped),
                 "inner/zipped",
             ),
+            native(
+                "xz",
+                "1.0.0",
+                &fixture.serve("xz.tar.xz", &xz),
+                &sha256(&xz),
+                "inner/xz",
+            ),
         ]
         .concat(),
     );
@@ -439,7 +458,11 @@ fn every_packing_is_unpacked() {
     let (text, code) = run(&register, Mode::Pinned, false, &mut fixture.env());
 
     assert_eq!(code, 0, "{text}");
-    for file in ["plain/1.0.0/plain", "zipped/1.0.0/inner/zipped"] {
+    for file in [
+        "plain/1.0.0/plain",
+        "zipped/1.0.0/inner/zipped",
+        "xz/1.0.0/inner/xz",
+    ] {
         let path = fixture.path("cache/programs").join(file);
         let mode = fs::metadata(&path).expect("installed").permissions().mode();
         assert_eq!(mode & 0o777, 0o755, "{file}");
@@ -454,9 +477,16 @@ fn a_download_that_is_not_what_it_says_is_refused() {
     let broken_zip = b"not a zip".to_vec();
     let broken_gz = b"not gzip".to_vec();
     let broken_tar = b"not gzip either".to_vec();
+    let not_xz = b"not xz".to_vec();
     let register = register(
         &[
-            check(&["without", "broken-zip", "broken-gz", "broken-tar"]),
+            check(&[
+                "without",
+                "broken-zip",
+                "broken-gz",
+                "broken-tar",
+                "broken-xz",
+            ]),
             native(
                 "without",
                 "1.0.0",
@@ -485,6 +515,13 @@ fn a_download_that_is_not_what_it_says_is_refused() {
                 &sha256(&broken_tar),
                 "tool",
             ),
+            native(
+                "broken-xz",
+                "1.0.0",
+                &fixture.serve("broken.tar.xz", &not_xz),
+                &sha256(&not_xz),
+                "tool",
+            ),
         ]
         .concat(),
     );
@@ -497,7 +534,7 @@ fn a_download_that_is_not_what_it_says_is_refused() {
             && text.contains("holds no tool, which the register names as its program"),
         "{text}"
     );
-    for name in ["broken-zip", "broken-tar"] {
+    for name in ["broken-zip", "broken-tar", "broken-xz"] {
         assert!(
             text.contains(&format!("{name} 1.0.0 was not installed: "))
                 && text.contains("cannot be unpacked"),
@@ -509,7 +546,13 @@ fn a_download_that_is_not_what_it_says_is_refused() {
             && text.contains("cannot be unpacked into"),
         "{text}"
     );
-    for name in ["without", "broken-zip", "broken-gz", "broken-tar"] {
+    for name in [
+        "without",
+        "broken-zip",
+        "broken-gz",
+        "broken-tar",
+        "broken-xz",
+    ] {
         assert!(
             !fixture
                 .path("cache/programs")
@@ -2338,6 +2381,8 @@ fn a_download_is_saved_under_a_safe_name_and_packed_as_its_name_says() {
     for (url, packing) in [
         ("x.tar.gz", unpack::Packing::TarGz),
         ("x.TGZ", unpack::Packing::TarGz),
+        ("x.tar.xz", unpack::Packing::TarXz),
+        ("x.TXZ", unpack::Packing::TarXz),
         ("x.gz", unpack::Packing::Gzip),
         ("x.zip", unpack::Packing::Zip),
         ("x.exe", unpack::Packing::Plain),

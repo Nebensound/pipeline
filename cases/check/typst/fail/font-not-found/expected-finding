@@ -1,0 +1,1 @@
+::error file=letter.typ,line=1,col=17::unknown font family: arial; Typst has its own fonts here and the font files the unit tracks, and none of the computer's: commit the font file to the unit (a warning of Typst, which fails the check as an error does)

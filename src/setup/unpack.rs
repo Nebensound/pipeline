@@ -1,8 +1,8 @@
 //! Unpacking a downloaded build into its folder.
 //!
 //! A build comes as a single file, a single file compressed with gzip, a tar
-//! archive compressed with gzip, or a zip archive; which one, its address says
-//! by its ending. Archives are unpacked whole, and the program is the path the
+//! archive compressed with gzip or with xz, or a zip archive; which one, its
+//! address says by its ending. Archives are unpacked whole, and the program is the path the
 //! register names inside them.
 
 use std::fs::{self, File};
@@ -22,6 +22,8 @@ pub enum Packing {
     Gzip,
     /// A tar archive compressed with gzip.
     TarGz,
+    /// A tar archive compressed with xz.
+    TarXz,
     /// A zip archive.
     Zip,
 }
@@ -34,6 +36,8 @@ impl Packing {
         let ends = |ending: &str| url.ends_with(ending);
         if ends(".tar.gz") || ends(".tgz") {
             Self::TarGz
+        } else if ends(".tar.xz") || ends(".txz") {
+            Self::TarXz
         } else if ends(".gz") {
             Self::Gzip
         } else if ends(".zip") {
@@ -67,6 +71,9 @@ pub fn unpack(
         Packing::Plain => write(source, &target)?,
         Packing::Gzip => write(GzDecoder::new(source), &target)?,
         Packing::TarGz => tar::Archive::new(GzDecoder::new(source))
+            .unpack(dir)
+            .map_err(cannot("cannot be unpacked", file))?,
+        Packing::TarXz => tar::Archive::new(lzma_rust2::XzReader::new(source, true))
             .unpack(dir)
             .map_err(cannot("cannot be unpacked", file))?,
         Packing::Zip => zip::ZipArchive::new(source)

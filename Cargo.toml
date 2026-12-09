@@ -55,8 +55,10 @@ include = [
 ]
 
 # What `setup` needs to put a pinned program in place: sha2 holds a download
-# against its digest, flate2 and tar unpack a .gz or .tar.gz build, zip a .zip
-# build (Windows), and the Python check reads a wheel with it. The download
+# against its digest, flate2 and tar unpack a .gz or .tar.gz build, lzma-rust2
+# (pure Rust, with only sha2 beside it, which is in the tree already) the xz of
+# a .tar.xz build, zip a .zip build (Windows), and the Python check reads a
+# wheel with it. The download
 # itself goes through curl, so no HTTP or TLS library is linked. roxmltree
 # reads the report of the tests the Python check runs. schemars derives the
 # JSON Schema of the declaration. jsonschema validates the Dependabot
@@ -88,6 +90,7 @@ globset      = "0.4"
 html5ever    = { version = "0.40", optional = true }
 ignore       = "0.4"
 jsonc-parser = { version = "0.34", features = ["serde"] }
+lzma-rust2   = { version = "0.26", default-features = false, features = ["std", "xz"], optional = true }
 ratatui      = { version = "0.30", optional = true }
 regex        = "1"
 roxmltree    = { version = "0.21", optional = true }
@@ -136,6 +139,8 @@ rustix = { version = "1", features = ["process"], optional = true }
 
 [dev-dependencies]
 portable-pty = "0.9"
+# The tests of `setup` pack a .tar.xz build to unpack.
+lzma-rust2   = { version = "0.26", default-features = false, features = ["std", "xz", "encoder"] }
 tempfile     = "3"
 
 # `program` is what only the program needs: the downloading and unpacking of
@@ -152,6 +157,7 @@ program = [
   "dep:flate2",
   "dep:html5ever",
   "dep:jsonschema",
+  "dep:lzma-rust2",
   "dep:proc-macro2",
   "dep:roxmltree",
   "dep:rustix",
@@ -192,6 +198,10 @@ required-features = ["program"]
 
 [[test]]
 name              = "run_shell"
+required-features = ["program"]
+
+[[test]]
+name              = "run_typst"
 required-features = ["program"]
 
 [[test]]

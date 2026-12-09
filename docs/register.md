@@ -89,7 +89,7 @@ then the check fails by name.
 | `shell`      | `.sh`, `.bash`                                           | none                                                               | `shellcheck`, `shfmt`                | none                 | `reading`       |
 | `sql`        | `.sql`                                                   | none                                                               | none                                 | none                 | not written yet |
 | `toml`       | `.toml`                                                  | `Cargo.lock`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`      | `taplo`                              | none                 | `reading`       |
-| `typst`      | `.typ`                                                   | none                                                               | none                                 | none                 | not written yet |
+| `typst`      | `.typ`                                                   | none                                                               | `typst`, `typstyle`                  | none                 | `reading`       |
 | `yaml`       | `.yml`, `.yaml`                                          | `.prettierrc`, `.stylelintrc`                                      | `actionlint`, `prettier`             | none                 | `reading`       |
 
 ## Never committed
@@ -137,6 +137,8 @@ without a build only the computer's copy can be used: the default mode of
 | `stylelint`      | `18.0.0`  | `node`, `22.22.2` or later  | one package for every platform, with `stylelint-config-standard` `41.0.0`, `stylelint-config-standard-scss` `18.0.0`, `postcss-scss` `4.0.9` |
 | `taplo`          | `0.10.0`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                        |
 | `trivy`          | `0.76.2`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`                                                           |
+| `typst`          | `0.15.1`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                        |
+| `typstyle`       | `0.15.4`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                        |
 | `uv`             | `0.13.9`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                        |
 
 ## Configuration of the programs

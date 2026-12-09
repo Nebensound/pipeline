@@ -1,0 +1,9 @@
+# A document in a component of its own that shows an image of the repository
+# outside its unit. The unit's folder is Typst's root, so the path escapes it,
+# although the image is there.
+[repo]
+audience = "public"
+
+[component.handbook]
+path     = "handbook"
+pipeline = { check = ["typst"] }

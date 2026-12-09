@@ -1,0 +1,1 @@
+::error file=sum.typ::not formatted the way typstyle writes it; 'typstyle --inplace' fixes it

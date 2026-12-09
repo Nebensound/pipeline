@@ -126,8 +126,14 @@ extensions = [".adoc", ".asciidoc"]
 programs   = ["asciidoctor"]
 kind       = "reading"
 
+# The Typst compiler compiles each document on its own and throws away what it
+# writes, and typstyle, the formatter the common editor tooling for Typst
+# builds on, holds the layout. Neither takes configuration of the repository,
+# and Typst runs without the computer's fonts and off the network.
 [check.typst]
 extensions = [".typ"]
+programs   = ["typst", "typstyle"]
+kind       = "reading"
 
 # A Dockerfile mostly has no extension, so the check names its files as well.
 [check.dockerfile]
@@ -982,6 +988,82 @@ executable = "trivy"
 url        = "https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_windows-64bit.zip"
 digest     = "sha256:691f737a7e5566a673c3a74dab9160552ec32101e953b659e5c77443d16dddb6"
 executable = "trivy.exe"
+
+# The digests GitHub states for the release assets; the release has no file of
+# checksums. Every build is an archive with the program in a folder named after
+# its target, a .tar.xz archive on Linux and macOS and a zip archive on
+# Windows. The Linux builds are linked statically against musl.
+[program.typst]
+version = "0.15.1"
+command = "typst"
+
+[program.typst.download.linux-x86_64]
+url        = "https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz"
+digest     = "sha256:a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c"
+executable = "typst-x86_64-unknown-linux-musl/typst"
+
+[program.typst.download.linux-aarch64]
+url        = "https://github.com/typst/typst/releases/download/v0.15.1/typst-aarch64-unknown-linux-musl.tar.xz"
+digest     = "sha256:5aa8d74a3d906e60ea12a66ac2f37f8eef1b14cbad7182a745e393a10c23dcee"
+executable = "typst-aarch64-unknown-linux-musl/typst"
+
+[program.typst.download.macos-x86_64]
+url        = "https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-apple-darwin.tar.xz"
+digest     = "sha256:7f9fdd9584866245de9a79e0add8f9236fae6f40a8a45e2c4771ccc14db4e0fa"
+executable = "typst-x86_64-apple-darwin/typst"
+
+[program.typst.download.macos-aarch64]
+url        = "https://github.com/typst/typst/releases/download/v0.15.1/typst-aarch64-apple-darwin.tar.xz"
+digest     = "sha256:48f62ed034aa3a7978309579ac6ca00045e2ef0da73114e8af27cfd8e74dc05a"
+executable = "typst-aarch64-apple-darwin/typst"
+
+[program.typst.download.windows-x86_64]
+url        = "https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-pc-windows-msvc.zip"
+digest     = "sha256:19ce3551153c2fe7ee9fa2f95208310c8f4d3209fedb699e0333faf8913f6736"
+executable = "typst-x86_64-pc-windows-msvc/typst.exe"
+
+[program.typst.download.windows-aarch64]
+url        = "https://github.com/typst/typst/releases/download/v0.15.1/typst-aarch64-pc-windows-msvc.zip"
+digest     = "sha256:4ab28e1b71ec3184d38d580ab797f499b6770d952b6b19167be5cea5c2662e14"
+executable = "typst-aarch64-pc-windows-msvc/typst.exe"
+
+# The digests GitHub states for the release assets; the release has no file of
+# checksums. Each build is the program itself, not an archive. The build for
+# Linux on Intel is linked statically against musl; there is none such for
+# Linux on ARM, whose build is linked against glibc.
+[program.typstyle]
+version = "0.15.4"
+command = "typstyle"
+
+[program.typstyle.download.linux-x86_64]
+url        = "https://github.com/typstyle-rs/typstyle/releases/download/v0.15.4/typstyle-x86_64-unknown-linux-musl"
+digest     = "sha256:3a07eccb9e7153354015b13911a50cbcc07c2b10afaf753e1f41e54076793537"
+executable = "typstyle"
+
+[program.typstyle.download.linux-aarch64]
+url        = "https://github.com/typstyle-rs/typstyle/releases/download/v0.15.4/typstyle-aarch64-unknown-linux-gnu"
+digest     = "sha256:c46356b416adacba3d5860f2bd17858204bf62e26ba52fbdb81e811079871f4e"
+executable = "typstyle"
+
+[program.typstyle.download.macos-x86_64]
+url        = "https://github.com/typstyle-rs/typstyle/releases/download/v0.15.4/typstyle-x86_64-apple-darwin"
+digest     = "sha256:9876ae9ad6ddbcf2fdd531024c53a15c74cd97dcac9a6daa6b87a565350ec42d"
+executable = "typstyle"
+
+[program.typstyle.download.macos-aarch64]
+url        = "https://github.com/typstyle-rs/typstyle/releases/download/v0.15.4/typstyle-aarch64-apple-darwin"
+digest     = "sha256:e9f38e51a2572e0c967038d5fe656278730e8233f6dce06b6c45792decbcb381"
+executable = "typstyle"
+
+[program.typstyle.download.windows-x86_64]
+url        = "https://github.com/typstyle-rs/typstyle/releases/download/v0.15.4/typstyle-x86_64-pc-windows-msvc.exe"
+digest     = "sha256:e88855a78f2fc4582f0fa23a186c022d585657a718179024860e15f25586da3b"
+executable = "typstyle.exe"
+
+[program.typstyle.download.windows-aarch64]
+url        = "https://github.com/typstyle-rs/typstyle/releases/download/v0.15.4/typstyle-aarch64-pc-windows-msvc.exe"
+digest     = "sha256:0146afd762120815318dbed01e577585a14577c0dd176a01caf93ced49aa17dc"
+executable = "typstyle.exe"
 
 # The digests GitHub states for the release assets, the same as the `.sha256`
 # file beside each.

@@ -1,0 +1,10 @@
+# A document in a component of its own that sets a font Typst does not carry.
+# The font file is tracked beside it in the unit, so Typst finds it: the unit's
+# font files are the only ones it gets besides its own. The licence of the font
+# stands beside it.
+[repo]
+audience = "public"
+
+[component.handbook]
+path     = "handbook"
+pipeline = { check = ["typst"] }

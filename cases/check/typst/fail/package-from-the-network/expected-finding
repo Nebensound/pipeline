@@ -1,0 +1,6 @@
+# The refusal of the proxy, which nothing gets past, and Typst's own error at
+# the import.
+::error file=computed.typ::imports a package, which Typst would fetch from the network, and the check fetches nothing: Typst asked to reach packages.typst.org:443, and the request was refused before it left the computer
+::error file=computed.typ,line=2,col=9::failed to download package (*)
+::error file=named.typ::imports a package, which Typst would fetch from the network, and the check fetches nothing: Typst asked to reach packages.typst.org:443, and the request was refused before it left the computer
+::error file=named.typ,line=1,col=9::failed to download package (*)

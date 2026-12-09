@@ -951,6 +951,7 @@ fn every_written_check_names_its_side_and_no_other_does() {
         "markdown",
         "shell",
         "toml",
+        "typst",
         "yaml",
     ] {
         assert_eq!(side(name), Some(Side::Reading), "{name}");
