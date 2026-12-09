@@ -37,6 +37,7 @@ fn this_repository_agrees() {
             "check toml",
             "check yaml",
             "version writer cargo",
+            "build asciidoctor",
             "build cargo-package",
             "build cargo-release",
             "build docker",

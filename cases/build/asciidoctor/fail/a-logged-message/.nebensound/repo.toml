@@ -1,0 +1,5 @@
+# One document whose first section skips a level: Asciidoctor logs a message,
+# and every message fails the build.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

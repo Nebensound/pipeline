@@ -195,8 +195,14 @@ produces = "firmware"
 [build.esphome]
 produces = "firmware"
 
+# A page of HTML for every AsciiDoc document of the unit that no other
+# document of the unit includes, built with the Asciidoctor.js the check
+# `asciidoc` calls, in the same safe mode. Each page stands alone: the
+# stylesheet the document names and the images it shows are embedded, so the
+# site holds pages and nothing else.
 [build.asciidoctor]
 produces = "site"
+programs = ["asciidoctor"]
 
 [build.typst]
 produces = "document"
@@ -450,10 +456,11 @@ executable = "actionlint.exe"
 
 # Asciidoctor.js. The npm registry's `dist.integrity`, in hexadecimal, for the
 # package and its one companion; `engines.node` is ">=20" for both. A library,
-# with no command: the AsciiDoc check calls it through Node.js from the pinned
-# copy alone. The package `asciidoctor` holds the command line, and the
-# library is its one dependency, `@asciidoctor/core`, pinned to the same
-# version, installed beside it and needing no package of its own.
+# with no command: the AsciiDoc check and the build `asciidoctor` call it
+# through Node.js from the pinned copy alone. The package `asciidoctor` holds
+# the command line, and the library is its one dependency, `@asciidoctor/core`,
+# pinned to the same version, installed beside it and needing no package of its
+# own.
 [program.asciidoctor]
 version         = "4.4.0"
 runtime         = "node"

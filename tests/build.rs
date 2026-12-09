@@ -290,6 +290,9 @@ fn has(text: &str, line: &str) {
 
 #[test]
 fn a_build_is_named_as_the_register_names_it() {
+    assert_eq!(Build::of("asciidoctor"), Some(Build::Asciidoctor));
+    assert_eq!(Build::Asciidoctor.name(), "asciidoctor");
+    assert!(Build::Asciidoctor.takes_version());
     assert_eq!(Build::of("cargo-package"), Some(Build::CargoPackage));
     assert_eq!(Build::CargoPackage.name(), "cargo-package");
     assert!(!Build::CargoPackage.takes_version());
@@ -620,8 +623,8 @@ fn the_call_builds_only_what_the_plan_starts() {
         (
             vec!["nonsense", "app"],
             2,
-            "`build` carries out the builds cargo-package, cargo-release and docker; \"nonsense\" \
-             is not one of them",
+            "`build` carries out the builds asciidoctor, cargo-package, cargo-release and docker; \
+             \"nonsense\" is not one of them",
         ),
         (
             vec!["cargo-package", "../app"],

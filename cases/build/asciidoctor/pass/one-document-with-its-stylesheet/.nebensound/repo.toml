@@ -1,0 +1,6 @@
+# One document, not called index.adoc, that names a stylesheet of its own and
+# shows an image beside it: it becomes the page index.html, with the
+# stylesheet and the image embedded.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc", "css"], build = "asciidoctor" }

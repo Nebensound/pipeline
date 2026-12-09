@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::process::Command;
 
 use serde::Deserialize;
 
@@ -12,27 +13,35 @@ use super::{Entry, Session};
 pub const NAME: &str = "asciidoctor";
 /// What the script is handed: the files, in the folder of what the programs
 /// are handed.
-const JOB: &str = "asciidoctor.json";
+pub(crate) const JOB: &str = "asciidoctor.json";
 /// What Asciidoctor gave for each file, as the script writes it, in that
 /// folder.
-const RESULTS: &str = "asciidoctor-results.json";
+pub(crate) const RESULTS: &str = "asciidoctor-results.json";
 
-/// What runs Asciidoctor on Node.js, through its library.
+/// What runs Asciidoctor on Node.js, through its library, for the check and
+/// for the build `asciidoctor` alike.
 ///
 /// Each file is loaded in the safe mode `safe` with its own folder as the
 /// base directory, as Asciidoctor loads a document it is called on: an
 /// include resolves from the folder of the file that holds it, and safe mode
-/// keeps every include inside the folder of the document that is loaded. It
-/// is converted in memory, without the header and footer of a standalone
-/// page, and nothing is written. No extension is registered and no option
-/// names a template, a converter or a file. Three attributes are set in a way
-/// no line of the document, in its header or its body, and no `{set:…}` can
-/// change: `allow-uri-read` stays unset, so an include of a URL reads nothing
-/// from the network and is a warning instead; `source-highlighter` stays
-/// unset, so no attribute makes the library require a package for it; and
-/// `backend` stays `html5`, the built-in HTML converter, so a document that
-/// names another backend neither fails to load nor selects another
-/// converter. Asciidoctor has no configuration file, so none is read.
+/// keeps every include inside the folder of the document that is loaded. No
+/// extension is registered and no option names a template, a converter or a
+/// file. Three attributes are set in a way no line of the document, in its
+/// header or its body, and no `{set:…}` can change: `allow-uri-read` stays
+/// unset, so an include of a URL reads nothing from the network and is a
+/// warning instead; `source-highlighter` stays unset, so no attribute makes
+/// the library require a package for it; and `backend` stays `html5`, the
+/// built-in HTML converter, so a document that names another backend neither
+/// fails to load nor selects another converter. Asciidoctor has no
+/// configuration file, so none is read.
+///
+/// For the check, a file is converted in memory, without the header and
+/// footer of a standalone page, and nothing is written. For the build, the job
+/// names a folder (`pages`): each file is converted into a standalone page,
+/// written there as `<n>.html`, `n` its place in the job counted from 0, and
+/// two more attributes are set the same way, so that the page stands alone:
+/// `data-uri`, which embeds every image the page shows, and `linkcss` unset,
+/// which embeds the stylesheet the document names instead of linking it.
 ///
 /// It reads where the pinned packages lie (`TOOLS`), what it is handed
 /// (`JOB`) and where it writes what Asciidoctor gave (`RESULTS`) from its
@@ -51,8 +60,11 @@ const { TOOLS, JOB, RESULTS } = process.env;
 const { loadFile, LoggerManager, MemoryLogger } = await import(
   pathToFileURL(join(TOOLS, "node_modules", "@asciidoctor", "core", "src", "index.js")).href
 );
+const { files, pages = null } = JSON.parse(fs.readFileSync(JOB, "utf8"));
+const standalone = pages === null ? {} : { standalone: true };
+const embedded = pages === null ? {} : { "data-uri": "", linkcss: null };
 const documents = [];
-for (const file of JSON.parse(fs.readFileSync(JOB, "utf8")).files) {
+for (const [index, file] of files.entries()) {
   const logger = new MemoryLogger();
   LoggerManager.setLogger(logger);
   let doc = null;
@@ -62,9 +74,18 @@ for (const file of JSON.parse(fs.readFileSync(JOB, "utf8")).files) {
       safe: "safe",
       base_dir: dirname(resolve(file)),
       sourcemap: true,
-      attributes: { "allow-uri-read": null, "source-highlighter": null, backend: "html5" },
+      ...standalone,
+      attributes: {
+        "allow-uri-read": null,
+        "source-highlighter": null,
+        backend: "html5",
+        ...embedded,
+      },
     });
-    await doc.convert();
+    const html = await doc.convert();
+    if (pages !== null) {
+      fs.writeFileSync(join(pages, `${index}.html`), html);
+    }
   } catch (error) {
     failed = error instanceof Error ? error.message : String(error);
   }
@@ -82,6 +103,26 @@ for (const file of JSON.parse(fs.readFileSync(JOB, "utf8")).files) {
 }
 fs.writeFileSync(RESULTS, JSON.stringify({ documents }));
 "#;
+
+/// A command that starts Node.js, `node`, hands it [`ASCIIDOCTOR`] with the
+/// pinned copy at `tools`, and the job and the results in `folder`.
+pub(crate) fn started(command: &mut Command, tools: &Path, folder: &Path) {
+    command
+        .args(["--input-type=module", "--eval", ASCIIDOCTOR])
+        .env("TOOLS", tools)
+        .env("JOB", folder.join(JOB))
+        .env("RESULTS", folder.join(RESULTS));
+}
+
+/// What [`ASCIIDOCTOR`] wrote, read.
+///
+/// # Errors
+///
+/// Returns why it does not read, as a sentence for the log.
+pub(crate) fn read(text: &str) -> Result<Results, String> {
+    serde_json::from_str(text)
+        .map_err(|error| format!("what Asciidoctor gave does not read: {error}"))
+}
 
 /// Runs the check; whether it found nothing.
 pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
@@ -127,22 +168,14 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
         return false;
     };
     let mut command = session.command(node, &asciidoctor.search_path);
-    command
-        .args(["--input-type=module", "--eval", ASCIIDOCTOR])
-        .env("TOOLS", &asciidoctor.folder)
-        .env("JOB", temp.join(JOB))
-        .env("RESULTS", temp.join(RESULTS));
+    started(&mut command, &asciidoctor.folder, &temp);
     let ran = session.capture(command, "Asciidoctor");
     session.log.lines(&ran.text);
     let results = session.back(RESULTS).unwrap_or_default();
-    let results: Results = match serde_json::from_str(&results) {
+    let results = match read(&results) {
         Ok(results) => results,
-        Err(error) => {
-            session.log.error(
-                None,
-                None,
-                &format!("what Asciidoctor gave does not read: {error}"),
-            );
+        Err(message) => {
+            session.log.error(None, None, &message);
             return false;
         }
     };
@@ -226,7 +259,8 @@ pub struct Finding {
 /// in part (`tag=`, `tags=`, `lines=`) is checked on its own as well, since
 /// the rest of it is checked nowhere else. Where documents include each other and
 /// none of them is included by a document outside them, the first of them is
-/// checked as if nothing included it, so that every document is checked.
+/// checked as if nothing included it, so that every document is checked
+/// ([`checked`]).
 ///
 /// Every message at the level of a warning or above is a finding, at the
 /// file and line it names, or else at the document; a message below that
@@ -234,9 +268,17 @@ pub struct Finding {
 /// path from `root` in a message is written from the root.
 #[must_use]
 pub fn findings(results: &Results, root: &Path) -> Vec<Finding> {
+    found(&checked(&results.documents), root, false)
+}
+
+/// The findings of these documents, each once, as [`findings`] writes them:
+/// with `every`, every message is a finding, a message below the level of a
+/// warning as well.
+#[must_use]
+pub fn found(documents: &[&Document], root: &Path, every: bool) -> Vec<Finding> {
     let mut found = Vec::new();
     let mut seen = BTreeSet::new();
-    for document in checked(&results.documents) {
+    for document in documents {
         let mut add = |finding: Finding| {
             if seen.insert(finding.clone()) {
                 found.push(finding);
@@ -250,7 +292,7 @@ pub fn findings(results: &Results, root: &Path) -> Vec<Finding> {
             });
         }
         for message in &document.messages {
-            if matches!(message.severity.as_str(), "DEBUG" | "INFO") {
+            if !every && matches!(message.severity.as_str(), "DEBUG" | "INFO") {
                 continue;
             }
             let at = message
@@ -271,9 +313,11 @@ pub fn findings(results: &Results, root: &Path) -> Vec<Finding> {
     found
 }
 
-/// The documents that are checked: first every one that no other includes,
-/// then, in order, every one not included by a document checked before it.
-fn checked(documents: &[Document]) -> Vec<&Document> {
+/// The documents that are checked, and that the build `asciidoctor` makes a
+/// page of: first every one that no other includes whole, then, in order,
+/// every one not included whole by a document taken before it.
+#[must_use]
+pub fn checked(documents: &[Document]) -> Vec<&Document> {
     let covers = |document: &Document| -> BTreeSet<String> {
         // Asciidoctor records an include from the folder of the document it
         // loaded, its base directory.
@@ -329,7 +373,7 @@ fn checked(documents: &[Document]) -> Vec<&Document> {
 
 /// A path from the repository root without the extension of its last part,
 /// as Asciidoctor records an included file.
-fn without_extension(file: &str) -> &str {
+pub(crate) fn without_extension(file: &str) -> &str {
     let name = file.rfind('/').map_or(0, |slash| slash + 1);
     match file[name..].rfind('.') {
         Some(dot) if dot > 0 => &file[..name + dot],

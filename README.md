@@ -349,7 +349,9 @@ JavaScript build of Asciidoctor, the reference implementation of the format:
 
 Asciidoctor.js is pinned in the register, with its library, `@asciidoctor/core`,
 as its companion, and `setup` installs nothing else. `run` takes only the pinned
-copy, since it calls the library, and starts it on its runtime, Node.js.
+copy, since it calls the library, and starts it on its runtime, Node.js. The
+build [`asciidoctor`](#asciidoctor) calls the same copy through the same
+script.
 
 ### `css`
 
@@ -1202,9 +1204,10 @@ register names for the build, writes the version with the version writer
 `cargo` where the unit selects it, and builds (see
 [the tool](docs/tool.md#the-entries-of-the-checks)). The call names what it
 built as the outputs `artifact` and `path` of its step, and one generic step
-after it uploads that file with `actions/upload-artifact` under that name,
-whatever the build. A build added to the register and the tool changes no
-workflow file. The builds are [`cargo-package`](#cargo-package),
+after it uploads that file, or that folder with what it holds, with
+`actions/upload-artifact` under that name, whatever the build. A build added to
+the register and the tool changes no workflow file. The builds are
+[`asciidoctor`](#asciidoctor), [`cargo-package`](#cargo-package),
 [`cargo-release`](#cargo-release) and [`docker`](#docker).
 
 ### The version writer `cargo`
@@ -1268,6 +1271,55 @@ workspace (`--workspace`). The job of every unit that builds in the run and
 selects the writer writes them before it builds. A version writer the tool does
 not carry out (today `asciidoc`) fails by name in `nebensound / Check files`,
 and with it `nebensound / Check`, and no build starts.
+
+### `asciidoctor`
+
+The build `asciidoctor` builds the pages of one unit's AsciiDoc documents, in
+the unit's job of the Build phase, after the version writers the unit selects,
+with the unit's version of the run resolved from the history. The call sets up
+the programs the register pins for the build first, Asciidoctor.js and the
+Node.js it runs on, as `nebensound-repo setup --pinned --with-runtimes
+asciidoctor` does, then runs each of the steps below in a group of the log, up
+to the first that fails, and names the artifact and the folder of the site as
+outputs of its step, as `nebensound-repo build asciidoctor <unit>` does (see
+[the tool](docs/tool.md#running-a-build)). The tool refuses a unit the plan
+starts no `asciidoctor` build for. The preset `asciidoc-site` selects it, and
+the version writer `asciidoc` beside it, which the tool does not carry out yet.
+
+- The documents are the files Git tracks below the unit's path with an
+  extension of the check [`asciidoc`](#asciidoc), `.adoc` or `.asciidoc`, read
+  as that check reads them: a symbolic link is left out, and a file that is
+  not UTF-8 fails the build at that file. A unit without a document fails.
+- Asciidoctor.js loads and converts them with the script of the check
+  `asciidoc`, under the same limits: the safe mode `safe` with the document's
+  own folder as the base, no extension, and `allow-uri-read`,
+  `source-highlighter` and `backend` held as the check holds them, so nothing
+  is read from the network.
+- A page is built of every document that no other document of the unit
+  includes whole, as the check tells a document from a part; of documents that
+  include each other, the first. Each becomes a page at its own path below the
+  unit, with `.html` in place of its extension: `guide/setup.adoc` becomes
+  `guide/setup.html`.
+- The site has `index.html` at its root. A unit that builds exactly one
+  document gets that document as `index.html`, whatever it is called. Of
+  several, `index.adoc` at the unit's root becomes `index.html`, and without it
+  the build fails and says so. Two documents that would become the same page,
+  such as `notes.adoc` and `notes.asciidoc`, fail the build as well.
+- Each page stands alone: the stylesheet the document names and every image it
+  shows are embedded in it, since the tool sets `data-uri` and leaves
+  `linkcss` unset in a way the document cannot change. So the site holds pages
+  and nothing else. A stylesheet or an image that is not found, or that lies
+  where the document may not read, such as above its folder, is a message of
+  Asciidoctor.
+- Every message Asciidoctor logs for a document that becomes a page fails the
+  build, whatever its level, at the file and line it names, or else at the
+  document; so does a document it cannot load.
+- The site is uploaded as an artifact of the run named
+  `site-<path>@<version>@<sha>`, the path percent-encoded as for a crate. It
+  holds the pages at their paths in the site and nothing else. A second attempt
+  of the same job replaces it.
+
+Nothing is cached, for the same reason as for a crate.
 
 ### `cargo-package`
 
