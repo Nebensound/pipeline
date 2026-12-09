@@ -1701,8 +1701,20 @@ fn build_unit(
         .and_then(|order| order.version.clone());
     let temp = workflow::given(context.variables, "RUNNER_TEMP")
         .map_or_else(std::env::temp_dir, PathBuf::from);
+    // What a check covers below the unit, as `files` lists it.
+    let covered = |check: &str| -> Vec<RelativePath> {
+        names::CheckName::new(check)
+            .map(|check| {
+                files::covered(analysis, &check, unit)
+                    .into_iter()
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     let settings = build::Context {
         repository,
+        covered: &covered,
         root: &root,
         search_path: &search_path,
         temp: &temp,

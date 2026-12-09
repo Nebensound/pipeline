@@ -1286,10 +1286,15 @@ outputs of its step, as `nebensound-repo build asciidoctor <unit>` does (see
 starts no `asciidoctor` build for. The preset `asciidoc-site` selects it, and
 the version writer `asciidoc` beside it, which the tool does not carry out yet.
 
-- The documents are the files Git tracks below the unit's path with an
-  extension of the check [`asciidoc`](#asciidoc), `.adoc` or `.asciidoc`, read
-  as that check reads them: a symbolic link is left out, and a file that is
-  not UTF-8 fails the build at that file. A unit without a document fails.
+- The documents are the files below the unit's path that the check
+  [`asciidoc`](#asciidoc) checks, the ones `nebensound-repo files asciidoc`
+  lists: a file an `[[exclude]]` takes out of the check is no document and gets
+  no page, so what is published has been checked. Each is read as that check
+  reads it: a symbolic link is left out, and a file that is not UTF-8 fails the
+  build at that file. A unit without a document fails. A unit that selects the
+  build where no unit around it runs the check has no checked document: its
+  AsciiDoc files fail phase 0 as files no check covers, and without any the
+  build fails by saying it has no document.
 - Asciidoctor.js loads and converts them with the script of the check
   `asciidoc`, under the same limits: the safe mode `safe` with the document's
   own folder as the base, no extension, and `allow-uri-read`,
@@ -1299,7 +1304,11 @@ the version writer `asciidoc` beside it, which the tool does not carry out yet.
   includes whole, as the check tells a document from a part; of documents that
   include each other, the first. Each becomes a page at its own path below the
   unit, with `.html` in place of its extension: `guide/setup.adoc` becomes
-  `guide/setup.html`.
+  `guide/setup.html`. A file that is only included in part, by `tag=`,
+  `tags=` or `lines=`, is a document of its own and becomes a page as well: a
+  file of snippets, such as `snippets.adoc`, that one document includes by tag
+  becomes `snippets.html`, and with it the unit builds two documents and needs
+  `index.adoc`.
 - The site has `index.html` at its root. A unit that builds exactly one
   document gets that document as `index.html`, whatever it is called. Of
   several, `index.adoc` at the unit's root becomes `index.html`, and without it
@@ -1312,35 +1321,58 @@ the version writer `asciidoc` beside it, which the tool does not carry out yet.
   where the document may not read, such as above its folder, is a message of
   Asciidoctor.
 - A page loads nothing by an address. Whatever a browser would fetch by itself
-  to show the page, a stylesheet, a script, a font, an image or a frame, has
-  to be embedded; a page that names one by an address instead fails the build
-  at its document, whether the address is on the network or beside the page,
-  where the site holds nothing but pages. The build judges the page it built,
-  so what reaches it through a passthrough block or a docinfo file counts as
+  to show the page, a stylesheet, a font, an image or a frame, has to be
+  embedded; a page that names one by an address instead fails the build at its
+  document, whether the address is on the network or beside the page, where
+  the site holds nothing but pages. The build judges the page it built, so
+  what reaches it through a passthrough block or a docinfo file counts as
   well. It counts a `<link>` that loads what it names, such as a stylesheet or
-  an icon, but not one the reader follows; the address of `<script>`, `<img>`,
-  `<source>`, `<video>`, `<audio>`, `<track>`, `<iframe>`, `<frame>`,
-  `<embed>`, `<object>` and `<input>`, every candidate of a `srcset`, a
-  `background` attribute, and the `href` of the SVG elements `image`, `use` and
-  `feImage`; and every `@import` and `url()` in a `<style>` element and a
-  `style` attribute, read outside comments and strings. A `data:` address is
-  embedded and passes, and so does a fragment of the page itself (`#…`); a
-  link the reader follows, `<a href>`, is no address the page loads. The style
-  is searched, not parsed: a name written with an escape, such as `u\72l(`,
-  and an address in a function other than `url()`, such as a string in
-  `image-set()`, are not seen.
+  an icon, in its `href` and its `imagesrcset`, but not one the reader
+  follows; the address of `<img>`, `<source>`, `<video>`, `<audio>`,
+  `<track>`, `<iframe>`, `<frame>`, `<embed>`, `<object>` and `<input>`, every
+  candidate of a `srcset`, a `background` attribute, and the `href` of the SVG
+  elements `image`, `use` and `feImage`; every `@import` and `url()` in a
+  `<style>` element and a `style` attribute, read outside comments and strings,
+  where a line break ends a string and the `url()` of an `@namespace` loads
+  nothing; and what the document of a frame's `srcdoc` would load. A `data:`
+  address is embedded and passes, and so does a fragment of the page itself
+  (`#…`); a link the reader follows, `<a href>`, is no address the page loads.
+- A page runs no script. A script can load whatever it likes, and the build
+  cannot judge what it does, so every `<script>`, in HTML and in SVG, with an
+  address or without, and every event-handler attribute, one whose name starts
+  with `on`, fails the build at the document.
+- Not judged:
+
+  - what the search of the style does not see: it searches the style rather
+    than parsing it, so a name written with an escape, such as `u\72l(`, and
+    an address in a function other than `url()`, such as a string in
+    `image-set()`, are missed;
+  - an SVG presentation attribute with `url()`, such as `fill`, `stroke`,
+    `filter`, `mask`, `clip-path` or `marker-start`;
+  - what is embedded as `data:`, which is not opened: a stylesheet or an SVG
+    image embedded that way may itself name an address;
+  - `<meta http-equiv="refresh">`, which takes the reader elsewhere;
+  - the `ping` attribute of a link;
+  - a `javascript:` address of a link.
+
 - What Asciidoctor adds itself counts too. The tool leaves `webfonts` unset in
   the same way, so a page with Asciidoctor's default stylesheet loads no web
   fonts. A document that asks for icons from a font (`:icons: font`) or for
   formulas (`:stem:`), which a page can only load from the network, fails with
-  a finding that says what it asked for and what to do instead.
+  a finding that says what it asked for and what to do instead; its page is
+  judged once it asks for neither, so that the stylesheet and the scripts
+  Asciidoctor adds for them do not repeat the cause.
 - Every message Asciidoctor logs for a document that becomes a page fails the
   build, whatever its level, at the file and line it names, or else at the
   document; so does a document it cannot load.
 - The site is uploaded as an artifact of the run named
   `site-<path>@<version>@<sha>`, the path percent-encoded as for a crate. It
   holds the pages at their paths in the site and nothing else. A second attempt
-  of the same job replaces it.
+  of the same job replaces it. One limit holds today: the upload leaves out a
+  page below a folder whose name starts with a dot, and refuses a page whose
+  path holds a character it does not take, such as `:`;
+  [#351](https://github.com/Nebensound/pipeline/issues/351) changes how the
+  folder is handed on.
 
 Nothing is cached, for the same reason as for a crate.
 

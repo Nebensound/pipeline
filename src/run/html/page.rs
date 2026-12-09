@@ -598,15 +598,40 @@ pub fn findings(bytes: &[u8]) -> Vec<Finding> {
     parse(text).findings(&Lines::new(text))
 }
 
-/// One thing a page would load by itself to be shown, named by an address
-/// rather than embedded in it.
+/// One thing a page would load or run by itself to be shown, which keeps it
+/// from standing alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Load {
-    /// Where the page names it: an element with the attribute, such as
-    /// `<img src>`, or `@import` or `url()` in the style of an element.
-    pub what: String,
-    /// The address, as the page writes it.
-    pub address: String,
+pub enum Load {
+    /// Something it names by an address rather than embeds.
+    Address {
+        /// Where the page names it: an element with the attribute, such as
+        /// `<img src>`, or `@import` or `url()` in the style of an element.
+        what: String,
+        /// The address, as the page writes it.
+        address: String,
+    },
+    /// A script it runs, which can load whatever it likes.
+    Script {
+        /// The `<script>` element, or the element with its event-handler
+        /// attribute, such as `<img onerror>`.
+        what: String,
+    },
+}
+
+impl Load {
+    /// The same, found in a document a frame holds (`srcdoc`), and so named
+    /// with the frame.
+    fn within(self, frame: &str) -> Self {
+        match self {
+            Self::Address { what, address } => Self::Address {
+                what: format!("{what} in {frame}"),
+                address,
+            },
+            Self::Script { what } => Self::Script {
+                what: format!("{what} in {frame}"),
+            },
+        }
+    }
 }
 
 /// The values of `rel` that only name a link the reader follows, or say
@@ -643,7 +668,6 @@ pub const LOADING: &[(&str, &[&str])] = &[
     ("img", &["src", "srcset"]),
     ("input", &["src"]),
     ("object", &["data"]),
-    ("script", &["src"]),
     ("source", &["src", "srcset"]),
     ("track", &["src"]),
     ("video", &["src", "poster"]),
@@ -688,7 +712,8 @@ fn candidates(srcset: &str) -> Vec<&str> {
 }
 
 /// A string of CSS that opens at `chars[at]`, its quote: what it holds, with
-/// every escaped character taken as written, and where it ends.
+/// every escaped character taken as written, and where it ends. A line break
+/// that is not escaped ends it, as CSS ends a string there.
 fn string(chars: &[char], at: usize) -> (String, usize) {
     let quote = chars[at];
     let mut value = String::new();
@@ -699,6 +724,7 @@ fn string(chars: &[char], at: usize) -> (String, usize) {
                 value.extend(chars.get(next + 1));
                 next += 2;
             }
+            '\n' | '\r' | '\x0c' => return (value, next),
             _ if c == quote => return (value, next + 1),
             _ => {
                 value.push(c);
@@ -727,6 +753,25 @@ fn blank(chars: &[char], at: usize) -> usize {
     next
 }
 
+/// Where the white space and the comments that start at `at` end.
+fn gap(chars: &[char], at: usize) -> usize {
+    let mut next = blank(chars, at);
+    while holds(chars, next, "/*") {
+        next = comment(chars, next);
+        next = blank(chars, next);
+    }
+    next
+}
+
+/// Where the comment that opens at `at` ends: after its `*/`, or at the end.
+fn comment(chars: &[char], at: usize) -> usize {
+    let mut end = at + 2;
+    while end < chars.len() && !holds(chars, end, "*/") {
+        end += 1;
+    }
+    end + 2
+}
+
 /// What the argument of a `url(` that ends at `at` names, and where it ends.
 fn argument(chars: &[char], at: usize) -> (String, usize) {
     let mut next = blank(chars, at);
@@ -746,18 +791,17 @@ fn argument(chars: &[char], at: usize) -> (String, usize) {
 
 /// What a text of CSS loads: the argument of every `url(` and the string of
 /// every `@import`, outside comments and strings, each with how it is named.
-/// A name written with an escape, such as `u\72l(`, is not seen.
+/// The `url()` of an `@namespace` names a namespace and loads nothing. A name
+/// written with an escape, such as `u\72l(`, is not seen.
 fn css(text: &str) -> Vec<(&'static str, String)> {
     let chars: Vec<char> = text.chars().collect();
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(&c) = chars.get(at) {
-        if c == '/' && chars.get(at + 1) == Some(&'*') {
-            let mut end = at + 2;
-            while end < chars.len() && !holds(&chars, end, "*/") {
-                end += 1;
-            }
-            at = end + 2;
+        if holds(&chars, at, "/*") {
+            at = comment(&chars, at);
+        } else if holds(&chars, at, "@namespace") {
+            at += chars[at..].iter().position(|&c| c == ';').unwrap_or(0) + 1;
         } else if c == '"' || c == '\'' {
             at = string(&chars, at).1;
         } else if c == '\\' {
@@ -767,7 +811,7 @@ fn css(text: &str) -> Vec<(&'static str, String)> {
             found.push(("url()", value));
             at = end;
         } else if holds(&chars, at, "@import") {
-            let next = blank(&chars, at + 7);
+            let next = gap(&chars, at + 7);
             // `@import url(…)` is read as a `url(` next.
             if matches!(chars.get(next), Some('"' | '\'')) {
                 let (value, end) = string(&chars, next);
@@ -803,17 +847,23 @@ impl Node {
     }
 }
 
-/// Everything a page would load by itself to be shown that it names by an
-/// address rather than embeds, in the order of the page:
+/// Everything a page would load or run by itself to be shown, in the order
+/// of the page:
 ///
+/// - every script it runs: a `script` element, in any namespace and with or
+///   without an address, and an event-handler attribute, one whose name
+///   starts with `on`, of any element;
 /// - the address of a `<link>` that loads what it names, such as a
-///   stylesheet or an icon, but not one the reader follows ([`FOLLOWED`]);
+///   stylesheet or an icon, but not one the reader follows ([`FOLLOWED`]),
+///   in its `href` and every candidate of its `imagesrcset`;
 /// - the address in an attribute of an element that loads it ([`LOADING`]),
 ///   and in the `href` or `xlink:href` of an SVG element that loads it
 ///   ([`SVG_LOADING`]);
 /// - the address in a `background` attribute;
 /// - the address of every `@import` and `url()` in a `<style>` element and in
-///   a `style` attribute, read outside comments and strings.
+///   a `style` attribute, read outside comments and strings;
+/// - everything the document of a frame's `srcdoc` would load or run, read
+///   as a page of its own.
 ///
 /// What a value embeds (`data:`), an empty value and a fragment of the page
 /// itself (`#…`) are no address. A file that is not UTF-8 is read with every
@@ -823,22 +873,26 @@ pub fn loads(bytes: &[u8]) -> Vec<Load> {
     let text = String::from_utf8_lossy(bytes);
     let parsed = parse(&text);
     let mut found = Vec::new();
-    let mut add = |what: String, value: &str| {
-        if let Some(address) = address(value) {
-            found.push(Load {
-                what,
-                address: address.to_owned(),
-            });
-        }
-    };
     for &index in &parsed.order() {
         let node = &parsed.nodes[index];
         let local = &*node.name.local;
+        let mut add = |what: String, value: &str| {
+            if let Some(address) = address(value) {
+                found.push(Load::Address {
+                    what,
+                    address: address.to_owned(),
+                });
+            }
+        };
         if node.is("link") && node.loads() {
             add(
                 "<link href>".to_owned(),
                 node.attribute("href").unwrap_or_default(),
             );
+            let srcset = node.attribute("imagesrcset").unwrap_or_default();
+            for candidate in candidates(srcset) {
+                add("<link imagesrcset>".to_owned(), candidate);
+            }
         }
         if node.name.ns == ns!(html) {
             for (element, attributes) in LOADING.iter().filter(|(element, _)| *element == local) {
@@ -872,6 +926,27 @@ pub fn loads(bytes: &[u8]) -> Vec<Load> {
             for (name, value) in css(&style) {
                 add(format!("{name} in {place}"), &value);
             }
+        }
+        if local == "script" {
+            found.push(Load::Script {
+                what: "<script>".to_owned(),
+            });
+        }
+        for attribute in &node.attributes {
+            let name = attribute.name.local.to_ascii_lowercase();
+            if name.starts_with("on") {
+                found.push(Load::Script {
+                    what: format!("<{local} {name}>"),
+                });
+            }
+        }
+        if let Some(document) = node.attribute("srcdoc") {
+            let frame = format!("<{local} srcdoc>");
+            found.extend(
+                loads(document.as_bytes())
+                    .into_iter()
+                    .map(|load| load.within(&frame)),
+            );
         }
     }
     found

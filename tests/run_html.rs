@@ -260,8 +260,11 @@ fn the_tree_takes_what_html_parsing_never_hands_it() {
 /// What a page would load by an address, each as `what address`.
 fn loaded(text: &str) -> Vec<String> {
     page::loads(text.as_bytes())
-        .iter()
-        .map(|load| format!("{} {}", load.what, load.address))
+        .into_iter()
+        .map(|load| match load {
+            page::Load::Address { what, address } => format!("{what} {address}"),
+            page::Load::Script { what } => format!("script {what}"),
+        })
         .collect()
 }
 
@@ -287,8 +290,9 @@ fn every_address_a_page_would_load_by_itself_is_named() {
         <link rel=\"alternate stylesheet\" href=\"other.css\">\
         <link href=\"no-rel.css\">\
         <link rel=\"icon\" href=\"favicon.ico\">\
-        <script src=\"https://example.org/app.js\"></script>\
-        <style>@import \"fonts.css\"; @import url(more.css); \
+        <link rel=\"preload\" as=\"image\" imagesrcset=\"https://example.org/p.png 1x\">\
+        <style>@import \"fonts.css\"; @import url(more.css); @import /* a note */ 'noted.css'; \
+        @namespace svg url(http://www.w3.org/2000/svg); a { content: \"broken\n; background: url(after.png) } \
         a { background: url( 'bg\\'s.png' ) } b { background: url(x.png\n) } i { x: \\\"; }\
         </style></head><body background=\"paper.png\">\
         <img src=\"a.png\" srcset=\"b.png, c.png,d.png 2x,, data:image/png;base64,A 3x\">\
@@ -306,9 +310,12 @@ fn every_address_a_page_would_load_by_itself_is_named() {
             "<link href> other.css",
             "<link href> no-rel.css",
             "<link href> favicon.ico",
-            "<script src> https://example.org/app.js",
+            "<link imagesrcset> https://example.org/p.png",
             "@import in <style> fonts.css",
             "url() in <style> more.css",
+            "@import in <style> noted.css",
+            // A line break ends a string, so what follows it is read.
+            "url() in <style> after.png",
             "url() in <style> bg's.png",
             "url() in <style> x.png",
             "<body background> paper.png",
@@ -332,5 +339,35 @@ fn every_address_a_page_would_load_by_itself_is_named() {
             "<img src> t.png",
             "url() in <style> open",
         ]
+    );
+}
+
+#[test]
+fn a_page_runs_no_script() {
+    let text = "<!doctype html><html><head><script src=\"app.js\"></script>\
+        <script>document.title = \"x\";</script></head>\
+        <body ONLOAD=\"go()\"><img src=\"data:image/png;base64,AA\" alt=\"\" onerror=\"f()\">\
+        <svg><script href=\"https://example.org/svg.js\"></script></svg>\
+        <iframe srcdoc=\"&lt;img src='https://example.org/i.png'&gt;&lt;script&gt;x()&lt;/script&gt;\">\
+        </iframe></body></html>";
+    assert_eq!(
+        loaded(text),
+        [
+            "script <script>",
+            "script <script>",
+            "script <body onload>",
+            "script <img onerror>",
+            "script <script>",
+            "<img src> in <iframe srcdoc> https://example.org/i.png",
+            "script <script> in <iframe srcdoc>",
+        ]
+    );
+}
+
+#[test]
+fn a_style_without_a_semicolon_after_its_namespace_is_read_to_its_end() {
+    assert_eq!(
+        loaded("<style>@namespace url(x) a { b: url(y.png) }</style>"),
+        ["url() in <style> x", "url() in <style> y.png"]
     );
 }

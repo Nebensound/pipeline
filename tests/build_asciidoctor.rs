@@ -23,6 +23,8 @@ use nebensound_repo::Register;
 use nebensound_repo::build::asciidoctor::{artifact, page, pages};
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
+use nebensound_repo::files;
+use nebensound_repo::names::CheckName;
 use nebensound_repo::path::RelativePath;
 use nebensound_repo::repository::Repository;
 use nebensound_repo::setup::Environment;
@@ -44,14 +46,20 @@ pages=$(sed -n 's/.*"pages":"\([^"]*\)".*/\1/p' "$JOB")
 exit 0
 "#;
 
-/// The declaration of the fixture: `site` builds asciidoctor.
+/// The declaration of the fixture: the repository checks its `AsciiDoc`
+/// documents and stylesheets, `site` below it builds asciidoctor, and an
+/// `[[exclude]]` takes a draft out of the check.
 const DECLARATION: &str = r#"[repo]
 audience = "public"
-pipeline = "none"
+pipeline = { check = ["asciidoc", "css"] }
 
 [component.site]
 path     = "site"
-pipeline = { check = ["asciidoc", "css"], build = "asciidoctor" }
+pipeline = { build = "asciidoctor" }
+
+[[exclude]]
+path   = "site/draft.adoc"
+reason = "a draft with placeholders, not yet a document"
 "#;
 
 /// A repository with one commit, Node.js, a pinned Asciidoctor.js and what
@@ -164,6 +172,18 @@ impl Fixture {
     fn run_with(&self, call: &Call, bin: &std::path::Path) -> (u8, String) {
         let root = call.root.clone().unwrap_or_else(|| self.root());
         let repository = Repository::at(&root);
+        // What the check asciidoc covers below the unit, as the tool hands
+        // it to the build, read off the fixture's own repository.
+        let analysis = Repository::at(self.root())
+            .analyse_files(&support::central())
+            .unwrap();
+        let unit = RelativePath::new(call.unit).unwrap();
+        let covered = |check: &str| -> Vec<RelativePath> {
+            files::covered(&analysis, &CheckName::new(check).unwrap(), &unit)
+                .into_iter()
+                .cloned()
+                .collect()
+        };
         let search_path =
             std::env::join_paths([bin.to_path_buf(), self.base().join("utilities")]).unwrap();
         let outputs = call
@@ -190,6 +210,7 @@ impl Fixture {
         };
         let context = Context {
             repository: &repository,
+            covered: &covered,
             root: &root,
             search_path: &search_path,
             temp: &temp,
@@ -548,7 +569,8 @@ fn a_unit_without_a_document_builds_nothing() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error::'site' builds asciidoctor but holds no AsciiDoc document.",
+        "::error::'site' builds asciidoctor but holds no AsciiDoc document the check asciidoc \
+         checks.",
     );
 }
 
@@ -588,7 +610,7 @@ fn a_folder_that_is_no_repository_has_no_documents() {
     let (code, text) = fixture.run(&call);
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error::The commit of the build and the files it holds are not known: "),
+        text.contains("::error::The commit of the build is not known: "),
         "{text}"
     );
 }
@@ -626,7 +648,7 @@ fn outputs_that_cannot_be_written_fail_the_build() {
 }
 
 #[test]
-fn a_page_that_would_load_anything_by_an_address_fails_the_build() {
+fn a_document_that_asks_for_what_only_the_network_serves_fails_the_build() {
     let fixture = Fixture::new();
     fixture
         .results(
@@ -648,11 +670,56 @@ fn a_page_that_would_load_anything_by_an_address_fails_the_build() {
          show with MathJax loaded by an address: leave :stem: out and show the formulas another \
          way, such as images beside it.",
     );
+    // The page is judged once its document asks for nothing of the kind.
+    assert!(!text.contains("would load"), "{text}");
+    // Nothing is placed, and nothing is handed on.
+    assert!(!text.contains("report.adoc -> index.html"), "{text}");
+    assert_eq!(fixture.outputs(), "");
+}
+
+#[test]
+fn a_document_an_exclude_takes_out_of_the_check_gets_no_page() {
+    let fixture = Fixture::new();
+    fixture
+        .git
+        .write(&[("site/draft.adoc", "= Draft\n\n=== {placeholder}\n")]);
+    fixture.git.commit("docs: a draft");
+    fixture
+        .results(&document("site/report.adoc"))
+        .converted(&["<p>The report.</p>\n"]);
+    let (code, text) = fixture.build();
+    assert_eq!(code, 0, "{text}");
+    // The draft is handed to nobody, so the one document is the front page.
+    let job = text
+        .lines()
+        .find_map(|line| line.strip_prefix("job: "))
+        .unwrap();
+    assert!(
+        job.starts_with("{\"files\":[\"site/report.adoc\"],"),
+        "{job}"
+    );
+    has(&text, "report.adoc -> index.html");
+}
+
+#[test]
+fn a_page_that_loads_by_an_address_or_runs_a_script_fails_the_build() {
+    let fixture = Fixture::new();
+    fixture.results(&document("site/report.adoc")).converted(&[
+        "<!doctype html><img src=\"https://example.org/pond.png\" alt=\"\">\
+             <script>fetch(\"x\")</script>\n",
+    ]);
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
     has(
         &text,
         "::error file=site/report.adoc::its page index.html would load <img src> by the address \
          https://example.org/pond.png: a page of the site loads nothing by an address, so embed \
          what it names or leave it out.",
+    );
+    has(
+        &text,
+        "::error file=site/report.adoc::its page index.html holds a script, <script>: a page of \
+         the site runs no script, since the build cannot judge what a script loads.",
     );
     // Nothing is placed, and nothing is handed on.
     assert!(!text.contains("report.adoc -> index.html"), "{text}");

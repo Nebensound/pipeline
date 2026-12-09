@@ -863,51 +863,76 @@ resolved from the history as `plan` resolves it, for the pull request the
 variables of the run name, or taken from `--plan <file>`. Its steps, each in a
 group of the log, up to the first that fails:
 
-1. The documents of the unit: every file Git tracks below the unit's path
-   whose extension is one the register gives the check `asciidoc`, in path
-   order, read as that check reads a file. A symbolic link, or a file behind
-   one, is left out with a line in the log; a file that cannot be read, or
-   that is not UTF-8, is a finding at it. A unit without a document fails, and
-   so does one the plan gives no version of this run. The artifact is named
+1. The documents of the unit: every file below the unit's path that the check
+   `asciidoc` checks, as `files asciidoc` lists it, in path order, so a file an
+   `[[exclude]]` takes out of the check is no document. Each is read as that
+   check reads a file: a symbolic link, or a file behind one, is left out with
+   a line in the log; a file that cannot be read, or that is not UTF-8, is a
+   finding at it. A unit without a document fails, and so does one the plan
+   gives no version of this run. The artifact is named
    `site-<path>@<version>@<sha>`, the path percent-encoded as for a crate and
    the commit `HEAD`.
 2. The pages: Node.js started in the repository root, with its own folder in
    front of the `PATH`, on the script of the check `asciidoc`, handed the
    documents and a folder of the build. The script loads each document as the
    check does and converts it into a standalone page there, with `data-uri`
-   set and `linkcss` unset in a way the document cannot change, so that the
-   stylesheet it names and the images it shows are embedded. The documents
-   that become pages are the ones the check checks: every one no other
-   includes whole, and of documents that include each other the first. A
-   document Asciidoctor cannot load, and every message it logs for such a
-   document, whatever its level, is a finding at the file and line the message
-   names, or else at the document. Then each page goes to its path in the
-   folder `site` of the build: `index.html` for the one document of a unit that
-   builds one, else the document's path from the unit's folder with `.html` in
-   place of its extension, where one of them has to be `index.adoc` at the
-   unit's root. Two documents that would become the same page fail the build.
-   Before a page is placed, it is judged as it was built: a page loads nothing
-   by an address. The script leaves `webfonts` unset as well, so Asciidoctor's
-   default stylesheet loads no web fonts, and it names what a document asks
-   for that a page can only load from the network: icons from a font
+   set and `linkcss` and `webfonts` unset in a way the document cannot change,
+   so that the stylesheet it names and the images it shows are embedded and
+   Asciidoctor's default stylesheet loads no web fonts. The documents that
+   become pages are the ones the check checks: every one no other includes
+   whole, and of documents that include each other the first. A document
+   Asciidoctor cannot load, and every message it logs for such a document,
+   whatever its level, is a finding at the file and line the message names, or
+   else at the document. Each page has its place in the folder `site` of the
+   build: `index.html` for the one document of a unit that builds one, else the
+   document's path from the unit's folder with `.html` in place of its
+   extension, where one of them has to be `index.adoc` at the unit's root. Two
+   documents that would become the same page fail the build.
+
+   Before any page is placed, the pages are judged. The script names what a document
+   asks for that a page can only load from the network, icons from a font
    (`:icons: font`) and formulas (`:stem:`); each fails the build at the
-   document with what to do instead. The page itself is read with html5ever,
-   as the page rules of the HTML check read one, and every address it would
-   load by itself to be shown is a finding at the document: the `href` of a
-   `<link>` whose `rel` holds anything other than a link the reader follows
-   (`alternate`, `author`, `bookmark`, `canonical`, `external`, `help`,
-   `license`, `me`, `next`, `nofollow`, `noopener`, `noreferrer`, `opener`,
-   `prev`, `search`, `tag`); `src` of `<script>`, `<img>`, `<source>`,
-   `<video>`, `<audio>`, `<track>`, `<iframe>`, `<frame>`, `<embed>` and
-   `<input>`, `data` of `<object>`, `poster` of `<video>`, every candidate of a
-   `srcset`, a `background` attribute, and `href` or `xlink:href` of the SVG
-   elements `image`, `use` and `feImage`; and in a `<style>` element and a
-   `style` attribute, every `url()` and every `@import` of a string, found by
-   a search that passes over comments and strings and does not parse the
-   style, so that a name written with an escape and an address outside
-   `url()`, such as a string in `image-set()`, are not seen. An empty value, a
-   fragment of the page (`#…`) and a `data:` address load nothing by an
-   address.
+   document with what to do instead, and the page of such a document is
+   judged once it asks for neither. Every other page is read with html5ever,
+   as the page rules of the HTML check read one, and is a finding at its
+   document for every script it runs and every address it would load by
+   itself to be shown:
+   - every `<script>`, in HTML and in SVG, with an address or without, and
+     every event-handler attribute, one whose name starts with `on`;
+   - the `href` and every candidate of the `imagesrcset` of a `<link>` whose
+     `rel` holds anything other than a link the reader follows (`alternate`,
+     `author`, `bookmark`, `canonical`, `external`, `help`, `license`, `me`,
+     `next`, `nofollow`, `noopener`, `noreferrer`, `opener`, `prev`, `search`,
+     `tag`);
+   - `src` of `<img>`, `<source>`, `<video>`, `<audio>`, `<track>`,
+     `<iframe>`, `<frame>`, `<embed>` and `<input>`, `data` of `<object>`,
+     `poster` of `<video>`, every candidate of a `srcset`, a `background`
+     attribute, and `href` or `xlink:href` of the SVG elements `image`, `use`
+     and `feImage`;
+   - in a `<style>` element and a `style` attribute, every `url()` and every
+     `@import` of a string, found by a search that passes over comments and
+     strings, where a line break ends a string, and leaves out the `url()` of
+     an `@namespace`;
+   - what the document of a frame's `srcdoc` would run or load, judged as a
+     page of its own.
+
+   An empty value, a fragment of the page (`#…`) and a `data:` address load
+   nothing by an address, and a link the reader follows, `<a href>`, is not
+   judged. Not judged:
+
+   - what the search of the style does not see: it searches the style rather
+     than parsing it, so a name written with an escape, such as `u\72l(`, and
+     an address in a function other than `url()`, such as a string in
+     `image-set()`, are missed;
+   - an SVG presentation attribute with `url()`, such as `fill`, `stroke`,
+     `filter`, `mask`, `clip-path` or `marker-start`;
+   - what is embedded as `data:`, which is not opened: a stylesheet or an SVG
+     image embedded that way may itself name an address;
+   - `<meta http-equiv="refresh">`, which takes the reader elsewhere;
+   - the `ping` attribute of a link;
+   - a `javascript:` address of a link.
+
+   Then each page is moved to its place in the folder `site`.
 
 Then it names the artifact and the folder of the site as the outputs `artifact`
 and `path` of the step, for the step that uploads what the folder holds with

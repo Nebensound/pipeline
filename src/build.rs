@@ -130,6 +130,11 @@ impl Machine {
 pub struct Context<'a> {
     /// The repository: the commit the artifact is built from.
     pub repository: &'a Repository,
+    /// The files of the repository that a check of the register, by its
+    /// name, covers below the unit, less what `[[exclude]]` takes out, in
+    /// path order, as `nebensound-repo files` lists them for the unit that
+    /// runs the check.
+    pub covered: &'a dyn Fn(&str) -> Vec<RelativePath>,
     /// The repository root, as an absolute path without links.
     pub root: &'a Path,
     /// Where the programs are looked for: the `PATH`.

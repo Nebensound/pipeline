@@ -13,6 +13,7 @@
 use std::fmt;
 
 use crate::annotate::Coverage;
+use crate::names::CheckName;
 use crate::path::RelativePath;
 use crate::{Analysis, Central};
 
@@ -78,7 +79,21 @@ pub fn files<'a>(
             unit: unit.clone(),
         });
     }
-    Ok(analysis
+    Ok(covered(analysis, check, unit))
+}
+
+/// The files below this path that the check covers, less what `[[exclude]]`
+/// takes out, in path order: the list of [`files`], without asking whether
+/// the plan starts the check at this path. A unit below the one that runs the
+/// check, such as a unit that builds what it covers, gets its share of that
+/// unit's files.
+#[must_use]
+pub fn covered<'a>(
+    analysis: &'a Analysis,
+    check: &CheckName,
+    unit: &RelativePath,
+) -> Vec<&'a RelativePath> {
+    analysis
         .tree
         .files()
         .into_iter()
@@ -86,7 +101,7 @@ pub fn files<'a>(
             unit.contains(&node.path) && **coverage == Coverage::Covered(check.clone())
         })
         .map(|(node, _)| &node.path)
-        .collect())
+        .collect()
 }
 
 /// The list as it is printed: one path per line, escaped like every other

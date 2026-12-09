@@ -231,6 +231,7 @@ impl Fixture {
         let env = nebensound_repo::setup::Environment::current();
         let context = Context {
             repository: &repository,
+            covered: &|_| Vec::new(),
             root: &root,
             search_path: &search_path,
             temp,

@@ -7,9 +7,11 @@
 //! The steps run in this order, each in a group of the log, and the first that
 //! fails ends the build:
 //!
-//! 1. **The documents of the unit**: every file Git tracks below the unit's
-//!    path whose extension is one of the check `asciidoc`, read as that check
-//!    reads it. A symbolic link, or a file behind one, is left out with a line
+//! 1. **The documents of the unit**: every file below the unit's path that
+//!    the check `asciidoc` checks, as `nebensound-repo files` lists it
+//!    ([`Context::covered`]): a file an `[[exclude]]` takes out of the check
+//!    is no document and gets no page, so what is published has been
+//!    checked. Each is read as that check reads it. A symbolic link, or a file behind one, is left out with a line
 //!    in the log; a file that cannot be read, or that is not UTF-8, fails by
 //!    name, since Asciidoctor would read every invalid byte as U+FFFD without a
 //!    message. A unit without a document fails. The version is the unit's
@@ -48,17 +50,17 @@
 //! Node.js starts in the repository root, with the search path of the run and
 //! its own folder in front, as it starts for the check.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use super::Context;
 use super::cargo_package::encoded;
-use crate::names::Extension;
 use crate::path::RelativePath;
 use crate::repository::read_plain;
 use crate::run::asciidoc;
+use crate::run::html::page::Load;
 use crate::setup::find;
 use crate::workflow::{self, Log};
 
@@ -177,33 +179,17 @@ fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
 /// the artifact.
 fn documents(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option<Found> {
     let shown = unit.to_string();
-    let listed = context
-        .repository
-        .head()
-        .and_then(|commit| context.repository.tree().map(|tree| (commit, tree)));
-    let (commit, tree) = match listed {
-        Ok(listed) => listed,
+    let commit = match context.repository.head() {
+        Ok(commit) => commit,
         Err(error) => {
-            log.error(&format!(
-                "The commit of the build and the files it holds are not known: {error}"
-            ));
+            log.error(&format!("The commit of the build is not known: {error}"));
             return None;
         }
     };
-    let extensions: BTreeSet<Extension> = context
-        .register
-        .check
-        .iter()
-        .filter(|(name, _)| name.as_str() == crate::run::Check::Asciidoc.name())
-        .flat_map(|(_, check)| check.extensions.iter().cloned())
-        .collect();
     let mut files = Vec::new();
     let mut readable = true;
-    for file in tree.files().filter(|file| unit.contains(file)) {
+    for file in (context.covered)(crate::run::Check::Asciidoc.name()) {
         let path = file.to_string();
-        if !Extension::of(&path).is_some_and(|extension| extensions.contains(&extension)) {
-            continue;
-        }
         match read_plain(context.root, &path) {
             Ok(bytes) => match crate::run::utf8(&bytes, "AsciiDoc") {
                 Ok(_) => files.push(path),
@@ -226,7 +212,8 @@ fn documents(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> O
     }
     if files.is_empty() {
         log.error(&format!(
-            "'{shown}' builds asciidoctor but holds no AsciiDoc document."
+            "'{shown}' builds asciidoctor but holds no AsciiDoc document the check asciidoc \
+             checks."
         ));
         return None;
     }
@@ -365,11 +352,16 @@ fn convert(
 }
 
 /// Why the page `page` of the document `built`, which holds `bytes`, does
-/// not stand alone, one sentence each: what the document asks for that a page
-/// can only load from the network, and everything the page would load by an
-/// address ([`loads`](crate::run::html::page::loads)).
+/// not stand alone, one sentence each.
+///
+/// What the document asks for that a page can only load from the network,
+/// icons from a font or formulas, is said with what to do instead, and the
+/// page is judged only once its document asks for nothing of the kind: the
+/// stylesheet, the scripts and the fonts Asciidoctor then adds would only
+/// repeat the same cause. Otherwise every script the page runs and every
+/// address it would load ([`loads`](crate::run::html::page::loads)).
 fn loaded(built: &asciidoc::Document, page: &str, bytes: &[u8]) -> Vec<String> {
-    let mut found: Vec<String> = built
+    let asked: Vec<String> = built
         .asks
         .iter()
         .map(|asked| match asked.as_str() {
@@ -384,14 +376,22 @@ fn loaded(built: &asciidoc::Document, page: &str, bytes: &[u8]) -> Vec<String> {
             ),
         })
         .collect();
-    found.extend(crate::run::html::page::loads(bytes).into_iter().map(|load| {
-        format!(
-            "its page {page} would load {} by the address {}: a page of the site loads nothing by \
-             an address, so embed what it names or leave it out.",
-            load.what, load.address
-        )
-    }));
-    found
+    if !asked.is_empty() {
+        return asked;
+    }
+    crate::run::html::page::loads(bytes)
+        .into_iter()
+        .map(|load| match load {
+            Load::Address { what, address } => format!(
+                "its page {page} would load {what} by the address {address}: a page of the site \
+                 loads nothing by an address, so embed what it names or leave it out."
+            ),
+            Load::Script { what } => format!(
+                "its page {page} holds a script, {what}: a page of the site runs no script, \
+                 since the build cannot judge what a script loads."
+            ),
+        })
+        .collect()
 }
 
 /// The page of every document built moved from the folder [`CONVERTED`] of
