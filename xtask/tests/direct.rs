@@ -103,6 +103,12 @@ case "$1" in
     echo "build $*"
     [ -d "$RUNNER_TEMP" ] && [ "$(basename "$RUNNER_TEMP")" = runner ] && echo "in the case's temp"
     [ -f build-fails ] && { echo "::error::it fails"; exit 1; }
+    product="$RUNNER_TEMP/product-$3"
+    if [ -f product-missing ]; then exit 0
+    elif [ -f product-folder ] || [ -f "product-folder-$3" ]; then mkdir -p "$product"
+    elif [ -f product-link ]; then : > "$product.real"; ln -s "$product.real" "$product"
+    else : > "$product"; fi
+    echo "path=$product" >> "$GITHUB_OUTPUT"
     exit 0 ;;
 esac
 "#;
@@ -300,6 +306,55 @@ fn without_json(root: &Path) {
         "",
     );
     write(root, &[("register.toml", &register)]);
+}
+
+#[test]
+fn a_passing_case_of_a_build_that_hands_on_no_file_is_named() {
+    let scene = Scene::new();
+    let root = repository(&scene);
+    let tool = scene.path().join("nebensound-repo");
+    executable(&tool, NEBENSOUND_REPO);
+    write(
+        &root,
+        &[
+            ("cases/build/cargo-package/pass/one-file/versioned", ""),
+            ("cases/build/cargo-package/pass/a-folder/versioned", ""),
+            ("cases/build/cargo-package/pass/a-folder/product-folder", ""),
+            ("cases/build/cargo-package/pass/nothing/versioned", ""),
+            ("cases/build/cargo-package/pass/nothing/product-missing", ""),
+            ("cases/build/cargo-package/fail/fails/versioned", ""),
+            ("cases/build/cargo-package/fail/fails/build-fails", ""),
+            (
+                "cases/build/cargo-package/fail/fails/expected-finding",
+                "::error::it fails\n",
+            ),
+        ],
+    );
+    let (code, out) = call(
+        &["check", "--all"],
+        &setup(&root, scene.path(), cargo(&scene, &tool, 0)),
+    );
+    assert_eq!(code, 1, "{out}");
+    for line in [
+        "build cargo-package, passing case `one-file`: as expected\n",
+        "build cargo-package, failing case `fails`: as expected\n",
+        "::error::build cargo-package, passing case `nothing`: the build of `a` names no output \
+         `path`, so it hands on nothing; a build hands on one file\n",
+        "2 problem(s), each named above.\n",
+    ] {
+        assert!(out.contains(line), "{line}\n{out}");
+    }
+    assert!(
+        out.lines().any(|line| {
+            line.starts_with(
+                "::error::build cargo-package, passing case `a-folder`: the build of `a` names ",
+            ) && line.ends_with(
+                "/product-a as its output `path`, which is not one regular file; a build \
+                     hands on one file",
+            )
+        }),
+        "{out}"
+    );
 }
 
 #[test]
@@ -660,6 +715,81 @@ fn a_build_runs_after_the_writers_of_its_unit() {
     );
     let (verdict, out) = owners.run(&["unversioned"], &build("cargo-package"), Expect::Pass);
     assert!(verdict.unwrap().is_some(), "{out}");
+}
+
+#[test]
+fn a_passing_case_of_a_build_hands_on_one_regular_file() {
+    // Every build is held to the same rule: each call names as its output
+    // `path` one regular file, else the passing case fails, whatever the
+    // build.
+    let owners = Owners::new();
+    let (verdict, out) = owners.run(&["versioned"], &build("cargo-package"), Expect::Pass);
+    assert_eq!(verdict.unwrap(), None, "{out}");
+    let (verdict, out) = owners.run(
+        &["versioned", "product-folder"],
+        &build("cargo-package"),
+        Expect::Pass,
+    );
+    let problem = verdict.unwrap().unwrap();
+    assert!(
+        problem.starts_with("the build of `a` names ")
+            && problem.ends_with(
+                "product-a as its output `path`, which is not one regular file; a build hands on \
+             one file"
+            ),
+        "{problem}\n{out}"
+    );
+    let (verdict, out) = owners.run(
+        &["versioned", "product-missing"],
+        &build("cargo-package"),
+        Expect::Pass,
+    );
+    assert_eq!(
+        verdict.unwrap().as_deref(),
+        Some(
+            "the build of `a` names no output `path`, so it hands on nothing; a build hands on \
+             one file"
+        ),
+        "{out}"
+    );
+    // A symbolic link is no regular file, even to one.
+    let (verdict, out) = owners.run(
+        &["versioned", "product-link"],
+        &build("cargo-package"),
+        Expect::Pass,
+    );
+    let problem = verdict.unwrap().unwrap();
+    assert!(
+        problem.starts_with("the build of `a` names ")
+            && problem.ends_with(
+                "product-a as its output `path`, which is not one regular file; a build hands \
+                 on one file"
+            ),
+        "{problem}\n{out}"
+    );
+    // Every call of the build is held to it, not only the first: of the two
+    // units of the case, only the second hands on a folder.
+    let (verdict, out) = owners.run(
+        &["versioned", "product-folder-b"],
+        &build("cargo-package"),
+        Expect::Pass,
+    );
+    let problem = verdict.unwrap().unwrap();
+    assert!(
+        problem.starts_with("the build of `b` names ")
+            && problem.ends_with(
+                "product-b as its output `path`, which is not one regular file; a build hands \
+                 on one file"
+            ),
+        "{problem}\n{out}"
+    );
+    // A failing case is judged by its findings alone.
+    let (verdict, out) = owners.run(
+        &["versioned", "product-missing", "build-fails"],
+        &build("cargo-package"),
+        Expect::Fail(vec!["::error::it fails".to_owned()]),
+    );
+    assert_eq!(verdict.unwrap(), None, "{out}");
 }
 
 #[test]

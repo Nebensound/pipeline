@@ -1,0 +1,7 @@
+# A page below a folder whose name starts with a dot: Asciidoctor.js builds
+# index.adoc and .season/sowing.adoc into pages, and the build still hands on
+# one file, artifact.tar. That the page below the dot is in that tar is shown
+# by the tool's own test that reads the tar back.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

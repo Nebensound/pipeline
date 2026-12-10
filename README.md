@@ -1273,8 +1273,8 @@ register names for the build, writes the version with the version writer
 `cargo` where the unit selects it, and builds (see
 [the tool](docs/tool.md#the-entries-of-the-checks)). The call names what it
 built as the outputs `artifact` and `path` of its step, and one generic step
-after it uploads that file, or that folder with what it holds, with
-`actions/upload-artifact` under that name, whatever the build. A build added to
+after it uploads that file with `actions/upload-artifact` under that name: a
+build hands on one file, whatever it built. A build added to
 the register and the tool changes no workflow file. The builds are
 [`asciidoctor`](#asciidoctor), [`cargo-package`](#cargo-package),
 [`cargo-release`](#cargo-release) and [`docker`](#docker).
@@ -1349,8 +1349,9 @@ with the unit's version of the run resolved from the history. The call sets up
 the programs the register pins for the build first, Asciidoctor.js and the
 Node.js it runs on, as `nebensound-repo setup --pinned --with-runtimes
 asciidoctor` does, then runs each of the steps below in a group of the log, up
-to the first that fails, and names the artifact and the folder of the site as
-outputs of its step, as `nebensound-repo build asciidoctor <unit>` does (see
+to the first that fails, and names the artifact and its one file, the tar of
+the site, as outputs of its step, as `nebensound-repo build asciidoctor <unit>`
+does (see
 [the tool](docs/tool.md#running-a-build)). The tool refuses a unit the plan
 starts no `asciidoctor` build for. The preset `asciidoc-site` selects it, and
 the version writer `asciidoc` beside it, which the tool does not carry out yet.
@@ -1434,14 +1435,21 @@ the version writer `asciidoc` beside it, which the tool does not carry out yet.
 - Every message Asciidoctor logs for a document that becomes a page fails the
   build, whatever its level, at the file and line it names, or else at the
   document; so does a document it cannot load.
-- The site is uploaded as an artifact of the run named
-  `site-<path>@<version>@<sha>`, the path percent-encoded as for a crate. It
-  holds the pages at their paths in the site and nothing else. A second attempt
-  of the same job replaces it. One limit holds today: the upload leaves out a
-  page below a folder whose name starts with a dot, and refuses a page whose
-  path holds a character it does not take, such as `:`;
-  [#351](https://github.com/Nebensound/pipeline/issues/351) changes how the
-  folder is handed on.
+- A site, the product of the build, is one plain tar file, `artifact.tar`, in
+  the form GitHub Pages documents for a site. The tool packs the pages into it
+  itself and starts no program for it. It holds the pages at their paths below
+  the root of the site, each folder before what it holds, and nothing but files
+  and folders: no link of either kind, and anything else among the pages fails
+  the build by its path. Every entry has the modification time 0, the owner and
+  group 0 without names, and the mode `644` for a file and `755` for a folder,
+  so the same pages give the same bytes. Since the tool packs the pages, a page
+  below a folder whose name starts with a dot is in the tar, and so is a page
+  whose name holds a character the upload of a folder refuses, such as `:`.
+  The build leaves that one file and nothing else in its folder.
+- The tar is uploaded as an artifact of the run named
+  `site-<path>@<version>@<sha>`, the path percent-encoded as for a crate,
+  stored as it is like every other product: a site is small and kept for
+  seven days. A second attempt of the same job replaces it.
 
 Nothing is cached, for the same reason as for a crate.
 
@@ -1739,9 +1747,13 @@ pass whatever Node.js the image carries; one that is new enough is used as it
 is. A setup that fails is a problem of its own, and the cases still run with
 the programs that are there.
 
-A passing case needs every call to succeed. A failing case needs one to fail
-and the tool to print every finding the case names, so a call that fails for
-another reason does not count.
+A passing case needs every call to succeed. A passing case of a build also
+needs every call of the build to name as its output `path` one regular file,
+which the xtask reads from the file `GITHUB_OUTPUT` it gives each call, as a
+step has one: a build hands on one file, whatever it built, and a path that
+is missing, a folder or a link fails the case by name. A failing case needs
+one call to fail and the tool to print every finding the case names, so a call
+that fails for another reason does not count.
 
 The action `tool` is machinery of the workflow, and its cases do not lie under
 `cases/`: the one step

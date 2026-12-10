@@ -201,6 +201,11 @@ in a job of its own on the runner named beside it (see
 [the Build phase](phases.md#build)). A build runs code of the repository by
 definition, so it is executing, as an executing check is, and names no side.
 
+Whatever it produces, a build hands on one file. A `site` is one plain tar
+file of its pages, `artifact.tar`, in the form GitHub Pages documents for a
+site: nothing but files and folders, below the root of the site, with fixed
+times, owners and modes (see [Running a build](tool.md#running-a-build)).
+
 | Build           | Produces     | Needs version writers | Needs files         | Programs      | Images     | Targets                                                                                                                             |
 | --------------- | ------------ | --------------------- | ------------------- | ------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `asciidoctor`   | `site`       | none                  | none                | `asciidoctor` | none       | none                                                                                                                                |
