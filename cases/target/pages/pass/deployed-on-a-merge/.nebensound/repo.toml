@@ -1,0 +1,7 @@
+# The repository is a site of one page, published to GitHub Pages. The stage
+# deploys the site its build handed on: GitHub Pages reports the deployment
+# in progress at the first read of its status and done at the second, and the
+# release is published after it.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor", publish = ["pages"] }

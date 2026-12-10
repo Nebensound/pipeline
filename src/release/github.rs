@@ -132,6 +132,25 @@ pub enum Deployable {
     Named(Vec<(String, String)>),
 }
 
+/// A deployment of GitHub Pages, as GitHub created it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deployment {
+    /// Its number, as GitHub gives it: a number or a text.
+    pub id: String,
+    /// The address of the site.
+    pub page: String,
+}
+
+/// Why a read of the API failed, and whether the failure is transient: no
+/// answer at all, a status of the 5xx kind, or 429, too many requests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    /// What went wrong, in a sentence.
+    pub message: String,
+    /// Whether the failure is transient.
+    pub transient: bool,
+}
+
 /// How long a call of GitHub may take at most, in seconds.
 pub const CALL_TIME: u64 = 60;
 
@@ -409,6 +428,88 @@ impl GitHub {
             return Ok(Deployable::Protected);
         }
         Ok(Deployable::Every)
+    }
+
+    /// Creates a deployment of GitHub Pages from the artifact `artifact` of
+    /// the run, for the commit `commit`, with the OIDC token of the job, as
+    /// `actions/deploy-pages` creates one. It names no environment, so GitHub
+    /// takes its default, `github-pages`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when the call fails or its answer holds no number
+    /// of a deployment or no address of the site.
+    pub fn deploy_pages(
+        &self,
+        artifact: u64,
+        commit: &str,
+        oidc: &str,
+    ) -> Result<Deployment, String> {
+        let path = "pages/deployments";
+        let body = json!({
+            "artifact_id": artifact,
+            "pages_build_version": commit,
+            "oidc_token": oidc,
+        });
+        let answer = self.call("POST", path, Some(&body))?;
+        let id = match &answer["id"] {
+            Value::Number(number) => number.to_string(),
+            Value::String(text) if !text.is_empty() => text.clone(),
+            _ => return Err(unexpected("POST", path, "the number of a deployment")),
+        };
+        Ok(Deployment {
+            id,
+            page: text(&answer, "page_url", "POST", path)?,
+        })
+    }
+
+    /// The status of the deployment of GitHub Pages `id`, such as
+    /// `deployment_in_progress` or `succeed`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the read failed, and whether the failure is transient: no
+    /// answer at all, a status of the 5xx kind, or 429, too many requests. An
+    /// answer without a status is not.
+    pub fn pages_status(&self, id: &str) -> Result<String, Unread> {
+        let path = format!("pages/deployments/{}", encoded(id));
+        let url = format!("{}/repos/{}/{path}", self.api, self.repository);
+        let headers = self.headers();
+        let (status, answer) = curl::request(
+            &self.service(&headers, CALL_TIME),
+            "GET",
+            &url,
+            &path,
+            &Body::None,
+        )
+        .map_err(|message| Unread {
+            message,
+            transient: true,
+        })?;
+        if !(200..300).contains(&status) {
+            return Err(Unread {
+                message: refused("GitHub", "GET", &path, status, &answer),
+                transient: status >= 500 || status == 429,
+            });
+        }
+        serde_json::from_str::<Value>(&answer)
+            .ok()
+            .and_then(|answer| answer["status"].as_str().map(ToOwned::to_owned))
+            .ok_or_else(|| Unread {
+                message: unexpected("GET", &path, "`status`"),
+                transient: false,
+            })
+    }
+
+    /// Cancels the deployment of GitHub Pages `id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when the call fails.
+    pub fn cancel_pages(&self, id: &str) -> Result<(), String> {
+        // An empty body, so that the request carries its length.
+        let path = format!("pages/deployments/{}/cancel", encoded(id));
+        self.call("POST", &path, Some(&json!({}))).map(drop)
     }
 
     /// One call of the API on the repository: `path` below

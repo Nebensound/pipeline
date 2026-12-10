@@ -3,15 +3,19 @@
 //!
 //! After phase 0 and the plan, as for every case, each unit the plan gives a
 //! version of the run and that publishes to the target is built, after the
-//! version writers it selects, the way the job of its build entry builds it.
+//! programs of its build are set up and the version writers it selects have
+//! written, the way the job of its build entry builds it.
 //! What the build names as its outputs `artifact` and `path` is handed on as
 //! an artifact of the run, as `actions/upload-artifact` hands it on: under
 //! that name, the file in a ZIP archive, which the double lists and serves.
 //! Then `nebensound-repo release` runs, the call of `Publish`, with the
-//! variables of a run whose GitHub API, storage of artifacts, crates.io and
-//! index of crates.io are the double. The case's [`DOUBLE`] says what they
-//! hold when the stage starts, and with `token = false` the run holds no
-//! token for crates.io.
+//! variables of a run whose GitHub API, storage of artifacts, OIDC provider,
+//! crates.io and index of crates.io are the double, and which waits
+//! [`PAGES_WAIT`] for a deployment to GitHub Pages. The case's [`DOUBLE`] says
+//! what they hold when the stage starts. With `token = false` the run holds
+//! no token for crates.io, with `oidc = false` it cannot ask for an OIDC
+//! token, and with `pull-request = true` the builds and the stage run with
+//! the variables of a pull request's run, [`PULL_REQUEST`].
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -20,8 +24,20 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::Error;
-use crate::cases::{Case, Direct, judge, outputs, tool, tool_with, writer_call};
-use crate::double::{DOUBLE, Double, REPOSITORY, RUN, TOKEN, sha256};
+use crate::cases::{Case, Direct, judge, outputs, programs, tool, tool_with, writer_call};
+use crate::double::{DOUBLE, Double, GITHUB_TOKEN, OIDC_REQUEST, REPOSITORY, RUN, TOKEN, sha256};
+
+/// How many seconds a case waits for a deployment to GitHub Pages at most.
+pub const PAGES_WAIT: &str = "1";
+
+/// The variables of the run of a pull request, number 1, as the workflow
+/// hands them in.
+pub const PULL_REQUEST: [(&str, &str); 4] = [
+    ("NEBENSOUND_EVENT", "pull_request"),
+    ("NEBENSOUND_REF", "refs/pull/1/merge"),
+    ("NEBENSOUND_PULL_REQUEST", "1"),
+    ("NEBENSOUND_TITLE", "feat: change the case"),
+];
 
 /// Where a case runs.
 pub struct At<'a> {
@@ -103,9 +119,24 @@ pub fn run(
         )));
     }
     let place = (at.workspace, at.runner);
+    let described = fs::read_to_string(case.dir.join(DOUBLE)).unwrap_or_default();
+    let table = described.parse::<toml::Table>().unwrap_or_default();
+    let off = |key: &str| table.get(key).and_then(toml::Value::as_bool) == Some(false);
+    let pull_request = table.get("pull-request").and_then(toml::Value::as_bool) == Some(true);
+    let event: &[(&str, &str)] = if pull_request { &PULL_REQUEST } else { &[] };
+    let event: Vec<(&str, &OsStr)> = event
+        .iter()
+        .map(|(name, value)| (*name, OsStr::new(*value)))
+        .collect();
     let mut artifacts = Vec::new();
     let mut checksums = BTreeMap::new();
     for (index, unit) in units.iter().enumerate() {
+        if let Some(failed) = programs(at.bench, at.workspace, &unit.build, out)? {
+            return Ok(Some(format!(
+                "the programs of the build `{}` cannot be set up for the case: {failed}",
+                unit.build
+            )));
+        }
         for writer in &unit.writers {
             if !tool(at.bench, place, writer_call(writer)?, out)?.0 {
                 return Ok(Some(format!(
@@ -115,7 +146,8 @@ pub fn run(
         }
         let output = at.runner.join(format!("output-{index}"));
         let args = ["build", unit.build.as_str(), "--", unit.path.as_str()];
-        let variables = [("GITHUB_OUTPUT", output.as_os_str())];
+        let mut variables = vec![("GITHUB_OUTPUT", output.as_os_str())];
+        variables.extend(event.iter().copied());
         if !tool_with(at.bench, place, &args, &variables, out)?.0 {
             return Ok(Some(format!(
                 "the build `{}` of {} fails on the case",
@@ -133,29 +165,33 @@ pub fn run(
         checksums.insert(base.clone(), sha256(&bytes));
         artifacts.push((name, base, bytes));
     }
-    let described = fs::read_to_string(case.dir.join(DOUBLE)).unwrap_or_default();
-    let token = described
-        .parse::<toml::Table>()
-        .ok()
-        .and_then(|table| table.get("token").and_then(toml::Value::as_bool))
-        != Some(false);
     let double = Double::start(&described, &checksums)?;
     for (name, file, bytes) in &artifacts {
         double.hand_on(name, file, bytes);
     }
     let github = format!("{}/github", double.address);
     let index = format!("{}/index", double.address);
-    let given = if token { TOKEN } else { "" };
-    let variables: [(&str, &OsStr); 8] = [
+    let oidc = format!("{}/oidc", double.address);
+    let given = if off("token") { "" } else { TOKEN };
+    let (oidc, asking) = if off("oidc") {
+        ("", "")
+    } else {
+        (oidc.as_str(), OIDC_REQUEST)
+    };
+    let mut variables: Vec<(&str, &OsStr)> = vec![
         ("GITHUB_REPOSITORY", OsStr::new(REPOSITORY)),
         ("GITHUB_API_URL", OsStr::new(&github)),
-        ("GITHUB_TOKEN", OsStr::new("github-token-of-the-case")),
+        ("GITHUB_TOKEN", OsStr::new(GITHUB_TOKEN)),
         ("GITHUB_RUN_ID", OsStr::new(RUN)),
         ("CRATES_IO_TOKEN", OsStr::new(given)),
         ("NEBENSOUND_CRATES_IO_API", OsStr::new(&double.address)),
         ("NEBENSOUND_CRATES_IO_INDEX", OsStr::new(&index)),
+        ("ACTIONS_ID_TOKEN_REQUEST_URL", OsStr::new(oidc)),
+        ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", OsStr::new(asking)),
+        ("NEBENSOUND_PAGES_WAIT", OsStr::new(PAGES_WAIT)),
         ("GITHUB_STEP_SUMMARY", OsStr::new("")),
     ];
+    variables.extend(event.iter().copied());
     let (passed, log) = tool_with(at.bench, place, &["release"], &variables, out)?;
     Ok(judge(&case.expect, &case.forbidden, passed, &log))
 }

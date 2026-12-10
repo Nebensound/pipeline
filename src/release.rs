@@ -38,9 +38,15 @@
 //! the stage stops by name before it writes anything, since its unit took
 //! nothing from its publish targets.
 //!
+//! A unit that publishes to `pages` has the site its build handed on deployed
+//! to GitHub Pages ([`pages`]), and one that publishes to `crates.io` has its
+//! crate uploaded there ([`crates_io`]); each is held against what it needs
+//! before anything is written as well.
+//!
 //! Then it writes, in this order: the tag and the release as a draft of every
 //! unit, then the archives attached to the drafts, while the releases still
-//! take files, then every release published. An immutable release takes no
+//! take files, the sites deployed and the crates uploaded, then every release
+//! published. An immutable release takes no
 //! file once it is published, and GitHub honours the mark of the latest
 //! release only in the call that publishes. A re-run completes what an earlier
 //! attempt left undone and changes nothing else: a tag on the pushed commit is
@@ -58,6 +64,7 @@ pub mod crate_file;
 pub mod crates_io;
 pub mod curl;
 pub mod github;
+pub mod pages;
 
 use std::cell::{OnceCell, RefCell};
 use std::ffi::OsString;
@@ -69,13 +76,14 @@ use std::path::PathBuf;
 use crate::console::Console;
 use crate::history::Tag;
 use crate::repository::Records;
-use crate::run::{Level, annotation_at};
+use crate::run::{Level, annotation_at, data};
 use crate::{TagVersion, UnitName, UnitVersion};
 
 pub use artifacts::Artifacts;
 pub use assets::{Archive, Declared};
 pub use crates_io::Registry;
 pub use github::GitHub;
+pub use pages::Pages;
 
 /// The stage did what it had to.
 const OK: u8 = 0;
@@ -96,6 +104,8 @@ pub struct Settings {
     pub scratch: PathBuf,
     /// How to reach crates.io, for the publish target `crates.io`.
     pub crates_io: Registry,
+    /// What the publish target `pages` needs of the run.
+    pub pages: Pages,
 }
 
 impl Settings {
@@ -112,13 +122,20 @@ impl Settings {
     /// double of them, each a loopback address of the computer with a port
     /// ([`curl::loopback`]) and nothing else. A request may use HTTPS only,
     /// and plain HTTP to a loopback address alone ([`curl::protocols`]).
+    /// For GitHub Pages, [`pages::REQUEST_URL`] and [`pages::REQUEST_TOKEN`],
+    /// which the runner sets for a job that asks for `id-token: write`, and
+    /// which may be missing; and [`pages::WAIT_VARIABLE`], the seconds the
+    /// stage waits for a deployment, which only a test sets, for a double of
+    /// GitHub on a loopback address.
     ///
     /// # Errors
     ///
     /// Returns a sentence naming the variable that is missing, empty, holds a
     /// control character, does not name a repository as `owner/name` or a run
-    /// by its number, or names an address of crates.io that is no loopback
-    /// address. It never repeats a token.
+    /// by its number, names an address of crates.io that is no loopback
+    /// address, or shortens the wait for a deployment to GitHub Pages on any
+    /// API but a loopback address's, or to no whole number of seconds. It
+    /// never repeats a token.
     pub fn read(
         variable: &dyn Fn(&str) -> Option<String>,
         search_path: OsString,
@@ -186,6 +203,7 @@ impl Settings {
             uploads_within: crates_io::UPLOADS_WITHIN,
             clock: crates_io::Clock::default(),
         };
+        let pages = Pages::read(&optional, &api)?;
         Ok(Self {
             github: GitHub {
                 protocols: curl::protocols(&api).to_owned(),
@@ -200,6 +218,7 @@ impl Settings {
             run,
             scratch: std::env::temp_dir(),
             crates_io,
+            pages,
         })
     }
 }
@@ -331,7 +350,8 @@ fn nearest(records: &Records, prefix: &str, wanted: impl Fn(TagVersion) -> bool)
 
 /// Runs the stage: decides, writes, and appends the summary. `declared` names
 /// the units that publish to `release-assets` ([`assets::declared`]), `crates`
-/// those that publish to `crates.io` ([`assets::declared_for`]).
+/// those that publish to `crates.io` and `sites` those that publish to
+/// `pages` ([`assets::declared_for`]).
 ///
 /// Returns the exit code: 0 when the stage did what it had to, 1 when a tag
 /// stands in the way, the archives are not the ones a release needs, a call
@@ -340,6 +360,7 @@ pub fn run(
     versions: &[UnitVersion],
     declared: &[Declared],
     crates: &[Declared],
+    sites: &[Declared],
     records: &Records,
     settings: &Settings,
     out: &mut Console<'_>,
@@ -352,6 +373,7 @@ pub fn run(
     let handed = Handed {
         declared,
         crates,
+        sites,
         artifacts: &artifacts,
         existing: Existing::new(&settings.github),
     };
@@ -386,6 +408,8 @@ struct Handed<'a> {
     declared: &'a [Declared],
     /// The units that publish to `crates.io`.
     crates: &'a [Declared],
+    /// The units that publish to `pages`.
+    sites: &'a [Declared],
     /// The artifacts of the run's builds.
     artifacts: &'a Artifacts<'a>,
     /// The releases of the repository, as they stand before anything is
@@ -456,9 +480,79 @@ fn stage(
         .map_or(github.repository.as_str(), |(_, name)| name);
     let planned = decide(versions, records, name);
     let head = &records.head;
+    let Some(releases) = said(&planned, head, report) else {
+        return FAILED;
+    };
+    if releases.is_empty() {
+        report.say("Nothing is released in this run.");
+        return OK;
+    }
+    let found = archives(&releases, handed, head, report);
+    let Some(archives) = ready(
+        found,
+        "the archives the builds handed on are not the ones the releases take",
+        report,
+    ) else {
+        return FAILED;
+    };
+    let on_pages = pages::Given {
+        declared: handed.sites,
+        artifacts: handed.artifacts,
+        existing: &handed.existing,
+        head,
+        pages: &settings.pages,
+    };
+    let found = pages::prepare(&releases, &on_pages, report);
+    let Some(sites) = ready(
+        found,
+        "what goes to GitHub Pages is not ready to go",
+        report,
+    ) else {
+        return FAILED;
+    };
+    let given = crates_io::Given {
+        declared: handed.crates,
+        artifacts: handed.artifacts,
+        existing: &handed.existing,
+        head,
+        registry: &settings.crates_io,
+    };
+    let found = crates_io::prepare(&releases, &given, report);
+    let Some(uploads) = ready(
+        found,
+        "what goes to crates.io is not ready to go up",
+        report,
+    ) else {
+        return FAILED;
+    };
+    let targets = Targets {
+        archives: &archives,
+        uploads: &uploads,
+        registry: &settings.crates_io,
+        sites: &sites,
+        wait: settings.pages.wait,
+        relied: handed.existing.relied.take(),
+    };
+    match write(&releases, &targets, records, github, report) {
+        Ok(()) => OK,
+        Err(message) => {
+            report.error(&message);
+            FAILED
+        }
+    }
+}
+
+/// Says what the stage does with every unit, and returns the units to
+/// release, each with its previous record; [`None`] when a tag stands in the
+/// way, named.
+fn said<'p>(
+    planned: &'p [Planned],
+    head: &str,
+    report: &mut Report<'_, '_>,
+) -> Option<Vec<(&'p Planned, Option<&'p str>)>> {
     let mut conflicts = false;
     let mut releases = Vec::new();
-    for unit in &planned {
+    for unit in planned {
         let label = &unit.name;
         let tag = &unit.tag;
         match &unit.what {
@@ -495,58 +589,27 @@ fn stage(
             }
         }
     }
-    if conflicts {
-        return FAILED;
-    }
-    if releases.is_empty() {
-        report.say("Nothing is released in this run.");
-        return OK;
-    }
-    let archives = match archives(&releases, handed, head, report) {
-        Ok(Some(archives)) => archives,
+    (!conflicts).then_some(releases)
+}
+
+/// What a publish target holds ready, once it was held against what it needs
+/// before anything is written; [`None`] when something stands in the way,
+/// with the sentence that nothing is released because of `why`, or when a
+/// call failed, with its error.
+fn ready<T>(
+    prepared: Result<Option<T>, String>,
+    why: &str,
+    report: &mut Report<'_, '_>,
+) -> Option<T> {
+    match prepared {
+        Ok(Some(ready)) => Some(ready),
         Ok(None) => {
-            report.say(
-                "Nothing is released in this run: the archives the builds handed on are not the \
-                 ones the releases take.",
-            );
-            return FAILED;
+            report.say(&format!("Nothing is released in this run: {why}."));
+            None
         }
         Err(message) => {
             report.error(&message);
-            return FAILED;
-        }
-    };
-    let given = crates_io::Given {
-        declared: handed.crates,
-        artifacts: handed.artifacts,
-        existing: &handed.existing,
-        head,
-        registry: &settings.crates_io,
-    };
-    let uploads = match crates_io::prepare(&releases, &given, report) {
-        Ok(Some(uploads)) => uploads,
-        Ok(None) => {
-            report.say(
-                "Nothing is released in this run: what goes to crates.io is not ready to go up.",
-            );
-            return FAILED;
-        }
-        Err(message) => {
-            report.error(&message);
-            return FAILED;
-        }
-    };
-    let targets = Targets {
-        archives: &archives,
-        uploads: &uploads,
-        registry: &settings.crates_io,
-        relied: handed.existing.relied.take(),
-    };
-    match write(&releases, &targets, records, github, report) {
-        Ok(()) => OK,
-        Err(message) => {
-            report.error(&message);
-            FAILED
+            None
         }
     }
 }
@@ -651,11 +714,15 @@ struct Targets<'a> {
     relied: Vec<String>,
     /// How to reach crates.io.
     registry: &'a Registry,
+    /// The sites for `pages`.
+    sites: &'a [pages::Site<'a>],
+    /// How long to wait for a deployment to GitHub Pages.
+    wait: pages::Wait,
 }
 
 /// Writes the records of the units to release: every tag and draft, then the
-/// archives attached to the drafts and the crates uploaded to crates.io, then
-/// every release published.
+/// archives attached to the drafts, the sites deployed to GitHub Pages and the
+/// crates uploaded to crates.io, then every release published.
 fn write(
     releases: &[(&Planned, Option<&str>)],
     targets: &Targets<'_>,
@@ -712,9 +779,12 @@ fn write(
     }
 
     // The publish targets, while the releases are drafts that still take
-    // files: the archives of `release-assets`, then the crates of `crates.io`
-    // in the order they go up. Every other target fails Check before anything
-    // is built, so no unit that reaches the stage names one.
+    // files: the archives of `release-assets`, then the sites of `pages`, then
+    // the crates of `crates.io` in the order they go up. The sites go before
+    // the crates: no upload starts once its time has passed since the stage
+    // began, so the wait for a deployment never stretches the job past the
+    // life of the token of crates.io. Every other target fails Check before
+    // anything is built, so no unit that reaches the stage names one.
     for (unit, draft) in &drafts {
         if let Some((_, found)) = targets
             .archives
@@ -723,6 +793,9 @@ fn write(
         {
             attach(github, unit, draft, found, report)?;
         }
+    }
+    for site in targets.sites {
+        pages::deploy(github, targets.wait, site, head, report)?;
     }
     for upload in targets.uploads {
         crates_io::upload(targets.registry, upload, report)?;
@@ -846,6 +919,14 @@ impl Report<'_, '_> {
     fn error(&mut self, text: &str) {
         self.out
             .annotate(&annotation_at(Level::Error, None, None, text));
+    }
+
+    /// Has the runner mask `secret` in every later line of the log: the
+    /// workflow command `::add-mask::`, which is the one place a secret is
+    /// written, and which nobody sees. Outside a workflow run it is not
+    /// written at all ([`crate::console::plain`]).
+    fn mask(&mut self, secret: &str) {
+        self.out.command(&format!("::add-mask::{}", data(secret)));
     }
 
     /// A warning, as an annotation of the run.

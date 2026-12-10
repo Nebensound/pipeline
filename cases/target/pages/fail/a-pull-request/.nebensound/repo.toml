@@ -1,0 +1,6 @@
+# The builds run as those of a pull request, whose site carries the version
+# with -pr.1 behind it. Should the stage ever run in such a run, it takes no
+# artifact of a pull request: nothing is deployed, and nothing is written.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor", publish = ["pages"] }

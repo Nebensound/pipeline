@@ -1,0 +1,6 @@
+# The deployment stays in progress past the time the stage waits for it,
+# which a case shortens to one second: the target fails by name, and the
+# deployment is cancelled.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor", publish = ["pages"] }

@@ -20,7 +20,7 @@ shift 2
 case "$1" in
   check) exit 0 ;;
   plan)
-    [ -f vanish-at-write ] && rm -f "$0"
+    [ -f vanish-at-setup ] && rm -f "$0"
     if [ -f none ]; then echo '{"units":[],"versions":[]}'
     elif [ -f garbage ]; then echo garbage
     else
@@ -29,6 +29,11 @@ case "$1" in
       echo '{"units":[{"kind":"component","name":"a","path":"a","build":"cargo-package"},{"kind":"component","name":"b","path":"b","build":null}],"versions":[{"kind":"component","name":"a","version":"1.0.0","writers":["'$writer'"],"targets":["crates.io"]},{"kind":"component","name":"b","version":"1.0.0","writers":[],"targets":["crates.io"]},{"kind":"component","name":"c","version":null,"writers":[],"targets":["crates.io"]},{"kind":"component","name":"d","version":"1.0.0","writers":[],"targets":["release-assets"]}]}'
     fi
     exit 0 ;;
+  setup)
+    echo "$*"
+    [ -f setup-fails ] && exit 1
+    [ -f vanish-at-write ] && rm -f "$0"
+    exit 0 ;;
   write-versions)
     [ -f vanish-at-build ] && rm -f "$0"
     [ -f write-fails ] && exit 1
@@ -36,6 +41,7 @@ case "$1" in
     exit 0 ;;
   build)
     echo "build $2 $3 $4"
+    echo "build event=$NEBENSOUND_EVENT pr=$NEBENSOUND_PULL_REQUEST"
     [ -f build-fails ] && { echo "::error::it fails"; exit 1; }
     [ -f vanish-at-release ] && rm -f "$0"
     [ -f no-outputs ] && exit 0
@@ -47,6 +53,8 @@ case "$1" in
   release)
     echo "release $#"
     echo "token=$CRATES_IO_TOKEN repository=$GITHUB_REPOSITORY run=$GITHUB_RUN_ID"
+    echo "oidc=$ACTIONS_ID_TOKEN_REQUEST_URL asking=$ACTIONS_ID_TOKEN_REQUEST_TOKEN wait=$NEBENSOUND_PAGES_WAIT"
+    echo "release event=$NEBENSOUND_EVENT pr=$NEBENSOUND_PULL_REQUEST"
     curl -s "$GITHUB_API_URL/repos/case/case/actions/runs/$GITHUB_RUN_ID/artifacts"; echo
     curl -sL "$GITHUB_API_URL/repos/case/case/actions/artifacts/1/zip" | grep -a -o 'the crate'
     curl -s "$NEBENSOUND_CRATES_IO_INDEX/1/a"; echo
@@ -104,14 +112,19 @@ const KNOWN: &str = "[environment]\nbranches = [\"main\"]\n\n[[crate]]\nname = \
 fn the_release_stage_runs_on_the_artifact_against_the_double() {
     let (verdict, out) = run(&[], Some(KNOWN), Expect::Pass);
     assert_eq!(verdict.unwrap(), None, "{out}");
+    let set_up = out.find("    | setup --pinned cargo-package\n").unwrap();
     let written = out.find("    | written\n").unwrap();
     let built = out.find("    | build cargo-package -- a\n").unwrap();
-    assert!(written < built, "{out}");
+    assert!(set_up < written && written < built, "{out}");
     assert!(!out.contains("-- b"), "{out}");
     assert!(out.contains("  > nebensound-repo release\n"), "{out}");
     for line in [
         "    | release 1\n",
         "    | token=token-of-the-case repository=case/case run=1\n",
+        "    | oidc=http://127.0.0.1:",
+        "/oidc asking=oidc-request-token-of-the-case wait=1\n",
+        "    | build event= pr=\n",
+        "    | release event= pr=\n",
         "    | {\"artifacts\":[{\"digest\":\"sha256:",
         "\"expired\":false,\"id\":1,\"name\":\"crate-a@1.0.0@x\",\"size_in_bytes\":",
         "    | the crate\n",
@@ -135,6 +148,18 @@ fn a_case_may_run_without_the_token_and_expect_a_finding() {
         out.contains("    | token= repository=case/case run=1\n"),
         "{out}"
     );
+
+    // Without a way to the OIDC token, and as a pull request's run.
+    let double = format!("oidc = false\npull-request = true\n{KNOWN}");
+    let (verdict, out) = run(&[], Some(&double), Expect::Pass);
+    assert_eq!(verdict.unwrap(), None, "{out}");
+    for line in [
+        "    | oidc= asking= wait=1\n",
+        "    | build event=pull_request pr=1\n",
+        "    | release event=pull_request pr=1\n",
+    ] {
+        assert!(out.contains(line), "{line}\n{out}");
+    }
 
     let (verdict, out) = run(
         &["release-fails"],
@@ -166,6 +191,11 @@ fn what_keeps_the_stage_from_running_is_named() {
             &["build-fails"][..],
             "the build `cargo-package` of a fails on the case",
         ),
+        (
+            &["setup-fails"][..],
+            "the programs of the build `cargo-package` cannot be set up for the case: \
+             `nebensound-repo setup --pinned cargo-package` failed",
+        ),
     ] {
         let (verdict, out) = run(markers, None, Expect::Pass);
         assert_eq!(verdict.unwrap().as_deref(), Some(said), "{out}");
@@ -179,6 +209,7 @@ fn what_keeps_the_stage_from_running_is_named() {
             "the build names no artifact and no path in its outputs",
         ),
         (&["no-file"][..], None, "cannot read "),
+        (&["vanish-at-setup"][..], None, "cannot start"),
         (&["vanish-at-write"][..], None, "cannot start"),
         (&["vanish-at-build"][..], None, "cannot start"),
         (&["vanish-at-release"][..], Some(KNOWN), "cannot start"),

@@ -443,6 +443,12 @@ unit:
    Artifacts of other units and of other kinds are passed over and not
    fetched.
 
+   For every unit to release that publishes to `pages`, the names alone
+   decide: the artifact of its build `asciidoctor` is there, has not expired
+   and is of the version and the commit, and the run can ask for the OIDC
+   token of the job; nothing of the site is fetched (see
+   [The publish target `pages`](#the-publish-target-pages)).
+
    For every unit to release that publishes to `crates.io`, the same holds of
    the artifact of its build `cargo-package`, which holds the crate, and then
    everything else an upload needs, still before anything is written (see
@@ -468,9 +474,11 @@ unit:
    that name, uploaded and with that digest, fails the call (an answer without
    a digest as well), and so does any
    call that fails here: no release is published then. Other assets of the
-   draft are left as they are. Then the crates of `crates.io`, each uploaded
-   after every crate of the run it requires, and then one wait for the index
-   of crates.io to list all of them with the checksums of their files.
+   draft are left as they are. Then the sites of `pages`, each deployed to
+   GitHub Pages and waited for until the deployment ends. Then the crates of
+   `crates.io`, each uploaded after every crate of the run it requires, and
+   then one wait for the index of crates.io to list all of them with the
+   checksums of their files.
 6. Every draft published, with `prerelease: false` and the mark of the latest
    release in the same call. A published release that is not immutable gets a
    warning.
@@ -484,7 +492,9 @@ It reads from the variables of the run `GITHUB_REPOSITORY` (`owner/name`),
 hands to this one step, `GITHUB_RUN_ID`, the number of the run, whose
 artifacts it takes, `GITHUB_STEP_SUMMARY`, the file the summary goes to, and
 `CRATES_IO_TOKEN`, the token of Trusted Publishing, which the workflow hands
-only to a run that publishes to crates.io. Without one of the first four the
+only to a run that publishes to crates.io, and `ACTIONS_ID_TOKEN_REQUEST_URL`
+and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, where to ask for the OIDC token of the
+job, which the runner sets for a job that asks for `id-token: write`. Without one of the first four the
 call is wrong (exit code `2`), and so it is with a control character in any
 of them, or with a `GITHUB_RUN_ID` that is no number of a run, digits alone.
 Phase 0 errors release nothing. The addresses of crates.io stand
@@ -494,7 +504,11 @@ for the sparse index; `NEBENSOUND_CRATES_IO_API` and
 double of them. Each accepts a loopback address of the computer with a port
 and nothing else; any other value stops the call by name (exit code `2`)
 before anything is read or written, so that no setting of a run can send the
-token to another host.
+token to another host. `NEBENSOUND_PAGES_WAIT` shortens the wait for a
+deployment to GitHub Pages to the seconds it names, which only the test cases
+do; it may be set only where `GITHUB_API_URL` is a loopback address of the
+computer with a port, and holds a whole number, or it stops the call by name
+(exit code `2`).
 
 It talks to the API through curl, as `setup` downloads: the tool links no HTTP
 or TLS library. curl is called as `curl --disable --config -` and reads the
@@ -675,6 +689,89 @@ takes a crate of at most 10 MiB) within 120, a call of GitHub within 60, and
 the upload of an archive to a release within 600. A request that runs out
 fails, named.
 
+### The publish target `pages`
+
+A unit that publishes to `pages` has the site its build `asciidoctor` handed
+on deployed to the repository's GitHub Pages by the tool itself, through the
+API of GitHub, with the three requests GitHub's own action
+`actions/deploy-pages` makes. No action runs for it, and nothing of the site
+is fetched, read or started: the build packed the pages into one tar file,
+`artifact.tar`, in the form GitHub Pages reads, and GitHub reads the artifact
+itself.
+
+Before anything is written, for every unit to release that publishes there:
+
+- a unit whose release is published already deploys nothing and asks nothing
+  of the artifacts or of the OIDC provider: a release is published only after
+  its site is deployed, so a re-run of a finished run ends green;
+- the artifact of its build, `site-<path>@<version>@<commit>`, is in the
+  listing of the run, has not expired, and every artifact of the unit's build
+  is of the version and the commit at hand, as for `release-assets`. A pull
+  request's build names its artifact with the version of the pull request,
+  `-pr.<number>` behind it, so its site is never taken. Of several artifacts
+  of the name, as a re-run of the build job leaves them, the one created last
+  counts, the one with the highest number;
+- the run can ask for the OIDC token of the job: `ACTIONS_ID_TOKEN_REQUEST_URL`
+  and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` are both set, as the runner sets them
+  for a job that asks for `id-token: write`.
+
+Then, between the drafts and the publishing of the releases, and before the
+crates of `crates.io` go up, each site is deployed:
+
+1. The OIDC token of the job, `GET` of the address
+   `ACTIONS_ID_TOKEN_REQUEST_URL` names, with
+   `ACTIONS_ID_TOKEN_REQUEST_TOKEN` as its bearer token and no audience, as
+   `actions/deploy-pages` asks for it. GitHub Pages takes it as the proof of
+   where the deployment comes from. The address is the runner's, so a message
+   names it by its variable alone and leaves out curl's own message. Right
+   after the token is received, and before any request carries it, the tool
+   writes the workflow command `::add-mask::` with it, so that the runner masks
+   it in every later line of the log, as `core.getIDToken()` has it masked:
+   the runner masks the token of the run and the secrets of the repository on
+   its own, but not a token the job is given while it runs.
+2. The deployment, `POST /repos/<owner>/<name>/pages/deployments` with the
+   token of the run (`pages: write`) and the number of the artifact
+   (`artifact_id`), the commit at hand (`pages_build_version`) and the OIDC
+   token (`oidc_token`). It names no environment, so GitHub deploys to its
+   default, `github-pages`. A refusal fails the stage by name, and the
+   finding says that GitHub Pages takes a deployment only when it is turned
+   on for the repository, with GitHub Actions as its source.
+3. Its status, `GET /repos/<owner>/<name>/pages/deployments/<id>`, every five
+   seconds for ten minutes at most, as `actions/deploy-pages` waits at most.
+   `succeed` deploys the site, and the summary of the run names its address.
+   `deployment_failed`, `deployment_content_failed`, `deployment_cancelled`
+   and `deployment_lost` end it in an error and fail the stage by name. Every
+   other status is said once in the log, and the wait goes on. A transient
+   failure of a read, no answer at all, a status of the 5xx kind or 429 (too
+   many requests), is one more attempt of that wait; any other refusal, and
+   an answer without a status, ends it.
+4. A deployment that does not end in the ten minutes, or whose status cannot
+   be read, is cancelled, `POST …/pages/deployments/<id>/cancel`, and fails
+   the stage by name, as one that cannot be cancelled does.
+
+A deployment that fails leaves no release published, and a re-run deploys the
+site again. The OIDC token goes to curl on its standard input, as every token
+does, and the mask is the one place the tool writes it; outside a workflow
+run not even that is written. Every request has a limit of time: the
+request for the OIDC token ends within 30 seconds, and each call of GitHub
+within 60.
+
+A repository has one site: a second unit that publishes to `pages` fails
+`nebensound / Check files` by name, before anything is built.
+
+What the cases cannot show is GitHub's side. They hold the tool to the
+requests as GitHub's action makes them, against a double. The first deployment
+in a repository that adopts the target shows whether GitHub accepts them:
+
+- from the job `Publish`, without an environment on the job;
+- from the job `Publish` in the environment `stable`, where the run also
+  publishes to crates.io: the job then runs in `stable`, and its OIDC token
+  says so;
+- with the artifact under the build's name, `site-<path>@<version>@<commit>`
+  and not `github-pages`;
+- with the names in the tar written without a leading `./` and the folders
+  without a closing `/`.
+
 ## The calls of a workflow run
 
 A step of the workflow or of an action is one call of the tool. Five calls
@@ -691,7 +788,9 @@ findings as annotations in a workflow run and as lines elsewhere.
 | `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`                                  | Set by the runner: where the outputs and the summary go.                                                                                                                                                         |
 | `GITHUB_API_URL`, `GITHUB_REPOSITORY`, `GITHUB_TOKEN`                   | For `declare` to ask GitHub for the visibility when the event names none.                                                                                                                                        |
 | `CRATES_IO_TOKEN`                                                       | For `release`: the token of Trusted Publishing, which `Publish` hands on only in a run that publishes to crates.io.                                                                                              |
+| `ACTIONS_ID_TOKEN_REQUEST_URL`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`        | Set by the runner for a job that asks for `id-token: write`: for `release`, where to ask for the OIDC token of the job that a deployment to GitHub Pages takes.                                                  |
 | `NEBENSOUND_CRATES_IO_API`, `NEBENSOUND_CRATES_IO_INDEX`                | For `release`, in the test cases only: a double of crates.io, a loopback address with a port; anything else stops the call.                                                                                      |
+| `NEBENSOUND_PAGES_WAIT`                                                 | For `release`, in the test cases only: the seconds the stage waits for a deployment to GitHub Pages, only for a double of GitHub on a loopback address; anything else stops the call.                            |
 | `PATH`, `HOME` (`XDG_CACHE_HOME`, `LOCALAPPDATA`)                       | Where `run`, `build` and `job` find programs, and where `job` keeps the pinned ones.                                                                                                                             |
 
 - **`declare`** runs phase 0 as `check` does, with the name, the default branch
@@ -759,11 +858,11 @@ The register says on which side each check is (`kind`, see
 pipeline on the repository's files, an executing check runs code of the
 repository. The entries are, in this order:
 
-| Entry                                                                                                                            | What it runs                                                                                                                                                                                                           | `fetch-depth`                                                                         | Cache            |
-| -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------- |
-| `{"entry": "reading", "job": "Check files", …}`, always                                                                          | Every reading check in every unit the plan starts it at, and what the run asks for and nobody has written yet: every check, build, version writer and publish target the tool does not carry out, each failed by name. | `1`                                                                                   | none             |
-| `{"entry": "check", "check": "<check>", "unit": "<path>", "job": "Check <check> (<unit>)", …}`, one per executing check and unit | That check in that unit.                                                                                                                                                                                               | `0` for a check that writes the versions before it tests a package (`rust`), else `1` | Cargo for `rust` |
-| `{"entry": "xtask", "job": "Check xtask", …}`, where `xtask/Cargo.toml` exists                                                   | The repository's own checks, as `xtask` runs them.                                                                                                                                                                     | `1`                                                                                   | Cargo            |
+| Entry                                                                                                                            | What it runs                                                                                                                                                                                                                                                                     | `fetch-depth`                                                                         | Cache            |
+| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------- |
+| `{"entry": "reading", "job": "Check files", …}`, always                                                                          | Every reading check in every unit the plan starts it at, and what the run asks for and nobody has written yet: every check, build, version writer and publish target the tool does not carry out, and every unit after the first that publishes to `pages`, each failed by name. | `1`                                                                                   | none             |
+| `{"entry": "check", "check": "<check>", "unit": "<path>", "job": "Check <check> (<unit>)", …}`, one per executing check and unit | That check in that unit.                                                                                                                                                                                                                                                         | `0` for a check that writes the versions before it tests a package (`rust`), else `1` | Cargo for `rust` |
+| `{"entry": "xtask", "job": "Check xtask", …}`, where `xtask/Cargo.toml` exists                                                   | The repository's own checks, as `xtask` runs them.                                                                                                                                                                                                                               | `1`                                                                                   | Cargo            |
 
 Every entry of the checks also names its runner (`runs-on`, `ubuntu-latest`).
 The unit in the name of a job is `repository` or `component <name>`. An entry

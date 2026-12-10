@@ -332,8 +332,10 @@ jobs:
   # pushed commit gets its records, a tag on the commit and a GitHub Release, a
   # full one: every merge into main is a full release. A unit that publishes
   # to release-assets gets the archives of its build attached before its
-  # release is published, and one that publishes to crates.io has the crate
-  # of its build uploaded there before. What it does, and in which order, is the tool's call
+  # release is published, one that publishes to pages has the site of its
+  # build deployed to GitHub Pages before, and one that publishes to crates.io
+  # has the crate of its build uploaded there before. What it does, and in
+  # which order, is the tool's call
   # `release`; this job only gets the tool, fetches the artifacts of the run's
   # builds and calls it.
   #
@@ -359,6 +361,14 @@ jobs:
   # `actions: read` also lets the tool list and fetch the artifacts of the
   # run's builds, in every run.
   #
+  # A unit that publishes to pages has its site deployed by the tool, through
+  # the API of GitHub, from the artifact its build handed on: the deployment
+  # needs `pages: write`, and the OIDC token of the job, which GitHub Pages
+  # takes as the proof of where the deployment comes from, `id-token: write`.
+  # The job gets no environment for it: the tool names none, so GitHub
+  # deploys to its default, `github-pages`. No other job asks for either
+  # permission.
+  #
   # Of what another job wrote, only whether that job passed, whether the run
   # publishes to crates.io and the artifacts of the builds reach it: it takes
   # no other job output, it reads the versions from
@@ -370,6 +380,9 @@ jobs:
   # are the products the builds tested, and they are data here: the tool
   # fetches the ones a release takes itself, holds each against the version
   # and the commit of the run and uploads it, and nothing of them is started.
+  # A site it does not fetch: it holds the name of its artifact against the
+  # version and the commit of the run and hands the artifact's number to
+  # GitHub Pages, which reads it itself.
   publish:
     name: Publish
     needs:
@@ -383,12 +396,14 @@ jobs:
     runs-on: ubuntu-latest
     # The life of the token of Trusted Publishing, whatever the run publishes:
     # the stage starts no upload after 25 minutes, and nothing in the job
-    # needs longer.
+    # needs longer. The wait for a deployment to GitHub Pages, ten minutes at
+    # most, comes before the uploads and counts towards those 25.
     timeout-minutes: 30
     environment: ${{ needs.declare.outputs.crates-io == 'true' && 'stable' || '' }}
     permissions:
       contents: write
       id-token: write
+      pages: write
       actions: read
 
     steps:
@@ -420,10 +435,14 @@ jobs:
 
       # The tokens go to this step alone, and the tool hands each to curl on
       # its standard input, never on a command line. Without the step before,
-      # CRATES_IO_TOKEN is empty. The tool also lists and fetches the
-      # artifacts of this run's builds that a release takes, by the names it
-      # works out itself, with the token (`actions: read`) to the API alone
-      # and without it to the storage the API redirects to.
+      # CRATES_IO_TOKEN is empty. The runner tells every step of the job where
+      # to ask for the job's OIDC token (ACTIONS_ID_TOKEN_REQUEST_URL and
+      # ACTIONS_ID_TOKEN_REQUEST_TOKEN); the tool asks for it only to deploy a
+      # site, and hands it to the API of GitHub the same way. The tool also
+      # lists and fetches the artifacts of this run's builds that a release
+      # takes, by the names it works out itself, with the token
+      # (`actions: read`) to the API alone and without it to the storage the
+      # API redirects to.
       - name: Release
         env:
           GITHUB_TOKEN: ${{ github.token }}

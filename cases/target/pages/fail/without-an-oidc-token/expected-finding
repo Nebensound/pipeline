@@ -1,0 +1,1 @@
+::error::The run cannot ask for the OIDC token of the job, which GitHub Pages takes as the proof of where a deployment comes from: *

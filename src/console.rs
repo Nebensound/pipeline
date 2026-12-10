@@ -255,11 +255,12 @@ impl Write for Console<'_> {
 /// An annotation (`::error`, `::warning` or `::notice`) becomes
 /// `file:line:col: error: message`, with the parts it does not give left
 /// out, its title in brackets behind the level and every escape undone. A
-/// group (`::group::name`) becomes its name, and its end nothing, [`None`].
-/// Every other line stays as it is.
+/// group (`::group::name`) becomes its name, and its end nothing, [`None`],
+/// as does a mask (`::add-mask::value`), whose value is a secret and means
+/// nothing to a reader. Every other line stays as it is.
 #[must_use]
 pub fn plain(line: &str) -> Option<String> {
-    if line == "::endgroup::" {
+    if line == "::endgroup::" || line.starts_with("::add-mask::") {
         return None;
     }
     if let Some(name) = line.strip_prefix("::group::") {

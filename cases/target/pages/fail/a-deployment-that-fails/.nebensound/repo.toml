@@ -1,0 +1,5 @@
+# The deployment ends in an error: the target fails by name, and no release
+# is published.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor", publish = ["pages"] }

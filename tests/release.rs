@@ -220,6 +220,10 @@ impl Double {
                 uploads_within: release::crates_io::UPLOADS_WITHIN,
                 clock: release::crates_io::Clock::default(),
             },
+            pages: release::Pages {
+                oidc: None,
+                wait: release::pages::Wait::RUN,
+            },
         }
     }
 }
@@ -496,6 +500,7 @@ fn stage_in(git: &Git, settings: &Settings, workflow: bool) -> (String, u8) {
     let code = release::run(
         &analysis.versions,
         &declared,
+        &[],
         &[],
         &records,
         settings,
@@ -3241,6 +3246,10 @@ fn the_settings_come_from_the_variables_of_a_run() {
                 scratch: std::env::temp_dir(),
                 uploads_within: release::crates_io::UPLOADS_WITHIN,
                 clock: release::crates_io::Clock::default(),
+            },
+            pages: release::Pages {
+                oidc: None,
+                wait: release::pages::Wait::RUN,
             },
         }
     );

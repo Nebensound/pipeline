@@ -250,6 +250,10 @@ name              = "release_crates_io"
 required-features = ["program"]
 
 [[test]]
+name              = "release_pages"
+required-features = ["program"]
+
+[[test]]
 name              = "crate_file"
 required-features = ["program"]
 

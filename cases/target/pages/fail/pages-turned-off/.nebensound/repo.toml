@@ -1,0 +1,5 @@
+# GitHub Pages is not turned on for the repository: GitHub creates no
+# deployment, and the finding says what the repository must have set.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor", publish = ["pages"] }
