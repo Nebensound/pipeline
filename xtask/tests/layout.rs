@@ -18,8 +18,7 @@ fn this_repository_agrees() {
     let found = layout::check(&root).unwrap();
     assert_eq!(found.problems, Vec::<String>::new());
     // Every check the tool runs has its cases, and so does every version
-    // writer, every build and the publish target crates.io the tool carries
-    // out.
+    // writer, every build and every publish target the tool carries out.
     let owners: Vec<String> = found.owners.iter().map(Owner::label).collect();
     assert_eq!(
         owners,
@@ -43,6 +42,7 @@ fn this_repository_agrees() {
             "build cargo-release",
             "build docker",
             "publish target crates.io",
+            "publish target pages",
         ]
     );
 }

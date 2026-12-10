@@ -292,9 +292,10 @@ The job `nebensound / Publish` is the release stage on `main`. It runs after a
 push to `main`, and on no other event or branch, once Declare and
 `nebensound / Check` passed: nothing is released from a tree whose checks or
 builds failed. It is the only job that asks for `contents: write`, and the only
-one that asks for `id-token: write`, for the publish target `crates.io`, and
-`actions: read`, for the artifacts of the run and the environment of
-`crates.io`.
+one that asks for `id-token: write`, for the publish targets `crates.io` and
+`pages`, `pages: write`, for the publish target `pages`, and `actions: read`,
+for the artifacts of the run and the environment of `crates.io`. No job that
+runs code of the repository holds any of them.
 
 When the run publishes to crates.io, the job runs in the environment `stable`,
 and otherwise in no environment: Declare hands on whether a unit that
@@ -313,7 +314,9 @@ the step that gets the tool fails, naming why, before anything is written.
 The job's limit of 30 minutes is the life of the token, whatever the run
 publishes: the stage uploads all crates first and waits once for the index
 afterwards, and starts no upload once 25 minutes have passed (see
-[the tool](tool.md#the-publish-target-cratesio)).
+[the tool](tool.md#the-publish-target-cratesio)). A deployment to GitHub
+Pages, ten minutes at most, comes before the uploads and counts towards those
+25 minutes.
 
 Every unit the history gives a version of the pushed commit, that is, every
 unit the pushed commit touches, gets its records: a tag on the pushed commit,
@@ -368,7 +371,12 @@ works in this order:
    the version is above every version crates.io holds, and every version the
    crate requires is on crates.io or goes up earlier in the same run
    ([the tool](tool.md#the-publish-target-cratesio)). A pre-release
-   is not uploaded, and the summary says so.
+   is not uploaded, and the summary says so. For each unit to release that
+   publishes to `pages` and whose release is not published already, the
+   artifact of its build is in the listing of the run, not expired, and of
+   the version released and the pushed commit, by its name alone, and the run
+   can ask for the OIDC token of the job; nothing of the site is fetched
+   ([the tool](tool.md#the-publish-target-pages)).
 2. **Create the tags and the drafts.** The releases are read again first; a
    release that was published when the job decided and is not any more fails
    the job by name before anything is written, since its unit took nothing
@@ -382,6 +390,13 @@ works in this order:
    attached to the unit's draft under its own name. An asset of that name the
    draft holds already with the same digest is kept; one with another digest,
    or whose upload broke off, is deleted and the archive uploaded again. For
+   `pages`, the site is deployed to the repository's GitHub Pages: the tool
+   asks for the OIDC token of the job, creates the deployment from the
+   artifact with the pushed commit and that token, as `actions/deploy-pages`
+   does, and waits for it to end, ten minutes at most. One that ends in an
+   error fails the job by name, and one that does not end in time is
+   cancelled and fails it. The job gets no environment for it, so GitHub
+   deploys to its default, `github-pages`. For
    `crates.io`, every crate is uploaded with the registry's publish call, each
    after every crate of the run it requires, and the job waits a bounded time
    for the index of crates.io to list it with the checksum of the file. A
@@ -560,8 +575,9 @@ The caller's job grants `contents: write`, `pull-requests: read`,
 `deployments: write`, `pages: write` and `actions: read`, and hands on the
 repository's secrets, which no job reads. Only Publish asks for more than a
 read token,
-`contents: write`, `id-token: write` for crates.io, and `actions: read` for
-the artifacts of the run and for crates.io: every other job reads the
+`contents: write`, `id-token: write` for crates.io and GitHub Pages,
+`pages: write` for GitHub Pages, and `actions: read` for the artifacts of the
+run and for crates.io: every other job reads the
 repository and writes nothing
 back, and so does every job of a pull request. The caller grants what the
 planned parts need, since a permission added to it later would mean a change

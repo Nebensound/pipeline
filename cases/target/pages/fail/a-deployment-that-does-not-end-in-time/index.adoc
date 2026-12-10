@@ -1,0 +1,3 @@
+= The case
+
+A page of a test case of the publish target pages.

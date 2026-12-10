@@ -1,0 +1,5 @@
+# The job cannot ask for its OIDC token, as without id-token: write: nothing
+# is deployed, and nothing is written.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor", publish = ["pages"] }

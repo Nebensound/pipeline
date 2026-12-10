@@ -1,5 +1,6 @@
-//! A double of crates.io, of its sparse index and of the part of the GitHub
-//! API the release stage calls, for the test cases of a publish target.
+//! A double of crates.io, of its sparse index, of the part of the GitHub API
+//! the release stage calls and of the OIDC provider of a run, for the test
+//! cases of a publish target.
 //!
 //! It answers plain HTTP on the loopback address, in a thread of the xtask,
 //! so that no request of a case reaches the network, and nothing is ever
@@ -11,7 +12,12 @@
 //!   with its deployment branch policy, and the artifacts of the run [`RUN`]
 //!   alone: listed page by page (`page`, `per_page`), each with the size and
 //!   the SHA-256 of its archive, and each archive's address, a redirect to
-//!   `/storage/<number>`;
+//!   `/storage/<number>`; and the deployments of GitHub Pages: created from
+//!   an artifact of the run with the run's token and the OIDC token of the
+//!   case, each read answering the next of the statuses the case names, the
+//!   last again and again, and cancelled;
+//! - under `/oidc`: the OIDC provider of the run, which hands out the OIDC
+//!   token of the case for the token of the case that asks for it;
 //! - under `/storage/`: the archive of each artifact, a ZIP archive that holds
 //!   the file the build handed on, stored as it is;
 //! - under `/api/v1/crates/new`: the publish call. It refuses a token other
@@ -40,6 +46,18 @@ pub const DOUBLE: &str = "double.toml";
 /// The token the case hands the stage for crates.io.
 pub const TOKEN: &str = "token-of-the-case";
 
+/// The token of the run for the API of GitHub.
+pub const GITHUB_TOKEN: &str = "github-token-of-the-case";
+
+/// The token that asks the OIDC provider of the run for the OIDC token.
+pub const OIDC_REQUEST: &str = "oidc-request-token-of-the-case";
+
+/// The OIDC token the OIDC provider of the run hands out.
+pub const OIDC_TOKEN: &str = "oidc-token-of-the-case";
+
+/// The address of the site of the repository the double serves.
+pub const PAGE: &str = "https://case.github.example/case/";
+
 /// The repository the GitHub double serves.
 pub const REPOSITORY: &str = "case/case";
 
@@ -65,6 +83,14 @@ struct State {
     address: String,
     /// Every call, as `METHOD path`.
     calls: Vec<String>,
+    /// Whether GitHub Pages is turned on for the repository.
+    pages: bool,
+    /// The statuses the reads of a deployment answer, one after the other,
+    /// the last again and again.
+    statuses: Vec<String>,
+    /// The deployments of GitHub Pages, each with how often its status was
+    /// read and whether it was cancelled, the first numbered 1.
+    deployments: Vec<(usize, bool)>,
 }
 
 /// A double, answering until it is dropped with the process.
@@ -215,6 +241,14 @@ fn crc32(bytes: &[u8]) -> u32 {
 ///
 /// ```toml
 /// token = false              # the run holds no token (read by the case)
+/// oidc = false               # the run cannot ask for an OIDC token (read
+///                            # by the case)
+/// pull-request = true        # the builds run as a pull request's (read by
+///                            # the case)
+///
+/// [pages]                    # GitHub Pages, turned on
+/// enabled  = false           # turned off: no deployment is created
+/// statuses = ["deployment_in_progress", "succeed"]  # the default: succeed
 ///
 /// [environment]              # the environment `stable`; none without it
 /// branches = ["main"]        # custom branch policies, each a branch
@@ -232,7 +266,25 @@ fn read(text: &str, artifacts: &BTreeMap<String, String>) -> Result<State, Error
     let table: toml::Table = text
         .parse()
         .map_err(|error| Error::new(format!("{DOUBLE} is no TOML: {error}")))?;
-    let mut state = State::default();
+    let mut state = State {
+        pages: true,
+        statuses: vec!["succeed".to_owned()],
+        ..State::default()
+    };
+    if let Some(pages) = table.get("pages").and_then(toml::Value::as_table) {
+        state.pages = pages.get("enabled").and_then(toml::Value::as_bool) != Some(false);
+        let statuses: Vec<String> = pages
+            .get("statuses")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .map(ToOwned::to_owned)
+            .collect();
+        if !statuses.is_empty() {
+            state.statuses = statuses;
+        }
+    }
     if let Some(environment) = table.get("environment").and_then(toml::Value::as_table) {
         let flag = |key: &str| environment.get(key).and_then(toml::Value::as_bool) == Some(true);
         state.branches = environment
@@ -416,7 +468,16 @@ fn refusal(status: u16, detail: &str) -> (u16, String) {
 fn route(state: &mut State, request: &Request) -> (u16, String) {
     let path = request.path.as_str();
     if let Some(rest) = path.strip_prefix(&format!("/github/repos/{REPOSITORY}/")) {
+        if let Some(rest) = rest.strip_prefix("pages/deployments") {
+            return pages(state, request, rest);
+        }
         return github(state, &request.method, rest, &request.body);
+    }
+    if request.method == "GET" && path == "/oidc" {
+        if request.authorization != format!("Bearer {OIDC_REQUEST}") {
+            return (401, json!({ "message": "Unauthorized" }).to_string());
+        }
+        return (200, json!({ "count": 1, "value": OIDC_TOKEN }).to_string());
     }
     if let Some(file) = path.strip_prefix("/index/") {
         let name = file.rsplit('/').next().unwrap_or_default();
@@ -479,6 +540,83 @@ fn publish(state: &mut State, request: &Request) -> (u16, String) {
         json!({ "warnings": { "invalid_categories": [], "invalid_badges": [], "other": [] } })
             .to_string(),
     )
+}
+
+/// The deployments of GitHub Pages, below `pages/deployments`: `rest` is
+/// what follows that. A deployment is created only while Pages is turned on,
+/// with the run's token, the OIDC token of the case, a version of the build
+/// and an artifact of the run.
+fn pages(state: &mut State, request: &Request, rest: &str) -> (u16, String) {
+    let not_found = || (404, json!({ "message": "Not Found" }).to_string());
+    if !state.pages {
+        return not_found();
+    }
+    if request.authorization != format!("Bearer {GITHUB_TOKEN}") {
+        return (
+            403,
+            json!({ "message": "Resource not accessible" }).to_string(),
+        );
+    }
+    let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+    if request.method == "POST" && rest.is_empty() {
+        let artifact = body["artifact_id"]
+            .as_u64()
+            .and_then(|id| usize::try_from(id).ok());
+        let known = artifact.is_some_and(|id| (1..=state.artifacts.len()).contains(&id));
+        let version = body["pages_build_version"]
+            .as_str()
+            .is_some_and(|version| !version.is_empty());
+        if body["oidc_token"] != OIDC_TOKEN || !known || !version {
+            return (
+                400,
+                json!({ "message": "Invalid deployment request" }).to_string(),
+            );
+        }
+        state.deployments.push((0, false));
+        let id = state.deployments.len();
+        return (
+            200,
+            json!({
+                "id": id,
+                "status_url": format!("{}/github/repos/{REPOSITORY}/pages/deployments/{id}", state.address),
+                "page_url": PAGE,
+            })
+            .to_string(),
+        );
+    }
+    let rest = rest.strip_prefix('/').unwrap_or(rest);
+    let (id, cancel) = rest
+        .strip_suffix("/cancel")
+        .map_or((rest, false), |id| (id, true));
+    let Some(index) = id
+        .parse::<usize>()
+        .ok()
+        .and_then(|id| id.checked_sub(1))
+        .filter(|index| *index < state.deployments.len())
+    else {
+        return not_found();
+    };
+    let statuses = state.statuses.clone();
+    let deployment = &mut state.deployments[index];
+    match (request.method.as_str(), cancel) {
+        ("POST", true) => {
+            deployment.1 = true;
+            (204, String::new())
+        }
+        ("GET", false) => {
+            let status = if deployment.1 {
+                "deployment_cancelled"
+            } else {
+                statuses
+                    .get(deployment.0)
+                    .or_else(|| statuses.last())
+                    .map_or("succeed", String::as_str)
+            };
+            deployment.0 += 1;
+            (200, json!({ "status": status }).to_string())
+        }
+        _ => not_found(),
+    }
 }
 
 /// The page of the run's artifacts that `query` asks for, by `page` and

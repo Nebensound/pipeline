@@ -313,8 +313,10 @@ pub enum Command {
     /// `main` does after a push: for every unit the commit touches, a tag on
     /// it and a full GitHub Release, with the archives of its build attached
     /// where it publishes to release-assets, which it fetches from the
-    /// artifacts of the run. Takes the repository, the token, the run and the
-    /// summary of the run from the variables of a workflow run.
+    /// artifacts of the run, its crate uploaded where it publishes to
+    /// crates.io, and its site deployed where it publishes to pages. Takes the
+    /// repository, the tokens, the run and the summary of the run from the
+    /// variables of a workflow run.
     // It calls GitHub through curl, as `setup` downloads, so it is part of
     // the feature `program`.
     #[cfg(feature = "program")]
@@ -1521,10 +1523,12 @@ fn release_stage(
         release::assets::declared_for(analysis, central, release::crates_io::TARGET),
         &|path| repository.read(path).ok(),
     );
+    let sites = release::assets::declared_for(analysis, central, release::pages::TARGET);
     Ok(release::run(
         &analysis.versions,
         &declared,
         &crates,
+        &sites,
         &records,
         &settings,
         out,

@@ -1,0 +1,3 @@
+# GitHub Pages turned on, and a deployment that ends at the second read.
+[pages]
+statuses = ["deployment_in_progress", "succeed"]

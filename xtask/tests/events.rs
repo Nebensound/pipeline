@@ -3,8 +3,9 @@
 //! `nebensound.yml` hands the event and the ref of the run to every call of the
 //! tool, and the tool decides from them which run resolves versions of its own
 //! (`workflow::off_main`, whose tests show it). The workflow itself decides only
-//! what GitHub evaluates before any job: the concurrency group of a run, and
-//! that Publish runs after a push to `main` alone.
+//! what GitHub evaluates before any job: the concurrency group of a run, that
+//! Publish runs after a push to `main` alone, and which job holds which
+//! permissions.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -144,4 +145,70 @@ fn the_builds_start_after_the_checks_and_check_gathers_every_job() {
         Some("${{ !cancelled() }}")
     );
     assert_eq!(needs("publish"), ["declare", "check"]);
+}
+
+/// The permissions a job of `nebensound.yml` asks for, in the order it names
+/// them; the workflow's own for a job that names none.
+fn permissions(job: &str) -> Vec<(String, String)> {
+    let workflow = workflow();
+    let asked = &workflow["jobs"][job]["permissions"];
+    let asked = if asked.is_badvalue() {
+        &workflow["permissions"]
+    } else {
+        asked
+    };
+    asked
+        .as_hash()
+        .unwrap()
+        .iter()
+        .map(|(name, level)| {
+            (
+                name.as_str().unwrap().to_owned(),
+                level.as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn only_publish_may_write_or_deploy_and_it_runs_no_code_of_the_repository() {
+    // Every job that runs code of the repository, or reads it, holds a token
+    // that only reads.
+    for job in ["declare", "checks", "builds", "check"] {
+        assert_eq!(
+            permissions(job),
+            [("contents".to_owned(), "read".to_owned())],
+            "{job}"
+        );
+    }
+    // Publish alone writes, and holds what a deployment to GitHub Pages
+    // needs: `pages: write` and the OIDC token of the job.
+    let publish = permissions("publish");
+    let asked: Vec<(&str, &str)> = publish
+        .iter()
+        .map(|(name, level)| (name.as_str(), level.as_str()))
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            ("contents", "write"),
+            ("id-token", "write"),
+            ("pages", "write"),
+            ("actions", "read"),
+        ]
+    );
+    // It gets an environment only for crates.io, none for GitHub Pages, and
+    // starts no step that runs code of the repository: it checks out, gets
+    // the tool, and calls it.
+    assert_eq!(
+        workflow()["jobs"]["publish"]["environment"].as_str(),
+        Some("${{ needs.declare.outputs.crates-io == 'true' && 'stable' || '' }}")
+    );
+    let runs: Vec<String> = workflow()["jobs"]["publish"]["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .filter_map(|step| step["run"].as_str().map(ToOwned::to_owned))
+        .collect();
+    assert_eq!(runs, ["nebensound-repo -C \"$GITHUB_WORKSPACE\" release"]);
 }

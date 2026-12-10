@@ -556,6 +556,58 @@ pipeline = { check = ["cpp"], version = ["cargo", "asciidoc"], build = "platform
 }
 
 #[test]
+fn a_repository_has_one_site() {
+    // The first unit that publishes to pages is published there; every
+    // further one fails by name.
+    let source = r#"[repo]
+audience = "public"
+pipeline = "none"
+
+[component.guide]
+path     = "guide"
+pipeline = { check = ["asciidoc"], build = "asciidoctor", publish = ["pages"] }
+
+[component.notes]
+path     = "notes"
+pipeline = { check = ["asciidoc"], build = "asciidoctor", publish = ["pages"] }
+
+[component.log]
+path     = "log"
+pipeline = { check = ["asciidoc"], build = "asciidoctor", publish = ["pages"] }
+"#;
+    let analysis = support::analysis(
+        source,
+        &[
+            ".nebensound/repo.toml",
+            "guide/index.adoc",
+            "notes/index.adoc",
+            "log/index.adoc",
+        ],
+    );
+    let plan = plan::plan(&analysis, &support::central());
+    let found = entry::unwritten(&plan, &analysis.units, &Register::builtin().unwrap());
+    assert!(found.checks.is_empty(), "{:?}", found.checks);
+    assert_eq!(
+        found.others,
+        [
+            "The publish target 'pages' takes one site per repository, and the component \
+             guide publishes its site there already, so the component log is not published \
+             there.",
+            "The publish target 'pages' takes one site per repository, and the component \
+             guide publishes its site there already, so the component notes is not published \
+             there.",
+        ]
+    );
+
+    // One site is written, and nothing is said of it.
+    let one = source.split("\n[component.notes]").next().unwrap();
+    let analysis = support::analysis(one, &[".nebensound/repo.toml", "guide/index.adoc"]);
+    let plan = plan::plan(&analysis, &support::central());
+    let found = entry::unwritten(&plan, &analysis.units, &Register::builtin().unwrap());
+    assert!(found.is_empty(), "{:?}", found.others);
+}
+
+#[test]
 fn the_call_refuses_what_is_no_entry_of_the_plan() {
     let repo = support::repository(&[(".nebensound/repo.toml", support::QUIET)]);
     let computer = Computer::new();
@@ -1087,6 +1139,7 @@ fn every_build_and_version_writer_the_tool_carries_out_brings_its_cases() {
     let owners = builds.iter().map(|name| ("build", *name)).chain([
         ("version", nebensound_repo::writer::CARGO),
         ("target", nebensound_repo::release::crates_io::TARGET),
+        ("target", nebensound_repo::release::pages::TARGET),
     ]);
     for (category, name) in owners {
         for kind in ["pass", "fail"] {

@@ -194,7 +194,7 @@ pub fn found(
 /// every reason the names are not the ones the release needs. Of several
 /// artifacts of one name, the one created last counts, the one with the
 /// highest number; an artifact that expired is missing.
-fn named<'l>(
+pub(super) fn named<'l>(
     listing: &'l [Artifact],
     unit: &'l Declared,
     version: &str,

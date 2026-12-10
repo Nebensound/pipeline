@@ -573,7 +573,8 @@ impl Unwritten {
 /// written yet: every check of a unit of the plan that is not written, every
 /// build the plan names for a unit that the tool does not carry out, and
 /// every version writer and publish target a unit that carries a version
-/// names that the tool does not carry out. The entry has the checkout but not
+/// names that the tool does not carry out, and every unit after the first
+/// that publishes to `pages`, since a repository has one site. The entry has the checkout but not
 /// the history, so a build counts whether or not the unit builds in this run,
 /// as a publish target does.
 #[must_use]
@@ -596,6 +597,8 @@ pub fn unwritten(plan: &Plan, units: &[Unit], register: &Register) -> Unwritten 
             ));
         }
     }
+    // The first unit that publishes to `pages`: a repository has one site.
+    let mut site: Option<String> = None;
     for unit in units.iter().filter(|unit| unit.carries_version) {
         let label = label(&unit.name);
         for name in unit
@@ -609,13 +612,33 @@ pub fn unwritten(plan: &Plan, units: &[Unit], register: &Register) -> Unwritten 
                  not written."
             ));
         }
-        for name in unit.pipeline.targets().iter().filter(|name| {
-            name.as_str() != release::assets::TARGET && name.as_str() != release::crates_io::TARGET
+        let targets = unit.pipeline.targets();
+        for name in targets.iter().filter(|name| {
+            ![
+                release::assets::TARGET,
+                release::crates_io::TARGET,
+                release::pages::TARGET,
+            ]
+            .contains(&name.as_str())
         }) {
             found.others.push(format!(
                 "The publish target '{name}' is not written yet, so the {label} is not published \
                  there."
             ));
+        }
+        if !targets
+            .iter()
+            .any(|name| name.as_str() == release::pages::TARGET)
+        {
+            continue;
+        }
+        match &site {
+            None => site = Some(label),
+            Some(first) => found.others.push(format!(
+                "The publish target '{}' takes one site per repository, and the {first} \
+                 publishes its site there already, so the {label} is not published there.",
+                release::pages::TARGET
+            )),
         }
     }
     found

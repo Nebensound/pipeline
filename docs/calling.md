@@ -104,15 +104,19 @@ The caller file keeps `contents: read` for the workflow and grants its job
 `contents: write`, `pull-requests: read`, `id-token: write`,
 `packages: write`, `attestations: write`, `deployments: write`,
 `pages: write` and `actions: read`: everything the planned parts of the
-pipeline need, and more than today's jobs ask for: `pages: write` for the
-publish target `pages`, for example.
+pipeline need, and more than today's jobs ask for: `packages: write` for the
+publish target `ghcr`, for example.
 Every job of `nebensound.yml` asks only for what it needs, so a permission no
 built job needs is asked for by none. Today only the job `Publish` asks for
 more than a read token: `contents: write` to write tags and releases after a
-push to `main`, for the publish target `crates.io` `id-token: write`, for the
-token of Trusted Publishing, and `actions: read`, to fetch the artifacts of the
-run's builds and to read the environment `stable`. Every other job, and every job of a pull request, keeps a read
-token (see [the phases](phases.md#the-events-of-a-run)).
+push to `main`; `id-token: write` for the OIDC token of the job, which the
+publish target `crates.io` exchanges for a token of Trusted Publishing and
+the publish target `pages` hands to GitHub Pages as the proof of where a
+deployment comes from; `pages: write` to create a deployment of GitHub Pages;
+and `actions: read`, to fetch the artifacts of the run's builds and to read
+the environment `stable`. Every other job, and every job of a pull request,
+keeps a read token (see [the phases](phases.md#the-events-of-a-run)), and none
+of them runs with a permission of a deployment.
 
 The caller grants more because the two directions do not cost the same. A
 called workflow never gets more than its caller grants, and when one of its
@@ -183,6 +187,36 @@ A long-lived token for crates.io is no longer needed once every crate of an
 organization is published through this target. Revoke it then, on crates.io
 under the account's API tokens, and remove it from every secret it was kept
 in.
+
+## Publishing to GitHub Pages
+
+A unit that publishes to `pages` (the preset `asciidoc-site`) has the site its
+build handed on deployed to the repository's GitHub Pages by the job
+`Publish`, after a merge to `main`. A pull request deploys nothing: `Publish`
+runs only after a push to `main`. The tool makes the deployment itself,
+through the API of GitHub, with the requests `actions/deploy-pages` makes: it
+asks the run for the OIDC token of the job, creates the deployment from the
+artifact of the build with the commit and that token, and reads its status
+until it is done or ends in an error, for ten minutes at most. A deployment
+that ends in an error fails the job by name, and one that does not end in
+time is cancelled and fails it as well; no release is published then, and a
+re-run deploys the site again. What is set up once, by hand:
+
+1. **GitHub Pages turned on**, in the repository's settings under Pages,
+   with **GitHub Actions** as its source. Without it GitHub refuses the
+   deployment, and the job names the setting.
+2. Nothing else. The repository needs no secret and no workflow of its own
+   for its site; the caller file grants `pages: write` and `id-token: write`
+   already. The job runs in no environment for the site: the tool names
+   none, so GitHub deploys to its default environment, `github-pages`. That
+   GitHub takes a deployment from this job, without an environment on the
+   job, is shown by the first deployment in a repository that adopts the
+   target (see [the tool](tool.md#the-publish-target-pages)).
+
+A repository has one site: a second unit that publishes to `pages` fails
+`nebensound / Check files` by name. The site's custom domain and its
+visibility are settings of the repository as well, and the pipeline leaves
+them alone.
 
 ## The schema line runs ahead of the pin
 

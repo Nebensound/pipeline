@@ -651,28 +651,45 @@ pub fn set_up(
 ) -> Option<String> {
     // A version writer calls no program of the register: what it runs is the
     // tool alone. Nor does a publish target: the tool carries it out, and the
-    // build its cases take the artifact of, `cargo-package`, calls none.
+    // builds its cases take the artifacts of set up their programs in each
+    // case ([`programs`]).
     let name = match owner {
         Owner::Check(name) | Owner::Build(name) => name.as_str(),
         Owner::Version(_) | Owner::Target(_) => return None,
     };
     let label = owner.label();
     say(out, &format!("::group::{label}, the programs it calls\n"));
+    let done = programs(bench, root, name, out);
+    say(out, "::endgroup::\n");
+    match done {
+        Ok(None) => None,
+        Ok(Some(failed)) => Some(format!(
+            "{failed}, so its cases run with the programs that are there"
+        )),
+        Err(error) => Some(format!("the programs it calls cannot be set up: {error}")),
+    }
+}
+
+/// Sets up the programs of the check or the build `name`, as [`set_up`] does,
+/// without a group of its own: nothing when it went well, else the call that
+/// failed.
+///
+/// # Errors
+///
+/// When the tool cannot be started.
+pub fn programs(
+    bench: Direct<'_>,
+    root: &Path,
+    name: &str,
+    out: &mut dyn Write,
+) -> Result<Option<String>, Error> {
     let args: &[&str] = if bench.with_runtimes {
         &["setup", "--pinned", "--with-runtimes", name]
     } else {
         &["setup", "--pinned", name]
     };
-    let done = tool(bench, (root, bench.scratch), args, out);
-    say(out, "::endgroup::\n");
-    match done {
-        Ok((true, _)) => None,
-        Ok((false, _)) => Some(format!(
-            "`nebensound-repo {}` failed, so its cases run with the programs that are there",
-            args.join(" ")
-        )),
-        Err(error) => Some(format!("the programs it calls cannot be set up: {error}")),
-    }
+    let (passed, _) = tool(bench, (root, bench.scratch), args, out)?;
+    Ok((!passed).then(|| format!("`nebensound-repo {}` failed", args.join(" "))))
 }
 
 /// Runs the case of `owner` through the tool: nothing when it went as

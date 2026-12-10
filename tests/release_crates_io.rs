@@ -188,6 +188,10 @@ impl Double {
                 uploads_within: release::crates_io::UPLOADS_WITHIN,
                 clock: release::crates_io::Clock::default(),
             },
+            pages: release::Pages {
+                oidc: None,
+                wait: release::pages::Wait::RUN,
+            },
         }
     }
 }
@@ -482,7 +486,7 @@ fn stage_with(units: &[UnitVersion], records: &Records, settings: &Settings) -> 
         .collect();
     let mut out = Vec::new();
     let mut console = Console::new(&mut out, true);
-    let code = release::run(units, &[], &crates, records, settings, &mut console);
+    let code = release::run(units, &[], &crates, &[], records, settings, &mut console);
     let code = console.end(code);
     (String::from_utf8(out).unwrap(), code)
 }
@@ -1132,6 +1136,7 @@ fn the_crate_is_the_one_of_its_unit() {
             &[unit("lib", "1.0.0")],
             &[],
             &[declared],
+            &[],
             &records(&[]),
             &double.settings(handed),
             &mut console,
@@ -1917,7 +1922,15 @@ fn a_unit_of_both_targets_has_the_releases_and_the_listing_read_once() {
     let both = [declared("lib")];
     let mut out = Vec::new();
     let mut console = Console::new(&mut out, true);
-    let code = release::run(&units, &both, &both, &records(&[]), &settings, &mut console);
+    let code = release::run(
+        &units,
+        &both,
+        &both,
+        &[],
+        &records(&[]),
+        &settings,
+        &mut console,
+    );
     let code = console.end(code);
     let text = String::from_utf8(out).unwrap();
 
