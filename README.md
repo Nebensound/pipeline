@@ -1747,9 +1747,13 @@ pass whatever Node.js the image carries; one that is new enough is used as it
 is. A setup that fails is a problem of its own, and the cases still run with
 the programs that are there.
 
-A passing case needs every call to succeed. A failing case needs one to fail
-and the tool to print every finding the case names, so a call that fails for
-another reason does not count.
+A passing case needs every call to succeed. A passing case of a build also
+needs every call of the build to name as its output `path` one regular file,
+which the xtask reads from the file `GITHUB_OUTPUT` it gives each call, as a
+step has one: a build hands on one file, whatever it built, and a path that
+is missing, a folder or a link fails the case by name. A failing case needs
+one call to fail and the tool to print every finding the case names, so a call
+that fails for another reason does not count.
 
 The action `tool` is machinery of the workflow, and its cases do not lie under
 `cases/`: the one step

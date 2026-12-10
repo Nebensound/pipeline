@@ -20,7 +20,9 @@
 //! after the version writers the unit selects, and only when they passed, as
 //! the job of a build entry does. Every call works out its versions itself
 //! from the history of the case, as the jobs do; none is handed the plan. A
-//! passing case passes when every call succeeds. A failing case passes when
+//! passing case passes when every call succeeds, and for a build when every
+//! call also names as its output `path` one regular file ([`product`]): a
+//! build hands on one file, whatever it built. A failing case passes when
 //! one fails and every line of its [`FINDING`] file matches a line the tool
 //! printed. Either kind fails when a line the tool printed starts a command
 //! its [`FORBIDDEN`] file names.
@@ -739,7 +741,8 @@ fn through_the_tool(
     };
     let mut success = true;
     let mut log = Vec::new();
-    for (writers, call) in runs {
+    let mut outputs = Vec::new();
+    for (index, (writers, call)) in runs.into_iter().enumerate() {
         // The writers first; the call only when every one of them passed, as
         // the job of a build entry builds only after its versions were
         // written.
@@ -754,12 +757,45 @@ fn through_the_tool(
             success = false;
             continue;
         }
+        // Each call writes the outputs of its step into a file of its own,
+        // as each step of a job does.
+        let output = runner.join(format!("output-{index}"));
         let args: Vec<&str> = call.iter().map(String::as_str).collect();
-        let (passed, lines) = tool(bench, (&workspace, &runner), &args, out)?;
+        let variables = [("GITHUB_OUTPUT", output.as_os_str())];
+        let (passed, lines) = tool_with(bench, (&workspace, &runner), &args, &variables, out)?;
         success &= passed;
         log.extend(lines);
+        outputs.push((call.last().cloned().unwrap_or_default(), output));
     }
-    Ok(judge(&case.expect, &case.forbidden, success, &log))
+    let verdict = judge(&case.expect, &case.forbidden, success, &log);
+    if verdict.is_some() || case.expect != Expect::Pass || !matches!(owner, Owner::Build(_)) {
+        return Ok(verdict);
+    }
+    Ok(outputs
+        .iter()
+        .find_map(|(unit, output)| product(unit, output)))
+}
+
+/// Why what the build of the unit `unit` names as its output `path`, in the
+/// outputs of its step `output`, is not one regular file; nothing when it is.
+/// A symbolic link is none either: the step that hands the product on would
+/// upload what it names.
+#[must_use]
+pub fn product(unit: &str, output: &Path) -> Option<String> {
+    let text = fs::read_to_string(output).unwrap_or_default();
+    let Some(path) = text.lines().find_map(|line| line.strip_prefix("path=")) else {
+        return Some(format!(
+            "the build of {unit} names no output `path`, so it hands on nothing; a build hands \
+             on one file"
+        ));
+    };
+    if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        return None;
+    }
+    Some(format!(
+        "the build of {unit} names {path} as its output `path`, which is not one regular file; \
+         a build hands on one file"
+    ))
 }
 
 /// One run of the tool for a case: the version writers before it, then the
