@@ -491,10 +491,25 @@ fn the_site_is_deployed_between_the_draft_and_the_published_release() {
             .unwrap()
             .contains(&format!("- {deployed}")),
     );
-    // No token is ever printed.
-    for secret in [OIDC, REQUEST_TOKEN, TOKEN] {
+    // No token is ever printed. The OIDC token stands in one line alone: the
+    // mask the runner reads, outside a stopped stretch, written before the
+    // deployment that carries it is created.
+    for secret in [REQUEST_TOKEN, TOKEN] {
         assert!(!text.contains(secret), "{text}");
     }
+    let lines: Vec<&str> = text.lines().collect();
+    let holding: Vec<usize> = (0..lines.len())
+        .filter(|at| lines[*at].contains(OIDC))
+        .collect();
+    assert_eq!(holding.len(), 1, "{text}");
+    let mask = holding[0];
+    assert_eq!(lines[mask], format!("::add-mask::{OIDC}"));
+    assert!(lines[mask - 1].starts_with("::") && !lines[mask - 1].contains(' '));
+    let created = lines
+        .iter()
+        .position(|line| line.contains("created the deployment"))
+        .unwrap();
+    assert!(mask < created, "{text}");
 }
 
 #[test]
@@ -593,8 +608,9 @@ fn a_deployment_that_does_not_end_in_time_is_cancelled() {
 }
 
 #[test]
-fn a_read_that_can_pass_is_one_more_attempt_and_named_at_the_end() {
-    // A status of the 5xx kind, and no answer at all, pass: the wait goes on.
+fn a_transient_failure_of_a_read_is_one_more_attempt_and_named_at_the_end() {
+    // A status of the 5xx kind, too many requests, and no answer at all are
+    // transient: the wait goes on.
     let double = Double::new();
     double.hand_on(ARTIFACT);
     double.answer(
@@ -602,6 +618,7 @@ fn a_read_that_can_pass_is_one_more_attempt_and_named_at_the_end() {
         DEPLOYMENT,
         &[
             Some((502, json!({ "message": "Bad Gateway" }).to_string())),
+            Some((429, json!({ "message": "Too Many Requests" }).to_string())),
             None,
             Some((200, json!({ "status": "succeed" }).to_string())),
         ],
@@ -1043,4 +1060,29 @@ fn only_a_double_of_github_has_the_wait_shortened() {
             )
         );
     }
+}
+
+#[test]
+fn releases_that_cannot_be_read_stop_the_stage_before_anything_is_written() {
+    let double = Double::new();
+    double.hand_on(ARTIFACT);
+    double.answer(
+        "GET",
+        "releases?per_page=100&page=1",
+        &[Some((500, json!({ "message": "down" }).to_string()))],
+    );
+
+    let (text, code) = stage(&double.settings(NOW));
+
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        errors(&text),
+        ["GitHub refused GET releases?per_page=100&page=1 with 500: down"]
+    );
+    assert!(!wrote(&double.calls()), "{:?}", double.calls());
+    assert!(
+        deploying(&double.calls()).is_empty(),
+        "{:?}",
+        double.calls()
+    );
 }

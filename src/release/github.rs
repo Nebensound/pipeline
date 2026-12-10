@@ -141,14 +141,14 @@ pub struct Deployment {
     pub page: String,
 }
 
-/// Why a read of the API failed, and whether it can pass: no answer at all,
-/// or a status of the 5xx kind.
+/// Why a read of the API failed, and whether the failure is transient: no
+/// answer at all, a status of the 5xx kind, or 429, too many requests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unread {
     /// What went wrong, in a sentence.
     pub message: String,
-    /// Whether it can pass.
-    pub passing: bool,
+    /// Whether the failure is transient.
+    pub transient: bool,
 }
 
 /// How long a call of GitHub may take at most, in seconds.
@@ -468,8 +468,9 @@ impl GitHub {
     ///
     /// # Errors
     ///
-    /// Returns why the read failed, and whether that can pass: no answer at
-    /// all, or a status of the 5xx kind. An answer without a status cannot.
+    /// Returns why the read failed, and whether the failure is transient: no
+    /// answer at all, a status of the 5xx kind, or 429, too many requests. An
+    /// answer without a status is not.
     pub fn pages_status(&self, id: &str) -> Result<String, Unread> {
         let path = format!("pages/deployments/{}", encoded(id));
         let url = format!("{}/repos/{}/{path}", self.api, self.repository);
@@ -483,12 +484,12 @@ impl GitHub {
         )
         .map_err(|message| Unread {
             message,
-            passing: true,
+            transient: true,
         })?;
         if !(200..300).contains(&status) {
             return Err(Unread {
                 message: refused("GitHub", "GET", &path, status, &answer),
-                passing: status >= 500,
+                transient: status >= 500 || status == 429,
             });
         }
         serde_json::from_str::<Value>(&answer)
@@ -496,7 +497,7 @@ impl GitHub {
             .and_then(|answer| answer["status"].as_str().map(ToOwned::to_owned))
             .ok_or_else(|| Unread {
                 message: unexpected("GET", &path, "`status`"),
-                passing: false,
+                transient: false,
             })
     }
 

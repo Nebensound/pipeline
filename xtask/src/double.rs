@@ -14,8 +14,9 @@
 //!   the SHA-256 of its archive, and each archive's address, a redirect to
 //!   `/storage/<number>`; and the deployments of GitHub Pages: created from
 //!   an artifact of the run with the run's token and the OIDC token of the
-//!   case, each read answering the next of the statuses the case names, the
-//!   last again and again, and cancelled;
+//!   case, each named by the version of its build, the commit, as GitHub
+//!   names it, each read answering the next of the statuses the case names,
+//!   the last again and again, and cancelled;
 //! - under `/oidc`: the OIDC provider of the run, which hands out the OIDC
 //!   token of the case for the token of the case that asks for it;
 //! - under `/storage/`: the archive of each artifact, a ZIP archive that holds
@@ -88,9 +89,10 @@ struct State {
     /// The statuses the reads of a deployment answer, one after the other,
     /// the last again and again.
     statuses: Vec<String>,
-    /// The deployments of GitHub Pages, each with how often its status was
-    /// read and whether it was cancelled, the first numbered 1.
-    deployments: Vec<(usize, bool)>,
+    /// The deployments of GitHub Pages, each with its name, the version of
+    /// its build, as GitHub names it, how often its status was read and
+    /// whether it was cancelled.
+    deployments: Vec<(String, usize, bool)>,
 }
 
 /// A double, answering until it is dropped with the process.
@@ -563,17 +565,18 @@ fn pages(state: &mut State, request: &Request, rest: &str) -> (u16, String) {
             .as_u64()
             .and_then(|id| usize::try_from(id).ok());
         let known = artifact.is_some_and(|id| (1..=state.artifacts.len()).contains(&id));
-        let version = body["pages_build_version"]
+        let id = body["pages_build_version"]
             .as_str()
-            .is_some_and(|version| !version.is_empty());
-        if body["oidc_token"] != OIDC_TOKEN || !known || !version {
+            .unwrap_or_default()
+            .to_owned();
+        if body["oidc_token"] != OIDC_TOKEN || !known || id.is_empty() {
             return (
                 400,
                 json!({ "message": "Invalid deployment request" }).to_string(),
             );
         }
-        state.deployments.push((0, false));
-        let id = state.deployments.len();
+        // Named by the version of its build, the commit, as GitHub names it.
+        state.deployments.push((id.clone(), 0, false));
         return (
             200,
             json!({
@@ -588,31 +591,26 @@ fn pages(state: &mut State, request: &Request, rest: &str) -> (u16, String) {
     let (id, cancel) = rest
         .strip_suffix("/cancel")
         .map_or((rest, false), |id| (id, true));
-    let Some(index) = id
-        .parse::<usize>()
-        .ok()
-        .and_then(|id| id.checked_sub(1))
-        .filter(|index| *index < state.deployments.len())
+    let statuses = state.statuses.clone();
+    let Some((_, reads, cancelled)) = state.deployments.iter_mut().find(|(name, _, _)| name == id)
     else {
         return not_found();
     };
-    let statuses = state.statuses.clone();
-    let deployment = &mut state.deployments[index];
     match (request.method.as_str(), cancel) {
         ("POST", true) => {
-            deployment.1 = true;
+            *cancelled = true;
             (204, String::new())
         }
         ("GET", false) => {
-            let status = if deployment.1 {
+            let status = if *cancelled {
                 "deployment_cancelled"
             } else {
                 statuses
-                    .get(deployment.0)
+                    .get(*reads)
                     .or_else(|| statuses.last())
                     .map_or("succeed", String::as_str)
             };
-            deployment.0 += 1;
+            *reads += 1;
             (200, json!({ "status": status }).to_string())
         }
         _ => not_found(),

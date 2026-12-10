@@ -25,14 +25,20 @@
 //! deployed (`deploy`): the tool asks the run for the OIDC token of the job,
 //! creates the deployment with the number of the artifact, the commit and
 //! that token, and reads its status until it is [`SUCCEEDED`] or one of the
-//! [`FINAL`] errors, for [`Wait::RUN`] at most. A read that can pass (no
-//! answer, a status of the 5xx kind) is one more attempt of that wait; any
-//! other refusal ends it. A deployment that does not end in that time, or
+//! [`FINAL`] errors, for [`Wait::RUN`] at most. A transient failure of a read
+//! (no answer, a status of the 5xx kind, or 429, too many requests) is one more
+//! attempt of that wait; any other refusal ends it. A deployment that does not end in that time, or
 //! whose status cannot be read, is cancelled. Either fails the stage by name,
 //! and no release is published.
 //!
 //! The OIDC token reaches curl on its standard input, as every token does
-//! ([`super::curl`]), and the tool prints none.
+//! ([`super::curl`]). The one place the tool writes it is the workflow command
+//! `::add-mask::`, right after it is received and before any request carries
+//! it, so that the runner masks it in every later line of the log, as
+//! `core.getIDToken()` has it masked for `actions/deploy-pages`: the runner
+//! masks the token of the run and the secrets of the repository on its own,
+//! but not a token the job is given while it runs. Outside a workflow run the
+//! mask is not written at all.
 
 use std::ffi::OsStr;
 use std::thread;
@@ -346,6 +352,8 @@ pub(super) fn deploy(
         .oidc
         .id_token(&github.search_path)
         .map_err(|message| format!("{label}: the site is not deployed: {message}"))?;
+    // Masked before any request carries it.
+    report.mask(&token);
     let deployment = github
         .deploy_pages(site.artifact, head, &token)
         .map_err(|message| {
@@ -383,7 +391,7 @@ pub(super) fn deploy(
                     shown = status;
                 }
             }
-            Err(unread) if unread.passing => failed = Some(unread.message),
+            Err(unread) if unread.transient => failed = Some(unread.message),
             Err(unread) => {
                 let why = format!("its status cannot be read: {}", unread.message);
                 return Err(cancelled(github, label, id, &why));

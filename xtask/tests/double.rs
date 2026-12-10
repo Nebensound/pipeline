@@ -510,21 +510,22 @@ fn a_deployment_is_created_from_an_artifact_with_the_tokens_of_the_case() {
 
     let (status, created) = pages(&double, "POST", "", &deployment());
     assert_eq!(status, 200);
-    assert_eq!(created["id"], 1);
+    // Named by the version of its build, as GitHub names it.
+    assert_eq!(created["id"], "abc");
     assert_eq!(created["page_url"], PAGE);
     // It succeeds at the first read, as the case names no statuses.
     assert_eq!(
-        pages(&double, "GET", "/1", &Value::Null),
+        pages(&double, "GET", "/abc", &Value::Null),
         (200, json!({ "status": "succeed" }))
     );
-    for missing in ["/2", "/0", "/x", "/1/elsewhere"] {
+    for missing in ["/1", "/x", "/abc/elsewhere"] {
         assert_eq!(
             pages(&double, "GET", missing, &Value::Null).0,
             404,
             "{missing}"
         );
     }
-    assert_eq!(pages(&double, "PUT", "/1", &Value::Null).0, 404);
+    assert_eq!(pages(&double, "PUT", "/abc", &Value::Null).0, 404);
 }
 
 #[test]
@@ -534,12 +535,12 @@ fn a_deployment_reads_the_statuses_of_the_file_and_ends_when_cancelled() {
     double.hand_on("site-.@1.0.0@abc", "artifact.tar", b"the pages");
     pages(&double, "POST", "", &deployment());
 
-    let status = |double: &Double| pages(double, "GET", "/1", &Value::Null).1["status"].clone();
+    let status = |double: &Double| pages(double, "GET", "/abc", &Value::Null).1["status"].clone();
     assert_eq!(status(&double), "deployment_queued");
     assert_eq!(status(&double), "deployment_in_progress");
     // The last status again and again, until the deployment is cancelled.
     assert_eq!(status(&double), "deployment_in_progress");
-    assert_eq!(pages(&double, "POST", "/1/cancel", &json!({})).0, 204);
+    assert_eq!(pages(&double, "POST", "/abc/cancel", &json!({})).0, 204);
     assert_eq!(status(&double), "deployment_cancelled");
 }
 

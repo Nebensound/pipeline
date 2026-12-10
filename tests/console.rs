@@ -202,3 +202,16 @@ fn a_property_names_a_file_with_a_line_break_in_the_runners_own_escape() {
         Some("docs/a\\nb.md: error[control-character]: m")
     );
 }
+
+#[test]
+fn a_mask_is_written_in_a_run_and_nowhere_else() {
+    // In a run the runner reads it, after the stretch that is open is
+    // closed; a reader outside a run never sees the secret.
+    assert_eq!(console::plain("::add-mask::a-secret"), None);
+    let mut out = Vec::new();
+    let mut shown = Console::new(&mut out, false);
+    shown.line("text");
+    shown.command("::add-mask::a-secret");
+    assert_eq!(shown.end(0), 0);
+    assert_eq!(String::from_utf8(out).unwrap(), "text\n");
+}

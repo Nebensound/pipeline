@@ -76,7 +76,7 @@ use std::path::PathBuf;
 use crate::console::Console;
 use crate::history::Tag;
 use crate::repository::Records;
-use crate::run::{Level, annotation_at};
+use crate::run::{Level, annotation_at, data};
 use crate::{TagVersion, UnitName, UnitVersion};
 
 pub use artifacts::Artifacts;
@@ -919,6 +919,14 @@ impl Report<'_, '_> {
     fn error(&mut self, text: &str) {
         self.out
             .annotate(&annotation_at(Level::Error, None, None, text));
+    }
+
+    /// Has the runner mask `secret` in every later line of the log: the
+    /// workflow command `::add-mask::`, which is the one place a secret is
+    /// written, and which nobody sees. Outside a workflow run it is not
+    /// written at all ([`crate::console::plain`]).
+    fn mask(&mut self, secret: &str) {
+        self.out.command(&format!("::add-mask::{}", data(secret)));
     }
 
     /// A warning, as an annotation of the run.
