@@ -4,7 +4,8 @@
 //! No real Asciidoctor runs here. Node.js is a shell script that prints how it
 //! was called and what it was handed, and acts the way the fixture tells it:
 //! it writes the results the fixture wrote, with `ROOT` replaced by the folder
-//! it runs in, and the pages the fixture wrote into the folder of the job. That
+//! it runs in, and the pages the fixture wrote into the folder of the job, or a
+//! symbolic link there in place of the first page. That
 //! the real Asciidoctor.js builds the pages is shown by the cases of the build,
 //! which `cargo xtask check --all` runs through `build`. Hence Unix only: the
 //! gate runs on Linux.
@@ -20,7 +21,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use nebensound_repo::Register;
-use nebensound_repo::build::asciidoctor::{artifact, page, pages};
+use nebensound_repo::build::asciidoctor::{TAR, artifact, pack, page, pages};
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
 use nebensound_repo::files;
@@ -42,6 +43,7 @@ echo "job: $(cat "$JOB")"
 [ -f "$here/fails" ] && { echo "node: it failed" >&2; exit 3; }
 pages=$(sed -n 's/.*"pages":"\([^"]*\)".*/\1/p' "$JOB")
 [ -d "$here/converted" ] && cp "$here"/converted/* "$pages"/
+[ -f "$here/linked" ] && ln -s nowhere.html "$pages/0.html"
 [ -f "$here/results" ] && sed "s#ROOT#$PWD#g" "$here/results" > "$RESULTS"
 exit 0
 "#;
@@ -99,7 +101,7 @@ impl Fixture {
         let utilities = base.path().join("utilities");
         fs::create_dir_all(&utilities).unwrap();
         let computer = std::env::var_os("PATH").unwrap_or_default();
-        for utility in ["cat", "cp", "dirname", "sed"] {
+        for utility in ["cat", "cp", "dirname", "ln", "sed"] {
             let found = find::search(utility, &computer, false).unwrap();
             std::os::unix::fs::symlink(found, utilities.join(utility)).unwrap();
         }
@@ -241,8 +243,8 @@ impl Fixture {
         fs::read_to_string(self.base().join("outputs")).unwrap_or_default()
     }
 
-    /// The folder of the site, as the outputs name it.
-    fn site(&self) -> PathBuf {
+    /// The one file of the site, as the outputs name it.
+    fn tar(&self) -> PathBuf {
         let outputs = self.outputs();
         let path = outputs
             .lines()
@@ -250,6 +252,77 @@ impl Fixture {
             .unwrap();
         PathBuf::from(path)
     }
+}
+
+/// One entry of a tar: its path, its kind, its mode, its time, its owner and
+/// group with their names, and what it holds.
+#[derive(Debug, PartialEq, Eq)]
+struct Held {
+    path: String,
+    kind: tar::EntryType,
+    mode: u32,
+    mtime: u64,
+    owner: (u64, u64, String, String),
+    content: String,
+}
+
+/// Every entry of the tar `bytes`, in its order.
+fn entries(bytes: &[u8]) -> Vec<Held> {
+    let mut archive = tar::Archive::new(bytes);
+    archive
+        .entries()
+        .unwrap()
+        .map(|entry| {
+            let mut entry = entry.unwrap();
+            let header = entry.header().clone();
+            let mut content = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut content).unwrap();
+            let name = |name: Option<&[u8]>| String::from_utf8(name.unwrap().to_vec()).unwrap();
+            Held {
+                path: String::from_utf8(header.path_bytes().into_owned()).unwrap(),
+                kind: header.entry_type(),
+                mode: header.mode().unwrap(),
+                mtime: header.mtime().unwrap(),
+                owner: (
+                    header.uid().unwrap(),
+                    header.gid().unwrap(),
+                    name(header.username_bytes()),
+                    name(header.groupname_bytes()),
+                ),
+                content,
+            }
+        })
+        .collect()
+}
+
+/// The paths and contents of the entries of the tar `bytes`, a folder with
+/// `/` behind its path, after each entry is held to the form of a site: a file
+/// or a folder, with the time 0, the owner and group 0 without names, and the
+/// mode `644` for a file and `755` for a folder.
+fn site(bytes: &[u8]) -> Vec<(String, String)> {
+    entries(bytes)
+        .into_iter()
+        .map(|held| {
+            assert_eq!(held.mtime, 0, "{held:?}");
+            assert_eq!(held.owner, (0, 0, String::new(), String::new()), "{held:?}");
+            match held.kind {
+                tar::EntryType::Regular => {
+                    assert_eq!(held.mode, 0o644, "{held:?}");
+                    (held.path, held.content)
+                }
+                tar::EntryType::Directory => {
+                    assert_eq!(held.mode, 0o755, "{held:?}");
+                    (format!("{}/", held.path), held.content)
+                }
+                _ => panic!("neither a file nor a folder: {held:?}"),
+            }
+        })
+        .collect()
+}
+
+/// [`site`] without the contents.
+fn paths(bytes: &[u8]) -> Vec<String> {
+    site(bytes).into_iter().map(|(path, _)| path).collect()
 }
 
 /// One document of the results, without an include or a message.
@@ -345,28 +418,39 @@ fn the_one_document_of_a_unit_becomes_its_front_page() {
     );
     has(&text, "report.adoc -> index.html");
     has(&text, "The site of 'site' holds 1 page(s).");
+    has(&text, "The site of 'site' is packed into artifact.tar.");
     let commit = fixture.git.head();
-    let site = fixture.site();
+    let tar = fixture.tar();
     assert_eq!(
         fixture.outputs(),
         format!(
             "artifact=site-site@1.2.3-pr.4@{commit}\npath={}\n",
-            site.display()
+            tar.display()
         )
     );
-    // The site holds the page and nothing else, and stays where the build
-    // made it; the pages Asciidoctor wrote first are gone.
-    assert!(site.starts_with(fixture.base().join("tmp")), "{site:?}");
-    let held: Vec<String> = fs::read_dir(&site)
+    // The build leaves one file, the tar, where it made it: the pages
+    // Asciidoctor wrote and the folder of the site are gone.
+    assert!(tar.starts_with(fixture.base().join("tmp")), "{tar:?}");
+    assert_eq!(tar.file_name().unwrap(), TAR);
+    let left: Vec<String> = fs::read_dir(tar.parent().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(held, ["index.html"]);
-    assert_eq!(
-        fs::read_to_string(site.join("index.html")).unwrap(),
-        "<p>The report.</p>\n"
+    assert_eq!(left, [TAR]);
+    let bytes = fs::read(&tar).unwrap();
+    has(
+        &text,
+        &format!(
+            "{}  {}",
+            nebensound_repo::build::cargo_package::sha256(&bytes),
+            tar.display()
+        ),
     );
-    assert!(!site.parent().unwrap().join("converted").exists());
+    // The tar holds the page and nothing else.
+    assert_eq!(
+        site(&bytes),
+        [("index.html".to_owned(), "<p>The report.</p>\n".to_owned())]
+    );
 }
 
 #[test]
@@ -399,15 +483,144 @@ fn several_documents_become_pages_at_their_paths_and_a_part_becomes_none() {
     has(&text, "guide/sowing.adoc -> guide/sowing.html");
     has(&text, "index.adoc -> index.html");
     has(&text, "report.adoc -> report.html");
-    let site = fixture.site();
-    for (page, content) in [
-        ("guide/sowing.html", "sowing\n"),
-        ("index.html", "index\n"),
-        ("report.html", "report\n"),
-    ] {
-        assert_eq!(fs::read_to_string(site.join(page)).unwrap(), content);
-    }
-    assert!(!site.join("parts").exists());
+    // Each folder before what it holds, and no folder of a part that became
+    // no page.
+    let held = site(&fs::read(fixture.tar()).unwrap());
+    assert_eq!(
+        held,
+        [
+            ("guide/", ""),
+            ("guide/sowing.html", "sowing\n"),
+            ("index.html", "index\n"),
+            ("report.html", "report\n"),
+        ]
+        .map(|(path, content)| (path.to_owned(), content.to_owned()))
+    );
+}
+
+#[test]
+fn a_page_below_a_hidden_folder_and_one_the_upload_would_refuse_are_in_the_tar() {
+    // A file whose name holds `:` cannot be checked out on every system, so
+    // it is not kept in a case of this repository.
+    let fixture = Fixture::new();
+    fixture.git.write(&[
+        ("site/index.adoc", "= Index\n"),
+        ("site/.drafts/sowing.adoc", "= Sowing\n"),
+        ("site/notes:2026.adoc", "= Notes\n"),
+    ]);
+    fixture.git.commit("feat: pages");
+    let job_files = "[\"site/.drafts/sowing.adoc\",\"site/index.adoc\",\"site/notes:2026.adoc\",\
+                     \"site/report.adoc\"]";
+    fixture
+        .results(
+            &[
+                "site/.drafts/sowing.adoc",
+                "site/index.adoc",
+                "site/notes:2026.adoc",
+                "site/report.adoc",
+            ]
+            .map(document)
+            .join(","),
+        )
+        .converted(&["sowing\n", "index\n", "notes\n", "report\n"]);
+    let (code, text) = fixture.build();
+    assert_eq!(code, 0, "{text}");
+    let job = text
+        .lines()
+        .find_map(|line| line.strip_prefix("job: "))
+        .unwrap();
+    assert!(
+        job.starts_with(&format!("{{\"files\":{job_files},")),
+        "{job}"
+    );
+    assert_eq!(
+        paths(&fs::read(fixture.tar()).unwrap()),
+        [
+            ".drafts/",
+            ".drafts/sowing.html",
+            "index.html",
+            "notes:2026.html",
+            "report.html"
+        ]
+    );
+}
+
+#[test]
+fn the_same_pages_give_the_same_bytes() {
+    let fixture = Fixture::new();
+    fixture.git.write(&[
+        ("site/index.adoc", "= Index\n"),
+        ("site/guide/sowing.adoc", "= Sowing\n"),
+    ]);
+    fixture.git.commit("feat: pages");
+    fixture
+        .results(
+            &[
+                "site/guide/sowing.adoc",
+                "site/index.adoc",
+                "site/report.adoc",
+            ]
+            .map(document)
+            .join(","),
+        )
+        .converted(&["sowing\n", "index\n", "report\n"]);
+    let (code, text) = fixture.build();
+    assert_eq!(code, 0, "{text}");
+    let first = fs::read(fixture.tar()).unwrap();
+    // A second build, later and into a folder of its own.
+    std::thread::sleep(Duration::from_millis(1100));
+    fs::remove_file(fixture.base().join("outputs")).unwrap();
+    let (code, text) = fixture.build();
+    assert_eq!(code, 0, "{text}");
+    let second = fs::read(fixture.tar()).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(
+        paths(&first),
+        ["guide/", "guide/sowing.html", "index.html", "report.html"]
+    );
+}
+
+#[test]
+fn the_tar_holds_no_link() {
+    // A hard link goes in as the file it names, with what it holds; a
+    // symbolic link fails by its path in the site.
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::create_dir_all(root.join("guide")).unwrap();
+    fs::write(root.join("index.html"), "index\n").unwrap();
+    fs::hard_link(root.join("index.html"), root.join("guide/again.html")).unwrap();
+    assert_eq!(
+        site(&pack(root).unwrap()),
+        [
+            ("guide/", ""),
+            ("guide/again.html", "index\n"),
+            ("index.html", "index\n"),
+        ]
+        .map(|(path, content)| (path.to_owned(), content.to_owned()))
+    );
+    std::os::unix::fs::symlink("../index.html", root.join("guide/linked.html")).unwrap();
+    assert_eq!(
+        pack(root).unwrap_err().to_string(),
+        "guide/linked.html is neither a file nor a folder, and a site holds nothing else"
+    );
+}
+
+#[test]
+fn anything_but_files_and_folders_in_the_site_fails_the_build_by_name() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&document("site/report.adoc"))
+        .mark("linked", "");
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    has(&text, "report.adoc -> index.html");
+    has(
+        &text,
+        "::error::The site of 'site' cannot be packed into artifact.tar: index.html is neither a \
+         file nor a folder, and a site holds nothing else",
+    );
+    has(&text, "Pack the site: failed");
+    assert_eq!(fixture.outputs(), "");
 }
 
 #[test]

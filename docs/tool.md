@@ -932,12 +932,27 @@ group of the log, up to the first that fails:
    - the `ping` attribute of a link;
    - a `javascript:` address of a link.
 
-   Then each page is moved to its place in the folder `site`.
+   Then each page is moved to its place in the folder `site`; the pages of the
+   documents that become none are removed.
 
-Then it names the artifact and the folder of the site as the outputs `artifact`
-and `path` of the step, for the step that uploads what the folder holds with
-`actions/upload-artifact`. The folder stays in the build's folder in the
-temporary directory; the pages of the documents that become none are removed.
+3. The site packed: the tool packs the folder `site` itself, with the `tar`
+   library and no program, into one plain tar file, `artifact.tar`, in the
+   build's folder, the form in which GitHub Pages takes a site. Its entries
+   are everything below the folder at its path from there, without an entry
+   for the folder itself: each folder before what it holds, and in a folder
+   the names in the order of their bytes. Each is a file or a folder, in the
+   ustar format, with the modification time 0, the owner and group 0 without
+   names, and the mode `644` for a file and `755` for a folder, so the same
+   pages give the same bytes. A file is read whatever links to it, so the tar
+   holds no link; anything in the folder that is neither a file nor a folder,
+   such as a symbolic link, fails the build by its path in the site, and so
+   does a name the ustar format cannot hold. Its SHA-256 is printed. Then the
+   folder `site` and everything else the build wrote in its folder is
+   removed, so the tar is the one file it leaves.
+
+Then it names the artifact and the tar as the outputs `artifact` and `path` of
+the step, for the step that uploads it with `actions/upload-artifact`. The tar
+stays in the build's folder in the temporary directory.
 
 `build cargo-package` builds the one Cargo package whose `Cargo.toml` stands at
 the unit's path, with the programs on the `PATH` and in the unit's folder, in

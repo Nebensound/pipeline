@@ -43,7 +43,7 @@ use crate::workflow::{Log, Variables};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Build {
     /// A page of every `AsciiDoc` document of the unit that no other includes,
-    /// each standing alone, in a site.
+    /// each standing alone, in a site packed into one tar file.
     Asciidoctor,
     /// The one Cargo package at the unit's path, packaged and tested from its
     /// own contents.

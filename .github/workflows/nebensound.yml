@@ -267,11 +267,13 @@ jobs:
         run: nebensound-repo -C "$GITHUB_WORKSPACE" job "$ENTRY"
 
       # What the build made, handed on as an artifact of the run, under the
-      # name and from the file the tool names. Overwrite: a name is unique per
-      # unit, version, commit and target, so the only artifact this can
-      # replace is the one an earlier attempt of the same job left in this
-      # run, and a re-run must not fail on it. Every product is compressed
-      # already or holds compressed layers.
+      # name and from the file the tool names: a build hands on one file,
+      # whatever it built. Overwrite: a name is unique per unit, version,
+      # commit and target, so the only artifact this can replace is the one
+      # an earlier attempt of the same job left in this run, and a re-run must
+      # not fail on it. The file is stored as it is: every product is
+      # compressed already or holds compressed layers, except a site, a plain
+      # tar of its pages, which is small and kept for seven days only.
       - name: Hand the product on
         uses: actions/upload-artifact@v7
         with:

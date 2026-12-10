@@ -1,8 +1,8 @@
 //! The build `asciidoctor` of one unit: a page of HTML for every `AsciiDoc`
 //! document of the unit that no other document of the unit includes, built
 //! with Asciidoctor.js, the program the register pins, into a site of pages
-//! that each stand alone, and named for the action that hands the site on as
-//! an artifact of the run.
+//! that each stand alone, packed into one tar file and named for the action
+//! that hands that file on as an artifact of the run.
 //!
 //! The steps run in this order, each in a group of the log, and the first that
 //! fails ends the build:
@@ -39,24 +39,29 @@
 //!    ([`loads`](crate::run::html::page::loads)), each at its document;
 //!    `webfonts` is unset like `linkcss`, so the default
 //!    stylesheet loads no web fonts. The pages go where [`pages`] puts them.
+//! 3. **The site packed**: the pages, packed by the tool into one plain tar
+//!    file, [`TAR`], in the build's folder ([`pack`]), and its SHA-256 named.
+//!    No program starts for it. Everything else the build wrote there is
+//!    removed, so the build leaves that one file.
 //!
 //! The artifact is named after the unit's path, its version and the commit:
 //! `site-<path>@<version>@<sha>`, the path percent-encoded as for a crate
-//! ([`encoded`]). It holds the pages and nothing else, at their paths in the
-//! site. The step's outputs `artifact` and `path` give the name and the folder
-//! of the site, which stays in the build's folder in the temporary directory
-//! once the build passed.
+//! ([`encoded`]). The step's outputs `artifact` and `path` give the name and
+//! the one file, [`TAR`], which stays in the build's folder in the temporary
+//! directory once the build passed.
 //!
 //! Node.js starts in the repository root, with the search path of the run and
 //! its own folder in front, as it starts for the check.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::Context;
-use super::cargo_package::encoded;
+use super::cargo_package::{encoded, sha256};
 use crate::path::RelativePath;
 use crate::repository::read_plain;
 use crate::run::asciidoc;
@@ -75,8 +80,12 @@ pub const INDEX: &str = "index.html";
 /// the place of its document in the job.
 const CONVERTED: &str = "converted";
 
-/// The folder of the build's folder that holds the site.
+/// The folder of the build's folder that holds the site until it is packed.
 const SITE: &str = "site";
+
+/// The one file a site is handed on as: a plain tar of its pages, under the
+/// name and in the form GitHub Pages takes a site in.
+pub const TAR: &str = "artifact.tar";
 
 /// The name of the artifact of the unit at `path`: see [`encoded`].
 #[must_use]
@@ -132,6 +141,77 @@ pub fn pages<'d>(unit: &str, documents: &[&'d str]) -> Result<Vec<(&'d str, Stri
     Ok(pages)
 }
 
+/// The site in the folder `site`, packed as a plain tar, the same bytes for
+/// the same pages.
+///
+/// The tar holds everything below the folder at its path from there, without
+/// an entry for the folder itself: each folder (mode `755`) before what it
+/// holds, and in a folder the names in the order of their bytes. Every entry
+/// is a file (mode `644`) or a folder, in the ustar format, with the
+/// modification time 0 and the owner and group 0 without names. A file is
+/// read whatever links to it, so the tar holds no link of either kind.
+///
+/// # Errors
+///
+/// Returns the error of the folder or of the tar: anything in the folder that
+/// is neither a file nor a folder, such as a symbolic link, named by its path
+/// in the site, or a name the format refuses.
+pub fn pack(site: &Path) -> io::Result<Vec<u8>> {
+    let mut builder = tar::Builder::new(Vec::new());
+    add(&mut builder, site, Path::new("")).and_then(|()| builder.into_inner())
+}
+
+/// Everything in `folder`, which is `inside` in the site, added to the tar.
+fn add(builder: &mut tar::Builder<Vec<u8>>, folder: &Path, inside: &Path) -> io::Result<()> {
+    fs::read_dir(folder)
+        .and_then(|entries| {
+            entries
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect::<io::Result<Vec<OsString>>>()
+        })
+        .and_then(|mut names| {
+            names.sort();
+            names.iter().try_for_each(|name| {
+                let path = folder.join(name);
+                let name = inside.join(name);
+                fs::symlink_metadata(&path).and_then(|metadata| {
+                    let kind = metadata.file_type();
+                    if kind.is_dir() {
+                        append(builder, tar::EntryType::Directory, 0o755, &name, &[])
+                            .and_then(|()| add(builder, &path, &name))
+                    } else if kind.is_file() {
+                        fs::read(&path).and_then(|bytes| {
+                            append(builder, tar::EntryType::Regular, 0o644, &name, &bytes)
+                        })
+                    } else {
+                        Err(io::Error::other(format!(
+                            "{} is neither a file nor a folder, and a site holds nothing else",
+                            name.display()
+                        )))
+                    }
+                })
+            })
+        })
+}
+
+/// One entry of the tar, with the fixed time, owner and group.
+fn append(
+    builder: &mut tar::Builder<Vec<u8>>,
+    kind: tar::EntryType,
+    mode: u32,
+    name: &Path,
+    bytes: &[u8],
+) -> io::Result<()> {
+    let mut header = tar::Header::new_ustar();
+    header.set_entry_type(kind);
+    header.set_size(bytes.len() as u64);
+    header.set_mode(mode);
+    header.set_mtime(0);
+    header.set_uid(0);
+    header.set_gid(0);
+    builder.append_data(&mut header, name, bytes)
+}
+
 /// The documents of the unit, as the build carries them from step to step.
 struct Found {
     /// The documents, as paths from the repository root, in path order.
@@ -159,12 +239,13 @@ fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
     let found = log.step("Find the documents of the unit", |log| {
         documents(context, unit, log)
     })?;
-    let site = log.step("Build the pages", |log| build(context, unit, &found, log))?;
+    let dir = log.step("Build the pages", |log| build(context, unit, &found, log))?;
+    let tar = log.step("Pack the site", |log| packed(unit, dir, log))?;
     match workflow::output(
         context.variables,
         &[
             ("artifact", &found.artifact),
-            ("path", &site.to_string_lossy()),
+            ("path", &tar.to_string_lossy()),
         ],
     ) {
         Ok(()) => Some(()),
@@ -271,14 +352,14 @@ fn library(context: &Context<'_>, log: &mut Log<'_>) -> Option<Library> {
     })
 }
 
-/// The pages of the documents built, in the folder of the site, which is
-/// returned; or nothing, with why written.
+/// The pages of the documents built, in the folder [`SITE`] of the build's
+/// folder, which is returned; or nothing, with why written.
 fn build(
     context: &Context<'_>,
     unit: &RelativePath,
     found: &Found,
     log: &mut Log<'_>,
-) -> Option<PathBuf> {
+) -> Option<tempfile::TempDir> {
     let (dir, results) = convert(context, found, log)?;
     let built = asciidoc::checked(&results.documents);
     let findings = asciidoc::found(&built, context.root, true);
@@ -295,7 +376,34 @@ fn build(
         return None;
     }
     place(unit, dir.path(), &results, &built, log)?;
-    Some(dir.keep().join(SITE))
+    Some(dir)
+}
+
+/// The site in the folder [`SITE`] of the build's folder `dir` packed into
+/// [`TAR`] beside it, and the folder of the pages, the job and what
+/// Asciidoctor gave removed, so that the build's folder, which is kept, holds
+/// that one file: its path; or nothing, with why written.
+fn packed(unit: &RelativePath, dir: tempfile::TempDir, log: &mut Log<'_>) -> Option<PathBuf> {
+    let site = dir.path().join(SITE);
+    let tar = dir.path().join(TAR);
+    let written = pack(&site).and_then(|bytes| fs::write(&tar, &bytes).map(|()| bytes));
+    let _ = fs::remove_dir_all(&site);
+    let _ = fs::remove_file(dir.path().join(asciidoc::JOB));
+    let _ = fs::remove_file(dir.path().join(asciidoc::RESULTS));
+    match written {
+        Ok(bytes) => {
+            let tar = dir.keep().join(TAR);
+            log.line(&format!("{}  {}", sha256(&bytes), tar.display()));
+            log.line(&format!("The site of '{unit}' is packed into {TAR}."));
+            Some(tar)
+        }
+        Err(error) => {
+            log.error(&format!(
+                "The site of '{unit}' cannot be packed into {TAR}: {error}"
+            ));
+            None
+        }
+    }
 }
 
 /// Every document converted into a page by Asciidoctor, in the folder

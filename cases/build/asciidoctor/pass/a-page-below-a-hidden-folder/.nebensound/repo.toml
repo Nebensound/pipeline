@@ -1,0 +1,7 @@
+# A page below a folder whose name starts with a dot: index.adoc becomes
+# index.html and .season/sowing.adoc becomes .season/sowing.html, and both
+# go into the one tar file the build hands on. An upload of the folder of
+# the site would leave the second page out without a word.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }
