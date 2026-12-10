@@ -1,7 +1,7 @@
-# A page below a folder whose name starts with a dot: index.adoc becomes
-# index.html and .season/sowing.adoc becomes .season/sowing.html, and both
-# go into the one tar file the build hands on. An upload of the folder of
-# the site would leave the second page out without a word.
+# A page below a folder whose name starts with a dot: Asciidoctor.js builds
+# index.adoc and .season/sowing.adoc into pages, and the build still hands on
+# one file, artifact.tar. That the page below the dot is in that tar is shown
+# by the tool's own test that reads the tar back.
 [repo]
 audience = "public"
 pipeline = { check = ["asciidoc"], build = "asciidoctor" }

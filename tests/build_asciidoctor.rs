@@ -583,20 +583,32 @@ fn the_same_pages_give_the_same_bytes() {
 #[test]
 fn the_tar_holds_nothing_but_files_and_folders() {
     // A hard link goes in as the file it names, with what it holds; a
-    // symbolic link fails by its path in the site.
+    // symbolic link fails by its path in the site. The modes are the fixed
+    // ones whatever the folder holds, and a path longer than the name of a
+    // ustar header, split between its prefix and its name, reads back whole.
+    use std::os::unix::fs::PermissionsExt;
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
+    let deep = format!("{}/{}", "a".repeat(60), "b".repeat(60));
     fs::create_dir_all(root.join("guide")).unwrap();
+    fs::create_dir_all(root.join(&deep)).unwrap();
     fs::write(root.join("index.html"), "index\n").unwrap();
+    fs::write(root.join(&deep).join("page.html"), "deep\n").unwrap();
     fs::hard_link(root.join("index.html"), root.join("guide/again.html")).unwrap();
+    fs::set_permissions(root.join("index.html"), fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(root.join("guide"), fs::Permissions::from_mode(0o700)).unwrap();
+    let a = "a".repeat(60);
     assert_eq!(
         site(&pack(root).unwrap()),
         [
-            ("guide/", ""),
-            ("guide/again.html", "index\n"),
-            ("index.html", "index\n"),
+            (format!("{a}/"), ""),
+            (format!("{deep}/"), ""),
+            (format!("{deep}/page.html"), "deep\n"),
+            ("guide/".to_owned(), ""),
+            ("guide/again.html".to_owned(), "index\n"),
+            ("index.html".to_owned(), "index\n"),
         ]
-        .map(|(path, content)| (path.to_owned(), content.to_owned()))
+        .map(|(path, content)| (path, content.to_owned()))
     );
     // A path the ustar format cannot hold fails by its path, rather than
     // going in behind an extra entry of GNU's.

@@ -1436,7 +1436,7 @@ the version writer `asciidoc` beside it, which the tool does not carry out yet.
   build, whatever its level, at the file and line it names, or else at the
   document; so does a document it cannot load.
 - A site, the product of the build, is one plain tar file, `artifact.tar`, in
-  the form GitHub Pages takes a site in. The tool packs the pages into it
+  the form GitHub Pages documents for a site. The tool packs the pages into it
   itself and starts no program for it. It holds the pages at their paths below
   the root of the site, each folder before what it holds, and nothing but files
   and folders: no link of either kind, and anything else among the pages fails

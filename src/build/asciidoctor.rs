@@ -41,8 +41,9 @@
 //!    stylesheet loads no web fonts. The pages go where [`pages`] puts them.
 //! 3. **The site packed**: the pages, packed by the tool into one plain tar
 //!    file, [`TAR`], in the build's folder ([`pack`]), and its SHA-256 named.
-//!    No program starts for it. Everything else the build wrote there is
-//!    removed, so the build leaves that one file.
+//!    No program starts for it. Everything else the build wrote lies in a
+//!    folder of the work inside it, which then goes, so the build leaves that
+//!    one file.
 //!
 //! The artifact is named after the unit's path, its version and the commit:
 //! `site-<path>@<version>@<sha>`, the path percent-encoded as for a crate
@@ -84,7 +85,7 @@ const CONVERTED: &str = "converted";
 const SITE: &str = "site";
 
 /// The one file a site is handed on as: a plain tar of its pages, under the
-/// name and in the form GitHub Pages takes a site in.
+/// name and in the form GitHub Pages documents for a site.
 pub const TAR: &str = "artifact.tar";
 
 /// The name of the artifact of the unit at `path`: see [`encoded`].
@@ -228,6 +229,15 @@ fn append(
         })
 }
 
+/// The folders of one build: the folder of the product, which is kept and in
+/// the end holds [`TAR`] alone, and inside it the folder of the work, with
+/// the job, what Asciidoctor gave, the pages it wrote and the site, which is
+/// dropped before the product is handed on.
+struct Folders {
+    product: tempfile::TempDir,
+    work: tempfile::TempDir,
+}
+
 /// The documents of the unit, as the build carries them from step to step.
 struct Found {
     /// The documents, as paths from the repository root, in path order.
@@ -255,8 +265,8 @@ fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
     let found = log.step("Find the documents of the unit", |log| {
         documents(context, unit, log)
     })?;
-    let dir = log.step("Build the pages", |log| build(context, unit, &found, log))?;
-    let tar = log.step("Pack the site", |log| packed(unit, dir, log))?;
+    let folders = log.step("Build the pages", |log| build(context, unit, &found, log))?;
+    let tar = log.step("Pack the site", |log| packed(unit, folders, log))?;
     match workflow::output(
         context.variables,
         &[
@@ -368,15 +378,16 @@ fn library(context: &Context<'_>, log: &mut Log<'_>) -> Option<Library> {
     })
 }
 
-/// The pages of the documents built, in the folder [`SITE`] of the build's
-/// folder, which is returned; or nothing, with why written.
+/// The pages of the documents built, in the folder [`SITE`] of the folder of
+/// the work, with the folders, which are returned; or nothing, with why
+/// written.
 fn build(
     context: &Context<'_>,
     unit: &RelativePath,
     found: &Found,
     log: &mut Log<'_>,
-) -> Option<tempfile::TempDir> {
-    let (dir, results) = convert(context, found, log)?;
+) -> Option<Folders> {
+    let (folders, results) = convert(context, found, log)?;
     let built = asciidoc::checked(&results.documents);
     let findings = asciidoc::found(&built, context.root, true);
     for finding in &findings {
@@ -391,24 +402,23 @@ fn build(
     if !findings.is_empty() {
         return None;
     }
-    place(unit, dir.path(), &results, &built, log)?;
-    Some(dir)
+    place(unit, folders.work.path(), &results, &built, log)?;
+    Some(folders)
 }
 
-/// The site in the folder [`SITE`] of the build's folder `dir` packed into
-/// [`TAR`] beside it, and the folder of the pages, the job and what
-/// Asciidoctor gave removed, so that the build's folder, which is kept, holds
-/// that one file: its path; or nothing, with why written.
-fn packed(unit: &RelativePath, dir: tempfile::TempDir, log: &mut Log<'_>) -> Option<PathBuf> {
-    let site = dir.path().join(SITE);
-    let tar = dir.path().join(TAR);
-    let written = pack(&site).and_then(|bytes| fs::write(&tar, &bytes).map(|()| bytes));
-    let _ = fs::remove_dir_all(&site);
-    let _ = fs::remove_file(dir.path().join(asciidoc::JOB));
-    let _ = fs::remove_file(dir.path().join(asciidoc::RESULTS));
+/// The site in the folder [`SITE`] of the folder of the work packed into
+/// [`TAR`] in the folder of the product, and the folder of the work dropped,
+/// so that the folder of the product, which is kept, holds that one file: its
+/// path; or nothing, with why written.
+fn packed(unit: &RelativePath, folders: Folders, log: &mut Log<'_>) -> Option<PathBuf> {
+    let Folders { product, work } = folders;
+    let tar = product.path().join(TAR);
+    let written =
+        pack(&work.path().join(SITE)).and_then(|bytes| fs::write(&tar, &bytes).map(|()| bytes));
+    drop(work);
     match written {
         Ok(bytes) => {
-            let tar = dir.keep().join(TAR);
+            let tar = product.keep().join(TAR);
             log.line(&format!("{}  {}", sha256(&bytes), tar.display()));
             log.line(&format!("The site of '{unit}' is packed into {TAR}."));
             Some(tar)
@@ -423,27 +433,31 @@ fn packed(unit: &RelativePath, dir: tempfile::TempDir, log: &mut Log<'_>) -> Opt
 }
 
 /// Every document converted into a page by Asciidoctor, in the folder
-/// [`CONVERTED`] of a folder of the build, which is returned with what
-/// Asciidoctor gave; or nothing, with why written.
+/// [`CONVERTED`] of the folder of the work, with the folders, which are
+/// returned with what Asciidoctor gave; or nothing, with why written.
 fn convert(
     context: &Context<'_>,
     found: &Found,
     log: &mut Log<'_>,
-) -> Option<(tempfile::TempDir, asciidoc::Results)> {
+) -> Option<(Folders, asciidoc::Results)> {
     let library = library(context, log)?;
     let made = tempfile::Builder::new()
         .prefix("build-asciidoctor-")
         .tempdir_in(context.temp)
-        .and_then(|dir| {
-            let converted = dir.path().join(CONVERTED);
+        .and_then(|product| {
+            tempfile::tempdir_in(product.path()).map(|work| Folders { product, work })
+        })
+        .and_then(|folders| {
+            let dir = folders.work.path();
+            let converted = dir.join(CONVERTED);
             let job = serde_json::json!({ "files": found.files, "pages": converted });
             fs::create_dir(&converted)
-                .and_then(|()| fs::create_dir(dir.path().join(SITE)))
-                .and_then(|()| fs::write(dir.path().join(asciidoc::JOB), job.to_string()))
-                .map(|()| dir)
+                .and_then(|()| fs::create_dir(dir.join(SITE)))
+                .and_then(|()| fs::write(dir.join(asciidoc::JOB), job.to_string()))
+                .map(|()| folders)
         });
-    let dir = match made {
-        Ok(dir) => dir,
+    let folders = match made {
+        Ok(folders) => folders,
         Err(error) => {
             log.error(&format!(
                 "no folder can be made in {} for the site: {error}",
@@ -457,17 +471,17 @@ fn convert(
         .current_dir(context.root)
         .env("PATH", &library.search_path)
         .stdin(Stdio::null());
-    asciidoc::started(&mut command, &library.folder, dir.path());
+    asciidoc::started(&mut command, &library.folder, folders.work.path());
     let Some(printed) = log.capture(command, "Asciidoctor") else {
         log.error("Asciidoctor failed, so no page is built.");
         return None;
     };
     log.lines(&String::from_utf8_lossy(&printed));
-    let results = fs::read_to_string(dir.path().join(asciidoc::RESULTS))
+    let results = fs::read_to_string(folders.work.path().join(asciidoc::RESULTS))
         .map_err(|error| format!("what Asciidoctor gave cannot be read: {error}"))
         .and_then(|text| asciidoc::read(&text));
     match results {
-        Ok(results) => Some((dir, results)),
+        Ok(results) => Some((folders, results)),
         Err(message) => {
             log.error(&message);
             None
@@ -519,9 +533,9 @@ fn loaded(built: &asciidoc::Document, page: &str, bytes: &[u8]) -> Vec<String> {
 }
 
 /// The page of every document built moved from the folder [`CONVERTED`] of
-/// the build's folder `dir` to its place in the folder [`SITE`] beside it,
-/// which [`pages`] decides, and the pages of the other documents removed;
-/// or nothing, with why written.
+/// the folder of the work `dir` to its place in the folder [`SITE`] beside
+/// it, which [`pages`] decides; the pages of the other documents stay behind
+/// and go with the folder of the work. Or nothing, with why written.
 fn place(
     unit: &RelativePath,
     dir: &std::path::Path,
@@ -588,7 +602,6 @@ fn place(
         }
         log.line(&format!("{document} -> {page}"));
     }
-    let _ = fs::remove_dir_all(&converted);
     log.line(&format!(
         "The site of '{shown}' holds {} page(s).",
         pages.len()
