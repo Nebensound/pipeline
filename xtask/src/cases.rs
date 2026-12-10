@@ -33,6 +33,7 @@
 //! expects has to stand outside such a stretch, and a line a case forbids
 //! counts only outside one.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Write;
@@ -782,20 +783,31 @@ fn through_the_tool(
 /// upload what it names.
 #[must_use]
 pub fn product(unit: &str, output: &Path) -> Option<String> {
-    let text = fs::read_to_string(output).unwrap_or_default();
-    let Some(path) = text.lines().find_map(|line| line.strip_prefix("path=")) else {
+    let Some(path) = outputs(output).remove("path") else {
         return Some(format!(
-            "the build of {unit} names no output `path`, so it hands on nothing; a build hands \
-             on one file"
+            "the build of `{unit}` names no output `path`, so it hands on nothing; a build \
+             hands on one file"
         ));
     };
-    if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+    if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
         return None;
     }
     Some(format!(
-        "the build of {unit} names {path} as its output `path`, which is not one regular file; \
-         a build hands on one file"
+        "the build of `{unit}` names {path} as its output `path`, which is not one regular \
+         file; a build hands on one file"
     ))
+}
+
+/// The outputs a call wrote into the file `output`, the one `GITHUB_OUTPUT`
+/// names, each `<name>=<value>` on a line of its own; none when it wrote none.
+#[must_use]
+pub fn outputs(output: &Path) -> BTreeMap<String, String> {
+    fs::read_to_string(output)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
 }
 
 /// One run of the tool for a case: the version writers before it, then the

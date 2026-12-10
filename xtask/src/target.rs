@@ -20,7 +20,7 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::Error;
-use crate::cases::{Case, Direct, judge, tool, tool_with, writer_call};
+use crate::cases::{Case, Direct, judge, outputs, tool, tool_with, writer_call};
 use crate::double::{DOUBLE, Double, REPOSITORY, RUN, TOKEN, sha256};
 
 /// Where a case runs.
@@ -162,13 +162,8 @@ pub fn run(
 
 /// The artifact a build named in its outputs: its name and its file.
 fn handed(output: &Path) -> Result<(String, std::path::PathBuf), Error> {
-    let text = fs::read_to_string(output).unwrap_or_default();
-    let value = |key: &str| {
-        text.lines()
-            .find_map(|line| line.strip_prefix(&format!("{key}=")))
-            .map(str::to_owned)
-    };
-    match (value("artifact"), value("path")) {
+    let mut outputs = outputs(output);
+    match (outputs.remove("artifact"), outputs.remove("path")) {
         (Some(name), Some(path)) => Ok((name, path.into())),
         _ => Err(Error::new(
             "the build names no artifact and no path in its outputs".to_owned(),

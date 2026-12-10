@@ -105,7 +105,8 @@ case "$1" in
     [ -f build-fails ] && { echo "::error::it fails"; exit 1; }
     product="$RUNNER_TEMP/product-$3"
     if [ -f product-missing ]; then exit 0
-    elif [ -f product-folder ]; then mkdir -p "$product"
+    elif [ -f product-folder ] || [ -f "product-folder-$3" ]; then mkdir -p "$product"
+    elif [ -f product-link ]; then : > "$product.real"; ln -s "$product.real" "$product"
     else : > "$product"; fi
     echo "path=$product" >> "$GITHUB_OUTPUT"
     exit 0 ;;
@@ -337,7 +338,7 @@ fn a_passing_case_of_a_build_that_hands_on_no_file_is_named() {
     for line in [
         "build cargo-package, passing case `one-file`: as expected\n",
         "build cargo-package, failing case `fails`: as expected\n",
-        "::error::build cargo-package, passing case `nothing`: the build of a names no output \
+        "::error::build cargo-package, passing case `nothing`: the build of `a` names no output \
          `path`, so it hands on nothing; a build hands on one file\n",
         "2 problem(s), each named above.\n",
     ] {
@@ -346,7 +347,7 @@ fn a_passing_case_of_a_build_that_hands_on_no_file_is_named() {
     assert!(
         out.lines().any(|line| {
             line.starts_with(
-                "::error::build cargo-package, passing case `a-folder`: the build of a names ",
+                "::error::build cargo-package, passing case `a-folder`: the build of `a` names ",
             ) && line.ends_with(
                 "/product-a as its output `path`, which is not one regular file; a build \
                      hands on one file",
@@ -731,7 +732,7 @@ fn a_passing_case_of_a_build_hands_on_one_regular_file() {
     );
     let problem = verdict.unwrap().unwrap();
     assert!(
-        problem.starts_with("the build of a names ")
+        problem.starts_with("the build of `a` names ")
             && problem.ends_with(
                 "product-a as its output `path`, which is not one regular file; a build hands on \
              one file"
@@ -746,10 +747,41 @@ fn a_passing_case_of_a_build_hands_on_one_regular_file() {
     assert_eq!(
         verdict.unwrap().as_deref(),
         Some(
-            "the build of a names no output `path`, so it hands on nothing; a build hands on \
+            "the build of `a` names no output `path`, so it hands on nothing; a build hands on \
              one file"
         ),
         "{out}"
+    );
+    // A symbolic link is no regular file, even to one.
+    let (verdict, out) = owners.run(
+        &["versioned", "product-link"],
+        &build("cargo-package"),
+        Expect::Pass,
+    );
+    let problem = verdict.unwrap().unwrap();
+    assert!(
+        problem.starts_with("the build of `a` names ")
+            && problem.ends_with(
+                "product-a as its output `path`, which is not one regular file; a build hands \
+                 on one file"
+            ),
+        "{problem}\n{out}"
+    );
+    // Every call of the build is held to it, not only the first: of the two
+    // units of the case, only the second hands on a folder.
+    let (verdict, out) = owners.run(
+        &["versioned", "product-folder-b"],
+        &build("cargo-package"),
+        Expect::Pass,
+    );
+    let problem = verdict.unwrap().unwrap();
+    assert!(
+        problem.starts_with("the build of `b` names ")
+            && problem.ends_with(
+                "product-b as its output `path`, which is not one regular file; a build hands \
+                 on one file"
+            ),
+        "{problem}\n{out}"
     );
     // A failing case is judged by its findings alone.
     let (verdict, out) = owners.run(
