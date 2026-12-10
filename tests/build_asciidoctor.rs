@@ -581,7 +581,7 @@ fn the_same_pages_give_the_same_bytes() {
 }
 
 #[test]
-fn the_tar_holds_no_link() {
+fn the_tar_holds_nothing_but_files_and_folders() {
     // A hard link goes in as the file it names, with what it holds; a
     // symbolic link fails by its path in the site.
     let folder = tempfile::tempdir().unwrap();
@@ -598,6 +598,18 @@ fn the_tar_holds_no_link() {
         ]
         .map(|(path, content)| (path.to_owned(), content.to_owned()))
     );
+    // A path the ustar format cannot hold fails by its path, rather than
+    // going in behind an extra entry of GNU's.
+    let long = format!("guide/{}.html", "n".repeat(120));
+    fs::write(root.join(&long), "long\n").unwrap();
+    let refused = pack(root).unwrap_err().to_string();
+    assert!(
+        refused.starts_with(&format!(
+            "{long} cannot be named in a tar in the ustar format: "
+        )),
+        "{refused}"
+    );
+    fs::remove_file(root.join(&long)).unwrap();
     std::os::unix::fs::symlink("../index.html", root.join("guide/linked.html")).unwrap();
     assert_eq!(
         pack(root).unwrap_err().to_string(),

@@ -154,8 +154,8 @@ pub fn pages<'d>(unit: &str, documents: &[&'d str]) -> Result<Vec<(&'d str, Stri
 /// # Errors
 ///
 /// Returns the error of the folder or of the tar: anything in the folder that
-/// is neither a file nor a folder, such as a symbolic link, named by its path
-/// in the site, or a name the format refuses.
+/// is neither a file nor a folder, such as a symbolic link, or a path the
+/// ustar format cannot hold, each named by its path in the site.
 pub fn pack(site: &Path) -> io::Result<Vec<u8>> {
     let mut builder = tar::Builder::new(Vec::new());
     add(&mut builder, site, Path::new("")).and_then(|()| builder.into_inner())
@@ -195,6 +195,11 @@ fn add(builder: &mut tar::Builder<Vec<u8>>, folder: &Path, inside: &Path) -> io:
 }
 
 /// One entry of the tar, with the fixed time, owner and group.
+///
+/// The name goes into the header itself, where the ustar format holds it,
+/// and a name it cannot hold fails by its path: the `tar` library would
+/// otherwise write it as an extra entry of GNU's, which is neither a file nor
+/// a folder.
 fn append(
     builder: &mut tar::Builder<Vec<u8>>,
     kind: tar::EntryType,
@@ -209,7 +214,18 @@ fn append(
     header.set_mtime(0);
     header.set_uid(0);
     header.set_gid(0);
-    builder.append_data(&mut header, name, bytes)
+    header
+        .set_path(name)
+        .map_err(|error| {
+            io::Error::other(format!(
+                "{} cannot be named in a tar in the ustar format: {error}",
+                name.display()
+            ))
+        })
+        .and_then(|()| {
+            header.set_cksum();
+            builder.append(&header, bytes)
+        })
 }
 
 /// The documents of the unit, as the build carries them from step to step.
