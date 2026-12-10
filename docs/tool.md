@@ -723,7 +723,12 @@ crates of `crates.io` go up, each site is deployed:
    `ACTIONS_ID_TOKEN_REQUEST_TOKEN` as its bearer token and no audience, as
    `actions/deploy-pages` asks for it. GitHub Pages takes it as the proof of
    where the deployment comes from. The address is the runner's, so a message
-   names it by its variable alone and leaves out curl's own message.
+   names it by its variable alone and leaves out curl's own message. Right
+   after the token is received, and before any request carries it, the tool
+   writes the workflow command `::add-mask::` with it, so that the runner masks
+   it in every later line of the log, as `core.getIDToken()` has it masked:
+   the runner masks the token of the run and the secrets of the repository on
+   its own, but not a token the job is given while it runs.
 2. The deployment, `POST /repos/<owner>/<name>/pages/deployments` with the
    token of the run (`pages: write`) and the number of the artifact
    (`artifact_id`), the commit at hand (`pages_build_version`) and the OIDC
@@ -736,17 +741,18 @@ crates of `crates.io` go up, each site is deployed:
    `succeed` deploys the site, and the summary of the run names its address.
    `deployment_failed`, `deployment_content_failed`, `deployment_cancelled`
    and `deployment_lost` end it in an error and fail the stage by name. Every
-   other status is said once in the log, and the wait goes on. A read that
-   can pass, no answer at all or a status of the 5xx kind, is one more
-   attempt of that wait; any other refusal, and an answer without a status,
-   ends it.
+   other status is said once in the log, and the wait goes on. A transient
+   failure of a read, no answer at all, a status of the 5xx kind or 429 (too
+   many requests), is one more attempt of that wait; any other refusal, and
+   an answer without a status, ends it.
 4. A deployment that does not end in the ten minutes, or whose status cannot
    be read, is cancelled, `POST …/pages/deployments/<id>/cancel`, and fails
    the stage by name, as one that cannot be cancelled does.
 
 A deployment that fails leaves no release published, and a re-run deploys the
 site again. The OIDC token goes to curl on its standard input, as every token
-does, and the tool prints none. Every request has a limit of time: the
+does, and the mask is the one place the tool writes it; outside a workflow
+run not even that is written. Every request has a limit of time: the
 request for the OIDC token ends within 30 seconds, and each call of GitHub
 within 60.
 
@@ -754,12 +760,17 @@ A repository has one site: a second unit that publishes to `pages` fails
 `nebensound / Check files` by name, before anything is built.
 
 What the cases cannot show is GitHub's side. They hold the tool to the
-requests as GitHub's action makes them, against a double. That GitHub accepts
-them from the job `Publish`, without an environment on the job, with the
-artifact under the build's name, `site-<path>@<version>@<commit>` and not
-`github-pages`, and with the names in the tar written without a leading `./`
-and the folders without a closing `/`, is shown by the first deployment in a
-repository that adopts the target.
+requests as GitHub's action makes them, against a double. The first deployment
+in a repository that adopts the target shows whether GitHub accepts them:
+
+- from the job `Publish`, without an environment on the job;
+- from the job `Publish` in the environment `stable`, where the run also
+  publishes to crates.io: the job then runs in `stable`, and its OIDC token
+  says so;
+- with the artifact under the build's name, `site-<path>@<version>@<commit>`
+  and not `github-pages`;
+- with the names in the tar written without a leading `./` and the folders
+  without a closing `/`.
 
 ## The calls of a workflow run
 

@@ -208,10 +208,12 @@ re-run deploys the site again. What is set up once, by hand:
 2. Nothing else. The repository needs no secret and no workflow of its own
    for its site; the caller file grants `pages: write` and `id-token: write`
    already. The job runs in no environment for the site: the tool names
-   none, so GitHub deploys to its default environment, `github-pages`. That
-   GitHub takes a deployment from this job, without an environment on the
-   job, is shown by the first deployment in a repository that adopts the
-   target (see [the tool](tool.md#the-publish-target-pages)).
+   none, so GitHub deploys to its default environment, `github-pages`.
+   In a run that also publishes to crates.io the job runs in `stable`, and its
+   OIDC token says so. That GitHub takes a deployment from this job, without
+   an environment on the job and in `stable`, is shown by the first
+   deployment in a repository that adopts the target (see
+   [the tool](tool.md#the-publish-target-pages)).
 
 A repository has one site: a second unit that publishes to `pages` fails
 `nebensound / Check files` by name. The site's custom domain and its

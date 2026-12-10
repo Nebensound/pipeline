@@ -396,7 +396,10 @@ works in this order:
    does, and waits for it to end, ten minutes at most. One that ends in an
    error fails the job by name, and one that does not end in time is
    cancelled and fails it. The job gets no environment for it, so GitHub
-   deploys to its default, `github-pages`. For
+   deploys to its default, `github-pages`; in a run that also publishes to
+   crates.io the job runs in `stable`. Whether GitHub takes a deployment from
+   the job without an environment, and in `stable`, only the first deployment
+   in a repository shows ([the tool](tool.md#the-publish-target-pages)). For
    `crates.io`, every crate is uploaded with the registry's publish call, each
    after every crate of the run it requires, and the job waits a bounded time
    for the index of crates.io to list it with the checksum of the file. A

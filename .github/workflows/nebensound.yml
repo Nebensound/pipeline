@@ -435,13 +435,14 @@ jobs:
 
       # The tokens go to this step alone, and the tool hands each to curl on
       # its standard input, never on a command line. Without the step before,
-      # CRATES_IO_TOKEN is empty. The runner names to every step of the job
-      # where to ask for its OIDC token (ACTIONS_ID_TOKEN_REQUEST_URL and
+      # CRATES_IO_TOKEN is empty. The runner tells every step of the job where
+      # to ask for the job's OIDC token (ACTIONS_ID_TOKEN_REQUEST_URL and
       # ACTIONS_ID_TOKEN_REQUEST_TOKEN); the tool asks for it only to deploy a
-      # site, and hands it to the API of GitHub the same way. The tool also lists and fetches the
-      # artifacts of this run's builds that a release takes, by the names it
-      # works out itself, with the token (`actions: read`) to the API alone
-      # and without it to the storage the API redirects to.
+      # site, and hands it to the API of GitHub the same way. The tool also
+      # lists and fetches the artifacts of this run's builds that a release
+      # takes, by the names it works out itself, with the token
+      # (`actions: read`) to the API alone and without it to the storage the
+      # API redirects to.
       - name: Release
         env:
           GITHUB_TOKEN: ${{ github.token }}
