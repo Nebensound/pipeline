@@ -131,6 +131,50 @@ pub fn read_plain(root: &Path, relative: &str) -> Result<Vec<u8>, NotRead> {
     fs::read(plain_file(root, relative)?).map_err(NotRead::Io)
 }
 
+/// Why [`read_text`] gives no text.
+#[derive(Debug)]
+pub enum Unread {
+    /// [`plain_file`] refused it: it is left out, with a line in the log
+    /// ([`left_out`]).
+    LeftOut(NotRead),
+    /// It cannot be read, or it is not UTF-8: the message of the finding at
+    /// it.
+    Failed(String),
+}
+
+/// The file `relative` under `root` as text, read as a check reads a file it
+/// is handed: through [`read_plain`], and as UTF-8, a byte order mark
+/// included. `format` is what the file should be, for the message on one
+/// that is not UTF-8 ([`not_utf8`]).
+///
+/// # Errors
+///
+/// Returns [`Unread::LeftOut`] for a file [`plain_file`] refuses, and
+/// [`Unread::Failed`] for one that cannot be read or is not UTF-8.
+pub fn read_text(root: &Path, relative: &str, format: &str) -> Result<String, Unread> {
+    match read_plain(root, relative) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map_err(|error| Unread::Failed(not_utf8(format, &error.utf8_error()))),
+        Err(refused) if refused.refused() => Err(Unread::LeftOut(refused)),
+        Err(error) => Err(Unread::Failed(format!("cannot be read: {error}"))),
+    }
+}
+
+/// The message on a file that should be `format` and is not UTF-8.
+#[must_use]
+pub fn not_utf8(format: &str, error: &std::str::Utf8Error) -> String {
+    format!("not valid {format}: it is not UTF-8 ({error})")
+}
+
+/// The line in the log for a file of the repository [`plain_file`] refuses
+/// and that is left out of what is read: of the files of a reading check, of
+/// the documents of a build or a version writer, or of those the key of a
+/// Cargo cache is made from.
+#[must_use]
+pub fn left_out(file: &str, refused: &NotRead) -> String {
+    format!("{} is left out: {refused}", crate::report::shown(file))
+}
+
 /// The file `relative` under `root`, opened for reading once [`plain_file`]
 /// has let it through: for a program that reads it on its standard input.
 ///

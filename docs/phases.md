@@ -245,8 +245,8 @@ three things, each only after the one before passed:
 
 1. **The programs** the register names for the build, set up in their pinned
    versions.
-2. **The versions**, written with the version writer `cargo` when the unit
-   selects it, so that the manifest carries the version of the run. A version
+2. **The versions**, written with each version writer the unit selects, so
+   that the manifest or the documents carry the version of the run. A version
    writer the tool does not carry out has already failed
    `nebensound / Check files`, so no build starts without its version.
 3. **The build** over the unit's path. It builds the artifact once, tests the

@@ -10,7 +10,7 @@
 //!
 //! A check the tool runs names its side in the register (a test of the
 //! register holds that); a build the tool carries out is one `build` knows,
-//! and the version writer it carries out is `cargo`.
+//! and the version writers it carries out are `cargo` and `asciidoc`.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -413,7 +413,7 @@ fn builds(name: &str) -> bool {
 
 /// Whether the tool carries out the version writer `name`.
 fn writes(name: &str) -> bool {
-    name == nebensound_repo::writer::CARGO
+    nebensound_repo::writer::WRITTEN.contains(&name)
 }
 
 fn names(value: &Value) -> Vec<&str> {
@@ -491,5 +491,6 @@ fn a_check_a_build_or_a_version_writer_that_is_not_written_is_seen() {
     assert!(builds("docker"));
     assert!(!builds("platformio"));
     assert!(writes("cargo"));
-    assert!(!writes("asciidoc"));
+    assert!(writes("asciidoc"));
+    assert!(!writes("nothing-like-it"));
 }

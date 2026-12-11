@@ -27,7 +27,7 @@ audience        = "public"
 pipeline        = "rust-binary"
 minimum-version = "0.1.0"
 
-# The test cases of the checks, the builds and the version writer, one folder
+# The test cases of the checks, the builds and the version writers, one folder
 # per entry of the register under cases/<category>/. Each is a small repository
 # of its own that `cargo xtask check` hands to the tool; a failing case is wrong
 # on purpose, and a passing one is judged by what it is a case of alone. Each
@@ -35,4 +35,4 @@ minimum-version = "0.1.0"
 # package, the only way Rust code can be excluded.
 [[exclude]]
 path   = "cases"
-reason = "test cases of the checks, the builds and the version writer, each judged through the xtask, those of Rust as whole Cargo packages; the failing ones are wrong on purpose"
+reason = "test cases of the checks, the builds and the version writers, each judged through the xtask, those of Rust as whole Cargo packages; the failing ones are wrong on purpose"

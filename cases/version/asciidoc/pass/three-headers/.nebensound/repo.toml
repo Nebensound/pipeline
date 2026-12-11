@@ -1,0 +1,6 @@
+# Three documents with a title, one with a title alone, one with a revision
+# line that states another number and one with a :revnumber: entry, each get
+# the version of the run in its header; a part without a title gets nothing.
+[repo]
+audience = "public"
+pipeline = { version = ["asciidoc"], check = ["asciidoc"] }

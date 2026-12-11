@@ -1,0 +1,13 @@
+= Watering
+Jane Gardener
+v9.9.9
+ifdef::env-github[]
+:toc:
+
+endif::[]
+
+Water in the morning.
+
+ifeval::["{revnumber}" != "2.0.0"]
+include::the-page-shows-another-version.adoc[]
+endif::[]

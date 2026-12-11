@@ -1,0 +1,5 @@
+# A document that is not UTF-8 fails at that document, and no document is
+# written.
+[repo]
+audience = "public"
+pipeline = { version = ["asciidoc"], check = ["asciidoc"] }
