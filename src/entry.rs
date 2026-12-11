@@ -605,7 +605,7 @@ pub fn unwritten(plan: &Plan, units: &[Unit], register: &Register) -> Unwritten 
             .pipeline
             .version
             .iter()
-            .filter(|name| name.as_str() != writer::CARGO)
+            .filter(|name| !writer::WRITTEN.contains(&name.as_str()))
         {
             found.others.push(format!(
                 "The version writer '{name}' is not written yet, so the version of the {label} is \

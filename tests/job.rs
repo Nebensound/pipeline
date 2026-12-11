@@ -26,6 +26,7 @@ use nebensound_repo::names::{BuildName, ProgramName};
 use nebensound_repo::output::Output;
 use nebensound_repo::path::RelativePath;
 use nebensound_repo::plan::{self, Versioned};
+use nebensound_repo::register::{BUILTIN_DEFAULTS, BUILTIN_REGISTER};
 use nebensound_repo::run;
 use nebensound_repo::setup::{Environment, find};
 use nebensound_repo::version::TagVersion;
@@ -527,11 +528,26 @@ pipeline = "none"
 
 [component.fw]
 path     = "fw"
-pipeline = { check = ["cpp"], version = ["cargo", "asciidoc"], build = "platformio", publish = ["release-assets", "ghcr"] }
+pipeline = { check = ["cpp"], version = ["cargo", "asciidoc", "manual"], build = "platformio", publish = ["release-assets", "ghcr"] }
 "#;
-    let analysis = support::analysis(source, &[".nebensound/repo.toml", "fw/main.c"]);
-    let plan = plan::plan(&analysis, &support::central());
-    let found = entry::unwritten(&plan, &analysis.units, &Register::builtin().unwrap());
+    // Every version writer of the register is written, so a register with
+    // one more names one that is not.
+    let central = nebensound_repo::repository::central_from(
+        &format!("{BUILTIN_REGISTER}\n[version.manual]\ncopy = \"the version in a manual\"\n"),
+        BUILTIN_DEFAULTS,
+    )
+    .unwrap();
+    let analysis = nebensound_repo::analyse(
+        &nebensound_repo::Declaration::parse(source).unwrap(),
+        &central,
+        &nebensound_repo::Tree::new(
+            [".nebensound/repo.toml", "fw/main.c"]
+                .into_iter()
+                .map(|file| RelativePath::new(file).unwrap()),
+        ),
+    );
+    let plan = plan::plan(&analysis, &central);
+    let found = entry::unwritten(&plan, &analysis.units, central.register());
     assert_eq!(
         found.checks,
         ["The check 'cpp' is not written yet, so the component fw is not checked for it."]
@@ -540,7 +556,7 @@ pipeline = { check = ["cpp"], version = ["cargo", "asciidoc"], build = "platform
         found.others,
         [
             "The build 'platformio' is not written yet, so the component fw is not built.",
-            "The version writer 'asciidoc' is not written yet, so the version of the component \
+            "The version writer 'manual' is not written yet, so the version of the component \
              fw is not written.",
             "The publish target 'ghcr' is not written yet, so the component fw is not published \
              there.",
@@ -548,7 +564,7 @@ pipeline = { check = ["cpp"], version = ["cargo", "asciidoc"], build = "platform
     );
     assert!(!found.is_empty());
     assert_eq!(found.iter().count(), 4);
-    let checks: Vec<String> = entry::reading_checks(&plan, &Register::builtin().unwrap())
+    let checks: Vec<String> = entry::reading_checks(&plan, central.register())
         .iter()
         .map(ToString::to_string)
         .collect();
@@ -1061,6 +1077,86 @@ fn a_build_entry_whose_versions_cannot_be_written_builds_nothing() {
     assert!(!text.contains("::group::Install the toolchain"), "{text}");
 }
 
+/// A repository whose root selects the writer, the check and the build
+/// `asciidoctor` and holds these documents, in one commit.
+fn asciidoc_site(files: &[(&str, &[u8])]) -> Git {
+    let git = Git::new();
+    git.write(&[(
+        ".nebensound/repo.toml",
+        "[repo]\naudience = \"public\"\npipeline = { version = [\"asciidoc\"], check = \
+         [\"asciidoc\"], build = \"asciidoctor\" }\n",
+    )]);
+    for (file, bytes) in files {
+        fs::write(git.path().join(file), bytes).unwrap();
+    }
+    git.run(&["add", "--all"]);
+    git.commit("feat: start");
+    git
+}
+
+/// The entry of the build `asciidoctor` of the repository.
+fn asciidoctor_entry() -> Value {
+    json!({"entry": "build", "build": "asciidoctor", "unit": ".", "job": "Build repository",
+           "runs-on": "ubuntu-latest", "fetch-depth": 0})
+}
+
+#[test]
+fn a_build_entry_writes_the_version_into_the_asciidoc_documents_and_then_builds() {
+    let git = asciidoc_site(&[("index.adoc", b"= Index\nv9.9.9\n\nBody.\n")]);
+    let root = fs::canonicalize(git.path()).unwrap();
+    let computer = Computer::new();
+    computer.pin("asciidoctor", "{}\n");
+    let pull_request = [
+        ("NEBENSOUND_PULL_REQUEST", "4"),
+        ("NEBENSOUND_TITLE", "fix: change the site"),
+    ];
+    let (text, code) = computer.job(&root, &asciidoctor_entry(), &pull_request);
+    // Node.js here is no Asciidoctor, so the build fails after the version
+    // is written.
+    assert_eq!(code, 1, "{text}");
+    let document = fs::read_to_string(root.join("index.adoc")).unwrap();
+    assert!(
+        document.starts_with("= Index\nv9.9.9\n:revnumber: 0.0.1-pr.4\n"),
+        "{document}\n{text}"
+    );
+    let written = text
+        .find("::group::Write the versions into the AsciiDoc documents")
+        .unwrap();
+    let built = text
+        .find("::group::Find the documents of the unit")
+        .unwrap();
+    assert!(written < built, "{text}");
+}
+
+#[test]
+fn a_build_entry_whose_documents_get_no_version_builds_nothing() {
+    let computer = Computer::new();
+    computer.pin("asciidoctor", "{}\n");
+    // A document that is not UTF-8 fails at that document.
+    let git = asciidoc_site(&[("index.adoc", b"= Caf\xe9\n")]);
+    let root = fs::canonicalize(git.path()).unwrap();
+    let (text, code) = computer.job(&root, &asciidoctor_entry(), &[]);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error file=index.adoc::not valid AsciiDoc: it is not UTF-8"),
+        "{text}"
+    );
+    assert!(!text.contains("::group::Find the documents"), "{text}");
+    // A unit without a document with a title fails by its name.
+    let git = asciidoc_site(&[("index.adoc", b"A part.\n")]);
+    let root = fs::canonicalize(git.path()).unwrap();
+    let (text, code) = computer.job(&root, &asciidoctor_entry(), &[]);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(
+            "::error::the repository selects the version writer asciidoc, and holds no \
+             AsciiDoc document with a document title"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("::group::Find the documents"), "{text}");
+}
+
 #[test]
 fn a_build_entry_sets_up_its_programs_before_it_builds() {
     let git = Git::new();
@@ -1136,11 +1232,15 @@ fn every_build_and_version_writer_the_tool_carries_out_brings_its_cases() {
         builds,
         ["asciidoctor", "cargo-package", "cargo-release", "docker"]
     );
-    let owners = builds.iter().map(|name| ("build", *name)).chain([
-        ("version", nebensound_repo::writer::CARGO),
-        ("target", nebensound_repo::release::crates_io::TARGET),
-        ("target", nebensound_repo::release::pages::TARGET),
-    ]);
+    let writers = nebensound_repo::writer::WRITTEN.map(|name| ("version", name));
+    let owners = builds
+        .iter()
+        .map(|name| ("build", *name))
+        .chain(writers)
+        .chain([
+            ("target", nebensound_repo::release::crates_io::TARGET),
+            ("target", nebensound_repo::release::pages::TARGET),
+        ]);
     for (category, name) in owners {
         for kind in ["pass", "fail"] {
             let folder = here().join("cases").join(category).join(name).join(kind);

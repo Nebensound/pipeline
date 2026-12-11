@@ -89,6 +89,7 @@ use crate::packages::Excluded;
 use crate::path::RelativePath;
 use crate::programs::Installer;
 use crate::report::shown;
+pub use crate::repository::left_out;
 use crate::repository::{Repository, open_plain, plain_file, read_plain};
 use crate::setup::Environment;
 use crate::setup::find;
@@ -335,14 +336,6 @@ fn plain_files<'f>(
     kept
 }
 
-/// The line in the log for a file of the repository [`plain_file`] refuses
-/// and that is left out of what is read: of the files of a reading check, or
-/// of those the key of a Cargo cache is made from.
-#[must_use]
-pub fn left_out(file: &str, refused: &crate::repository::NotRead) -> String {
-    format!("{} is left out: {refused}", shown(file))
-}
-
 /// The finding on a file a check reads by name, such as a linter's
 /// configuration, that [`plain_file`] refuses.
 fn by_name(refused: &crate::repository::NotRead) -> String {
@@ -559,7 +552,7 @@ pub(crate) fn utf8<'b>(bytes: &'b [u8], format: &str) -> Result<&'b str, Finding
         Ok(text) => Ok(text.strip_prefix(BOM).unwrap_or(text)),
         Err(error) => Err(Finding {
             position: None,
-            message: format!("not valid {format}: it is not UTF-8 ({error})"),
+            message: crate::repository::not_utf8(format, &error),
         }),
     }
 }

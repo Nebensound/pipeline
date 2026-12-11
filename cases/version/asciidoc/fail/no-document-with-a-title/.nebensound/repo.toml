@@ -1,0 +1,5 @@
+# A unit that selects the writer and holds no document with a title fails by
+# its name: there is nothing to write the version to.
+[repo]
+audience = "public"
+pipeline = { version = ["asciidoc"], check = ["asciidoc"] }

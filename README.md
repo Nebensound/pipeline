@@ -1265,7 +1265,7 @@ ShellCheck, whose `.shellcheckrc` is not read, nor shfmt, which reads the
 handed every file by name; nor typstyle, which reads `.gitignore` and
 `.ignore` only when it walks a folder itself, nor Typst.
 
-## The builds and the version writer
+## The builds and the version writers
 
 A build and a version writer are entries of the register, code of the tool and
 their test cases, as a check is; neither has a step of its own. The preparing
@@ -1274,8 +1274,8 @@ run, and for a build with targets one per target. Every such job is the same
 call of the tool with its entry, `nebensound-repo job <entry>`, which works out
 the unit's version of the run from the history of its checkout, on a pull
 request for its squash merge, as Declare does, sets up the programs the
-register names for the build, writes the version with the version writer
-`cargo` where the unit selects it, and builds (see
+register names for the build, writes the version with each version writer the
+unit selects, and builds (see
 [the tool](docs/tool.md#the-entries-of-the-checks)). The call names what it
 built as the outputs `artifact` and `path` of its step, and one generic step
 after it uploads that file with `actions/upload-artifact` under that name: a
@@ -1343,8 +1343,51 @@ Only `Cargo.toml` and `Cargo.lock` files change. The Rust check writes the
 versions the same way for its package test, starting from the units of its
 workspace (`--workspace`). The job of every unit that builds in the run and
 selects the writer writes them before it builds. A version writer the tool does
-not carry out (today `asciidoc`) fails by name in `nebensound / Check files`,
-and with it `nebensound / Check`, and no build starts.
+not carry out fails by name in `nebensound / Check files`, and with it
+`nebensound / Check`, and no build starts.
+
+### The version writer `asciidoc`
+
+AsciiDoc keeps the version of a document in the attribute `revnumber`, which
+Asciidoctor shows in the header of a page. As with
+[`cargo`](#the-version-writer-cargo), no document in the tree has to carry one:
+the version is written into the checkout of the run, immediately before
+something builds with it, and never committed, as
+`nebensound-repo write-versions` writes it. Every unit of the plan with the
+writer `asciidoc` that the commit at hand touches gets the version of the
+commit, on a pull request with `-pr.<number>` behind it. Any other unit gets
+nothing.
+
+- The documents of a unit are the files below its path that the check
+  [`asciidoc`](#asciidoc) checks, as the build [`asciidoctor`](#asciidoctor)
+  takes them: a file an `[[exclude]]` takes out of the check is no document,
+  and a symbolic link is left out with a line in the log. A document below
+  two units that get a version gets the version of the innermost of them.
+- Every document whose header has a document title, `= Title` or `# Title`,
+  gets the version. A document without one gets nothing, and the log names it:
+  it is a part other documents include, or a document with no place where a
+  version is shown. Whether another document includes it is not looked at,
+  since only Asciidoctor knows that, and the writer starts no program. A title
+  of two lines, its text underlined, is not recognised, nor one below a line
+  of block metadata such as `[[top]]`: such a document counts as one without
+  a title.
+- The header is read by the rules of Asciidoctor: blank lines, comments and
+  attribute entries before the title, the title, an author line and a revision
+  line, attribute entries and comments, up to the first blank line outside a
+  comment block. A header with an attribute entry of `revnumber` gets the
+  version as the value of its last such entry, `:revnumber!:` and
+  `:!revnumber:` included. A header without one gets `:revnumber: <version>`
+  as a new last line.
+
+Either way the entry is the last word of the header on the version, so it
+holds over a revision line that states another number; the revision line, its
+date and its remark stay as they are. Nothing else in the file changes, the
+line endings stay the ones the file has, and a second call changes nothing. A
+document that cannot be read, or that is not UTF-8, fails with a finding at
+that document, and a unit that holds no document with a title fails by its
+name, since there is nothing to write the version to; then no document is
+written. The job of every unit that builds in the run and selects the writer
+writes the versions before it builds.
 
 ### `asciidoctor`
 
@@ -1359,7 +1402,9 @@ the site, as outputs of its step, as `nebensound-repo build asciidoctor <unit>`
 does (see
 [the tool](docs/tool.md#running-a-build)). The tool refuses a unit the plan
 starts no `asciidoctor` build for. The preset `asciidoc-site` selects it, and
-the version writer `asciidoc` beside it, which the tool does not carry out yet.
+the version writer [`asciidoc`](#the-version-writer-asciidoc) beside it, which
+writes the version of the run into the header of each document before the
+build, so that its page shows it.
 
 - The documents are the files below the unit's path that the check
   [`asciidoc`](#asciidoc) checks, the ones `nebensound-repo files asciidoc`

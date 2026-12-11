@@ -1,0 +1,7 @@
+= Garden Notes
+
+Notes on what grows where.
+
+ifeval::["{revnumber}" != "2.0.0"]
+include::the-page-shows-another-version.adoc[]
+endif::[]

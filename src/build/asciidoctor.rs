@@ -64,7 +64,7 @@ use std::process::{Command, Stdio};
 use super::Context;
 use super::cargo_package::{encoded, sha256};
 use crate::path::RelativePath;
-use crate::repository::read_plain;
+use crate::repository::{Unread, left_out, read_text};
 use crate::run::asciidoc;
 use crate::run::html::page::Load;
 use crate::setup::find;
@@ -297,19 +297,11 @@ fn documents(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> O
     let mut readable = true;
     for file in (context.covered)(crate::run::Check::Asciidoc.name()) {
         let path = file.to_string();
-        match read_plain(context.root, &path) {
-            Ok(bytes) => match crate::run::utf8(&bytes, "AsciiDoc") {
-                Ok(_) => files.push(path),
-                Err(finding) => {
-                    log.error_on(&path, &finding.message);
-                    readable = false;
-                }
-            },
-            Err(refused) if refused.refused() => {
-                log.line(&crate::run::left_out(&path, &refused));
-            }
-            Err(error) => {
-                log.error_on(&path, &format!("cannot be read: {error}"));
+        match read_text(context.root, &path, "AsciiDoc") {
+            Ok(_) => files.push(path),
+            Err(Unread::LeftOut(refused)) => log.line(&left_out(&path, &refused)),
+            Err(Unread::Failed(message)) => {
+                log.error_on(&path, &message);
                 readable = false;
             }
         }
