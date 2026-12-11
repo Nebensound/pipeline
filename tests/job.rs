@@ -1150,7 +1150,7 @@ fn a_build_entry_whose_documents_get_no_version_builds_nothing() {
     assert!(
         text.contains(
             "::error::the repository selects the version writer asciidoc, and holds no \
-             AsciiDoc document with a document title"
+             AsciiDoc document of its own in which the writer reads a title"
         ),
         "{text}"
     );

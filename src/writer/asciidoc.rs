@@ -13,56 +13,70 @@
 //!
 //! The documents of a unit are the files below its path that the check
 //! `asciidoc` checks, as the build `asciidoctor` takes them: a file an
-//! `[[exclude]]` takes out of the check is no document. Each is read as that
-//! check reads it ([`read_text`]): a symbolic link, or a file behind one, is
-//! left out with a line in the log. A document below two units that get a
-//! version gets the version of the innermost of them. Every document whose
-//! header has a document title gets the version; one without gets nothing, and
-//! the log names it: it is a part other documents include, or a document with
-//! no place where a version is shown. Whether another document includes it is
-//! not looked at: only Asciidoctor knows that, and the writer starts no
-//! program.
+//! `[[exclude]]` takes out of the check is no document. A document below two
+//! units that get a version belongs to the innermost of them alone: it gets
+//! that unit's version and counts for no other, which is decided before it is
+//! read, so it is read and reported once. Each is read as the check reads it
+//! ([`read_text`]): a symbolic link, or a file behind one, is left out with a
+//! line in the log. Every document in which the writer reads a title gets the
+//! version; one without gets nothing, and the log names it: it is a part other
+//! documents include, or a document with no place where a version is shown.
+//! Whether another document includes it is not looked at: only Asciidoctor
+//! knows that, and the writer starts no program.
 //!
 //! The header is read by the rules of Asciidoctor ([`written`]):
 //!
 //! - before the title, blank lines, comment lines (`//`), comment blocks
 //!   (`////`, which may hold blank lines) and attribute entries;
-//! - the title, one line: `= Title` or `# Title`. A title of two lines, the
-//!   text underlined, is not recognised, and the document then counts as one
-//!   without a title. So does one with a line of block metadata above the
-//!   title (`[...]`, `.Title`), which can make the line no title at all;
-//! - attribute entries and comments, then an author line, attribute entries
-//!   and comments, a revision line, and attribute entries and comments again,
-//!   up to the first blank line outside a comment block, or the first line
-//!   that is none of these, which starts the body.
+//! - the title: the first line after those, `= Title` or `# Title`. A title
+//!   of two lines, the text underlined, is not read as one, nor is one below
+//!   a line of block metadata (`[...]`, `.Title`) or a preprocessor
+//!   directive; the document then counts as one without a title;
+//! - attribute entries, comments and preprocessor directives, then an author
+//!   line, the same again, a revision line, and the same again, up to the
+//!   first blank line outside a comment block, or the first line that is none
+//!   of these, which starts the body.
 //!
 //! An attribute entry is `:name:` or `:name: value`, its value continued on
 //! the next line where a line ends in ` \` or ` +`; `:name!:` and `:!name:`
 //! unset the attribute, and count as entries of it as well. A name is
-//! compared the way Asciidoctor stores it: without the characters that are no
-//! letter, digit, `_` or `-`, in small letters. A preprocessor directive
-//! (`ifdef::`, `ifndef::`, `ifeval::`, `endif::`, `include::`) is passed over
-//! wherever it stands, and the lines between a condition and its end are read
-//! as if it held; what an include brings in is not read.
+//! compared the way Asciidoctor stores it: lowercased, without the characters
+//! that are no letter, digit, `_` or `-`. The lines between a condition
+//! (`ifdef::name[]`, `ifndef::name[]`, `ifeval::[expression]`) and its
+//! `endif::` are not the writer's: an entry there is not counted, and no line
+//! is added there; a condition on one line (`ifdef::name[text]`) is such a
+//! line itself. An `include::` is passed over, and what it brings in is not
+//! read.
 //!
 //! In that header:
 //!
-//! - the last attribute entry of `revnumber`, set or unset, becomes
-//!   `:revnumber: <version>`, its continued lines with it;
-//! - a header without one gets `:revnumber: <version>` as a new last line. A
-//!   last entry whose value is still continued at the end of the header would
-//!   take that line into its value, so the new line goes above it.
+//! - the last attribute entry of `revnumber` outside every condition, set or
+//!   unset, becomes `:revnumber: <version>`, its continued lines with it;
+//! - a header without one gets `:revnumber: <version>` as a new line at its
+//!   end. Where the header ends inside a condition, the line goes above the
+//!   outermost condition open there. Where it ends after an entry whose value
+//!   is still continued, which would take the line into its value, it goes
+//!   above that entry.
 //!
-//! Either way the entry is the last word of the header on the version, so it
-//! holds over a revision line that states another number: Asciidoctor takes
-//! the number of a revision line only for an attribute not set before it,
-//! and an entry after it sets the attribute again. The revision line itself,
-//! its date and its remark stay as they are. Nothing else in the file
-//! changes. A line ends at a line feed, a carriage return before it belonging
-//! to the ending, and the new line ends the way the line above it ends; in a
-//! file without a final line break, the way the first line of the file that
-//! has one ends, else with a line feed, and the file keeps ending without
-//! one.
+//! The entry holds over a revision line that states another number:
+//! Asciidoctor takes the number of a revision line only for an attribute not
+//! set before it, and an entry after it sets the attribute again. The
+//! revision line itself, its date and its remark stay as they are. Nothing
+//! else in the file changes. A line ends at a line feed, a carriage return
+//! before it belonging to the ending, and the new line ends the way the line
+//! above it ends; in a file without a final line break, the way the first
+//! line of the file that has one ends, else with a line feed, and the file
+//! keeps ending without one.
+//!
+//! Where a header ends and which entry holds is Asciidoctor's to say, and the
+//! text cannot settle it everywhere. An entry of `revnumber` inside a
+//! condition, or after a condition that holds a blank line, an `include::` in
+//! the header that sets the attribute, an entry whose continued value is
+//! still open where the header ends, and a title the writer does not read as
+//! one can each leave a page with another version or none. The build
+//! `asciidoctor` does not fail on a page that does not carry the version of
+//! the run yet; that comes with issue #362, so that none of them passes in
+//! silence.
 //!
 //! A document that already holds what it should is not written, so a second
 //! call changes nothing. Every document is read before the first one is
@@ -89,9 +103,6 @@ const REVNUMBER: &str = "revnumber";
 /// The two endings of a line that continue the value of an attribute entry
 /// on the next line.
 const CONTINUATIONS: [&str; 2] = [" \\", " +"];
-
-/// The preprocessor directives, each up to its target.
-const DIRECTIVES: [&str; 5] = ["ifdef::", "ifndef::", "ifeval::", "endif::", "include::"];
 
 /// One reason the versions are not written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,8 +142,8 @@ fn listed(found: &[Finding]) -> String {
 /// # Errors
 ///
 /// Returns [`WriteError`] with every document that cannot be read or is not
-/// UTF-8 and every unit that gets a version and holds no document with a
-/// title, once all of them are read, and then nothing is written; or with
+/// UTF-8 and every unit that gets a version and holds no document of its own
+/// in which the writer reads a title, once all of them are read, and then nothing is written; or with
 /// the document that cannot be written back.
 pub fn write(
     repository: &Repository,
@@ -164,6 +175,19 @@ pub fn write(
         let mut readable = true;
         for document in files::covered(analysis, CHECK, &order.path) {
             let path = document.to_string();
+            if let Some(inner) = selecting.iter().find(|other| {
+                other.version.is_some()
+                    && other.path != order.path
+                    && order.path.contains(&other.path)
+                    && other.path.contains(document)
+            }) {
+                said.push(format!(
+                    "{} belongs to {}, which lies inside and gets a version of its own.",
+                    shown(&path),
+                    inner.unit
+                ));
+                continue;
+            }
             let text = match read_text(repository.root(), &path, "AsciiDoc") {
                 Ok(text) => text,
                 Err(Unread::LeftOut(refused)) => {
@@ -181,27 +205,14 @@ pub fn write(
             };
             let Some(text_with) = written(&text, version) else {
                 said.push(format!(
-                    "{} has no document title, so it gets no version: it is a part other \
-                     documents include, or a document with no place where a version is shown.",
+                    "{} has no title the writer reads, so it gets no version: it is a part \
+                     other documents include, or a document with no place where a version is \
+                     shown.",
                     shown(&path)
                 ));
                 continue;
             };
             titled = true;
-            if let Some(inner) = selecting.iter().find(|other| {
-                other.version.is_some()
-                    && other.path != order.path
-                    && order.path.contains(&other.path)
-                    && other.path.contains(document)
-            }) {
-                said.push(format!(
-                    "{} lies in {} as well, which gets a version of its own, and a document \
-                     gets the version of the innermost unit it lies in.",
-                    shown(&path),
-                    inner.unit
-                ));
-                continue;
-            }
             if text_with != text {
                 changed.push((path, text_with));
             }
@@ -210,8 +221,10 @@ pub fn write(
             found.push(Finding {
                 document: None,
                 message: format!(
-                    "{} selects the version writer asciidoc, and holds no AsciiDoc document with \
-                     a document title: there is no document to give the version to",
+                    "{} selects the version writer asciidoc, and holds no AsciiDoc document of \
+                     its own in which the writer reads a title, `= Title` or `# Title` as the \
+                     first line after blank lines, comments and attribute entries: there is no \
+                     document to give the version to",
                     order.unit
                 ),
             });
@@ -247,6 +260,8 @@ pub fn written(text: &str, version: &str) -> Option<String> {
         last: None,
         open: None,
         unclosed: false,
+        header: false,
+        conditions: Vec::new(),
     };
     let first = loop {
         let line = reader.peek()?;
@@ -261,6 +276,7 @@ pub fn written(text: &str, version: &str) -> Option<String> {
     }
     reader.at += 1;
     reader.open = None;
+    reader.header = true;
     reader.metadata_lines();
     // The author line, and after it the revision line: each the next line
     // that is not blank, the revision line only where Asciidoctor reads one.
@@ -280,7 +296,10 @@ pub fn written(text: &str, version: &str) -> Option<String> {
         Some(Entry { start, end, .. }) => format!("{}{entry}{}", &text[..start], &text[end..]),
         None => {
             let at = reader
-                .open
+                .conditions
+                .first()
+                .copied()
+                .or(reader.open)
                 .or_else(|| lines.get(reader.at).map(|line| line.start))
                 .unwrap_or(text.len());
             let (before, after) = text.split_at(at);
@@ -357,6 +376,12 @@ struct Reader<'l, 't> {
     /// Whether the line to read next opens a comment block that is never
     /// closed, which takes the rest of the document.
     unclosed: bool,
+    /// Whether the title is read: only after it does a preprocessor
+    /// directive belong to the header.
+    header: bool,
+    /// Where each condition open at the line to read next starts, the
+    /// outermost first.
+    conditions: Vec<usize>,
 }
 
 impl<'t> Reader<'_, 't> {
@@ -380,8 +405,8 @@ impl<'t> Reader<'_, 't> {
 
     /// Reads one line that may stand anywhere in the header, with what
     /// belongs to it: a comment line, a comment block up to the line that
-    /// closes it, a preprocessor directive, or an attribute entry with the
-    /// lines its value is continued on. Whether it read one: a comment block
+    /// closes it, after the title a preprocessor directive, or an attribute
+    /// entry with the lines its value is continued on. Whether it read one: a comment block
     /// that is never closed takes the rest of the document, and is not read.
     fn metadata(&mut self) -> bool {
         let Some(line) = self.peek() else {
@@ -396,12 +421,16 @@ impl<'t> Reader<'_, 't> {
                 return false;
             };
             self.at += close + 2;
-        } else if (line.starts_with("//") && !line.starts_with("///"))
-            || (DIRECTIVES
-                .iter()
-                .any(|directive| line.starts_with(directive))
-                && line.ends_with(']'))
-        {
+        } else if line.starts_with("//") && !line.starts_with("///") {
+            self.at += 1;
+        } else if let Some(directive) = directive(line).filter(|_| self.header) {
+            match directive {
+                Directive::Open => self.conditions.push(self.lines[self.at].start),
+                Directive::Close => {
+                    self.conditions.pop();
+                }
+                Directive::Pass => {}
+            }
             self.at += 1;
         } else if let Some((name, value)) = entry(line) {
             self.entry(name, value);
@@ -435,7 +464,7 @@ impl<'t> Reader<'_, 't> {
             }
         }
         let start = self.lines[first].start;
-        if attribute(name) == REVNUMBER {
+        if attribute(name) == REVNUMBER && self.conditions.is_empty() {
             let unset = name.starts_with('!') || name.ends_with('!');
             self.last = Some(Entry {
                 start,
@@ -467,14 +496,42 @@ fn entry(line: &str) -> Option<(&str, Option<&str>)> {
     Some((name, Some(value.trim_start_matches([' ', '\t']))))
 }
 
-/// The attribute an entry's name stands for: without the characters that are
-/// no letter, digit, `_` or `-`, among them a `!` that unsets it, in small
-/// letters.
+/// The attribute an entry's name stands for: lowercased, without the
+/// characters that are no letter, digit, `_` or `-`, among them a `!` that
+/// unsets it.
 fn attribute(name: &str) -> String {
     name.chars()
         .filter(|character| character.is_alphanumeric() || matches!(character, '_' | '-'))
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// What a preprocessor directive does to the conditions open around it.
+enum Directive {
+    /// It opens a condition: `ifdef::name[]`, `ifndef::name[]` or
+    /// `ifeval::[expression]`.
+    Open,
+    /// It closes the innermost one: `endif::name[]`.
+    Close,
+    /// It opens none: an `include::` or a condition on one line,
+    /// `ifdef::name[text]`, which is itself a line of the condition.
+    Pass,
+}
+
+/// The preprocessor directive a line is, if it is one.
+fn directive(line: &str) -> Option<Directive> {
+    let starts = |names: &[&str]| names.iter().any(|name| line.starts_with(name));
+    if !line.ends_with(']') {
+        None
+    } else if starts(&["endif::"]) {
+        Some(Directive::Close)
+    } else if starts(&["ifeval::"]) || (starts(&["ifdef::", "ifndef::"]) && line.ends_with("[]")) {
+        Some(Directive::Open)
+    } else if starts(&["ifdef::", "ifndef::", "include::"]) {
+        Some(Directive::Pass)
+    } else {
+        None
+    }
 }
 
 /// Whether a line is the title of a document: `=` or `#`, then a space or a

@@ -383,10 +383,12 @@ second call changes nothing.
 The writer `asciidoc` writes the version of every unit with it that the commit
 at hand touches into the header of each of its AsciiDoc documents that has a
 title, as `:revnumber: <version>`: the last attribute entry of `revnumber` in
-the header becomes that line, or it is added as the last line of the header
-(see [the README](../README.md#the-version-writer-asciidoc)). `--workspace`
-does not narrow it. A document that cannot be read or is not UTF-8, and a unit
-that gets a version and holds no document with a title, each end the call with
+the header outside every condition becomes that line, or it is added at the end
+of the header, above a condition the header ends in (see
+[the README](../README.md#the-version-writer-asciidoc), which also names what
+the text cannot settle). `--workspace` does not narrow it. A document that
+cannot be read or is not UTF-8, and a unit that gets a version and holds no
+document of its own in which the writer reads a title, each end the call with
 exit code `1` and a line that names it, and then no document is written.
 
 ```text

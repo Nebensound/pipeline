@@ -1,0 +1,1 @@
+the repository selects the version writer asciidoc, and holds no AsciiDoc document of its own in which the writer reads a title, `= Title` or `# Title` as the first line after blank lines, comments and attribute entries: there is no document to give the version to

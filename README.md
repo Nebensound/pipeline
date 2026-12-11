@@ -1362,32 +1362,44 @@ nothing.
   [`asciidoc`](#asciidoc) checks, as the build [`asciidoctor`](#asciidoctor)
   takes them: a file an `[[exclude]]` takes out of the check is no document,
   and a symbolic link is left out with a line in the log. A document below
-  two units that get a version gets the version of the innermost of them.
-- Every document whose header has a document title, `= Title` or `# Title`,
-  gets the version. A document without one gets nothing, and the log names it:
-  it is a part other documents include, or a document with no place where a
-  version is shown. Whether another document includes it is not looked at,
-  since only Asciidoctor knows that, and the writer starts no program. A title
-  of two lines, its text underlined, is not recognised, nor one below a line
-  of block metadata such as `[[top]]`: such a document counts as one without
-  a title.
-- The header is read by the rules of Asciidoctor: blank lines, comments and
-  attribute entries before the title, the title, an author line and a revision
-  line, attribute entries and comments, up to the first blank line outside a
-  comment block. A header with an attribute entry of `revnumber` gets the
-  version as the value of its last such entry, `:revnumber!:` and
+  two units that get a version belongs to the innermost of them alone: it gets
+  that unit's version and counts for no other.
+- Every document in which the writer reads a title gets the version: the first
+  line after blank lines, comments and attribute entries is the title,
+  `= Title` or `# Title`. A title of two lines, its text underlined, is not
+  read as one, nor is one below a line of block metadata such as `[[top]]`. A
+  document without a title gets nothing, and the log names it: it is a part
+  other documents include, or a document with no place where a version is
+  shown. Whether another document includes it is not looked at, since only
+  Asciidoctor knows that, and the writer starts no program.
+- The header is read by the rules of Asciidoctor: the title, an author line
+  and a revision line, attribute entries, comments and preprocessor
+  directives, up to the first blank line outside a comment block. The lines
+  between a condition (`ifdef::`, `ifndef::`, `ifeval::`) and its end are not
+  the writer's: an entry there is not counted, and no line is added there. A
+  header with an attribute entry of `revnumber` outside every condition gets
+  the version as the value of its last such entry, `:revnumber!:` and
   `:!revnumber:` included. A header without one gets `:revnumber: <version>`
-  as a new last line.
+  as a new line at its end; where the header ends inside a condition, above
+  that condition.
 
-Either way the entry is the last word of the header on the version, so it
-holds over a revision line that states another number; the revision line, its
-date and its remark stay as they are. Nothing else in the file changes, the
-line endings stay the ones the file has, and a second call changes nothing. A
-document that cannot be read, or that is not UTF-8, fails with a finding at
-that document, and a unit that holds no document with a title fails by its
-name, since there is nothing to write the version to; then no document is
-written. The job of every unit that builds in the run and selects the writer
-writes the versions before it builds.
+The entry holds over a revision line that states another number; the revision
+line, its date and its remark stay as they are. Nothing else in the file
+changes, the line endings stay the ones the file has, and a second call changes
+nothing. A document that cannot be read, or that is not UTF-8, fails with a
+finding at that document, and a unit that holds no document of its own in
+which the writer reads a title fails by its name, since there is nothing to
+write the version to; then no document is written. The job of every unit that
+builds in the run and selects the writer writes the versions before it builds.
+
+Where a header ends and which entry holds is Asciidoctor's to say, and the text
+cannot settle it everywhere: an entry of `revnumber` inside a condition or
+after a condition that holds a blank line, an `include::` in the header, an
+entry whose continued value is still open where the header ends, and a title
+the writer does not read as one can each leave a page with another version or
+none. The build `asciidoctor` does not fail on such a page yet; that comes
+with [#362](https://github.com/Nebensound/pipeline/issues/362), so that none of
+them passes in silence.
 
 ### `asciidoctor`
 

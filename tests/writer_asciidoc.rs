@@ -200,10 +200,65 @@ fn a_preprocessor_directive_is_passed_over() {
 }
 
 #[test]
+fn an_entry_inside_a_condition_is_not_the_writers() {
+    // Whichever way the condition falls, the line after it holds.
+    assert_eq!(
+        with_version(
+            "= Title\nJane Doe\nv9.9.9\nifdef::env-github[]\n:revnumber: 0.1\nendif::[]\n"
+        ),
+        "= Title\nJane Doe\nv9.9.9\nifdef::env-github[]\n:revnumber: 0.1\nendif::[]\n\
+         :revnumber: 1.2.3\n"
+    );
+    assert_eq!(
+        with_version("= Title\nifeval::[{x} > 1]\n:revnumber: 0.1\nendif::[]\n\nBody.\n"),
+        "= Title\nifeval::[{x} > 1]\n:revnumber: 0.1\nendif::[]\n:revnumber: 1.2.3\n\nBody.\n"
+    );
+    // A condition on one line is a line of the condition itself.
+    assert_eq!(
+        with_version("= Title\nifdef::env-github[:revnumber: 0.1]\n"),
+        "= Title\nifdef::env-github[:revnumber: 0.1]\n:revnumber: 1.2.3\n"
+    );
+    // An `endif` with no condition open closes nothing.
+    assert_eq!(
+        with_version("= Title\nendif::[]\n"),
+        "= Title\nendif::[]\n:revnumber: 1.2.3\n"
+    );
+}
+
+#[test]
+fn a_header_that_ends_inside_a_condition_gets_the_line_above_it() {
+    assert_eq!(
+        with_version("= Title\nv9.9.9\nifdef::env-github[]\n:toc:\n\nendif::[]\n"),
+        "= Title\nv9.9.9\n:revnumber: 1.2.3\nifdef::env-github[]\n:toc:\n\nendif::[]\n"
+    );
+    // Above the outermost condition open there.
+    assert_eq!(
+        with_version("= Title\n:toc:\nifdef::a[]\nifndef::b[]\n:icons:\n\nendif::[]\nendif::[]\n"),
+        "= Title\n:toc:\n:revnumber: 1.2.3\nifdef::a[]\nifndef::b[]\n:icons:\n\nendif::[]\n\
+         endif::[]\n"
+    );
+}
+
+#[test]
+fn an_entry_after_a_condition_that_holds_a_blank_line_is_not_seen() {
+    // A limit the text cannot settle: the writer's header ends at the blank
+    // line, so it replaces the entry before the condition, and where the
+    // condition does not hold, Asciidoctor reads on and the later entry
+    // holds.
+    assert_eq!(
+        with_version(
+            "= Title\n:revnumber: 0.1\nifdef::env-github[]\n:toc:\n\nendif::[]\n:revnumber: 0.2\n"
+        ),
+        "= Title\n:revnumber: 1.2.3\nifdef::env-github[]\n:toc:\n\nendif::[]\n:revnumber: 0.2\n"
+    );
+}
+
+#[test]
 fn a_line_that_only_looks_like_an_entry_is_none() {
     // No space after the name, a name that starts with no letter, digit or
-    // `_`, and three slashes: each is the author line.
-    for line in [":revnumber:1.0", ":-x: y", "///", ":no-end"] {
+    // `_`, three slashes, and a line in brackets that is no directive: each
+    // is the author line.
+    for line in [":revnumber:1.0", ":-x: y", "///", ":no-end", "[[top]]"] {
         assert_eq!(
             with_version(&format!("= Title\n{line}\n")),
             format!("= Title\n{line}\n:revnumber: 1.2.3\n"),
@@ -270,6 +325,8 @@ fn a_document_without_a_title_gets_nothing() {
         ".A block title\n= Title\n",
         "////\nNever closed.\n= Title\n",
         ":toc:\n",
+        "ifdef::env-github[]\n= Title\nendif::[]\n",
+        "include::attributes.adoc[]\n= Title\n",
     ] {
         assert_eq!(written(text, VERSION), None, "{text:?}");
     }
@@ -317,8 +374,8 @@ fn every_document_with_a_title_gets_the_version_of_the_commit() {
     );
     assert!(
         text.contains(
-            "guide/part.adoc has no document title, so it gets no version: it is a part other \
-             documents include, or a document with no place where a version is shown."
+            "guide/part.adoc has no title the writer reads, so it gets no version: it is a part \
+             other documents include, or a document with no place where a version is shown."
         ),
         "{text}"
     );
@@ -444,8 +501,8 @@ fn a_document_below_two_units_gets_the_version_of_the_innermost() {
     assert_eq!(code, 0, "{text}");
     assert!(
         text.contains(
-            "guide/index.adoc lies in component guide as well, which gets a version of its own, \
-             and a document gets the version of the innermost unit it lies in."
+            "guide/index.adoc belongs to component guide, which lies inside and gets a version \
+             of its own."
         ),
         "{text}"
     );
@@ -478,6 +535,13 @@ fn a_document_that_is_not_utf8_fails_by_name_and_nothing_is_written() {
     assert_eq!(read(git.path(), "index.adoc"), "= Index\n");
 }
 
+/// The finding of the repository when it holds no document of its own in
+/// which the writer reads a title.
+const NO_TITLE: &str = "the repository selects the version writer asciidoc, and holds no \
+                        AsciiDoc document of its own in which the writer reads a title, `= \
+                        Title` or `# Title` as the first line after blank lines, comments and \
+                        attribute entries: there is no document to give the version to";
+
 #[test]
 fn a_unit_without_a_document_with_a_title_fails_by_its_name() {
     let git = documents(&[("part.adoc", "A part.\n")]);
@@ -485,11 +549,73 @@ fn a_unit_without_a_document_with_a_title_fails_by_its_name() {
     let (text, code) = write_versions(&git);
 
     assert_eq!(code, 1, "{text}");
-    assert!(
-        text.contains(
-            "the repository selects the version writer asciidoc, and holds no AsciiDoc document \
-             with a document title: there is no document to give the version to"
+    assert!(text.contains(NO_TITLE), "{text}");
+}
+
+#[test]
+fn a_title_below_block_metadata_is_none_the_writer_reads() {
+    // Asciidoctor reads the title below an anchor; the writer does not, and
+    // the finding says which title it reads.
+    let git = documents(&[("index.adoc", "[[top]]\n= Index\n\nBody.\n")]);
+
+    let (text, code) = write_versions(&git);
+
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains(NO_TITLE), "{text}");
+    assert_eq!(
+        read(git.path(), "index.adoc"),
+        "[[top]]\n= Index\n\nBody.\n"
+    );
+}
+
+#[test]
+fn the_documents_of_a_unit_inside_count_for_it_alone() {
+    // The repository holds no titled document of its own: the one with a
+    // title belongs to the component inside it, which gets its own version.
+    let git = Git::new();
+    git.write(&[
+        (
+            ".nebensound/repo.toml",
+            "[repo]\naudience = \"public\"\npipeline = { version = [\"asciidoc\"], check = \
+             [\"asciidoc\"] }\n\n[component.guide]\npath     = \"guide\"\npipeline = { version \
+             = [\"asciidoc\"] }\n",
         ),
+        ("part.adoc", "A part.\n"),
+        ("guide/index.adoc", "= Guide\n"),
+    ]);
+    git.commit("feat: start");
+
+    let (text, code) = write_versions(&git);
+
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains(NO_TITLE), "{text}");
+    assert!(!text.contains("component guide selects"), "{text}");
+    assert_eq!(read(git.path(), "guide/index.adoc"), "= Guide\n");
+}
+
+#[test]
+fn a_document_of_a_unit_inside_is_read_and_reported_once() {
+    let git = Git::new();
+    git.write(&[
+        (
+            ".nebensound/repo.toml",
+            "[repo]\naudience = \"public\"\npipeline = { version = [\"asciidoc\"], check = \
+             [\"asciidoc\"] }\n\n[component.guide]\npath     = \"guide\"\npipeline = { version \
+             = [\"asciidoc\"] }\n",
+        ),
+        ("index.adoc", "= Index\n"),
+    ]);
+    fs::create_dir_all(git.path().join("guide")).unwrap();
+    fs::write(git.path().join("guide/latin.adoc"), b"= Caf\xe9\n").unwrap();
+    git.run(&["add", "--all"]);
+    git.commit("feat: start");
+
+    let (text, code) = write_versions(&git);
+
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        text.matches("guide/latin.adoc: not valid AsciiDoc").count(),
+        1,
         "{text}"
     );
 }
