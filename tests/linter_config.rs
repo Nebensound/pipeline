@@ -21,7 +21,7 @@ use nebensound_repo::programs::Program;
 use nebensound_repo::rules::MARKDOWNLINT;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use support::{QUIET, analysis, call, repository};
+use support::{QUIET, analysis, call, laughs, repository};
 
 fn register() -> Register {
     Register::builtin().expect("the register")
@@ -755,6 +755,23 @@ fn a_file_nested_deeper_than_the_tool_reads_hands_nothing_over() {
             messages(&problems)[0].starts_with(&format!(
                 "{file}: cannot be read, so nothing of it is handed to markdownlint: 128 \
                  collections inside one another, and the tool reads at most 127"
+            )),
+            "{problems:?}"
+        );
+    }
+}
+
+#[test]
+fn a_file_whose_aliases_expand_to_too_many_values_hands_nothing_over() {
+    for file in [".markdownlint.yaml", ".markdownlint-cli2.yaml"] {
+        let (handed, problems) = handed(&[(file, &laughs(5))]);
+
+        assert!(handed.rules.is_empty(), "{file}");
+        assert!(
+            messages(&problems)[0].starts_with(&format!(
+                "{file}: cannot be read, so nothing of it is handed to markdownlint: aliases \
+                 expand to more than 100000 values, which the tool does not read; write the \
+                 values out instead of using aliases."
             )),
             "{problems:?}"
         );

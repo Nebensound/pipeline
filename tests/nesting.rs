@@ -6,12 +6,16 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+mod support;
+
 use std::path::Path;
 
-use nebensound_repo::nesting::{self, LIMIT, TooDeep};
+use nebensound_repo::nesting::{self, ALIASED, ALIASED_BYTES, LIMIT, TooDeep};
 use nebensound_repo::run::Finding;
 use nebensound_repo::run::schemas::{Document, json_document};
 use nebensound_repo::run::{json, python, yaml};
+use support::laughs;
+use yaml_rust2::{Yaml, YamlLoader};
 
 /// Far deeper than any real file: deep enough to run every reader that
 /// recurses out of stack.
@@ -426,4 +430,183 @@ fn pyright_s_configuration_nested_too_deep_is_not_read() {
         "Pyright's configuration cannot be read: 128 collections inside one another, and the \
          tool reads at most 127 on line 1 column 128"
     );
+}
+
+/// How many values a loaded YAML value holds, itself included: each scalar,
+/// list and mapping one, and each key of a mapping one.
+fn values(yaml: &Yaml) -> usize {
+    match yaml {
+        Yaml::Array(items) => 1 + items.iter().map(values).sum::<usize>(),
+        Yaml::Hash(hash) => {
+            1 + hash
+                .iter()
+                .map(|(key, value)| values(key) + values(value))
+                .sum::<usize>()
+        }
+        _ => 1,
+    }
+}
+
+#[test]
+fn the_loader_copies_what_an_alias_stands_for_so_aliases_of_aliases_grow_tenfold_a_line() {
+    // Loaded as the loader of `yaml-rust2` loads it, without the tool's
+    // count: each line of the file is some 50 bytes, and each one makes the
+    // value ten times as large. Four lines are enough to show it; nine would
+    // expand to a thousand million values.
+    let mut before = 1;
+    for levels in 1..=4 {
+        let text = laughs(levels);
+        let loaded = YamlLoader::load_from_str(&text).unwrap();
+        let last = &loaded[0][format!("l{levels}").as_str()];
+        let held = values(last);
+        assert_eq!(
+            held,
+            (10_usize.pow(u32::try_from(levels).unwrap() + 1) - 1) / 9
+        );
+        assert_eq!(held, 10 * before + 1);
+        assert!(text.len() < 60 * (levels + 1), "{text}");
+        before = held;
+    }
+}
+
+/// The finding of a file whose aliases expand to too many values, at
+/// `position`.
+fn too_many(position: (usize, usize)) -> Finding {
+    Finding {
+        position: Some(position),
+        message: nesting::aliased(),
+    }
+}
+
+/// The finding of a file whose aliases expand to too much text, at
+/// `position`.
+fn too_long(position: (usize, usize)) -> Finding {
+    Finding {
+        position: Some(position),
+        message: nesting::aliased_bytes(),
+    }
+}
+
+#[test]
+fn the_refusals_of_aliases_name_their_bound_once_and_end_before_the_place() {
+    assert_eq!(ALIASED, 100_000);
+    assert_eq!(ALIASED_BYTES, 1_000_000);
+    assert_eq!(
+        nesting::aliased(),
+        "aliases expand to more than 100000 values, which the tool does not read; write the \
+         values out instead of using aliases."
+    );
+    assert_eq!(
+        nesting::aliased_bytes(),
+        "aliases expand to more than 1000000 bytes of text, which the tool does not read; write \
+         the values out instead of using aliases."
+    );
+    // A reader that names the place adds it after the sentence.
+    let error = nesting::yaml(&laughs(5)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("{} at byte 290 line 6 column 45", nesting::aliased())
+    );
+}
+
+#[test]
+fn aliases_of_aliases_are_refused_at_the_alias_that_passes_the_bound() {
+    // Four lines expand to 12340 values through their aliases, and are read.
+    assert!(nesting::load_yaml(&laughs(4)).is_ok());
+    assert_eq!(yaml::findings(laughs(4).as_bytes()), []);
+    // On the fifth line each alias expands to 11111 values: the eighth passes
+    // the bound, where it stands. Were the count to let it through, the file
+    // would load as some 120000 values, and the test would fail, not hang.
+    let text = laughs(5);
+    let error = nesting::load_yaml(&text).unwrap_err();
+    assert!(nesting::refuses(&error), "{error}");
+    assert_eq!(yaml::findings(text.as_bytes()), [too_many((6, 45))]);
+    assert_eq!(
+        yaml::schema_findings("{}", text.as_bytes()),
+        [too_many((6, 45))]
+    );
+    // Nine lines would expand to a thousand million values, thirty to far
+    // more: the count alone, which builds no value, stops at the same alias.
+    for levels in [9, 30] {
+        let error = nesting::yaml(&laughs(levels)).unwrap_err();
+        assert_eq!(error.info(), nesting::aliased(), "{levels}");
+        assert_eq!(
+            (error.marker().line(), error.marker().col() + 1),
+            (6, 45),
+            "{levels}"
+        );
+    }
+}
+
+#[test]
+fn aliases_that_expand_to_as_many_values_as_the_bound_allows_are_read() {
+    // A list of 9999 scalars is 10000 values; ten aliases of it expand to
+    // the bound, and an eleventh passes it. A merge key is an alias as well.
+    let anchor = format!("a: &a [{}]\n", vec!["x"; 9_999].join(", "));
+    let ten = format!("{anchor}b: [{}]\n", ["*a"; 10].join(", "));
+    assert!(nesting::load_yaml(&ten).is_ok());
+    assert_eq!(yaml::findings(ten.as_bytes()), []);
+    let merged = format!("{ten}c:\n  <<: *a\n");
+    assert_eq!(yaml::findings(merged.as_bytes()), [too_many((4, 7))]);
+    let eleven = format!("{anchor}b: [{}]\n", ["*a"; 11].join(", "));
+    assert_eq!(yaml::findings(eleven.as_bytes()), [too_many((2, 45))]);
+    // The anchor's own value counts nothing, however large it is: only what
+    // its aliases expand to does.
+    let large = format!("a: [{}]\n", vec!["x"; 2 * ALIASED].join(", "));
+    assert_eq!(yaml::findings(large.as_bytes()), []);
+}
+
+#[test]
+fn aliases_of_a_long_scalar_count_its_text_and_are_refused_past_the_bound() {
+    // One alias of a scalar is one value, but the loader copies its text:
+    // ten aliases of 100000 bytes expand to the bound and are read, and an
+    // eleventh passes it. Were the count to let it through, the file would
+    // load as a little over a megabyte of text.
+    let scalar = "x".repeat(ALIASED_BYTES / 10);
+    let anchor = format!("a: &a {scalar}\n");
+    let ten = format!("{anchor}b: [{}]\n", ["*a"; 10].join(", "));
+    assert!(nesting::load_yaml(&ten).is_ok());
+    assert_eq!(yaml::findings(ten.as_bytes()), []);
+    let eleven = format!("{anchor}b: [{}]\n", ["*a"; 11].join(", "));
+    let error = nesting::load_yaml(&eleven).unwrap_err();
+    assert!(nesting::refuses(&error), "{error}");
+    assert_eq!(yaml::findings(eleven.as_bytes()), [too_long((2, 45))]);
+    assert_eq!(
+        yaml::schema_findings("{}", eleven.as_bytes()),
+        [too_long((2, 45))]
+    );
+    // The scalars of a mapping count with their keys: each alias of this one
+    // expands to 100002 bytes, and the tenth passes the bound.
+    let half = "x".repeat(ALIASED_BYTES / 20);
+    let mapping = format!(
+        "a: &a {{k: {half}, l: {half}}}\nb: [{}]\n",
+        ["*a"; 10].join(", ")
+    );
+    assert_eq!(yaml::findings(mapping.as_bytes()), [too_long((2, 41))]);
+    // A scalar of a megabyte named a hundred thousand times would load as a
+    // hundred gigabytes: the count alone, which builds no value, stops at its
+    // second alias.
+    let wide = format!(
+        "a: &a {}\nb: [{}]\n",
+        "x".repeat(ALIASED_BYTES),
+        vec!["*a"; 99_999].join(", ")
+    );
+    let error = nesting::yaml(&wide).unwrap_err();
+    assert_eq!(error.info(), nesting::aliased_bytes());
+    assert_eq!((error.marker().line(), error.marker().col() + 1), (2, 9));
+}
+
+#[test]
+fn the_aliases_of_every_document_of_a_file_count_together() {
+    // Each document names its anchor six times, 60006 values; two documents
+    // expand to more than the bound together, though each stays within it.
+    let document = format!(
+        "---\na: &a [{}]\nb: [{}]\n",
+        vec!["x"; 10_000].join(", "),
+        ["*a"; 6].join(", ")
+    );
+    assert_eq!(yaml::findings(document.as_bytes()), []);
+    let two = format!("{document}{document}");
+    let found = yaml::findings(two.as_bytes());
+    assert_eq!(found, [too_many((6, 17))], "{found:?}");
 }
