@@ -103,8 +103,16 @@ path     = "app"
 pipeline = { version = ["cargo"], build = "cargo-release" }
 "#;
 
+/// How long a test gives the binary to answer when it expects an answer.
+///
+/// The stand-in answers at once, and the build stops waiting as soon as it
+/// has, so the limit only ends a binary that hangs. It is far longer than a
+/// busy machine takes to start a shell script, so that it never decides the
+/// outcome of a test that expects an answer.
+const ANSWER: Duration = Duration::from_mins(5);
+
 /// The machine a test builds on: Linux on `x86_64`, which gives the target
-/// `x86_64-unknown-linux-musl`, with little time for the binary to answer.
+/// `x86_64-unknown-linux-musl`, with [`ANSWER`] for the binary to answer.
 fn linux() -> Machine {
     Machine {
         os: "linux".to_owned(),
@@ -112,7 +120,7 @@ fn linux() -> Machine {
         processes: PathBuf::from("/proc"),
         patience: Duration::from_secs(1),
         interval: Duration::from_millis(5),
-        answer: Duration::from_secs(5),
+        answer: ANSWER,
     }
 }
 
@@ -687,14 +695,12 @@ fn the_binary_has_to_print_the_version_of_the_run_in_time() {
         } else {
             fs::remove_file(fixture.base().join("binary")).unwrap();
         }
-        // Only the binary that never ends gets the short time: on a busy
-        // machine, a shell that does end can take longer than that to start.
+        // Only the binary that never ends gets a short time, since there the
+        // limit is what is tested; every other binary keeps [`ANSWER`].
         let mut call = Call::of("app");
-        call.machine.answer = if said.contains("did not end") {
-            Duration::from_millis(300)
-        } else {
-            Duration::from_secs(30)
-        };
+        if said.contains("did not end") {
+            call.machine.answer = Duration::from_millis(300);
+        }
         let (code, text) = fixture.run(&call);
         assert_eq!(code, 1, "{text}");
         assert!(text.contains(said), "{said}: {text}");
