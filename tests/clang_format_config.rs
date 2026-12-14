@@ -12,7 +12,9 @@ use std::collections::BTreeMap;
 
 use nebensound_repo::Register;
 use nebensound_repo::linter_config::Problem;
-use nebensound_repo::linter_config::clang_format::{Handed, KEYS, NAME, read_in, style};
+use nebensound_repo::linter_config::clang_format::{
+    Handed, KEYS, NAME, UNFORMATTED, read_in, style,
+};
 use nebensound_repo::path::RelativePath;
 
 fn paths(files: &[&str]) -> Vec<RelativePath> {
@@ -59,16 +61,26 @@ fn every_key_clang_format_names_is_carried_over_and_others_are_refused() {
     assert!(KEYS.contains(&"Language"));
     assert!(KEYS.contains(&"IndentWidth"));
     assert!(!KEYS.contains(&"AlwaysBreakTemplateDeclarations"));
+    // Keys clang-format prints only where they hold something are read too.
+    for key in [
+        "TypenameMacros",
+        "Macros",
+        "RawStringFormats",
+        "Cpp11BracedListStyle",
+    ] {
+        assert!(KEYS.contains(&key), "{key}");
+    }
+    assert_eq!(KEYS.len(), 196);
     assert_eq!(NAME, "clang-format");
     let (written, refused) = style(
-        "BasedOnStyle: Google\nIndentWidth: 4\nIndentWidthh: 2\n1: x\nDisableFormat: false\nOneLineFormatOffRegex: ''\n",
+        "BasedOnStyle: Google\nIndentWidth: 4\nIndentWidthh: 2\n1: x\nDisableFormat: false\nOneLineFormatOffRegex: ''\nSkipMacroDefinitionBody: false\nWhitespaceSensitiveMacros: []\n",
         "23.1.5",
     )
     .unwrap();
     assert_eq!(
         written.as_deref(),
         Some(
-            "---\nBasedOnStyle: Google\nIndentWidth: 4\nDisableFormat: false\nOneLineFormatOffRegex: \"\"\n"
+            "---\nBasedOnStyle: Google\nIndentWidth: 4\nDisableFormat: false\nOneLineFormatOffRegex: \"\"\nSkipMacroDefinitionBody: false\nWhitespaceSensitiveMacros: []\n"
         )
     );
     assert_eq!(
@@ -84,18 +96,50 @@ fn every_key_clang_format_names_is_carried_over_and_others_are_refused() {
 #[test]
 fn a_value_that_leaves_code_as_written_is_refused_by_name() {
     let (written, refused) = style(
-        "BasedOnStyle: inheritparentconfig\nDisableFormat: true\nOneLineFormatOffRegex: '^//'\n",
+        "BasedOnStyle: inheritparentconfig\nDisableFormat: true\nOneLineFormatOffRegex: '^//'\n\
+         SkipMacroDefinitionBody: true\nWhitespaceSensitiveMacros: [STR]\n---\nBasedOnStyle: None\n\
+         ---\nBasedOnStyle: 4\n---\nWhitespaceSensitiveMacros: x\n",
         "23.1.5",
     )
     .unwrap();
     assert_eq!(written, None);
-    let starts: Vec<&str> = refused.iter().map(|why| &why[..20]).collect();
     assert_eq!(
-        starts,
+        refused[0],
+        "`BasedOnStyle: InheritParentConfig` is not handed to clang-format: it takes the base of \
+         the style from a file in a folder above, and the tool reads one file"
+    );
+    let named: Vec<&str> = refused[1..]
+        .iter()
+        .map(|why| why.split_once(" is not handed").unwrap().0)
+        .collect();
+    assert_eq!(
+        named,
         [
-            "`BasedOnStyle: Inher",
-            "`DisableFormat` is n",
-            "`OneLineFormatOffReg",
+            "`DisableFormat`",
+            "`OneLineFormatOffRegex`",
+            "`SkipMacroDefinitionBody`",
+            "`WhitespaceSensitiveMacros`",
+            "`BasedOnStyle`",
+            "`BasedOnStyle`",
+            "`WhitespaceSensitiveMacros`",
+        ]
+    );
+    assert_eq!(
+        refused[1],
+        "`DisableFormat` is not handed to clang-format: at any value but `false`, it leaves every \
+         file as it is written, and only a stretch switched off in the file, with its allowance \
+         and its reason, stays as written"
+    );
+    // Each setting names the value that switches it off.
+    let words: Vec<&str> = UNFORMATTED.iter().map(|(_, _, off)| off.words()).collect();
+    assert_eq!(
+        words,
+        [
+            "`false`",
+            "a style other than `none`",
+            "empty text",
+            "`false`",
+            "an empty list"
         ]
     );
 }

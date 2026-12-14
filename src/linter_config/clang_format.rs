@@ -6,19 +6,19 @@
 //! its base from the file of a folder above where a style says
 //! `BasedOnStyle: InheritParentConfig`. The check hands it the file the tool
 //! wrote instead, by its place (`--style=file:<path>`), and every file to
-//! format on its standard input, so that clang-format looks for nothing and
-//! reads no list of files it leaves out.
+//! format on its standard input, and starts it in a folder of its own outside
+//! the repository, so that clang-format finds no file of its own there, a
+//! list of files it leaves out (`.clang-format-ignore`) included.
 //!
 //! The file is YAML and may hold several documents, one per language. The tool
-//! carries over every key of each document that the pinned clang-format names
-//! when it prints its whole configuration, with `BasedOnStyle` beside them
+//! carries over every key of each document that the pinned clang-format reads
 //! ([`KEYS`]); clang-format itself holds what a key's value may be. Each other
-//! key fails the check by name and is not handed over, and so does a value
-//! that would leave code as it is written without the allowance a stretch
-//! switched off needs: `BasedOnStyle: InheritParentConfig`, which takes the
-//! base from another file, `DisableFormat` at any value but `false`, and
-//! `OneLineFormatOffRegex` at any value but empty text. Without the file,
-//! clang-format's own default holds, the LLVM style.
+//! key fails the check by name and is not handed over. So does
+//! `BasedOnStyle: InheritParentConfig`, which takes the base from another
+//! file, and every setting that leaves code as it is written, at any value
+//! but the one that switches it off ([`UNFORMATTED`]): the only way to leave
+//! code unformatted is the switch in the file with its allowance. Without the
+//! file, clang-format's own default holds, the LLVM style.
 //!
 //! The other files of clang-format's configuration are named by
 //! [`super::locate`], as for every linter under the rule: a `.clang-format`
@@ -38,10 +38,10 @@ use crate::register::Register;
 /// The program's name in the register.
 pub const NAME: &str = "clang-format";
 
-/// The keys the tool carries over: every key clang-format 23.1.5 prints with
-/// `--dump-config`, and `BasedOnStyle`, which names the style a document
-/// starts from. An older name clang-format still reads for one of them is not
-/// among them.
+/// The keys the tool carries over: every key clang-format 23.1.5 reads from
+/// a configuration, as its source names them (`clang/lib/Format/Format.cpp`
+/// at `llvmorg-23.1.5`), `BasedOnStyle` and `Language` among them. An older
+/// name clang-format still reads for one of them is not among them.
 pub const KEYS: &[&str] = &[
     "AccessModifierOffset",
     "AlignAfterOpenBracket",
@@ -142,6 +142,7 @@ pub const KEYS: &[&str] = &[
     "InsertNewlineAtEOF",
     "InsertTrailingCommas",
     "IntegerLiteralSeparator",
+    "JavaImportGroups",
     "JavaScriptQuotes",
     "JavaScriptWrapImports",
     "KeepEmptyLines",
@@ -151,13 +152,17 @@ pub const KEYS: &[&str] = &[
     "LineEnding",
     "MacroBlockBegin",
     "MacroBlockEnd",
+    "Macros",
+    "MacrosSkippedByRemoveParentheses",
     "MainIncludeChar",
     "MaxEmptyLinesToKeep",
     "NamespaceIndentation",
+    "NamespaceMacros",
     "NumericLiteralCase",
     "ObjCBinPackProtocolList",
     "ObjCBlockIndentWidth",
     "ObjCBreakBeforeNestedBlockParam",
+    "ObjCPropertyAttributeOrder",
     "ObjCSpaceAfterMethodDeclarationPrefix",
     "ObjCSpaceAfterProperty",
     "ObjCSpaceBeforeProtocolList",
@@ -180,6 +185,8 @@ pub const KEYS: &[&str] = &[
     "PointerAlignment",
     "PPIndentWidth",
     "QualifierAlignment",
+    "QualifierOrder",
+    "RawStringFormats",
     "ReferenceAlignment",
     "ReflowComments",
     "RemoveBracesLLVM",
@@ -221,12 +228,80 @@ pub const KEYS: &[&str] = &[
     "Standard",
     "StatementAttributeLikeMacros",
     "StatementMacros",
+    "TableGenBreakingDAGArgOperators",
     "TableGenBreakInsideDAGArg",
     "TabWidth",
+    "TemplateNames",
+    "TypenameMacros",
+    "TypeNames",
     "UseTab",
+    "VariableTemplates",
     "VerilogBreakBetweenInstancePorts",
     "WhitespaceSensitiveMacros",
     "WrapNamespaceBodyWithEmptyLines",
+];
+
+/// The value of a setting that switches it off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Off {
+    /// `false`.
+    False,
+    /// Empty text.
+    EmptyText,
+    /// An empty list.
+    EmptyList,
+    /// Any style but `none`, in any letter case.
+    AStyle,
+}
+
+impl Off {
+    /// Whether `value` is the value that switches the setting off.
+    #[must_use]
+    pub fn holds(self, value: &Yaml) -> bool {
+        match self {
+            Self::False => *value == Yaml::Boolean(false),
+            Self::EmptyText => value.as_str() == Some(""),
+            Self::EmptyList => value.as_vec().is_some_and(Vec::is_empty),
+            Self::AStyle => value
+                .as_str()
+                .is_some_and(|style| !style.eq_ignore_ascii_case("none")),
+        }
+    }
+
+    /// The value in words.
+    #[must_use]
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::False => "`false`",
+            Self::EmptyText => "empty text",
+            Self::EmptyList => "an empty list",
+            Self::AStyle => "a style other than `none`",
+        }
+    }
+}
+
+/// The settings that leave code as it is written, each with what it leaves
+/// so and the value that switches it off: the one rule of the check is that
+/// only a stretch switched off in the file, with its allowance, stays as
+/// written, so each of them is refused by name at any other value.
+pub const UNFORMATTED: &[(&str, &str, Off)] = &[
+    ("DisableFormat", "every file", Off::False),
+    ("BasedOnStyle", "every file", Off::AStyle),
+    (
+        "OneLineFormatOffRegex",
+        "the lines it matches",
+        Off::EmptyText,
+    ),
+    (
+        "SkipMacroDefinitionBody",
+        "the body of every macro definition",
+        Off::False,
+    ),
+    (
+        "WhitespaceSensitiveMacros",
+        "the arguments of every macro it names",
+        Off::EmptyList,
+    ),
 ];
 
 /// What the C and C++ check hands clang-format: the configuration the tool
@@ -369,30 +444,27 @@ fn judged(key: &Yaml, value: &Yaml, version: &str) -> Result<(), String> {
              clang-format"
         ));
     };
-    match name {
-        "BasedOnStyle"
-            if value
-                .as_str()
-                .is_some_and(|style| style.eq_ignore_ascii_case("InheritParentConfig")) =>
-        {
-            Err(
-                "`BasedOnStyle: InheritParentConfig` is not handed to clang-format: it takes the \
-                 base of the style from a file in a folder above, and the tool reads one file"
-                    .to_owned(),
-            )
-        }
-        "DisableFormat" if *value != Yaml::Boolean(false) => Err(
-            "`DisableFormat` is not handed to clang-format: any value but `false` would leave \
-             every file as it is written, and a stretch clang-format leaves as written needs an \
-             allowance with its reason"
+    if name == "BasedOnStyle"
+        && value
+            .as_str()
+            .is_some_and(|style| style.eq_ignore_ascii_case("InheritParentConfig"))
+    {
+        return Err(
+            "`BasedOnStyle: InheritParentConfig` is not handed to clang-format: it takes the base \
+             of the style from a file in a folder above, and the tool reads one file"
                 .to_owned(),
-        ),
-        "OneLineFormatOffRegex" if value.as_str() != Some("") => Err(
-            "`OneLineFormatOffRegex` is not handed to clang-format: any value but empty text \
-             would leave the lines it matches as they are written, and a stretch clang-format \
-             leaves as written needs an allowance with its reason"
-                .to_owned(),
-        ),
-        _ => Ok(()),
+        );
+    }
+    match UNFORMATTED
+        .iter()
+        .find(|(setting, _, off)| *setting == name && !off.holds(value))
+    {
+        Some((setting, left, off)) => Err(format!(
+            "`{setting}` is not handed to clang-format: at any value but {}, it leaves {left} as \
+             it is written, and only a stretch switched off in the file, with its allowance and \
+             its reason, stays as written",
+            off.words()
+        )),
+        None => Ok(()),
     }
 }
