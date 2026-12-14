@@ -6,8 +6,10 @@
 //!
 //! clang-format gets each file on its standard input, with its path from the
 //! root as the name it assumes, and the configuration the tool wrote by its
-//! place, so that it looks for no configuration and reads no list of files it
-//! leaves out. What it writes is held against the file: a file that differs is
+//! place, and it starts in the check's own folder outside the repository, so
+//! that it looks for no configuration and reads no list of files it leaves out
+//! (`.clang-format-ignore`), which it would look for from the name it assumes
+//! upwards. What it writes is held against the file: a file that differs is
 //! a finding at the first place it differs, its line and its column counted in
 //! characters.
 //!
@@ -328,7 +330,10 @@ fn formatted(
         session.finding(file, finding);
     }
     let tool = &programs.clang_format;
-    let mut command = super::command(&tool.executable, &paths.root, &tool.search_path);
+    // In the check's own folder, so that clang-format finds no file of its own
+    // below the name it assumes: it looks for a `.clang-format-ignore` from
+    // there upwards, and leaves every file such a list names as written.
+    let mut command = super::command(&tool.executable, &paths.temp, &tool.search_path);
     command
         .arg(style)
         .arg(format!("--assume-filename={file}"))
