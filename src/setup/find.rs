@@ -240,7 +240,8 @@ pub fn program_executable(
 /// What the installer of a program on a runtime leaves in `dir` that shows
 /// the program is there: its command ([`installed_by`]), or, for a library,
 /// which has none, the description of its package, `package.json`, where npm
-/// puts the package.
+/// puts the package, and for gems the list of the folders Ruby loads them
+/// from ([`LOAD_PATH`](super::gem::LOAD_PATH)), which the tool writes last.
 #[must_use]
 pub fn installed(
     installer: Installer,
@@ -249,9 +250,10 @@ pub fn installed(
     program: &Program,
     windows: bool,
 ) -> PathBuf {
-    match &program.command {
-        Some(command) => installed_by(installer, dir, command, windows),
-        None => dir
+    match (&program.command, installer) {
+        (_, Installer::Gem) => dir.join(super::gem::LOAD_PATH),
+        (Some(command), _) => installed_by(installer, dir, command, windows),
+        (None, _) => dir
             .join("node_modules")
             .join(name.as_str())
             .join("package.json"),
@@ -268,9 +270,12 @@ pub fn below(dir: &Path, relative: &str) -> PathBuf {
 }
 
 /// Where an installer puts the command of a package it installed into `dir`.
+/// Gems have none: what shows them is the list of the folders to load them
+/// from.
 #[must_use]
 pub fn installed_by(installer: Installer, dir: &Path, command: &str, windows: bool) -> PathBuf {
     match (installer, windows) {
+        (Installer::Gem, _) => dir.join(super::gem::LOAD_PATH),
         (Installer::Npm, false) => dir.join("node_modules").join(".bin").join(command),
         (Installer::Npm, true) => dir
             .join("node_modules")

@@ -18,14 +18,15 @@
 //! hunting down the settings that come as files. The image build starts
 //! Docker and Trivy under a rule of the same kind ([`docker::steers`]). The
 //! build of a site starts Node.js with Asciidoctor.js as the check `asciidoc`
-//! starts it, and the build of a document starts the Typst compiler as the
-//! check `typst` starts it.
+//! starts it, and Ruby with Asciidoctor PDF ([`asciidoctor_pdf`]); the build
+//! of a document starts the Typst compiler as the check `typst` starts it.
 //!
 //! The builds are `asciidoctor` ([`asciidoctor`](mod@asciidoctor)),
 //! `cargo-package` ([`cargo_package`]), `cargo-release` ([`cargo_release`]),
 //! `docker` ([`docker`](mod@docker)) and `typst` ([`typst`](mod@typst)).
 
 pub mod asciidoctor;
+pub mod asciidoctor_pdf;
 pub mod cargo_package;
 pub mod cargo_release;
 pub mod docker;
@@ -36,6 +37,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::Register;
+use crate::names::VersionWriterName;
 use crate::path::RelativePath;
 use crate::repository::Repository;
 use crate::setup::Environment;
@@ -45,8 +47,9 @@ use crate::workflow::{Log, Variables};
 /// One of the builds `build` carries out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Build {
-    /// A page of every `AsciiDoc` document of the unit that no other includes,
-    /// each standing alone, in a site packed into one tar file.
+    /// A page and a PDF of every `AsciiDoc` document of the unit that no
+    /// other includes, each page standing alone, in a site packed into one
+    /// tar file.
     Asciidoctor,
     /// The one Cargo package at the unit's path, packaged and tested from its
     /// own contents.
@@ -171,6 +174,12 @@ pub struct Context<'a> {
     /// request the one its merge would get, with `-pr.<number>` behind it.
     /// [`None`] when the plan gives it none.
     pub version: Option<&'a str>,
+    /// The version writers the unit selects. The build `asciidoctor` holds
+    /// its pages to the version of the run when the writer `asciidoc` is
+    /// among them, and expects that version written into the documents: in a
+    /// job the writers run before the build, and outside one
+    /// `write-versions` does that. The build does not run them itself.
+    pub writers: &'a [VersionWriterName],
 }
 
 /// A program of the register that a build calls, `name` as the register names

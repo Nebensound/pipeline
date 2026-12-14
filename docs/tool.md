@@ -78,7 +78,7 @@ nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branc
 | `run`               | Runs one check over the files `files` names for it in one unit, with the programs `setup` finds or installs, the way a job of the checks runs it: for the checks `asciidoc`, `css`, `dockerfile`, `dotenv`, `html`, `json`, `markdown`, `python`, `rust`, `shell`, `toml`, `typst` and `yaml`. The rust check writes the versions of `--plan <file>` before its package test, or, without it, the versions resolved from the history, for the pull request the variables of a run name as `declare` reads it. Every finding names its file, and its line and column where the program gives them; in a workflow run it is an annotation. See [Running a check](#running-a-check). |
 | `build`             | Runs one build of one unit the way the job of its entry runs it, for the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker` and `typst`, and names the artifact it leaves as outputs of the step. The builds `asciidoctor`, `docker`, `cargo-release` and `typst` take the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `asciidoctor` and `typst` name the artifact after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build). |
 | `excluded-packages` | The Rust packages `[[exclude]]` takes out as a whole, each with its reason, as one line of JSON: what the Rust check leaves out of every step, and what `declare` names in the summary of the run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `write-versions`    | Writes the version of every unit with the version writer `cargo` into its `Cargo.toml`, the path dependencies on it and `Cargo.lock`, in the working tree; never committed. With `--plan <file>`, takes the versions from a printed plan instead of the history; without it, resolves them from the history for the pull request the variables of a run name; with `--workspace <path>`, starts from the units of the workspace at that path.                                                                                                                                                                                                                                     |
+| `write-versions`    | Writes the version of every unit with the version writer `cargo` into its `Cargo.toml`, the path dependencies on it and `Cargo.lock`, and of every unit with the version writer `asciidoc` into the header of its AsciiDoc documents, in the working tree; never committed. With `--plan <file>`, takes the versions from a printed plan instead of the history; without it, resolves them from the history for the pull request the variables of a run name; with `--workspace <path>`, starts from the units of the workspace at that path.                                                                                                                                     |
 | `setup`             | Finds or installs the programs that the checks the plan starts call, or those of the checks and builds named, as the register pins them: by default it uses those on the computer and installs the pinned version of what is missing; `--pinned` installs every one into its own folder; `--check` changes nothing. See [Setting up the programs](#setting-up-the-programs).                                                                                                                                                                                                                                                                                                      |
 | `declare`           | The preparing job `Declare`: phase 0, the versions as a table into the log and the summary of the run, held against the records on a pull request, and the plan, the entries of the checks and the matrix of the builds it hands on as outputs of the step. See [The calls of a workflow run](#the-calls-of-a-workflow-run).                                                                                                                                                                                                                                                                                                                                                      |
 | `job`               | Runs one entry of the check matrix `declare` hands on, when the plan of the commit at hand holds it: the reading checks of every unit, one executing check in one unit, or the repository's own checks. Sets up the programs the entry needs first. See [The entries of the checks](#the-entries-of-the-checks).                                                                                                                                                                                                                                                                                                                                                                  |
@@ -322,7 +322,9 @@ every finding, and exit code `1`, as with the plan.
 
 ## Writing the versions
 
-`write-versions` is the version writer `cargo`. No manifest in the tree carries
+`write-versions` carries out the version writers `cargo` and `asciidoc`: the
+writer `cargo` when a unit selects it or none selects `asciidoc`, then the
+writer `asciidoc` when a unit selects it. No manifest in the tree carries
 a version, and Cargo cannot take one from outside, so the version of the plan is
 written into the working tree before something builds with it, and never
 committed. Every unit of the plan with the writer `cargo` that the commit at
@@ -377,6 +379,19 @@ tracks, inside that workspace or outside it; one that is not TOML is passed
 over. Every change goes through `toml_edit`, so comments, blank lines and the
 order of keys stay, and a file whose text does not change is not written: a
 second call changes nothing.
+
+The writer `asciidoc` writes the version of every unit with it that the commit
+at hand touches into the header of each of its AsciiDoc documents that has a
+title, as `:revnumber: <version>`: the last attribute entry of `revnumber` in
+the header outside every condition becomes that line, or it is added at the end
+of the header, above a condition the header ends in (see
+[the README](../README.md#the-version-writer-asciidoc), which also names what
+the text cannot settle; `build asciidoctor` fails on a page where Asciidoctor
+reads another version, see [Running a build](#running-a-build)). `--workspace`
+does not narrow it. A document that cannot be read or is not UTF-8, and a unit
+that gets a version and holds no document of its own in which the writer reads
+a title, each end the call with exit code `1` and a line that names it, and
+then no document is written.
 
 ```text
 component app: the package app at crates/app gets 1.4.1 (workspace root: .).
@@ -872,10 +887,10 @@ The entries of the builds are one per unit that starts a build the tool
 carries out and that the plan gives a version of this run, in the order of the
 plan, and none in a run off `main`:
 
-| Entry                                                                                                                                 | What it runs                                                                                                                                                                      | `fetch-depth` | Cache |
-| ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ----- |
-| `{"entry": "build", "build": "<build>", "unit": "<path>", "job": "Build <unit>", …}`                                                  | The programs the register names for the build, set up; the versions written with the version writer `cargo` when the unit selects it, as `write-versions` writes them; the build. | `0`           | none  |
-| `{"entry": "build", "build": "<build>", "unit": "<path>", "target": "<target>", "job": "Build <unit> (<target>)", …}`, one per target | The same, for a build whose register entry lists targets, on the runner the register names beside the target.                                                                     | `0`           | none  |
+| Entry                                                                                                                                 | What it runs                                                                                                                                                       | `fetch-depth` | Cache |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- | ----- |
+| `{"entry": "build", "build": "<build>", "unit": "<path>", "job": "Build <unit>", …}`                                                  | The programs the register names for the build, set up; the versions written with each version writer the unit selects, as `write-versions` writes them; the build. | `0`           | none  |
+| `{"entry": "build", "build": "<build>", "unit": "<path>", "target": "<target>", "job": "Build <unit> (<target>)", …}`, one per target | The same, for a build whose register entry lists targets, on the runner the register names beside the target.                                                      | `0`           | none  |
 
 A build the tool does not carry out has no entry: the reading entry fails by
 name for it, and no build starts after a job of the checks that failed. Each
@@ -957,9 +972,15 @@ opens with the same line. A temporary folder a build makes lies in the folder
 `build asciidoctor` builds a page of HTML for every AsciiDoc document of the
 unit that no other document of the unit includes, with Asciidoctor.js, the
 pinned copy in the tool's folder, on the Node.js found for it as `run` finds it
-for the check `asciidoc`. Its version is the unit's version of the run,
+for the check `asciidoc`, and a PDF of each such document beside its page,
+with Asciidoctor PDF, the pinned gems in the tool's folder, on the computer's
+Ruby. Its version is the unit's version of the run,
 resolved from the history as `plan` resolves it, for the pull request the
-variables of the run name, or taken from `--plan <file>`. Its steps, each in a
+variables of the run name, or taken from `--plan <file>`. For a unit that
+selects the version writer `asciidoc`, it expects that version already
+written into the documents and holds every page to it (step 2): the job of
+the entry runs the writers before the build, while `build` writes no version
+itself, so outside a job `write-versions` comes first. Its steps, each in a
 group of the log, up to the first that fails:
 
 1. The documents of the unit: every file below the unit's path that the check
@@ -982,11 +1003,20 @@ group of the log, up to the first that fails:
    whole, and of documents that include each other the first. A document
    Asciidoctor cannot load, and every message it logs for such a document,
    whatever its level, is a finding at the file and line the message names, or
-   else at the document. Each page has its place in the folder `site` of the
-   build: `index.html` for the one document of a unit that builds one, else the
-   document's path from the unit's folder with `.html` in place of its
-   extension, where one of them has to be `index.adoc` at the unit's root. Two
-   documents that would become the same page fail the build.
+   else at the document. For each such document the script also names whether
+   Asciidoctor gave it a header with a title and the value of its attribute
+   `revnumber` twice: once it was loaded, before it is converted, which is the
+   version the header of its page shows, and once it was converted, which is
+   the version the footer shows, after anything the body sets. When the unit
+   selects the version writer `asciidoc`, the tool compares both values with
+   the unit's version of the run: a document with such a header where either
+   is another version, or none, is a finding at the document that names which
+   place of the page would show which version, and the version of the run.
+   Each page has its place in the folder `site` of the build: `index.html` for
+   the one document of a unit that builds one, else the document's path from
+   the unit's folder with `.html` in place of its extension, where one of them
+   has to be `index.adoc` at the unit's root. Two documents that would become
+   the same page fail the build.
 
    Before any page is placed, the pages are judged. The script names what a document
    asks for that a page can only load from the network, icons from a font
@@ -1036,7 +1066,40 @@ group of the log, up to the first that fails:
    folder of the work, inside the build's folder, so the pages of the
    documents that become none stay behind there.
 
-3. The site packed: the tool packs the folder `site` itself, with the `tar`
+3. The PDFs: Ruby started in the repository root, with its own folder in front
+   of the `PATH`, the folders of the pinned gems in front of its load path
+   (`-I`) and `RUBYOPT`, `RUBYLIB`, `GEM_HOME`, `GEM_PATH`, `GEM_SPEC_CACHE`
+   and `RUBYGEMS_GEMDEPS` taken away, on a script of the tool,
+   handed the documents that became pages and a folder of the build. The script
+   loads each document from the folder it lies in, so that a relative path in
+   `pdf-theme`, `pdf-themesdir` or `pdf-fontsdir` reads from there, in the
+   safe mode `safe` with that folder as the base directory, with no
+   extension, and with `allow-uri-read`, `source-highlighter` and `optimize`
+   unset and `backend` set to `pdf` in a way the document cannot change, and
+   writes its PDF into the folder of the build. A document Asciidoctor PDF cannot convert,
+   such as one whose theme names a font that is not found, is a finding at it,
+   and so is every message the converter logs for it, whatever its level, at
+   the file and line the message names, or else at the document. When the
+   unit selects the version writer `asciidoc`, each PDF is held to the version
+   of the run as its page is, at the two points a PDF can show it: the value
+   once the document is loaded, which a title page shows, drawn before the
+   body for a book or a document that sets `title-page`, and the value once it
+   is converted, which the running content of its pages shows where a theme
+   fills the header or the footer with `revnumber`, drawn after the whole
+   body. The finding names where the PDF would show which version, on a title
+   page and in such running content. The script also names every file Ruby
+   opened by its path while the document was loaded and converted, and
+   whether it was
+   opened to be written; every file it read that lies neither below the
+   folder of the document nor in the pinned gems, each compared once every
+   link in its path is followed, is a finding at the document, and so a theme,
+   a font or an image above the folder of the document, or behind a link that
+   leads out of it, fails the build. A file the converter wrote for the same
+   document before it reads it, such as an image embedded in the document as
+   data, is its own. Each PDF then goes beside its page in the folder `site`,
+   named as its document with `.pdf` in place of its extension: the one
+   document of a unit gives `index.html` and `<name>.pdf`.
+4. The site packed: the tool packs the folder `site` itself, with the `tar`
    library and no program, into one plain tar file, `artifact.tar`, in the
    build's folder, in the form GitHub Pages documents for a site. Its entries
    are everything below the folder at its path from there, without an entry
@@ -1361,7 +1424,47 @@ only wheels, so that no build code of a dependency runs. The installer gets the
 program's companions with it, the packages the register pins beside it that
 are no command (Stylelint's: the configurations the pipeline's default extends
 and the syntax it reads SCSS with; Asciidoctor's: its library), each held
-against its digest as well.
+against its digest as well. The gems of a program on Ruby, Asciidoctor PDF and
+every gem it depends on, have no installer: the tool unpacks the files of each
+gem into a folder of its own, `gems/<name>-<version>`, and writes the folders
+Ruby loads them from, each gem's `require_paths` as its description names
+them, into `load-path.json`, last. Nothing of a gem runs while it is put in
+place, and a gem whose description names a native extension is refused, since
+the tool compiles nothing. Ruby itself has no build in the register: it comes
+from the computer alone, on GitHub Actions from the runner image, and a
+computer without it, or with one older than a program on it needs, cannot run
+that program; `setup` says so and installs none.
+
+What a Ruby carries is part of the runtime, as with Node.js: its standard
+library and the gems bundled with it, such as `bigdecimal`, `logger` and
+`json`, which come compiled with every Ruby and which Asciidoctor PDF and its
+gems load. Only what the tool fetches, the gems the register names, is pinned
+by digest. Ruby starts the converter without `RUBYOPT`, `RUBYLIB`, `GEM_HOME`,
+`GEM_PATH`, `GEM_SPEC_CACHE` and `RUBYGEMS_GEMDEPS`, so no variable adds a
+folder to load from or a folder of gems. RubyGems stays on, since the gems
+bundled with a Ruby from 3.4 on are found only through it, and it still
+searches the folders of gems that Ruby knows by itself: its own and the
+user's (`gem install --user-install`). So a gem installed on the computer can
+be loaded in two ways:
+
+- for a `require` that neither the pinned gems nor that Ruby answer. Of the
+  pinned gems' requires, three can reach such a gem: a `prawn-gmagick` is
+  loaded when the converter starts and then reads the images, an `idn-ruby`
+  is loaded with `addressable`, and a `text-hyphen` is loaded when a document
+  or its theme asks for hyphenation (`hyphens`); without it, that is a
+  message of the converter and fails the build. The other optional requires
+  are kept off by what the tool holds: the source highlighters by
+  `source-highlighter`, `rghost` by `optimize` and `open-uri-cached` by
+  `allow-uri-read`.
+- in place of a default or bundled gem of that Ruby, such as `json`,
+  `logger` or `bigdecimal`, which the script and the converter load, when a
+  newer version of it is installed: RubyGems activates the newest version it
+  finds, not the one that came with Ruby.
+
+The runner images of GitHub install no gem beyond those of Ruby itself.
+Nothing fails the build yet when such a gem was loaded; #368 closes that gap:
+the build will fail when a gem was loaded from a folder that holds neither
+the pinned gems nor the gems that came with Ruby.
 
 A download that fails for a reason that can pass is tried again: four attempts
 in all, with a pause of 2, 4 and 8 seconds before the second, third and fourth.

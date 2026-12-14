@@ -207,7 +207,9 @@ pub enum Command {
     ExcludedPackages,
     /// Write the version of every unit with the version writer `cargo` that
     /// the commit touches, and the current version of each unit they depend
-    /// on by path, into its Cargo.toml, its dependents and Cargo.lock, in the
+    /// on by path, into its Cargo.toml, its dependents and Cargo.lock, and the
+    /// version of every unit with the version writer `asciidoc` that the
+    /// commit touches into the header of each of its documents, in the
     /// working tree. Never committed: it is done in the checkout of a run,
     /// before building.
     WriteVersions {
@@ -219,7 +221,8 @@ pub enum Command {
         plan: Option<PathBuf>,
         /// Start only from the units of the workspace Cargo finds at this
         /// path, as the package test of one workspace does; their path
-        /// dependencies are followed wherever they lie.
+        /// dependencies are followed wherever they lie. Only the writer
+        /// `cargo` heeds it.
         #[arg(long, value_name = "PATH")]
         workspace: Option<String>,
     },
@@ -442,6 +445,9 @@ pub enum Failure {
     /// The versions could not be written.
     #[error(transparent)]
     Write(#[from] writer::WriteError),
+    /// The versions could not be written into the `AsciiDoc` documents.
+    #[error(transparent)]
+    WriteAsciidoc(#[from] writer::asciidoc::WriteError),
     /// The build that was named is not one `build` carries out.
     #[cfg(feature = "program")]
     #[error(
@@ -1436,9 +1442,9 @@ fn run_entry(
 
 /// The entry of one build, each step only after the one before passed: the
 /// programs the register names for the build set up in their pinned versions,
-/// the versions written with the version writer cargo when the unit selects
-/// it, for every unit of the plan that selects it, as `write-versions` writes
-/// them, and the build. Whether it passed. A version writer nobody has
+/// the versions written with each version writer the unit selects, cargo and
+/// asciidoc, for every unit of the plan that selects it, as `write-versions`
+/// writes them, and the build. Whether it passed. A version writer nobody has
 /// written yet fails the reading entry, and no build starts after it.
 #[cfg(feature = "program")]
 fn build_entry(
@@ -1463,14 +1469,16 @@ fn build_entry(
     if setup::run_for(register, &[], &named, pinned, &mut environment, out) != OK {
         return false;
     }
-    let selects = plan.versions.iter().any(|versioned| {
-        versioned.unit.path == *unit
-            && versioned
-                .writers
-                .iter()
-                .any(|name| name.as_str() == writer::CARGO)
-    });
-    if selects {
+    let selects = |name: &str| {
+        plan.versions.iter().any(|versioned| {
+            versioned.unit.path == *unit
+                && versioned
+                    .writers
+                    .iter()
+                    .any(|writer| writer.as_str() == name)
+        })
+    };
+    if selects(writer::CARGO) {
         out.command("::group::Write the versions");
         let written = writer::write(repository, &manifests(analysis), orders, None);
         let passed = match written {
@@ -1488,6 +1496,9 @@ fn build_entry(
             return false;
         }
     }
+    if selects(writer::asciidoc::ASCIIDOC) && !write_asciidoc(repository, analysis, orders, out) {
+        return false;
+    }
     build_unit(
         context,
         (repository, analysis, central),
@@ -1495,6 +1506,35 @@ fn build_entry(
         orders,
         out,
     ) == OK
+}
+
+/// The versions written into the `AsciiDoc` documents, in a group of the log,
+/// each finding at its document where it has one. Whether it passed.
+#[cfg(feature = "program")]
+fn write_asciidoc(
+    repository: &Repository,
+    analysis: &Analysis,
+    orders: &[writer::Order],
+    out: &mut Console<'_>,
+) -> bool {
+    out.command("::group::Write the versions into the AsciiDoc documents");
+    let passed = match writer::asciidoc::write(repository, analysis, orders) {
+        Ok(text) => {
+            say(out, &format!("{text}\n"));
+            true
+        }
+        Err(writer::asciidoc::WriteError(found)) => {
+            for finding in found {
+                match &finding.document {
+                    Some(document) => out.error_on(document, &finding.message),
+                    None => out.error(&finding.message),
+                }
+            }
+            false
+        }
+    };
+    out.command("::endgroup::");
+    passed
 }
 
 /// `release`: the release stage on the commit at hand, with the settings the
@@ -1699,10 +1739,9 @@ fn build_unit(
         UnitName::Repository => None,
         UnitName::Component(name) => Some(name.to_string()),
     };
-    let version = orders
-        .iter()
-        .find(|order| order.path == *unit)
-        .and_then(|order| order.version.clone());
+    let order = orders.iter().find(|order| order.path == *unit);
+    let version = order.and_then(|order| order.version.clone());
+    let writers = order.map_or(&[][..], |order| order.writers.as_slice());
     let temp = workflow::given(context.variables, "RUNNER_TEMP")
         .map_or_else(std::env::temp_dir, PathBuf::from);
     // What a check covers below the unit, as `files` lists it.
@@ -1731,6 +1770,7 @@ fn build_unit(
         machine: &build::Machine::current(),
         component: component.as_deref(),
         version: version.as_deref(),
+        writers,
     };
     build::run(&settings, which, unit, out)
 }
@@ -1904,7 +1944,8 @@ fn plan_of(analysis: &Analysis, central: &Central, pull_request: Option<&PullReq
 }
 
 /// Writes the versions as `writing` asks and returns what was done, ended by a
-/// line break.
+/// line break: with the writer `cargo`, unless only the writer `asciidoc` is
+/// selected, and then with the writer `asciidoc` where a unit selects it.
 fn write_versions(
     repository: &Repository,
     analysis: &Analysis,
@@ -1917,15 +1958,26 @@ fn write_versions(
         central,
         writing.pull_request.as_ref(),
     )?;
-    Ok(format!(
-        "{}\n",
-        writer::write(
+    let selected = |name: &str| {
+        orders
+            .iter()
+            .any(|order| order.writers.iter().any(|writer| writer.as_str() == name))
+    };
+    let mut said = String::new();
+    if selected(writer::CARGO) || !selected(writer::asciidoc::ASCIIDOC) {
+        said.push_str(&writer::write(
             repository,
             &manifests(analysis),
             &orders,
-            writing.workspace.as_ref()
-        )?
-    ))
+            writing.workspace.as_ref(),
+        )?);
+        said.push('\n');
+    }
+    if selected(writer::asciidoc::ASCIIDOC) {
+        said.push_str(&writer::asciidoc::write(repository, analysis, &orders)?);
+        said.push('\n');
+    }
+    Ok(said)
 }
 
 /// Every `Cargo.toml` of the tree: the manifests a version writer may write.

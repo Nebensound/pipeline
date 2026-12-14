@@ -442,6 +442,33 @@ fn companions(
     Ok(())
 }
 
+/// Refuses a library that nothing puts in place, and gems with a command.
+///
+/// A program without a command is a library, which only npm puts where a
+/// check finds it, and the gems the tool unpacks are always one: nothing puts
+/// a command of theirs in place.
+fn library(
+    name: &ProgramName,
+    program: &Program,
+    installer: Option<Installer>,
+) -> Result<(), RegisterError> {
+    let problem = match (installer, &program.command) {
+        (Some(Installer::Gem), Some(_)) => {
+            "names a command, and gems are unpacked as a library, which the tool starts through \
+             Ruby with a script of its own"
+        }
+        (Some(Installer::Npm | Installer::Gem), _) | (_, Some(_)) => return Ok(()),
+        (_, None) => {
+            "names no command, and only a package installed with npm or unpacked from gems may \
+             be a library"
+        }
+    };
+    Err(RegisterError::Download {
+        holder: name.to_string(),
+        problem,
+    })
+}
+
 /// Refuses a pinned version that is not three numbers.
 fn pinned(holder: &dyn std::fmt::Display, version: &str) -> Result<(), RegisterError> {
     if is_version(version) {
@@ -497,6 +524,10 @@ impl Register {
         // against the version its runtime pins, which has to be one itself.
         for (name, runtime) in &self.runtime {
             pinned(name, &runtime.version)?;
+            // A runtime without a build comes from the computer alone.
+            if runtime.download.is_empty() {
+                continue;
+            }
             if let Some(problem) = download_problem(&runtime.download, false) {
                 return Err(RegisterError::Download {
                     holder: name.to_string(),
@@ -523,16 +554,7 @@ impl Register {
             }
             minimum(name, runtime, program.runtime_minimum.as_deref())?;
             companions(name, program, runtime.is_some())?;
-            // A program without a command is a library, which only npm puts
-            // where a check finds it.
-            let npm = runtime.is_some_and(|(_, runtime)| runtime.installer == Installer::Npm);
-            if program.command.is_none() && !npm {
-                return Err(RegisterError::Download {
-                    holder: name.to_string(),
-                    problem: "names no command, and only a package installed with npm may be a \
-                              library",
-                });
-            }
+            library(name, program, runtime.map(|(_, runtime)| runtime.installer))?;
         }
         self.builds_resolved()?;
         for (name, target) in &self.target {

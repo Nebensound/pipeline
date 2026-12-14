@@ -7,7 +7,9 @@
 //! package file with `--ignore-scripts`, so nothing of it runs while it is put
 //! in place; pip installs the verified wheel into a virtual environment of its
 //! own, so that the computer's Python packages stay untouched, and takes only
-//! wheels for its dependencies, so that no build code of one runs either.
+//! wheels for its dependencies, so that no build code of one runs either. The
+//! gems of a program on Ruby are unpacked by the tool itself ([`gem`]), with
+//! no installer, and only gems that name no native extension.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -15,14 +17,16 @@ use std::process::{Command, Stdio};
 
 use crate::programs::Installer;
 
-use super::{Environment, execute, find};
+use super::{Environment, execute, find, gem};
 
 /// Installs the packages `files`, a program and its companions, into `dir`
-/// together, with the installer of the runtime whose executable is `runtime`.
+/// together, with the installer of the runtime whose executable is `runtime`,
+/// or, for gems, unpacked by the tool.
 ///
 /// # Errors
 ///
-/// Returns a sentence when the installer cannot be started or fails.
+/// Returns a sentence when the installer cannot be started or fails, or a gem
+/// cannot be unpacked.
 pub fn package(
     installer: Installer,
     runtime: &Path,
@@ -56,6 +60,7 @@ pub fn package(
                 .args(files);
             run(&mut pip, &path, "pip")
         }
+        Installer::Gem => gem::unpack(files, dir),
     }
 }
 

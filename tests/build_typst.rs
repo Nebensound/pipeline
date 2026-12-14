@@ -246,6 +246,8 @@ impl Fixture {
             machine: &machine,
             component: Some("handbook"),
             version: call.version,
+            // The preset typst-document selects no version writer.
+            writers: &[],
         };
         let mut out = Vec::new();
         let mut console = Console::new(&mut out, true);

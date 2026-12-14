@@ -1,0 +1,8 @@
+# The version writer asciidoc writes 2.0.0 into the entry of revnumber and
+# does not read what the include after it brings in: an entry of 0.5, which
+# Asciidoctor sets last, so the page would state 0.5. The included file is a
+# part and gets no page.
+[repo]
+audience        = "public"
+minimum-version = "2.0.0"
+pipeline        = { version = ["asciidoc"], check = ["asciidoc"], build = "asciidoctor" }

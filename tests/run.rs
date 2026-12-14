@@ -4252,7 +4252,7 @@ fn asciidoctor_needs_a_runtime_from_the_register() {
     let fixture = Fixture::new();
     let source = nebensound_repo::register::BUILTIN_REGISTER;
     let start = source.find("[program.asciidoctor]").unwrap();
-    let end = source.find("[program.cargo-deny]").unwrap();
+    let end = source.find("# Asciidoctor PDF, the converter").unwrap();
     let native = format!(
         "{}[program.asciidoctor]\nversion = \"4.4.0\"\ncommand = \"asciidoctor\"\n\n\
          [program.asciidoctor.download.linux-x86_64]\nurl = \"https://example.invalid/a\"\n\

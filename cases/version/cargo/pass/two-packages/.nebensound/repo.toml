@@ -1,14 +1,17 @@
 # A workspace of two packages, app depending on lib by path, each a unit with
-# the version writer cargo. The block writes both versions, the requirement
-# and the lockfile.
+# the version writer cargo. The writer writes both versions, 1.2.0 and 0.3.0,
+# which minimum-version fixes, the requirement of app on lib and the
+# lockfile, as expected-files states them.
 [repo]
 audience = "public"
 pipeline = "none"
 
 [component.app]
-path     = "app"
-pipeline = { version = ["cargo"] }
+path            = "app"
+minimum-version = "1.2.0"
+pipeline        = { version = ["cargo"] }
 
 [component.lib]
-path     = "lib"
-pipeline = { version = ["cargo"] }
+path            = "lib"
+minimum-version = "0.3.0"
+pipeline        = { version = ["cargo"] }
