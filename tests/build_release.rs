@@ -107,8 +107,8 @@ pipeline = { version = ["cargo"], build = "cargo-release" }
 ///
 /// The stand-in answers at once, and the build stops waiting as soon as it
 /// has, so the limit only ends a binary that hangs. It is far longer than a
-/// busy machine takes to start a shell script, so that it never decides a
-/// test that expects an answer.
+/// busy machine takes to start a shell script, so that it never decides the
+/// outcome of a test that expects an answer.
 const ANSWER: Duration = Duration::from_mins(5);
 
 /// The machine a test builds on: Linux on `x86_64`, which gives the target

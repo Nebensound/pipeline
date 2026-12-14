@@ -594,12 +594,28 @@ fn a_deployment_that_does_not_end_in_time_is_cancelled() {
              within 1 second. A re-run deploys the site again"
         ]
     );
+    // How often the status is read within the second depends on how fast
+    // the machine is; that it was read at least once, and only read, does
+    // not.
     let calls = deploying(&double.calls());
+    let deployments = format!("/github/repos/{REPOSITORY}/pages/deployments");
+    let (cancel, before) = calls.split_last().unwrap();
     assert_eq!(
-        calls.last().map(String::as_str),
-        Some(format!("POST /github/repos/{REPOSITORY}/{DEPLOYMENT}/cancel").as_str())
+        cancel,
+        &format!("POST /github/repos/{REPOSITORY}/{DEPLOYMENT}/cancel"),
+        "{calls:?}"
     );
-    assert!(calls.len() > 4, "{calls:?}");
+    assert_eq!(
+        before[..2],
+        ["GET /oidc".to_owned(), format!("POST {deployments}")]
+    );
+    assert!(
+        before.len() > 2
+            && before[2..]
+                .iter()
+                .all(|call| *call == format!("GET {deployments}/7")),
+        "{calls:?}"
+    );
     assert!(
         !double.calls().iter().any(|call| call.starts_with("PATCH ")),
         "{:?}",

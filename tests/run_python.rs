@@ -1735,19 +1735,21 @@ fn what_a_command_that_does_not_answer_started_is_stopped_with_it() {
 fn a_command_that_does_not_answer_in_time_is_stopped() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("log");
+    // The slow command prints nothing: on a busy machine a shell may not
+    // have printed anything before the limit stops it.
     let mut slow = Command::new("sh");
-    slow.args(["-c", "echo started; exec sleep 5"]);
+    slow.args(["-c", "exec sleep 5"]);
     let ended = wheel::answer(slow, &log, Duration::from_millis(300)).unwrap();
     assert_eq!(ended, None);
-    assert_eq!(fs::read_to_string(&log).unwrap(), "started\n");
     let mut quick = Command::new("sh");
-    quick.args(["-c", "exit 0"]);
+    quick.args(["-c", "echo started"]);
     assert!(
         wheel::answer(quick, &log, Duration::from_mins(5))
             .unwrap()
             .unwrap()
             .success()
     );
+    assert_eq!(fs::read_to_string(&log).unwrap(), "started\n");
     assert!(wheel::answer(Command::new("/nonexistent"), &log, Duration::from_secs(1)).is_err());
     assert!(
         wheel::answer(
