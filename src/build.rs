@@ -157,9 +157,11 @@ pub struct Context<'a> {
     /// request the one its merge would get, with `-pr.<number>` behind it.
     /// [`None`] when the plan gives it none.
     pub version: Option<&'a str>,
-    /// The version writers the unit selects, which wrote its version of the
-    /// run into its files before the build: the build `asciidoctor` holds its
-    /// pages to that version when the writer `asciidoc` is among them.
+    /// The version writers the unit selects. The build `asciidoctor` holds
+    /// its pages to the version of the run when the writer `asciidoc` is
+    /// among them, and expects that version written into the documents: in a
+    /// job the writers run before the build, and outside one
+    /// `write-versions` does that. The build does not run them itself.
     pub writers: &'a [VersionWriterName],
 }
 

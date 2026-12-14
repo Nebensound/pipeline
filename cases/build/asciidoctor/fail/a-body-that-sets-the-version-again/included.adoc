@@ -1,0 +1,8 @@
+= Weeding
+:revnumber: 9.9.9
+
+Weed after rain.
+
+include::release.adoc[]
+
+Weed again in summer.
