@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use nebensound_repo::finding::{Finding, Rule};
 use nebensound_repo::ignored::{Tool, findings};
 use nebensound_repo::path::RelativePath;
-use support::{QUIET, analysis, call, central, directory, git, repository};
+use support::{QUIET, analysis, call, central, directory, git, laughs, repository};
 
 /// The findings for a repository holding these files, read from memory.
 fn found(declaration: &str, files: &[(&str, &str)]) -> Vec<Finding> {
@@ -2056,6 +2056,36 @@ fn a_configuration_nested_deeper_than_the_tool_reads_is_reported() {
             found.iter().any(|finding| finding
                 .message
                 .contains("128 collections inside one another, and the tool reads at most 127")),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_configuration_whose_aliases_stand_for_too_many_values_is_reported() {
+    // The helpers take text that lives as long as the test binary.
+    let laughs: &'static str = laughs(9).leak();
+    for (file, files) in [
+        (
+            ".markdownlint-cli2.yaml",
+            with(&[(".markdownlint-cli2.yaml", laughs)]),
+        ),
+        (
+            "web/.stylelintrc.yml",
+            web(&[("web/.stylelintrc.yml", laughs)]),
+        ),
+    ] {
+        let found = found(QUIET, &files);
+
+        assert!(
+            summary(&found).contains(&format!("unreadable-ignore-file {file}")),
+            "{file}: {found:?}"
+        );
+        assert!(
+            found.iter().any(|finding| finding.message.contains(
+                "aliases that stand for more than 100000 values in all, and the tool expands at \
+                 most 100000"
+            )),
             "{found:?}"
         );
     }

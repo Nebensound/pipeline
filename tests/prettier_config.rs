@@ -21,7 +21,7 @@ use nebensound_repo::linter_config::{Problem, findings};
 use nebensound_repo::names::ProgramName;
 use nebensound_repo::path::RelativePath;
 use nebensound_repo::programs::Program;
-use support::analysis;
+use support::{analysis, laughs};
 
 fn prettier() -> (ProgramName, Program) {
     let register = Register::builtin().expect("the register");
@@ -1184,6 +1184,23 @@ fn a_file_nested_deeper_than_the_tool_reads_is_not_read() {
             problems[0]
                 .message
                 .contains("128 collections inside one another, and the tool reads at most 127"),
+            "{file}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn a_file_whose_aliases_stand_for_too_many_values_is_not_read() {
+    for file in [".prettierrc", ".prettierrc.yaml", ".prettierrc.yml"] {
+        let (handed, problems) = handed(&[(file, &laughs(9))]);
+
+        assert!(handed.file.is_none(), "{file}");
+        assert_eq!(problems.len(), 1, "{file}: {problems:?}");
+        assert!(
+            problems[0].message.starts_with(
+                "cannot be read, so nothing of it is handed to Prettier: aliases that stand for \
+                 more than 100000 values in all, and the tool expands at most 100000"
+            ),
             "{file}: {problems:?}"
         );
     }

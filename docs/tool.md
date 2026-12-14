@@ -2077,6 +2077,23 @@ read the repository's configuration themselves
    below it, and one written in JavaScript, wherever it lies. A file an
    `[[exclude]]` entry takes out is not named.
 
+A file of YAML may use anchors and aliases, but what its aliases stand for is
+bounded. An alias stands for a copy of the value its anchor names, and an
+anchor may itself hold aliases, so a file of a few lines with aliases of
+aliases ("billion laughs") would stand for any number of values. The aliases
+of a file may stand for at most 100000 values in all, where each scalar, list
+and mapping counts once and an alias inside an anchor counts as many values as
+it stands for. A file whose aliases stand for more fails the check at the file
+with `aliases that stand for more than 100000 values in all, and the tool
+expands at most 100000; write the values out where they are used instead`,
+followed by the line and column of the alias that passes the bound, and none
+of it is handed on. The tool counts while it reads, before it builds the
+value, so refusing such a file takes as little time and memory as reading its
+text. A configuration that names a block of settings in a few places stays far
+below the bound. Every YAML file the tool reads is held to the same bound
+([`src/nesting.rs`](../src/nesting.rs)), the YAML check's files and the
+Dependabot configuration as well.
+
 For markdownlint the file is an options file of markdownlint-cli2
 (`.markdownlint-cli2.jsonc` or `.markdownlint-cli2.yaml`), whose rules stand
 under `config`, or a file of rules only (`.markdownlint.jsonc`, `.json`,

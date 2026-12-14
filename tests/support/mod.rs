@@ -302,3 +302,17 @@ pub fn printed(text: &str) -> String {
     }
     kept
 }
+
+/// A YAML file of `levels` lines after its first, the "billion laughs": the
+/// first line anchors one scalar as `l0`, and each line after it anchors a
+/// list of ten aliases of the anchor before it, so that the anchor of line
+/// `n` stands for `(10^(n+1) - 1) / 9` values while the file grows by one
+/// short line.
+pub fn laughs(levels: usize) -> String {
+    let mut lines = vec!["l0: &l0 x".to_owned()];
+    for level in 1..=levels {
+        let aliases = vec![format!("*l{}", level - 1); 10].join(", ");
+        lines.push(format!("l{level}: &l{level} [{aliases}]"));
+    }
+    lines.join("\n") + "\n"
+}

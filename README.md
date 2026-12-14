@@ -905,6 +905,17 @@ names it ([`unread-configuration`](docs/declaration.md#unread-configuration)).
   building the value, nor walking it, nor freeing it can run out of stack.
   Every other reader of YAML in the tool holds the same limit: the
   Dependabot configuration and a linter's configuration.
+- The aliases of a file stand for at most 100000 values in all, counted in
+  the same pass: each scalar, list and mapping counts once, and an alias
+  counts as many values as the node its anchor names holds, the aliases
+  inside that node as many as they stand for. A file whose aliases stand for
+  more, such as one of a few lines whose anchors hold aliases of the anchors
+  before them, is one finding at the alias that passes the bound:
+  `aliases that stand for more than 100000 values in all, and the tool expands at most 100000; write the values out where they are used instead`.
+  The aliases of every document of a file count together, and the value an
+  anchor names counts nothing itself. Every other reader of YAML in the tool
+  holds the same bound
+  ([the configuration of a linter](docs/tool.md#the-configuration-of-a-linter)).
 - Every workflow directly under `.github/workflows` passes actionlint, with
   ShellCheck reading every `run:` script and pyflakes every Python one where
   they are on the search path, as ShellCheck is on GitHub's Linux runners; the
