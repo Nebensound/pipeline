@@ -70,8 +70,9 @@ the issue that changes it, or says that none exists yet.
   test cases, in a folder of their own named after the register's category:
   at least one passing and one failing case under
   `cases/<category>/<name>/pass/` and `cases/<category>/<name>/fail/`, such as
-  `cases/check/json/`, `cases/build/docker/` or `cases/target/crates.io/`. Each failing case names the finding it must produce
-  (see
+  `cases/check/json/`, `cases/build/docker/` or `cases/target/crates.io/`. Each failing case names the finding it must produce,
+  and each passing case of a version writer states the files the writer must
+  leave (see
   [the README](README.md#test-cases-of-the-checks-the-builds-and-the-version-writers)).
   The gate runs them on every pull request through `cargo xtask check --all`,
   never through `cargo test`, so the cases are the proof that a check, a

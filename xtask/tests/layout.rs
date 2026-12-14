@@ -78,6 +78,7 @@ fn case(expect: Expect) -> Case {
         dir: "a".into(),
         expect,
         forbidden: Vec::new(),
+        files: None,
     }
 }
 
