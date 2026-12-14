@@ -46,6 +46,22 @@ static SUMMARY: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r"^SUMMARY: (?P<sanitizer>\w+Sanitizer): (?P<kind>\S+)(?: (?P<file>[^\s:][^:]*):(?P<line>\d+)(?::(?P<column>\d+))?)?").ok()
 });
 
+/// The summary of `LeakSanitizer`'s report, in the form its documentation
+/// gives: `SUMMARY: AddressSanitizer: 7 byte(s) leaked in 1 allocation(s).`,
+/// whichever sanitizer it runs in.
+static LEAK: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"^SUMMARY: \w+Sanitizer: (?P<leaked>\d+ byte\(s\) leaked in \d+ allocation\(s\))")
+        .ok()
+});
+
+/// A frame of a sanitizer's stack: `#1 0x4da26a in main memory-leak.c:4:7`.
+static FRAME: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"^\s*#\d+ 0x[0-9a-fA-F]+ in \S+ (?P<file>[^\s:][^:]*):(?P<line>\d+)(?::(?P<column>\d+))?",
+    )
+    .ok()
+});
+
 /// The parts of `line` a pattern matches.
 fn captures<'t>(pattern: &LazyLock<Option<Regex>>, line: &'t str) -> Option<regex::Captures<'t>> {
     pattern.as_ref().and_then(|pattern| pattern.captures(line))
@@ -138,6 +154,23 @@ pub fn test_finding(paths: &Paths, name: &str, how: &str, printed: &str) -> Read
                 &report["message"]
             );
             return place(paths, &report, message);
+        }
+        if let Some(report) = captures(&LEAK, line) {
+            let message = format!(
+                "the test '{name}' fails: LeakSanitizer: {}",
+                &report["leaked"]
+            );
+            // The place is the first frame of the report that lies in the
+            // repository: where the memory that leaks was taken.
+            let frame = printed
+                .lines()
+                .filter_map(|line| captures(&FRAME, line))
+                .map(|frame| place(paths, &frame, message.clone()))
+                .find(|read| read.place.is_some());
+            return frame.unwrap_or(Read {
+                place: None,
+                message,
+            });
         }
         if let Some(report) = captures(&SUMMARY, line) {
             let message = format!(

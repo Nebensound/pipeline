@@ -1,0 +1,7 @@
+# A header with a `static inline` helper, built into two test programs: one
+# calls it and the other only includes the header. Clang writes a record of
+# the helper for each of them, and the one of the program that never calls
+# it never ran; they are one function, covered because one of them ran.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

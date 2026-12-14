@@ -11,21 +11,22 @@
 //! check, found as for every other check. The compiler is Clang from the
 //! computer, `clang` and `clang++` on the `PATH`, on GitHub Actions from the
 //! runner image, as Docker is for the image build; `llvm-profdata` and
-//! `llvm-cov` are the ones that Clang names as its own
-//! (`clang -print-prog-name=…`).
+//! `llvm-cov` are taken only from the folder that Clang lies in, as Clang
+//! names it when it prints its version (`InstalledDir`), and a Clang without
+//! them there fails the check.
 //!
 //! The steps run in this order, each in a group of the log, and each runs even
 //! when one before it failed, so that one run reports every finding; the tests
 //! need the build, and the coverage needs the tests registered:
 //!
-//! 1. Find the programs ([`programs`]).
+//! 1. Find the programs.
 //! 2. Every file of the list is formatted the way clang-format writes it, and
 //!    every stretch switched off in a file carries its allowance
-//!    ([`format`]).
+//!    ([`mod@format`]).
 //! 3. The unit's `CMakeLists.txt` configures and builds, into a folder outside
-//!    the repository, with the flags the tool sets ([`tests::build`]).
+//!    the repository, with the flags the tool sets ([`mod@tests`]).
 //! 4. `CTest` runs the tests it registers, each a finding when it fails
-//!    ([`tests::run`]).
+//!    ([`mod@tests`]).
 //! 5. Every line, region and function of every file of the unit the coverage
 //!    report names is covered, each region counted for the file it lies in,
 //!    and every source file of the list is named ([`coverage`]). That rests
@@ -42,7 +43,7 @@
 //! how its tests run ([`REMOVED`], [`REMOVED_PREFIXES`]), and without those a
 //! step of the workflow hands the tool ([`workflow::handed_in`]). Settings that
 //! come as files still apply, and the check does not hunt them down, such as
-//! `CMake`'s presets and its package registry in the user's folder. A hosted
+//! `CMake`'s package registry in the user's folder. A hosted
 //! runner has none, so they are ways a run on a developer's computer can
 //! differ from the gate's, whose result is the one that counts.
 
@@ -51,7 +52,7 @@ pub mod format;
 pub mod tests;
 
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::rust::{step, stream};
@@ -82,8 +83,12 @@ pub const FLAGS: &str = "-fsanitize=address,undefined -fno-sanitize-recover=all 
 pub const SYSTEM_HEADERS: &str = "-system-headers-coverage";
 
 /// The variables no program of the build and the tests inherits: each would
-/// choose the compiler, add flags or change how a sanitizer or the coverage
-/// runtime acts.
+/// choose the compiler, add flags, change what Clang finds or how it is
+/// started, or change how a sanitizer or the coverage runtime acts. Clang's
+/// own are those its documentation names (`CPATH`, the four `*_INCLUDE_PATH`,
+/// `MACOSX_DEPLOYMENT_TARGET`, and `CCC_OVERRIDE_OPTIONS`, which edits its
+/// command line), and `LIBRARY_PATH` and `COMPILER_PATH`, which its driver
+/// reads as GCC does.
 pub const REMOVED: &[&str] = &[
     "CC",
     "CXX",
@@ -92,6 +97,15 @@ pub const REMOVED: &[&str] = &[
     "CPPFLAGS",
     "LDFLAGS",
     "LLVM_PROFILE_FILE",
+    "CCC_OVERRIDE_OPTIONS",
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "CPLUS_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH",
+    "OBJCPLUS_INCLUDE_PATH",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "LIBRARY_PATH",
+    "COMPILER_PATH",
 ];
 
 /// The beginnings of the names of the other variables no program of the build
@@ -136,7 +150,9 @@ impl Paths {
 
     /// A path a program names, absolute or from the unit's folder, as a path
     /// from the repository root, where it names a file inside the
-    /// repository; [`None`] otherwise.
+    /// repository; [`None`] otherwise. A compiler names a header by the way it
+    /// was reached, `src/../include/a.h` as well, so the path is first
+    /// normalised as text: each `..` takes the part before it away.
     #[must_use]
     pub fn in_repository(&self, named: &str) -> Option<String> {
         let path = Path::new(named);
@@ -145,12 +161,24 @@ impl Paths {
         } else {
             self.dir.join(path)
         };
-        let inside = full.strip_prefix(&self.root).ok()?;
+        let mut normal = PathBuf::new();
+        for part in full.components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if !normal.pop() {
+                        return None;
+                    }
+                }
+                other => normal.push(other),
+            }
+        }
+        let inside = normal.strip_prefix(&self.root).ok()?;
         let parts: Vec<String> = inside
             .components()
             .map(|part| part.as_os_str().to_string_lossy().into_owned())
             .collect();
-        (full.is_file() && parts.iter().all(|part| part != "..")).then(|| parts.join("/"))
+        normal.is_file().then(|| parts.join("/"))
     }
 }
 
@@ -306,9 +334,10 @@ fn programs(session: &mut Session<'_, '_, '_>) -> Option<Programs> {
     else {
         return None;
     };
-    let profdata = own(session, &clang, "llvm-profdata");
-    let cov = own(session, &clang, "llvm-cov");
-    let symbolizer = named(session, &clang, "llvm-symbolizer");
+    let folder = installed(session, &clang)?;
+    let profdata = own(session, &folder, "llvm-profdata");
+    let cov = own(session, &folder, "llvm-cov");
+    let symbolizer = Some(folder.join("llvm-symbolizer")).filter(|path| path.is_file());
     let (Some(profdata), Some(cov)) = (profdata, cov) else {
         return None;
     };
@@ -328,7 +357,6 @@ fn programs(session: &mut Session<'_, '_, '_>) -> Option<Programs> {
         (&cmake.executable, "cmake"),
         (&ctest, "ctest"),
         (&ninja.executable, "ninja"),
-        (&clang, "clang"),
         (&cov, "llvm-cov"),
     ] {
         let mut version = command(program, session.context.root, &search);
@@ -348,36 +376,58 @@ fn programs(session: &mut Session<'_, '_, '_>) -> Option<Programs> {
     })
 }
 
-/// A tool of Clang's own, which the check needs: as [`named`] finds it, or
-/// after a finding that says it is not there.
-fn own(session: &mut Session<'_, '_, '_>, clang: &Path, tool: &str) -> Option<PathBuf> {
-    let found = named(session, clang, tool);
-    if found.is_none() {
+/// The folder Clang lies in, as Clang says it when it prints its version
+/// (`InstalledDir`): the folder of its own program, links followed, also
+/// where the `clang` on the `PATH` is a stand-in that starts it, as on macOS.
+/// A Clang that does not say it is a finding.
+fn installed(session: &mut Session<'_, '_, '_>, clang: &Path) -> Option<PathBuf> {
+    let search = session.context.env.search_path.clone();
+    let mut asked = command(clang, session.context.root, &search);
+    asked.arg("--version");
+    session.log.line("> clang --version");
+    let output = session.output(asked, "clang")?;
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    session.log.lines(&said);
+    session.log.lines(&String::from_utf8_lossy(&output.stderr));
+    let folder = said
+        .lines()
+        .find_map(|line| line.strip_prefix("InstalledDir: "))
+        .map(|folder| PathBuf::from(folder.trim()))
+        .filter(|folder| output.status.success() && folder.is_absolute());
+    if folder.is_none() {
         session.log.error(
             None,
             None,
             &format!(
-                "{} names no {tool} of its own: the C and C++ check counts the coverage with the \
-                 {tool} of the Clang that built the tests, since another version may not read \
-                 what this one wrote; install the LLVM tools of that Clang",
+                "{} does not say which folder it lies in (InstalledDir), so the C and C++ check \
+                 cannot take llvm-profdata and llvm-cov from that folder",
                 clang.display()
             ),
         );
     }
-    found
+    folder
 }
 
-/// The tool `tool` that Clang names as its own (`-print-prog-name`): a file
-/// beside it or in its own folders. Clang names the bare name where it finds
-/// none, and then there is [`None`].
-fn named(session: &mut Session<'_, '_, '_>, clang: &Path, tool: &str) -> Option<PathBuf> {
-    let search = session.context.env.search_path.clone();
-    let mut asked = command(clang, session.context.root, &search);
-    asked.arg(format!("-print-prog-name={tool}"));
-    let output = session.output(asked, "clang")?;
-    let said = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let path = PathBuf::from(said);
-    (output.status.success() && path.is_absolute() && path.is_file()).then_some(path)
+/// A tool of Clang's own, which the check needs: the file of that name in the
+/// folder Clang lies in, or a finding that says it is not there. Another
+/// version of the tool, elsewhere on the `PATH`, may not read what this Clang
+/// wrote, so it is never taken.
+fn own(session: &mut Session<'_, '_, '_>, folder: &Path, tool: &str) -> Option<PathBuf> {
+    let path = folder.join(tool);
+    if path.is_file() {
+        return Some(path);
+    }
+    session.log.error(
+        None,
+        None,
+        &format!(
+            "Clang lies in {}, and that folder holds no {tool}: the C and C++ check counts the \
+             coverage with the {tool} of the Clang that built the tests, from the folder that \
+             Clang lies in; install the LLVM tools of that Clang",
+            folder.display()
+        ),
+    );
+    None
 }
 
 /// An option with a path behind it, as one argument.

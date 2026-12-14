@@ -18,7 +18,10 @@
 //! gap between two regions do not. A line counts where a region of code covers
 //! it, and is covered where a region that starts on it ran, or where none
 //! starts on it and the innermost region around it ran, as `llvm-cov` counts
-//! a line. A function counts for the file its first region lies in.
+//! a line. A function counts for the file its first region lies in, and is
+//! one function by where that region starts: the records of a `static inline`
+//! function in a header, one for each unit that includes it, are one, covered
+//! when any of them ran.
 //!
 //! Counted is every file of the list: a file outside the unit, such as a header
 //! of the system or a dependency fetched into the build folder, is not, and
@@ -29,8 +32,11 @@
 //! the file: no test builds it, so nothing of it was measured. A header counts
 //! only where the report names it.
 //!
-//! A unit whose `CMakeLists.txt` drops the flags the tool set gets no profile,
-//! and so fails here.
+//! The programs measured are the ones the tests name first in their command,
+//! where `CMake` built them: a test started through another program, and code
+//! built only into a shared library, are not measured, and the findings say
+//! so. A unit whose `CMakeLists.txt` drops the flags the tool set gets no
+//! profile, and so fails here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -68,8 +74,6 @@ pub struct File {
 /// A function the report names.
 #[derive(Debug, Deserialize)]
 pub struct Function {
-    /// Its name, which the file it lies in leads for a function of one file.
-    pub name: String,
     /// How often it ran.
     pub count: u64,
     /// The files its regions lie in.
@@ -93,8 +97,12 @@ struct Tally {
     /// Each region of code, with how often it ran: the most of any program
     /// the report holds it for.
     regions: BTreeMap<Span, u64>,
-    /// Each function, by its name, with how often it ran.
-    functions: BTreeMap<String, u64>,
+    /// Each function, by where its first region starts, with how often it
+    /// ran: the records of one function compiled into several programs, or
+    /// into several units of one, as a `static inline` one in a header is,
+    /// are one function, as llvm-cov groups them, covered when any of them
+    /// ran.
+    functions: BTreeMap<(u64, u64), u64>,
 }
 
 impl Tally {
@@ -196,13 +204,13 @@ pub fn judged(
                     .and_then(|id| function.filenames.get(id))
                     .and_then(|name| counted(name))
             };
-            if let Some(file) = function
+            if let Some((file, first)) = function
                 .regions
                 .first()
-                .and_then(|region| file_of(region[5]))
+                .and_then(|first| file_of(first[5]).map(|file| (file, first)))
             {
                 let tally = tallies.entry(file).or_default();
-                most(&mut tally.functions, function.name.clone(), function.count);
+                most(&mut tally.functions, (first[0], first[1]), function.count);
             }
             for region in &function.regions {
                 let [start, column, end, last, count, id, _, kind] = *region;
@@ -239,8 +247,10 @@ pub fn judged(
                 file: file.clone(),
                 first: None,
                 message: "no test builds it, so nothing of it was measured: build it into a \
-                          test, or take it out with an [[exclude]] entry and its reason where it \
-                          builds only for the device"
+                          test program, or take it out with an [[exclude]] entry and its reason \
+                          where it builds only for the device; code built only into a shared \
+                          library is not measured, so build it into the test programs as a \
+                          static library"
                     .to_owned(),
             });
         }
@@ -281,13 +291,24 @@ pub(super) fn check(
         })
         .unwrap_or_default();
     let objects = objects(listed, &paths.build());
-    if profiles.is_empty() || objects.is_empty() {
+    if profiles.is_empty() {
         session.log.error(
             Some(&paths.lists()),
             None,
             "no test wrote a profile of its run, so nothing was measured: a test writes one \
              when it ends without a crash, and only when it is built with the flags the check \
              sets in CMAKE_C_FLAGS and CMAKE_CXX_FLAGS, which the CMakeLists.txt must keep",
+        );
+        return false;
+    }
+    if objects.is_empty() {
+        session.log.error(
+            Some(&paths.lists()),
+            None,
+            "the tests wrote profiles, and no test starts a program CMake built: the check \
+             measures the programs the tests name first in their command, and a test started \
+             through another program, such as `cmake -E env` or a script, names none of them; \
+             register each test with its own program first (add_test(NAME … COMMAND <target>))",
         );
         return false;
     }

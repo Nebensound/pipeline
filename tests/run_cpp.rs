@@ -94,15 +94,12 @@ exit "$(status ninja-status)"
 "#;
 
 const CLANG: &str = r#"
-[ "$1" = "--version" ] && { echo "clang version 21.1.8"; exit 0; }
-case "$1" in
-  -print-prog-name=*)
-    tool="${1#-print-prog-name=}"
-    [ -f "$here/clang-status" ] && exit 1
-    if [ -f "$here/absent-$tool" ]; then echo "/nowhere/$tool"
-    elif [ -e "$here/bin/$tool" ]; then echo "$here/bin/$tool"
-    else echo "$tool"; fi ;;
-esac
+if [ "$1" = "--version" ]; then
+  echo "clang version 21.1.8"
+  echo "clang says something" >&2
+  if [ -f "$here/installed" ]; then cat "$here/installed"; else echo "InstalledDir: $here/bin"; fi
+  exit "$(status clang-status)"
+fi
 exit 0
 "#;
 
@@ -543,31 +540,28 @@ fn a_missing_program_of_the_register_ends_the_check() {
 }
 
 #[test]
-fn the_tools_of_clang_are_the_ones_it_names_as_its_own() {
-    // One it does not find, and one it names where there is none.
+fn the_tools_of_clang_are_taken_from_the_folder_it_lies_in() {
+    // Neither is in that folder.
     let fixture = Fixture::new();
     fixture
         .unmark("bin/llvm-profdata")
-        .unmark("bin/llvm-symbolizer")
-        .mark("absent-llvm-cov", "");
+        .unmark("bin/llvm-cov")
+        .unmark("bin/llvm-symbolizer");
     let (code, text) = fixture.run();
     assert_eq!(code, 1, "{text}");
-    starts(
-        &text,
-        &format!(
-            "::error::{} names no llvm-profdata of its own",
-            fixture.here().join("bin/clang").display()
-        ),
-    );
-    starts(&text, "::error::");
-    assert!(text.contains("names no llvm-cov of its own"), "{text}");
-    // Clang that cannot answer names none of them.
-    let fixture = Fixture::new();
-    fixture.mark("clang-status", "1");
-    let (code, text) = fixture.run();
-    assert_eq!(code, 1, "{text}");
-    assert!(text.contains("names no llvm-profdata of its own"), "{text}");
-    // Without a symbolizer the tests run without the setting.
+    let bin = fixture.here().join("bin");
+    for tool in ["llvm-profdata", "llvm-cov"] {
+        starts(
+            &text,
+            &format!(
+                "::error::Clang lies in {}, and that folder holds no {tool}: the C and C++ check \
+                 counts the coverage with the {tool} of the Clang that built the tests",
+                bin.display()
+            ),
+        );
+    }
+    has(&text, "clang says something");
+    // Without a symbolizer there the tests run without the setting.
     let fixture = Fixture::new();
     fixture.unmark("bin/llvm-symbolizer");
     let (code, text) = fixture.run();
@@ -582,7 +576,30 @@ fn the_tools_of_clang_are_the_ones_it_names_as_its_own() {
 }
 
 #[test]
-fn a_clang_that_cannot_be_started_names_no_tool() {
+fn a_clang_that_names_no_folder_of_its_own_ends_the_check() {
+    let said = |fixture: &Fixture| {
+        format!(
+            "::error::{} does not say which folder it lies in (InstalledDir), so the C and C++ \
+             check cannot take llvm-profdata and llvm-cov from that folder",
+            fixture.here().join("bin/clang").display()
+        )
+    };
+    for (mark, content) in [
+        ("installed", ""),
+        ("installed", "InstalledDir: relative/bin\n"),
+        ("clang-status", "1"),
+    ] {
+        let fixture = Fixture::new();
+        fixture.mark(mark, content);
+        let (code, text) = fixture.run();
+        assert_eq!(code, 1, "{text}");
+        has(&text, &said(&fixture));
+        assert_eq!(groups(&text), &ALL[..1]);
+    }
+}
+
+#[test]
+fn a_clang_that_cannot_be_started_ends_the_check() {
     let fixture = Fixture::new();
     executable(
         &fixture.here().join("bin/clang"),
@@ -591,7 +608,7 @@ fn a_clang_that_cannot_be_started_names_no_tool() {
     let (code, text) = fixture.run();
     assert_eq!(code, 1, "{text}");
     starts(&text, "::error::clang cannot be started: ");
-    assert!(text.contains("names no llvm-cov of its own"), "{text}");
+    lacks(&text, "InstalledDir");
 }
 
 #[test]
@@ -844,7 +861,17 @@ fn a_test_that_fails_is_a_finding_at_the_place_of_its_sanitizer_report() {
 SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior {root}/src/calc.c:3:44</system-out></testcase>
   <testcase name="asan" status="fail"><failure message="Subprocess aborted"/><system-out>==1==ERROR: AddressSanitizer: heap-buffer-overflow
 SUMMARY: AddressSanitizer: heap-buffer-overflow calc.c:9 in add</system-out></testcase>
-  <testcase name="leak" status="fail"><failure message="Failed"/><system-out>SUMMARY: LeakSanitizer: 8 byte(s) leaked in 1 allocation(s).</system-out></testcase>
+  <testcase name="leak" status="fail"><failure message="Failed"/><system-out>==7==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 8 byte(s) in 1 object(s) allocated from:
+    #0 0x4af01b in malloc /src/compiler-rt/lib/asan/asan_malloc_linux.cpp:69:3
+    #1 0x4da26a in add {root}/src/calc.c:3:12
+    #2 0x7f076fd9cec4 in __libc_start_main libc-start.c:287
+
+SUMMARY: AddressSanitizer: 8 byte(s) leaked in 1 allocation(s).</system-out></testcase>
+  <testcase name="leak-elsewhere" status="fail"><failure message="Failed"/><system-out>Direct leak of 4 byte(s) in 1 object(s) allocated from:
+    #0 0x4af01b in malloc /src/asan_malloc_linux.cpp:69:3
+SUMMARY: LeakSanitizer: 4 byte(s) leaked in 1 allocation(s).</system-out></testcase>
   <testcase name="plain" status="fail"><failure message="Failed"/><system-out>expected 5</system-out></testcase>
   <testcase name="gone" status="notrun"/>
   <testcase name="off" status="disabled"/>
@@ -864,7 +891,16 @@ SUMMARY: AddressSanitizer: heap-buffer-overflow calc.c:9 in add</system-out></te
         &text,
         "::error::the test 'asan' fails: AddressSanitizer: heap-buffer-overflow (at calc.c:9)",
     );
-    has(&text, "::error::the test 'leak' fails: LeakSanitizer: 8");
+    has(
+        &text,
+        "::error file=src/calc.c,line=3,col=12::the test 'leak' fails: LeakSanitizer: 8 byte(s) \
+         leaked in 1 allocation(s)",
+    );
+    has(
+        &text,
+        "::error::the test 'leak-elsewhere' fails: LeakSanitizer: 4 byte(s) leaked in 1 \
+         allocation(s)",
+    );
     has(
         &text,
         "::error::the test 'plain' fails (Failed); its output stands in the log",
@@ -974,8 +1010,9 @@ fn a_source_file_no_test_builds_fails_and_a_header_does_not() {
     has(
         &text,
         "::error file=src/device.c::no test builds it, so nothing of it was measured: build it \
-         into a test, or take it out with an [[exclude]] entry and its reason where it builds \
-         only for the device",
+         into a test program, or take it out with an [[exclude]] entry and its reason where it \
+         builds only for the device; code built only into a shared library is not measured, so \
+         build it into the test programs as a static library",
     );
     lacks(&text, "file=src/device.h");
 }
@@ -998,9 +1035,13 @@ fn without_a_profile_or_a_program_of_the_tests_nothing_is_measured() {
     );
     let (code, text) = fixture.run();
     assert_eq!(code, 1, "{text}");
-    starts(
+    has(
         &text,
-        "::error file=CMakeLists.txt::no test wrote a profile",
+        "::error file=CMakeLists.txt::the tests wrote profiles, and no test starts a program CMake \
+         built: the check measures the programs the tests name first in their command, and a \
+         test started through another program, such as `cmake -E env` or a script, names none \
+         of them; register each test with its own program first (add_test(NAME … COMMAND \
+         <target>))",
     );
 }
 
@@ -1124,7 +1165,22 @@ fn a_place_is_one_in_the_repository_only_where_its_file_is() {
     );
     assert_eq!(paths.in_repository("calc.c"), None);
     assert_eq!(paths.in_repository("/usr/include/stdio.h"), None);
-    assert_eq!(paths.in_repository("src/../src/calc.c"), None);
+    // A path reached through `..` is normalised first, and one that leaves
+    // the repository, or the root of the file system, is none.
+    assert_eq!(
+        paths.in_repository("tests/../src/./calc.c"),
+        Some("src/calc.c".to_owned())
+    );
+    assert_eq!(
+        paths.in_repository(&format!("{}/src/../src/calc.c", root.display())),
+        Some("src/calc.c".to_owned())
+    );
+    assert_eq!(
+        paths.in_repository(&format!("{}/../repo/src/calc.c", root.display())),
+        Some("src/calc.c".to_owned())
+    );
+    assert_eq!(paths.in_repository("../../src/calc.c"), None);
+    assert_eq!(paths.in_repository("/../.."), None);
     assert_eq!(paths.lists(), "CMakeLists.txt");
     assert_eq!(paths.build(), root.join("temp/build"));
     assert_eq!(paths.profiles(), root.join("temp/profiles"));
