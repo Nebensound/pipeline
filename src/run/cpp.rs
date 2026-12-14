@@ -46,6 +46,7 @@
 //! runner has none, so they are ways a run on a developer's computer can
 //! differ from the gate's, whose result is the one that counts.
 
+pub mod coverage;
 pub mod format;
 pub mod tests;
 
@@ -167,6 +168,10 @@ pub(super) struct Programs {
     clang: PathBuf,
     /// Clang from the computer, for C++.
     clangxx: PathBuf,
+    /// The `llvm-profdata` of that Clang.
+    profdata: PathBuf,
+    /// The `llvm-cov` of that Clang.
+    cov: PathBuf,
     /// The `llvm-symbolizer` of that Clang, where it has one: `AddressSanitizer`
     /// names the file and line of each frame of its report with it.
     symbolizer: Option<PathBuf>,
@@ -227,15 +232,17 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     if !built {
         return false;
     }
-    if step(session, "CTest registers tests", |s| {
+    let Some(listed) = step(session, "CTest registers tests", |s| {
         tests::listed(s, &paths, &programs)
-    })
-    .is_none()
-    {
+    }) else {
         return false;
-    }
+    };
     passed &= step(session, "The tests pass", |s| {
         tests::run(s, &paths, &programs).then_some(())
+    })
+    .is_some();
+    passed &= step(session, "Every line, region and function is covered", |s| {
+        coverage::check(s, &paths, &programs, &listed).then_some(())
     })
     .is_some();
     passed
@@ -299,7 +306,12 @@ fn programs(session: &mut Session<'_, '_, '_>) -> Option<Programs> {
     else {
         return None;
     };
+    let profdata = own(session, &clang, "llvm-profdata");
+    let cov = own(session, &clang, "llvm-cov");
     let symbolizer = named(session, &clang, "llvm-symbolizer");
+    let (Some(profdata), Some(cov)) = (profdata, cov) else {
+        return None;
+    };
     let ctest = cmake
         .executable
         .with_file_name(if windows { "ctest.exe" } else { "ctest" });
@@ -310,6 +322,7 @@ fn programs(session: &mut Session<'_, '_, '_>) -> Option<Programs> {
         (&ctest, "ctest"),
         (&ninja.executable, "ninja"),
         (&clang, "clang"),
+        (&cov, "llvm-cov"),
     ] {
         let mut version = command(program, session.context.root, &search);
         version.arg("--version");
@@ -322,8 +335,29 @@ fn programs(session: &mut Session<'_, '_, '_>) -> Option<Programs> {
         ctest,
         clang,
         clangxx,
+        profdata,
+        cov,
         symbolizer,
     })
+}
+
+/// A tool of Clang's own, which the check needs: as [`named`] finds it, or
+/// after a finding that says it is not there.
+fn own(session: &mut Session<'_, '_, '_>, clang: &Path, tool: &str) -> Option<PathBuf> {
+    let found = named(session, clang, tool);
+    if found.is_none() {
+        session.log.error(
+            None,
+            None,
+            &format!(
+                "{} names no {tool} of its own: the C and C++ check counts the coverage with the \
+                 {tool} of the Clang that built the tests, since another version may not read \
+                 what this one wrote; install the LLVM tools of that Clang",
+                clang.display()
+            ),
+        );
+    }
+    found
 }
 
 /// The tool `tool` that Clang names as its own (`-print-prog-name`): a file

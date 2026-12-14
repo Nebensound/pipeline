@@ -1,0 +1,6 @@
+# The C case whose test checks with an assertion macro of its own. Its branch
+# to the failure lies in the unit's own file, so it is counted, and no passing
+# test takes it.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

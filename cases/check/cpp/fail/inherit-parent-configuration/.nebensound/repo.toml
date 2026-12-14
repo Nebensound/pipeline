@@ -1,0 +1,5 @@
+# A .clang-format that takes the base of its style from a file in a folder
+# above: it fails by name.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

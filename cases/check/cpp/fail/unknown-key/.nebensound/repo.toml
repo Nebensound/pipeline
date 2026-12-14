@@ -1,0 +1,5 @@
+# A .clang-format with a key clang-format does not name: it fails the check by
+# name, and the rest of the file is handed over.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

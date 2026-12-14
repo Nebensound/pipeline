@@ -1,0 +1,5 @@
+# The C case whose CMakeLists.txt drops the flags the check sets: the tests
+# write no profile, so nothing is measured and the check fails on coverage.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

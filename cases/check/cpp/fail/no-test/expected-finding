@@ -1,0 +1,1 @@
+::error file=CMakeLists.txt::'.' registers no test with CTest*

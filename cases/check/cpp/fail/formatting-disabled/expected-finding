@@ -1,0 +1,2 @@
+::error file=.clang-format::`DisableFormat` is not handed to clang-format*
+::error file=src/calc.c,line=3,col=18::not formatted the way clang-format writes it*

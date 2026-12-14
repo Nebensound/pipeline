@@ -1,0 +1,5 @@
+# The C case with a second source file, which only the firmware builds: no
+# test builds it, so it fails at the file.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

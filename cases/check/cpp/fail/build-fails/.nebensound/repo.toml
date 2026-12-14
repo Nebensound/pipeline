@@ -1,0 +1,5 @@
+# The C case with a source that does not compile: the finding stands where the
+# compiler names it.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

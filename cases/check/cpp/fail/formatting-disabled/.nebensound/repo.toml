@@ -1,0 +1,5 @@
+# A .clang-format that switches formatting off for every file: it fails by
+# name, and the unformatted file below is found all the same.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }
