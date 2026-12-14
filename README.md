@@ -371,22 +371,29 @@ with the CTest beside it, and Ninja 1.13.2 are the programs
 [the register](docs/register.md#programs) pins, each by its version and
 digests. The compiler is Clang from the machine, `clang` and `clang++` on the
 `PATH`, on GitHub Actions from the runner image, as Docker is for the image
-build; `llvm-profdata`, `llvm-cov` and `llvm-symbolizer` are the ones that
-Clang names as its own (`clang -print-prog-name=…`), since another version may
-not read what this one wrote.
+build; `llvm-profdata`, `llvm-cov` and `llvm-symbolizer` are taken only from
+the folder that Clang lies in, as Clang names it when it prints its version
+(`InstalledDir`), since another version may not read what this one wrote. A
+Clang without `llvm-profdata` and `llvm-cov` there fails the check with that
+as its finding.
 
 - Formatted the way clang-format writes it: every file of the list, also one no
   test builds. clang-format gets each file on its standard input, with its path
-  as the name it assumes, and the configuration the tool read, so it looks for
-  no configuration and reads no `.clang-format-ignore`. A file that differs is
-  a finding at the first place it differs.
+  as the name it assumes, and the configuration the tool read, and it is
+  started outside the repository, so it looks for no configuration and finds
+  no `.clang-format-ignore`. A file that differs is a finding at the first
+  place it differs.
 - The tool reads `.clang-format` at the root as data, every document of it,
-  carries over the keys the pinned clang-format names when it prints its whole
-  configuration (`--dump-config`) and `BasedOnStyle`, and fails by name on
+  carries over the keys the pinned clang-format reads, and fails by name on
   every other key. `BasedOnStyle: InheritParentConfig`, which takes the base
-  from a file above, `DisableFormat` at any value but `false` and
-  `OneLineFormatOffRegex` at any value but empty text, each of which would
-  leave code as written, fail by name as well. Without the file,
+  from a file above, fails by name as well. The only way to leave code
+  unformatted is the switch in the file with its allowance (below), so every
+  setting that leaves code as it is written fails by name at any value but the
+  one that switches it off: `DisableFormat` (`false`), `BasedOnStyle: none`
+  (another style), `OneLineFormatOffRegex` (empty text),
+  `SkipMacroDefinitionBody` (`false`) and `WhitespaceSensitiveMacros` (an
+  empty list). A macro whose body must stay as written gets the switch and
+  its allowance. Without the file,
   clang-format's own default holds, the LLVM style. A `.clang-format` in a
   folder below the root, `_clang-format` and `.clang-format-ignore` are not
   read and fail phase 0 (`unread-configuration`) and the check, unless an
@@ -422,7 +429,8 @@ not read what this one wrote.
   registers none fails at its `CMakeLists.txt`. A test that fails is a finding;
   where its output holds the report of a sanitizer, the finding names it and
   stands at the place the report names, where that is a file of the
-  repository.
+  repository; a leak stands at the first frame of its report in the
+  repository, with the bytes and allocations LeakSanitizer counted.
 - Every line, region and function is covered, each at 100 %, counted with
   `llvm-cov export` from the profiles of the test run. A region counts for the
   file it lies in, and the tool counts every measure from the regions
@@ -435,7 +443,12 @@ not read what this one wrote.
   framework, is taken out with an `[[exclude]]` entry and its reason. A source
   file of the list (`.c`, `.cc`, `.cpp`, `.cxx`) the report does not name fails
   at the file: no test builds it. A header counts only where the report names
-  it.
+  it. A function counts once wherever it is compiled, such as a `static
+inline` one in a header, and is covered when any test ran it. The programs
+  measured are the ones the tests name first in their command, where CMake
+  built them: a test started through another program, such as `cmake -E env`
+  or a script, is not followed, and code built only into a shared library is
+  not measured, so it is built into the tests as a static library.
 
 A file an `[[exclude]]` entry takes out is neither formatted nor counted, and
 it does not fail for being built by no test: that is the way for a file that
@@ -458,8 +471,12 @@ finding; the tests need the build, and the coverage needs the tests
 registered. The build, the tests and the programs they start run without the
 variables of the machine that would choose the compiler, add flags or change
 how a sanitizer, the coverage or CMake and CTest act: `CC`, `CXX`, `CFLAGS`,
-`CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `LLVM_PROFILE_FILE` and every variable whose
-name starts with `CMAKE_`, `CTEST_`, `ASAN_`, `UBSAN_` or `LSAN_`.
+`CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `LLVM_PROFILE_FILE`, the variables Clang
+reads itself (`CCC_OVERRIDE_OPTIONS`, `CPATH`, `C_INCLUDE_PATH`,
+`CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`,
+`MACOSX_DEPLOYMENT_TARGET`, `LIBRARY_PATH` and `COMPILER_PATH`) and every
+variable whose name starts with `CMAKE_`, `CTEST_`, `ASAN_`, `UBSAN_` or
+`LSAN_`.
 
 ### `css`
 

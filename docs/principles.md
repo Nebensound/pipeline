@@ -340,7 +340,8 @@ yet, it says so.
   Clang's documentation does not name. A Clang that no longer knows it builds
   no unit of the check at all, with a finding that says so; one that keeps it
   and changes what it does is caught by the passing case of the check whose
-  test calls `assert`, which then fails in the gate. No issue exists yet.
+  test calls `assert`, which then fails in the gate:
+  [#384](https://github.com/Nebensound/pipeline/issues/384).
 - **The database the image build's scan uses** (rule 4). Trivy fetches its
   database of vulnerabilities fresh in every run, verified only by the digests
   the registry serves for its tag at that moment; it is pinned nowhere. Whether
