@@ -10,14 +10,13 @@
 //! every file below that unit; asking for a pair the plan does not start is
 //! refused rather than answered with a list nobody checks.
 //!
-//! Beside these lists, [`below`] names every file of a unit less what the
-//! declaration takes out, for the build that publishes the files as they are.
+//! Beside these lists, [`below`] names every file of a unit, for the build
+//! that publishes the files as they are.
 
 use std::fmt;
 
 use crate::annotate::Coverage;
 use crate::path::RelativePath;
-use crate::pattern::Pattern;
 use crate::{Analysis, Central};
 
 use crate::plan::plan;
@@ -108,32 +107,17 @@ pub fn covered<'a>(
         .collect()
 }
 
-/// The files below this path that Git tracks, less what an `[[exclude]]`
-/// entry of the declaration takes out, in path order: every file of the unit,
-/// whatever kind it is and whichever check covers it, as the build `static`
-/// publishes them.
-///
-/// The defaults' list of what nobody checks takes nothing out here: it names
-/// the kinds of file no check reads, such as images and fonts, not the files
-/// a unit leaves out. A repository's declaration takes a file out by a
-/// concrete path alone, and the defaults by a pattern alone, so an exclusion
-/// by a concrete path is the declaration's.
+/// The files below this path that Git tracks, in path order: every file of
+/// the unit, whatever kind it is and whichever check covers it, as the build
+/// `static` publishes them. An `[[exclude]]` entry concerns the checks, not
+/// what a unit holds, so it takes nothing out here.
 #[must_use]
 pub fn below<'a>(analysis: &'a Analysis, unit: &RelativePath) -> Vec<&'a RelativePath> {
     analysis
         .tree
         .files()
         .into_iter()
-        .filter(|(node, coverage)| {
-            unit.contains(&node.path)
-                && !matches!(
-                    coverage,
-                    Coverage::Excluded {
-                        pattern: Pattern::Path(_),
-                        ..
-                    }
-                )
-        })
+        .filter(|(node, _)| unit.contains(&node.path))
         .map(|(node, _)| &node.path)
         .collect()
 }

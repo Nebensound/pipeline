@@ -3,26 +3,30 @@
 //! hands that file on as an artifact of the run.
 //!
 //! The unit is the site: its path says which folder is published, and each
-//! file lies in the site at its path from that folder ([`place`]). The build
-//! starts no program and no code of the repository, and it changes no file of
-//! the repository: it only reads them.
+//! file lies in the site at its path from that folder ([`place`]). Every file
+//! Git tracks below the path is published, hidden files and folders included,
+//! and the repository itself is refused as a unit, since its site would hold
+//! every file of the repository. An `[[exclude]]` entry concerns the checks,
+//! not the site: it takes nothing out. The build starts no program and no code
+//! of the repository, and it changes no file of the repository: it only reads
+//! them.
 //!
 //! The steps run in this order, each in a group of the log, and the first that
 //! fails ends the build:
 //!
-//! 1. **The files of the unit**: every file below the unit's path that Git
-//!    tracks, less what the repository's own `[[exclude]]` entries take out
-//!    ([`Context::files`]). The defaults' patterns for what nobody checks take
-//!    nothing out, so a logo or a font is published like any other file. Each
-//!    is held to what a file of the repository has to be to be read
-//!    ([`plain_file`]): a symbolic link, or a file behind one, fails the build
-//!    at the link, since the tar of a site holds no link; so does anything that
-//!    is no regular file, such as the folder of a submodule, and a file the
-//!    file system cannot tell anything about, such as one that is not there. A
-//!    unit without a file fails, and so does one the plan gives no version of
-//!    this run. The version is the unit's version of the run, as the plan
-//!    gives it ([`Context::version`]), and the commit the one the checkout
-//!    holds, `HEAD`.
+//! 1. **The files of the unit**: a unit at the root of the repository fails.
+//!    Otherwise every file below the unit's path that Git tracks
+//!    ([`Context::files`]), each held to what can be published as it stands.
+//!    A symbolic link, or a file behind one, fails the build at the link, once
+//!    for each link, since the tar of a site holds no link
+//!    ([`plain_file`]); anything else that is no regular file, such as the
+//!    folder of a submodule, fails at the file, and so does a file that cannot
+//!    be read, such as one that is not there, and a pointer of Git LFS, which
+//!    stands in the checkout in place of the file it names ([`POINTER`]). A
+//!    unit the plan gives no version of this run fails as well. The version
+//!    is the unit's version of the run, as the plan gives it
+//!    ([`Context::version`]), and the commit the one the checkout holds,
+//!    `HEAD`.
 //! 2. **The site packed**: each file copied to its place in the site, in a
 //!    folder of the work inside the build's folder, and the site packed by the
 //!    tool into one plain tar file, [`TAR`](asciidoctor::TAR), the way the
@@ -36,14 +40,21 @@
 //! [`TAR`](asciidoctor::TAR), which stays in the build's folder in the
 //! temporary directory once the build passed.
 
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::io::{self, Read as _};
+use std::path::{Path, PathBuf};
 
 use super::Context;
 use super::asciidoctor::{self, Folders, SITE};
 use crate::path::RelativePath;
 use crate::repository::{NotRead, plain_file};
 use crate::workflow::{self, Log};
+
+/// How a pointer of Git LFS starts: the first line of the text that stands in
+/// a checkout that does not fetch the files Git LFS keeps, in place of such a
+/// file.
+pub const POINTER: &[u8] = b"version https://git-lfs.github.com/spec/v1";
 
 /// One file of the site.
 struct File {
@@ -78,6 +89,19 @@ pub fn place(unit: &RelativePath, file: &RelativePath) -> String {
     }
 }
 
+/// Whether the file at `source` is a pointer of Git LFS: whether it starts
+/// with [`POINTER`]. Only that many bytes are read.
+///
+/// # Errors
+///
+/// Returns the error of opening or reading the file.
+pub fn pointer(source: &Path) -> io::Result<bool> {
+    let mut start = Vec::with_capacity(POINTER.len());
+    fs::File::open(source)
+        .and_then(|file| file.take(POINTER.len() as u64).read_to_end(&mut start))
+        .map(|_| start == POINTER)
+}
+
 /// Runs the build; whether it passed.
 pub(super) fn run(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> bool {
     steps(context, unit, log).is_some()
@@ -105,10 +129,18 @@ fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
     }
 }
 
-/// The files of the unit, each held to be a regular file reached through no
-/// link, and the name of the artifact; or nothing, with why written.
+/// The files of the unit, each held to be what can be published as it
+/// stands, and the name of the artifact; or nothing, with why written.
 fn files(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option<Found> {
     let shown = unit.to_string();
+    if unit.is_root() {
+        log.error(&format!(
+            "'{shown}' is the repository itself, and its site would hold every file of the \
+             repository, its declaration and its workflows among them: keep the files of the \
+             site in a folder of their own and make that folder the unit."
+        ));
+        return None;
+    }
     let commit = match context.repository.head() {
         Ok(commit) => commit,
         Err(error) => {
@@ -117,22 +149,32 @@ fn files(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
         }
     };
     let mut files = Vec::new();
+    let mut links = BTreeSet::new();
     let mut plain = true;
     for file in context.files {
         let path = file.to_string();
         match plain_file(context.root, &path) {
-            Ok(source) => files.push(File {
-                place: place(unit, file),
-                path,
-                source,
-            }),
+            Ok(source) => match pointer(&source) {
+                Ok(false) => files.push(File {
+                    place: place(unit, file),
+                    path,
+                    source,
+                }),
+                Ok(true) => {
+                    log.error_on(
+                        &path,
+                        "is a pointer of Git LFS rather than the file it stands for: the file \
+                         is kept in Git LFS, and the checkout of the build does not fetch it.",
+                    );
+                    plain = false;
+                }
+                Err(error) => {
+                    log.error_on(&path, &format!("cannot be read: {error}"));
+                    plain = false;
+                }
+            },
             Err(NotRead::Link(link)) => {
-                log.error_on(
-                    &link,
-                    "is a symbolic link, and a site holds no link: GitHub Pages takes a tar of \
-                     nothing but files and folders, so keep the file itself here.",
-                );
-                plain = false;
+                links.insert(link);
             }
             Err(NotRead::NotRegular) => {
                 log.error_on(
@@ -147,14 +189,16 @@ fn files(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
             }
         }
     }
-    if !plain {
-        return None;
+    // A folder that is a link stands on the way to every file below it, and
+    // is named once.
+    for link in &links {
+        log.error_on(
+            link,
+            "is a symbolic link, and a site holds no link: GitHub Pages takes a tar of nothing \
+             but files and folders, so keep the file itself here.",
+        );
     }
-    if files.is_empty() {
-        log.error(&format!(
-            "'{shown}' builds static but holds no file to publish: an [[exclude]] entry takes \
-             out every file Git tracks below it."
-        ));
+    if !plain || !links.is_empty() {
         return None;
     }
     let Some(version) = context.version else {
@@ -178,37 +222,38 @@ fn files(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
 /// Every file copied to its place in the folder of the site, in the folder of
 /// the work, with the folders, which are returned; or nothing, with why
 /// written.
+///
+/// The files were held in the step before, so a failure here is named with
+/// the folder the build lays the site out in.
 fn lay_out(context: &Context<'_>, found: &Found, log: &mut Log<'_>) -> Option<Folders> {
     let made = tempfile::Builder::new()
         .prefix("build-static-")
         .tempdir_in(context.temp)
         .and_then(|product| {
             tempfile::tempdir_in(product.path()).map(|work| Folders { product, work })
+        })
+        .and_then(|folders| {
+            let site = folders.work.path().join(SITE);
+            found
+                .files
+                .iter()
+                .try_for_each(|file| {
+                    let to = site.join(&file.place);
+                    to.parent()
+                        .map_or(Ok(()), fs::create_dir_all)
+                        .and_then(|()| fs::copy(&file.source, &to))
+                        .map(|_| ())
+                })
+                .map(|()| folders)
         });
-    let folders = match made {
-        Ok(folders) => folders,
+    match made {
+        Ok(folders) => Some(folders),
         Err(error) => {
             log.error(&format!(
-                "no folder can be made in {} for the site: {error}",
+                "the site cannot be laid out in {}: {error}",
                 context.temp.display()
             ));
-            return None;
-        }
-    };
-    let site = folders.work.path().join(SITE);
-    for file in &found.files {
-        let to = site.join(&file.place);
-        let copied = to
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::copy(&file.source, &to));
-        if let Err(error) = copied {
-            log.error_on(
-                &file.path,
-                &format!("cannot be copied into the site: {error}"),
-            );
-            return None;
+            None
         }
     }
-    Some(folders)
 }

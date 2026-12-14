@@ -1607,24 +1607,39 @@ below in a group of the log, up to the first that fails, and names the
 artifact and its one file, the tar of the site, as outputs of its step, as
 `nebensound-repo build static <unit>` does (see
 [the tool](docs/tool.md#running-a-build)). The tool refuses a unit the plan
-starts no `static` build for. The preset `static-site` selects it with the
-publish target `pages` and no check: what the files hold is judged by the
-checks of the base set and those the unit names, and the build adds none.
+starts no `static` build for.
+
+The preset `static-site` selects it with the publish target `pages` and no
+check: images and fonts stand on the defaults' list of what nobody checks, and
+the base set checks JSON, Markdown, YAML and TOML. What the files hold is
+judged by those checks, and the build adds none. A site with a file another
+check reads, such as HTML or CSS, writes its pipeline out as a table with that
+check, such as
+`pipeline = { check = ["css"], build = "static", publish = ["pages"] }`.
 
 - The unit is the site: its path names the folder that is published, and each
   file lies in the site at its path from there. A unit that is one file is a
   site of that one file, under its name.
-- The files are every file below the unit's path that Git tracks, less what
-  the repository's own `[[exclude]]` entries take out, so a file nobody added
-  is not in the site. The defaults' patterns for what nobody checks take
-  nothing out of a site: images and fonts match them because no check reads
-  them, and they are what such a site is for. A unit whose every file the
-  repository's `[[exclude]]` entries take out fails.
-- Each file is taken as it stands in the repository. A symbolic link, or a
-  file behind one, fails the build at the link, since GitHub Pages takes
-  nothing but files and folders; so does anything that is no regular file,
-  such as the folder of a submodule, and a file Git tracks that the checkout
-  does not hold.
+- **Every file Git tracks below the unit's path is published**, hidden files
+  and folders included, such as a `README.md`, a `.gitattributes` or a
+  `.github/` below it; a file nobody added is not. Keep the files of a site in
+  a folder of their own, make that folder a component and name the build
+  there. The log of the build names each file with its place in the site. A
+  unit at the root of the repository fails the build by name: its site would
+  hold the whole repository, its declaration and its workflows among it, and
+  what is once on a public site cannot be taken back.
+- An `[[exclude]]` entry concerns the checks, not the site: it takes nothing
+  out of it. A file that is not to be published does not lie in the folder. A
+  kind of file to be published that no check reads belongs on the defaults'
+  list of what nobody checks, not in an `[[exclude]]` entry of the repository.
+- Each file is taken as it stands in the repository, and what cannot be
+  published as it stands fails the build by name, each once. A symbolic link,
+  or a file behind one, fails at the link, since GitHub Pages takes nothing
+  but files and folders; anything else that is no regular file, such as the
+  folder of a submodule, fails at the file, and so does a file Git tracks that
+  the checkout does not hold. A pointer of Git LFS fails at the file as well:
+  the file it stands for is kept in Git LFS, and the checkout of the build
+  does not fetch it.
 - The build starts no program and no code of the repository, and changes no
   file of it. The site is one plain tar file, `artifact.tar`, packed by the
   tool in the same form as the site of [`asciidoctor`](#asciidoctor): the files

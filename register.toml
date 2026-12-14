@@ -24,7 +24,7 @@ copy = "the :revnumber: attribute in the unit's AsciiDoc source document"
 # build scripts and tests. The two never share a job. A check that is not
 # written yet names none: its side is decided when it is written, and it fails
 # by name until then. A build may run code of the repository, so every build
-# executes and names no side, also one that runs none, such as `static`.
+# executes and names no side, even one that runs none, such as `static`.
 [check.markdown]
 extensions = [".md", ".markdown"]
 programs   = ["lychee", "markdownlint", "prettier"]
@@ -210,11 +210,12 @@ produces = "firmware"
 produces = "site"
 programs = ["asciidoctor"]
 
-# The files of the unit that Git tracks, as they are, less what the
-# repository's own `[[exclude]]` entries take out: a site that needs no
-# generator, such as logo files and fonts. The defaults' patterns for what
-# nobody checks take nothing out of it. The unit's path is the folder
-# published. It starts no program and no code of the repository.
+# Every file Git tracks below the unit's path, as it is, hidden files and
+# folders included: a site that needs no generator, such as logo files and
+# fonts. The unit's path is the folder published, so the files of a site lie
+# in a folder of their own; the repository itself is refused as the unit. An
+# [[exclude]] entry concerns the checks and takes nothing out of the site. It
+# starts no program and no code of the repository.
 [build.static]
 produces = "site"
 
@@ -358,8 +359,11 @@ build      = "asciidoctor"
 publish    = ["pages"]
 dependabot = []
 
-# A folder of files served as they are. The preset names no check: what the
-# files hold is judged by the checks the base set and the unit name.
+# A folder of its own whose every file Git tracks is served as it is, hidden
+# files included. The preset names no check: images and fonts stand on the
+# defaults' list of what nobody checks, and the base set checks JSON, Markdown,
+# YAML and TOML. A site with a file another check reads, such as HTML or CSS,
+# writes its pipeline out as a table with that check.
 [preset.static-site]
 check      = []
 build      = "static"

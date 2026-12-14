@@ -1207,24 +1207,28 @@ version of the run, resolved from the history as `plan` resolves it, for the
 pull request the variables of the run name, or taken from `--plan <file>`.
 Its steps, each in a group of the log, up to the first that fails:
 
-1. The files of the unit: every file below the unit's path that Git tracks,
-   less what the repository's own `[[exclude]]` entries take out, in path
-   order. The defaults' patterns for what nobody checks take nothing out.
-   Each is held to be a regular file reached through no symbolic link, as a
-   file of the repository is before it is read: a link, the file itself or a folder
-   on its way, is a finding at the link; anything else that is no regular
-   file, such as the folder of a submodule, is a finding at the file, and so
-   is a file the file system cannot tell anything about, such as one the
-   checkout does not hold. Each file is named in the log with its place in
-   the site: its path from the unit's folder, or its name for a unit that is
-   one file. A unit without a file fails, and so does one the plan gives no
-   version of this run. The artifact is named `site-<path>@<version>@<sha>`,
-   as for `asciidoctor`, and the commit is `HEAD`.
+1. The files of the unit. A unit at the root of the repository fails by name:
+   its site would hold every file of the repository, its declaration and its
+   workflows among them. Otherwise every file below the unit's path that Git
+   tracks is published, in path order, hidden files and folders included; an
+   `[[exclude]]` entry concerns the checks and takes nothing out. Each file is
+   held to be a regular file reached through no symbolic link, as a file of
+   the repository is before it is read: a link, the file itself or a folder
+   on its way, is a finding at the link, once for each link; anything else
+   that is no regular file, such as the folder of a submodule, is a finding
+   at the file, and so is a file that cannot be read, such as one the
+   checkout does not hold. Of each file the first bytes are read: one that
+   starts with `version https://git-lfs.github.com/spec/v1` is a pointer of
+   Git LFS, which stands in a checkout that does not fetch the files Git LFS
+   keeps, and is a finding at the file. Each file is named in the log with
+   its place in the site: its path from the unit's folder, or its name for a
+   unit that is one file. A unit the plan gives no version of this run fails.
+   The artifact is named `site-<path>@<version>@<sha>`, as for
+   `asciidoctor`, and the commit is `HEAD`.
 2. The site packed: each file copied to its place in the folder `site` of a
-   folder of the work, inside the build's folder, where a file that cannot be
-   copied is a finding at it, and the folder packed into `artifact.tar` the
-   way `build asciidoctor` packs its pages, in the same form. Its SHA-256 is
-   printed, and the folder of the work goes.
+   folder of the work, inside the build's folder, and the folder packed into
+   `artifact.tar` the way `build asciidoctor` packs its pages, in the same
+   form. Its SHA-256 is printed, and the folder of the work goes.
 
 Then it names the artifact and the tar as the outputs `artifact` and `path` of
 the step, for the step that uploads it with `actions/upload-artifact`. The tar

@@ -6,7 +6,6 @@ mod support;
 
 use nebensound_repo::files::{Refusal, below, files, render};
 use nebensound_repo::path::RelativePath;
-use nebensound_repo::pattern::Pattern;
 use support::{analysis, central};
 
 const DECLARATION: &str = r#"
@@ -177,7 +176,7 @@ fn a_pipfile_goes_to_toml_beside_the_toml_files() {
 
 /// A site of logos and fonts beside the rest of a repository: images and
 /// fonts nobody checks, a stylesheet the CSS check covers, and a draft and a
-/// folder of old logos the declaration takes out.
+/// folder of old logos the declaration takes out of the checks.
 const BRAND: &str = r#"
 [repo]
 audience = "public"
@@ -189,15 +188,15 @@ pipeline = "static-site"
 
 [[exclude]]
 path   = "brand/draft.svg"
-reason = "a draft of the next logo, not yet to be served"
+reason = "a draft of the next logo, held to no format yet"
 
 [[exclude]]
 path   = "brand/old"
-reason = "the logos from before the change of name, kept for the record"
+reason = "the logos from before the change of name, kept as they were made"
 "#;
 
 #[test]
-fn a_unit_holds_every_file_below_it_less_what_the_declaration_takes_out() {
+fn a_unit_holds_every_file_git_tracks_below_it() {
     let analysis = analysis(
         BRAND,
         &[
@@ -215,32 +214,19 @@ fn a_unit_holds_every_file_below_it_less_what_the_declaration_takes_out() {
     );
     assert!(!analysis.failed(), "{:?}", analysis.findings());
 
-    // The images, the font and the licence stand on the defaults' list of
-    // what nobody checks, and are files of the unit all the same; the draft
-    // and the old logos are not, and neither is a file of a folder whose name
-    // only starts the same.
+    // What no check reads, what the defaults leave out and what the
+    // declaration takes out of the checks are files of the unit all the same;
+    // a file of a folder whose name only starts the same is not.
     assert_eq!(
         names(&below(&analysis, &path("brand"))),
         [
             "brand/.well-known/brand.json",
             "brand/LICENSE",
+            "brand/draft.svg",
             "brand/fonts/open-sans.woff2",
             "brand/logo.svg",
+            "brand/old/logo.png",
             "brand/site.css"
-        ]
-    );
-    // The repository itself holds every file but those.
-    assert_eq!(
-        names(&below(&analysis, &RelativePath::root())),
-        [
-            ".nebensound/repo.toml",
-            "README.md",
-            "brand/.well-known/brand.json",
-            "brand/LICENSE",
-            "brand/fonts/open-sans.woff2",
-            "brand/logo.svg",
-            "brand/site.css",
-            "brandnew/logo.svg"
         ]
     );
     // A unit that is one file holds that file.
@@ -248,21 +234,4 @@ fn a_unit_holds_every_file_below_it_less_what_the_declaration_takes_out() {
         names(&below(&analysis, &path("brand/logo.svg"))),
         ["brand/logo.svg"]
     );
-}
-
-#[test]
-fn the_defaults_take_files_out_by_a_pattern_alone() {
-    // A unit holds what the declaration does not take out, and the
-    // declaration takes a file out by a concrete path alone: so an exclusion
-    // by a concrete path is the declaration's only while the defaults hold
-    // none.
-    let central = central();
-    assert!(!central.defaults().exclude.is_empty());
-    for entry in &central.defaults().exclude {
-        assert!(
-            !matches!(entry.path, Pattern::Path(_)),
-            "the defaults take out {} by its path",
-            entry.path
-        );
-    }
 }

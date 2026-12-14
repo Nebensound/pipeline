@@ -1712,7 +1712,7 @@ fn build_unit(
             .cloned()
             .collect()
     };
-    // Every file of the unit less what the declaration excludes.
+    // Every file Git tracks below the unit.
     let unit_files: Vec<RelativePath> = files::below(analysis, unit).into_iter().cloned().collect();
     let settings = build::Context {
         repository,

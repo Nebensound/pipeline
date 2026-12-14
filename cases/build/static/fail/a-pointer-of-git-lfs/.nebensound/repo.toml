@@ -1,0 +1,9 @@
+# A font kept in Git LFS, which the checkout holds as its pointer: the build
+# would publish the pointer as the font, so it fails at the file.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[component.brand]
+path     = "brand"
+pipeline = "static-site"

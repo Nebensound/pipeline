@@ -146,9 +146,8 @@ pub struct Context<'a> {
     /// path order, as `nebensound-repo files` lists them for the unit that
     /// runs the check.
     pub covered: &'a dyn Fn(&str) -> Vec<RelativePath>,
-    /// The files of the repository that Git tracks below the unit, less what
-    /// an `[[exclude]]` entry of the declaration takes out, in path order, as
-    /// [`crate::files::below`] lists them.
+    /// The files of the repository that Git tracks below the unit, in path
+    /// order, as [`crate::files::below`] lists them.
     pub files: &'a [RelativePath],
     /// The repository root, as an absolute path without links.
     pub root: &'a Path,

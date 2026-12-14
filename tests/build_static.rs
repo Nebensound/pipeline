@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use nebensound_repo::Register;
 use nebensound_repo::build::asciidoctor::TAR;
-use nebensound_repo::build::r#static::place;
+use nebensound_repo::build::r#static::{POINTER, place, pointer};
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
 use nebensound_repo::files;
@@ -31,7 +31,7 @@ use support::{Git, call_with};
 use tempfile::TempDir;
 
 /// The declaration of the fixture: `brand` is a site of files as they are,
-/// and an `[[exclude]]` takes a draft out of it.
+/// and an `[[exclude]]` takes a draft out of the checks, not out of the site.
 const DECLARATION: &str = r#"[repo]
 audience = "public"
 pipeline = "none"
@@ -42,7 +42,7 @@ pipeline = "static-site"
 
 [[exclude]]
 path   = "brand/draft.svg"
-reason = "a draft of the next logo, not yet to be served"
+reason = "a draft of the next logo, held to no format yet"
 "#;
 
 /// The logo of the fixture.
@@ -80,8 +80,8 @@ impl Call {
 
 impl Fixture {
     /// The unit `brand` with a logo, a font in a folder, a file below a
-    /// hidden folder and a draft its declaration takes out, and a file of no
-    /// unit but the repository. The logo can be run, as a file of a
+    /// hidden folder and a draft its declaration takes out of the checks, and
+    /// a file of no unit but the repository. The logo can be run, as a file of a
     /// repository may be by mistake.
     fn new() -> Self {
         let base = tempfile::tempdir().unwrap();
@@ -280,11 +280,12 @@ fn the_files_git_tracks_are_the_site_as_they_are() {
         &text,
         "brand/fonts/open-sans.woff2 -> fonts/open-sans.woff2",
     );
+    has(&text, "brand/draft.svg -> draft.svg");
     has(&text, "brand/logo.svg -> logo.svg");
     has(
         &text,
         &format!(
-            "'brand' holds 3 file(s) at 1.2.3-pr.4; its artifact is \
+            "'brand' holds 4 file(s) at 1.2.3-pr.4; its artifact is \
              'site-brand@1.2.3-pr.4@{}'.",
             fixture.git.head()
         ),
@@ -318,11 +319,13 @@ fn the_files_git_tracks_are_the_site_as_they_are() {
         ),
     );
     // Exactly the files of the unit, each as it is, below a hidden folder
-    // as well, each folder before what it holds, and the logo that can be
-    // run with the mode of every file.
-    let expected: [(&str, &[u8]); 5] = [
+    // as well, the draft the declaration takes out of the checks among them,
+    // each folder before what it holds, and the logo that can be run with the
+    // mode of every file.
+    let expected: [(&str, &[u8]); 6] = [
         (".well-known/", b""),
         (".well-known/brand.json", b"{ \"name\": \"Orchard\" }\n"),
+        ("draft.svg", b"<svg/>\n"),
         ("fonts/", b""),
         ("fonts/open-sans.woff2", FONT),
         ("logo.svg", LOGO.as_bytes()),
@@ -336,19 +339,21 @@ fn the_files_git_tracks_are_the_site_as_they_are() {
 }
 
 #[test]
-fn an_untracked_file_and_an_excluded_file_are_not_in_the_site() {
+fn an_untracked_file_is_not_in_the_site_and_an_excluded_file_is() {
     let fixture = Fixture::new();
-    // A file nobody added, beside the draft the declaration takes out.
+    // A file nobody added, beside the draft the declaration takes out of the
+    // checks: an exclusion concerns the checks, not the site.
     fs::write(fixture.root().join("brand/untracked.svg"), "<svg/>\n").unwrap();
     let (code, text) = fixture.build();
     assert_eq!(code, 0, "{text}");
-    assert!(!text.contains("draft.svg"), "{text}");
+    has(&text, "brand/draft.svg -> draft.svg");
     assert!(!text.contains("untracked.svg"), "{text}");
     assert_eq!(
         paths(&fixture.site()),
         [
             ".well-known/",
             ".well-known/brand.json",
+            "draft.svg",
             "fonts/",
             "fonts/open-sans.woff2",
             "logo.svg"
@@ -371,24 +376,19 @@ fn the_same_files_give_the_same_bytes() {
 }
 
 #[test]
-fn the_repository_itself_is_a_site_of_every_file_it_holds() {
+fn the_repository_itself_is_refused_as_a_site() {
     let fixture = Fixture::new();
     let (code, text) = fixture.run(&Call::of("."));
-    assert_eq!(code, 0, "{text}");
-    assert_eq!(
-        paths(&fixture.site()),
-        [
-            ".nebensound/",
-            ".nebensound/repo.toml",
-            "brand/",
-            "brand/.well-known/",
-            "brand/.well-known/brand.json",
-            "brand/fonts/",
-            "brand/fonts/open-sans.woff2",
-            "brand/logo.svg",
-            "outside.svg"
-        ]
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::'.' is the repository itself, and its site would hold every file of the \
+         repository, its declaration and its workflows among them: keep the files of the site in \
+         a folder of their own and make that folder the unit.",
     );
+    has(&text, "Find the files of the unit: failed");
+    assert!(!text.contains(".nebensound/repo.toml ->"), "{text}");
+    assert_eq!(fixture.outputs(), "");
 }
 
 #[test]
@@ -407,24 +407,30 @@ fn a_unit_that_is_one_file_is_a_site_of_that_file() {
 fn a_symbolic_link_fails_the_build_by_its_name() {
     let fixture = Fixture::new();
     // A link Git tracks, and a folder of the checkout that became a link to
-    // one outside the repository, the font Git tracks behind it.
+    // one outside the repository, the two fonts Git tracks behind it.
     symlink("logo.svg", fixture.root().join("brand/current.svg")).unwrap();
-    fixture.git.commit("feat: the current logo");
+    fs::write(
+        fixture.root().join("brand/fonts/open-sans-bold.woff2"),
+        FONT,
+    )
+    .unwrap();
+    fixture.git.commit("feat: the current logo and a bold font");
     let elsewhere = fixture.base().join("fonts");
     fs::create_dir_all(&elsewhere).unwrap();
     fs::write(elsewhere.join("open-sans.woff2"), FONT).unwrap();
+    fs::write(elsewhere.join("open-sans-bold.woff2"), FONT).unwrap();
     fs::remove_dir_all(fixture.root().join("brand/fonts")).unwrap();
     symlink(&elsewhere, fixture.root().join("brand/fonts")).unwrap();
     let (code, text) = fixture.build();
     assert_eq!(code, 1, "{text}");
+    // Each link once, the folder too, whatever lies behind it.
     for link in ["brand/current.svg", "brand/fonts"] {
-        has(
-            &text,
-            &format!(
-                "::error file={link}::is a symbolic link, and a site holds no link: GitHub Pages \
-                 takes a tar of nothing but files and folders, so keep the file itself here."
-            ),
+        let finding = format!(
+            "::error file={link}::is a symbolic link, and a site holds no link: GitHub Pages \
+             takes a tar of nothing but files and folders, so keep the file itself here."
         );
+        let found = text.lines().filter(|line| *line == finding).count();
+        assert_eq!(found, 1, "{finding}\n{text}");
     }
     has(&text, "Find the files of the unit: failed");
     assert!(!text.contains("Pack the site"), "{text}");
@@ -462,10 +468,10 @@ fn a_file_that_cannot_be_read_fails_the_build_by_its_name() {
     fs::set_permissions(&logo, fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=brand/logo.svg::cannot be copied into the site: "),
+        text.contains("::error file=brand/logo.svg::cannot be read: "),
         "{text}"
     );
-    has(&text, "Pack the site: failed");
+    has(&text, "Find the files of the unit: failed");
     assert_eq!(fixture.outputs(), "");
     // Nothing of the failed build is left behind.
     let left = fs::read_dir(fixture.base().join("tmp")).unwrap().count();
@@ -492,23 +498,49 @@ fn a_name_the_tar_cannot_hold_fails_the_build_by_its_path() {
 }
 
 #[test]
-fn a_unit_whose_every_file_is_taken_out_has_nothing_to_publish() {
-    let fixture = Fixture::new();
-    fixture.git.write(&[(
-        ".nebensound/repo.toml",
-        &format!(
-            "{DECLARATION}\n[[exclude]]\npath   = \"brand\"\nreason = \"the brand is not \
-             served yet\"\n"
+fn a_pointer_of_git_lfs_is_told_from_the_file_by_its_first_bytes() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("file");
+    let cases: [(&[u8], bool); 6] = [
+        (
+            b"version https://git-lfs.github.com/spec/v1\noid sha256:4d7a\nsize 2000\n",
+            true,
         ),
+        (POINTER, true),
+        (&POINTER[..POINTER.len() - 1], false),
+        (b"<svg/>\n", false),
+        (FONT, false),
+        (b"", false),
+    ];
+    for (content, is) in cases {
+        fs::write(&file, content).unwrap();
+        assert_eq!(pointer(&file).unwrap(), is, "{content:?}");
+    }
+    assert!(pointer(&folder.path().join("missing")).is_err());
+}
+
+#[test]
+fn a_pointer_of_git_lfs_fails_the_build_by_its_name() {
+    let fixture = Fixture::new();
+    // What a checkout that does not fetch the files Git LFS keeps holds in
+    // place of a font kept there.
+    fixture.git.write(&[(
+        "brand/fonts/open-sans-bold.woff2",
+        "version https://git-lfs.github.com/spec/v1\n\
+         oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\n\
+         size 12345\n",
     )]);
-    fixture.git.commit("chore: not yet");
+    fixture.git.commit("feat: a bold font");
     let (code, text) = fixture.build();
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error::'brand' builds static but holds no file to publish: an [[exclude]] entry takes \
-         out every file Git tracks below it.",
+        "::error file=brand/fonts/open-sans-bold.woff2::is a pointer of Git LFS rather than the \
+         file it stands for: the file is kept in Git LFS, and the checkout of the build does not \
+         fetch it.",
     );
+    has(&text, "Find the files of the unit: failed");
+    assert_eq!(fixture.outputs(), "");
 }
 
 #[test]
@@ -547,7 +579,7 @@ fn without_a_folder_for_the_site_nothing_is_built() {
     assert_eq!(code, 1, "{text}");
     assert!(
         text.contains(&format!(
-            "::error::no folder can be made in {} for the site: ",
+            "::error::the site cannot be laid out in {}: ",
             fixture.base().join("missing").display()
         )),
         "{text}"
@@ -569,9 +601,8 @@ fn outputs_that_cannot_be_written_fail_the_build() {
 
 #[test]
 fn the_call_hands_the_build_the_files_of_the_unit() {
-    // Through the tool's entry, which hands the build the files of the unit
-    // less what the declaration takes out, and resolves the version from the
-    // history.
+    // Through the tool's entry, which hands the build every file Git tracks
+    // below the unit, and resolves the version from the history.
     let fixture = Fixture::new();
     let root = fixture.root().display().to_string();
     let outputs = fixture.base().join("outputs");
@@ -604,6 +635,7 @@ fn the_call_hands_the_build_the_files_of_the_unit() {
         [
             ".well-known/",
             ".well-known/brand.json",
+            "draft.svg",
             "fonts/",
             "fonts/open-sans.woff2",
             "logo.svg"
