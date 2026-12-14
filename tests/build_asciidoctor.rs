@@ -21,13 +21,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use nebensound_repo::Register;
-use nebensound_repo::build::asciidoctor::{TAR, artifact, pack, page, pages};
+use nebensound_repo::build::asciidoctor::{TAR, artifact, pack, page, pages, unversioned};
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
 use nebensound_repo::files;
+use nebensound_repo::names::VersionWriterName;
 use nebensound_repo::output::Output;
 use nebensound_repo::path::RelativePath;
 use nebensound_repo::repository::Repository;
+use nebensound_repo::run::asciidoc::Document;
 use nebensound_repo::setup::Environment;
 use nebensound_repo::setup::find;
 use support::{Git, call_with, program::executable};
@@ -75,6 +77,8 @@ struct Fixture {
 struct Call {
     unit: &'static str,
     version: Option<&'static str>,
+    /// The version writers the unit selects.
+    writers: &'static [&'static str],
     root: Option<PathBuf>,
     temp: Option<PathBuf>,
     outputs: Option<PathBuf>,
@@ -85,6 +89,7 @@ impl Call {
         Self {
             unit,
             version: Some("1.2.3-pr.4"),
+            writers: &[],
             root: None,
             temp: None,
             outputs: None,
@@ -210,6 +215,11 @@ impl Fixture {
             interval: Duration::from_millis(5),
             answer: Duration::from_secs(5),
         };
+        let writers: Vec<VersionWriterName> = call
+            .writers
+            .iter()
+            .map(|name| VersionWriterName::new(name).unwrap())
+            .collect();
         let context = Context {
             repository: &repository,
             covered: &covered,
@@ -222,6 +232,7 @@ impl Fixture {
             machine: &machine,
             component: Some("site"),
             version: call.version,
+            writers: &writers,
         };
         let mut out = Vec::new();
         let mut console = Console::new(&mut out, true);
@@ -328,6 +339,31 @@ fn paths(bytes: &[u8]) -> Vec<String> {
 /// One document of the results, without an include or a message.
 fn document(file: &str) -> String {
     format!("{{\"file\":\"{file}\",\"includes\":[],\"failed\":null,\"messages\":[]}}")
+}
+
+/// One document of the results, without an include or a message, to which
+/// Asciidoctor gave a header with a title and the attribute `revnumber`
+/// there, `null` where it is not set.
+fn titled(file: &str, revnumber: Option<&str>) -> String {
+    let revnumber = revnumber.map_or_else(|| "null".to_owned(), |value| format!("\"{value}\""));
+    format!(
+        "{{\"file\":\"{file}\",\"includes\":[],\"failed\":null,\"messages\":[],\"asks\":[],\
+         \"titled\":true,\"revnumber\":{revnumber}}}"
+    )
+}
+
+/// What Asciidoctor gave for one document of a page, held only to its header:
+/// whether it has one with a title, and the attribute `revnumber` there.
+fn header(file: &str, titled: bool, revnumber: Option<&str>) -> Document {
+    Document {
+        file: file.to_owned(),
+        includes: Vec::new(),
+        failed: None,
+        messages: Vec::new(),
+        asks: Vec::new(),
+        titled,
+        revnumber: revnumber.map(str::to_owned),
+    }
 }
 
 fn has(text: &str, line: &str) {
@@ -1002,4 +1038,135 @@ fn the_call_hands_the_build_the_documents_the_check_covers() {
             .any(|line| line.starts_with("'site' holds 1 AsciiDoc file(s) at ")),
         "{text}"
     );
+}
+
+#[test]
+fn a_document_with_a_header_is_held_to_the_version_its_page_would_state() {
+    let documents = [
+        header("another.adoc", true, Some("0.1")),
+        header("none.adoc", true, None),
+        header("empty.adoc", true, Some("")),
+        header("held.adoc", true, Some("2.0.0")),
+        // Without a header with a title, a page shows no version, whatever
+        // the attribute holds.
+        header("part.adoc", false, Some("0.1")),
+        header("untitled.adoc", false, None),
+    ];
+    let built: Vec<&Document> = documents.iter().collect();
+    let found = unversioned(&built, "2.0.0");
+    let files: Vec<&str> = found.iter().map(|(file, _)| *file).collect();
+    assert_eq!(files, ["another.adoc", "none.adoc", "empty.adoc"]);
+    assert_eq!(
+        found[0].1,
+        "Asciidoctor reads the version 0.1 in its header, and the version of this run is 2.0.0, \
+         so its page would not state the version it was built from: the version writer asciidoc \
+         reads this header otherwise than Asciidoctor does. Write the title on one line with no \
+         block metadata above it, keep entries of revnumber and blank lines out of the \
+         conditions in the header, and let no include in the header set revnumber or end the \
+         header, and no continued value stay open at its end."
+    );
+    assert!(
+        found[1].1.starts_with(
+            "Asciidoctor reads no version in its header, and the version of this run is 2.0.0, so \
+             its page would not state the version it was built from: "
+        ),
+        "{}",
+        found[1].1
+    );
+    assert!(
+        found[2].1.starts_with(
+            "Asciidoctor reads an empty version in its header, and the version of this run is \
+             2.0.0, so "
+        ),
+        "{}",
+        found[2].1
+    );
+    assert!(unversioned(&built[3..], "2.0.0").is_empty());
+}
+
+#[test]
+fn a_unit_that_selects_the_writer_asciidoc_builds_pages_that_state_the_version_of_the_run() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&titled("site/report.adoc", Some("1.2.3-pr.4")))
+        .converted(&["<p>The report.</p>\n"]);
+    let mut call = Call::of("site");
+    call.writers = &["asciidoc"];
+    let (code, text) = fixture.run(&call);
+    assert_eq!(code, 0, "{text}");
+    has(
+        &text,
+        "'site' selects the version writer asciidoc, and every page whose document has a header \
+         with a title states 1.2.3-pr.4, the version of this run.",
+    );
+    has(&text, "report.adoc -> index.html");
+}
+
+#[test]
+fn a_page_that_would_state_another_version_or_none_fails_the_build_at_its_document() {
+    let fixture = Fixture::new();
+    fixture.results(
+        &[
+            titled("site/another.adoc", Some("0.1")),
+            titled("site/index.adoc", Some("1.2.3-pr.4")),
+            titled("site/none.adoc", None),
+            document("site/untitled.adoc"),
+            // A message is a finding beside the version.
+            "{\"file\":\"site/warned.adoc\",\"includes\":[],\"failed\":null,\"messages\":[\
+             {\"severity\":\"WARN\",\"text\":\"section title out of sequence\",\"file\":null,\
+             \"line\":null}],\"asks\":[],\"titled\":true,\"revnumber\":\"9.9.9\"}"
+                .to_owned(),
+        ]
+        .join(","),
+    );
+    let mut call = Call::of("site");
+    call.writers = &["cargo", "asciidoc"];
+    let (code, text) = fixture.run(&call);
+    assert_eq!(code, 1, "{text}");
+    for (file, found) in [
+        ("another", "the version 0.1"),
+        ("none", "no version"),
+        ("warned", "the version 9.9.9"),
+    ] {
+        assert!(
+            text.contains(&format!(
+                "::error file=site/{file}.adoc::Asciidoctor reads {found} in its header, and the \
+                 version of this run is 1.2.3-pr.4, so its page would not state the version it \
+                 was built from: "
+            )),
+            "{file}: {text}"
+        );
+    }
+    has(
+        &text,
+        "::error file=site/warned.adoc::section title out of sequence",
+    );
+    assert!(!text.contains("file=site/index.adoc"), "{text}");
+    assert!(!text.contains("file=site/untitled.adoc"), "{text}");
+    assert!(
+        !text.contains("selects the version writer asciidoc"),
+        "{text}"
+    );
+    has(&text, "Build the pages: failed");
+    // Nothing is placed, and nothing is handed on.
+    assert!(!text.contains(" -> "), "{text}");
+    assert_eq!(fixture.outputs(), "");
+}
+
+#[test]
+fn a_unit_that_does_not_select_the_writer_asciidoc_is_held_to_no_version() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&titled("site/report.adoc", Some("9.9.9")))
+        .converted(&["<p>The report.</p>\n"]);
+    let mut call = Call::of("site");
+    call.writers = &["cargo"];
+    let (code, text) = fixture.run(&call);
+    assert_eq!(code, 0, "{text}");
+    assert!(!text.contains("Asciidoctor reads"), "{text}");
+    assert!(
+        !text.contains("selects the version writer asciidoc"),
+        "{text}"
+    );
+    has(&text, "report.adoc -> index.html");
 }

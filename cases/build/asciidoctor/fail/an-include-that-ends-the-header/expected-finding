@@ -1,0 +1,1 @@
+::error file=index.adoc::Asciidoctor reads no version in its header, and the version of this run is 2.0.0, so its page would not state the version it was built from: *

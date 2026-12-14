@@ -45,7 +45,13 @@ pub(crate) const RESULTS: &str = "asciidoctor-results.json";
 /// `webfonts` unset, which leaves out the web fonts the default stylesheet
 /// would load from the network. For each file it also writes what the
 /// document asks for that a page can only load from the network (`asks`):
-/// `icons` for icons from a font (`:icons: font`), `stem` for formulas.
+/// `icons` for icons from a font (`:icons: font`), `stem` for formulas; and
+/// what Asciidoctor read in its header once it was loaded, before it is
+/// converted: whether it gave the document a header with a title (`titled`)
+/// and the value of the attribute `revnumber` there (`revnumber`), `null`
+/// where it is not set. Loading ends with the attributes as the header left
+/// them, the state the header of the page is converted from; an entry in the
+/// body changes them only while the body is converted.
 ///
 /// It reads where the pinned packages lie (`TOOLS`), what it is handed
 /// (`JOB`) and where it writes what Asciidoctor gave (`RESULTS`) from its
@@ -73,6 +79,8 @@ for (const [index, file] of files.entries()) {
   LoggerManager.setLogger(logger);
   let doc = null;
   let failed = null;
+  let titled = false;
+  let revnumber = null;
   try {
     doc = await loadFile(file, {
       safe: "safe",
@@ -86,6 +94,8 @@ for (const [index, file] of files.entries()) {
         ...embedded,
       },
     });
+    titled = doc.hasHeader();
+    revnumber = doc.getAttribute("revnumber") ?? null;
     const html = await doc.convert();
     if (pages !== null) {
       fs.writeFileSync(join(pages, `${index}.html`), html);
@@ -108,6 +118,8 @@ for (const [index, file] of files.entries()) {
     entry.asks = [];
     if (doc?.getAttribute("icons") === "font") entry.asks.push("icons");
     if (doc?.hasAttribute("stem")) entry.asks.push("stem");
+    entry.titled = titled;
+    entry.revnumber = revnumber;
   }
   documents.push(entry);
 }
@@ -226,6 +238,15 @@ pub struct Document {
     /// Nothing for the check.
     #[serde(default)]
     pub asks: Vec<String>,
+    /// For a page, whether Asciidoctor gave the document a header with a
+    /// title once it was loaded. Nothing for the check.
+    #[serde(default)]
+    pub titled: bool,
+    /// For a page, the value of the attribute `revnumber` once the document
+    /// was loaded, as its header left it: the version its page states.
+    /// [`None`] where it is not set, and for the check.
+    #[serde(default)]
+    pub revnumber: Option<String>,
 }
 
 /// One file a document included.

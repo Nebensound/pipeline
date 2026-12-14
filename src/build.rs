@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::Register;
+use crate::names::VersionWriterName;
 use crate::path::RelativePath;
 use crate::repository::Repository;
 use crate::setup::Environment;
@@ -156,6 +157,10 @@ pub struct Context<'a> {
     /// request the one its merge would get, with `-pr.<number>` behind it.
     /// [`None`] when the plan gives it none.
     pub version: Option<&'a str>,
+    /// The version writers the unit selects, which wrote its version of the
+    /// run into its files before the build: the build `asciidoctor` holds its
+    /// pages to that version when the writer `asciidoc` is among them.
+    pub writers: &'a [VersionWriterName],
 }
 
 /// Runs the build of the unit, prints what its programs print, and returns

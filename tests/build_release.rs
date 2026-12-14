@@ -266,6 +266,7 @@ impl Fixture {
             machine: &call.machine,
             component: Some("app"),
             version: call.version,
+            writers: &[],
         };
         let mut out = Vec::new();
         let mut console = Console::new(&mut out, true);

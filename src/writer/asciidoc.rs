@@ -73,10 +73,11 @@
 //! condition, or after a condition that holds a blank line, an `include::` in
 //! the header that sets the attribute, an entry whose continued value is
 //! still open where the header ends, and a title the writer does not read as
-//! one can each leave a page with another version or none. The build
-//! `asciidoctor` does not fail on a page that does not carry the version of
-//! the run yet; that comes with issue #362, so that none of them passes in
-//! silence.
+//! one can each leave a page with another version or none. So the build
+//! `asciidoctor` of a unit that selects the writer asks Asciidoctor, and fails
+//! at every document it builds a page of to which Asciidoctor gives a header
+//! with a title and whose `revnumber` is not the version of the run: none of
+//! them passes in silence.
 //!
 //! A document that already holds what it should is not written, so a second
 //! call changes nothing. Every document is read before the first one is

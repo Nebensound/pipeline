@@ -1,0 +1,9 @@
+# The value of :description: is continued, and a blank line follows. For the
+# version writer asciidoc, the header ends there, so it writes 2.0.0 above
+# the entry and does not see the entry of 0.9 after the blank line. Asciidoctor
+# takes the blank line with the continued entry, reads on in the header, and
+# the page would state 0.9.
+[repo]
+audience        = "public"
+minimum-version = "2.0.0"
+pipeline        = { version = ["asciidoc"], check = ["asciidoc"], build = "asciidoctor" }

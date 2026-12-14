@@ -32,13 +32,20 @@
 //!    message Asciidoctor logs for a document built, whatever its level, at
 //!    the file and line it names, or else at the document: among them a
 //!    stylesheet or an image that is not found, or that lies where the
-//!    document may not read. Then a page loads nothing by an address: a
-//!    document that asks for icons from a font or for formulas, which a page
-//!    can only load from the network, fails, and so does a page that would
-//!    load anything by itself by an address
+//!    document may not read. For a unit that selects the version writer
+//!    `asciidoc`, a document built to which Asciidoctor gives a header with a
+//!    title fails as well, at the document, where its attribute `revnumber`
+//!    after loading, the version its page states, is not the unit's version
+//!    of the run ([`unversioned`]): the script names whether there is such a
+//!    header and the value, and the tool compares. So a header the writer
+//!    reads otherwise than Asciidoctor does not pass in silence. A unit that
+//!    does not select the writer is not held to a version. Then a page loads
+//!    nothing by an address: a document that asks for icons from a font or for
+//!    formulas, which a page can only load from the network, fails, and so
+//!    does a page that would load anything by itself by an address
 //!    ([`loads`](crate::run::html::page::loads)), each at its document;
-//!    `webfonts` is unset like `linkcss`, so the default
-//!    stylesheet loads no web fonts. The pages go where [`pages`] puts them.
+//!    `webfonts` is unset like `linkcss`, so the default stylesheet loads no
+//!    web fonts. The pages go where [`pages`] puts them.
 //! 3. **The site packed**: the pages, packed by the tool into one plain tar
 //!    file, [`TAR`], in the build's folder ([`pack`]), and its SHA-256 named.
 //!    No program starts for it. Everything else the build wrote lies in a
@@ -142,6 +149,40 @@ pub fn pages<'d>(unit: &str, documents: &[&'d str]) -> Result<Vec<(&'d str, Stri
     Ok(pages)
 }
 
+/// The documents built that would not state `version`, the unit's version of
+/// the run, each with the finding at it, in the order given.
+///
+/// A document is held to the version when Asciidoctor gave it a header with
+/// a title: its attribute `revnumber` after loading, the version its page
+/// states, has to be that version. One with another version, an empty one or
+/// none is a finding that names what Asciidoctor read and the version of the
+/// run. A document without such a header, a part or a page without a title,
+/// has no place where a version is shown and is not held to one.
+#[must_use]
+pub fn unversioned<'d>(built: &[&'d asciidoc::Document], version: &str) -> Vec<(&'d str, String)> {
+    built
+        .iter()
+        .filter(|document| document.titled && document.revnumber.as_deref() != Some(version))
+        .map(|&document| {
+            let found = match document.revnumber.as_deref() {
+                None => "no version".to_owned(),
+                Some("") => "an empty version".to_owned(),
+                Some(found) => format!("the version {found}"),
+            };
+            let message = format!(
+                "Asciidoctor reads {found} in its header, and the version of this run is \
+                 {version}, so its page would not state the version it was built from: the \
+                 version writer asciidoc reads this header otherwise than Asciidoctor does. Write \
+                 the title on one line with no block metadata above it, keep entries of \
+                 revnumber and blank lines out of the conditions in the header, and let no \
+                 include in the header set revnumber or end the header, and no continued value \
+                 stay open at its end."
+            );
+            (document.file.as_str(), message)
+        })
+        .collect()
+}
+
 /// The site in the folder `site`, packed as a plain tar, the same bytes for
 /// the same pages.
 ///
@@ -242,6 +283,8 @@ struct Folders {
 struct Found {
     /// The documents, as paths from the repository root, in path order.
     files: Vec<String>,
+    /// The unit's version of the run.
+    version: String,
     artifact: String,
 }
 
@@ -328,7 +371,11 @@ fn documents(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> O
         "'{shown}' holds {} AsciiDoc file(s) at {version}; its artifact is '{artifact}'.",
         files.len()
     ));
-    Some(Found { files, artifact })
+    Some(Found {
+        files,
+        version: version.to_owned(),
+        artifact,
+    })
 }
 
 /// Asciidoctor.js, the pinned copy, with the Node.js it runs on; or nothing,
@@ -391,8 +438,27 @@ fn build(
             &finding.message,
         ));
     }
-    if !findings.is_empty() {
+    let held = context
+        .writers
+        .iter()
+        .any(|writer| writer.as_str() == crate::writer::asciidoc::ASCIIDOC);
+    let misstated = if held {
+        unversioned(&built, &found.version)
+    } else {
+        Vec::new()
+    };
+    for (file, message) in &misstated {
+        log.annotate(&crate::run::annotation(Some(file), None, message));
+    }
+    if !findings.is_empty() || !misstated.is_empty() {
         return None;
+    }
+    if held {
+        log.line(&format!(
+            "'{unit}' selects the version writer asciidoc, and every page whose document has a \
+             header with a title states {}, the version of this run.",
+            found.version
+        ));
     }
     place(unit, folders.work.path(), &results, &built, log)?;
     Some(folders)

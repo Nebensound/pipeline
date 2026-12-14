@@ -1,0 +1,8 @@
+# Asciidoctor reads the title of beds.adoc below its anchor, [[top]], and gives
+# the document a header. The version writer asciidoc reads no title there and
+# writes nothing, so the page would state no version. index.adoc gets the
+# version, so the writer itself passes.
+[repo]
+audience        = "public"
+minimum-version = "2.0.0"
+pipeline        = { version = ["asciidoc"], check = ["asciidoc"], build = "asciidoctor" }
