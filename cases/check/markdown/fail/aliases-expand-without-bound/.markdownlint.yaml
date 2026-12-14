@@ -1,13 +1,9 @@
-# Each anchor is a list of ten aliases of the one before it, so the last
-# stands for a thousand million values: the tool refuses the file at the
-# alias that passes its bound and reads nothing of it.
+# Each anchor is a list of ten aliases of the one before it: the eighth
+# alias on the line of `l5` passes the tool's bound of 100000 values, and
+# nothing of the file is read. Loaded whole, it would be some 120000 values.
 l0: &l0 false
 l1: &l1 [*l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0]
 l2: &l2 [*l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1]
 l3: &l3 [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
 l4: &l4 [*l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3]
 l5: &l5 [*l4, *l4, *l4, *l4, *l4, *l4, *l4, *l4, *l4, *l4]
-l6: &l6 [*l5, *l5, *l5, *l5, *l5, *l5, *l5, *l5, *l5, *l5]
-l7: &l7 [*l6, *l6, *l6, *l6, *l6, *l6, *l6, *l6, *l6, *l6]
-l8: &l8 [*l7, *l7, *l7, *l7, *l7, *l7, *l7, *l7, *l7, *l7]
-l9: &l9 [*l8, *l8, *l8, *l8, *l8, *l8, *l8, *l8, *l8, *l8]

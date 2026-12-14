@@ -2062,9 +2062,9 @@ fn a_configuration_nested_deeper_than_the_tool_reads_is_reported() {
 }
 
 #[test]
-fn a_configuration_whose_aliases_stand_for_too_many_values_is_reported() {
+fn a_configuration_whose_aliases_expand_to_too_many_values_is_reported() {
     // The helpers take text that lives as long as the test binary.
-    let laughs: &'static str = laughs(9).leak();
+    let laughs: &'static str = laughs(5).leak();
     for (file, files) in [
         (
             ".markdownlint-cli2.yaml",
@@ -2083,8 +2083,8 @@ fn a_configuration_whose_aliases_stand_for_too_many_values_is_reported() {
         );
         assert!(
             found.iter().any(|finding| finding.message.contains(
-                "aliases that stand for more than 100000 values in all, and the tool expands at \
-                 most 100000"
+                "aliases expand to more than 100000 values, which the tool does not read; write \
+                 the values out instead of using aliases."
             )),
             "{found:?}"
         );

@@ -1261,16 +1261,17 @@ fn a_file_nested_deeper_than_the_tool_reads_is_not_read() {
 }
 
 #[test]
-fn a_file_whose_aliases_stand_for_too_many_values_is_not_read() {
+fn a_file_whose_aliases_expand_to_too_many_values_is_not_read() {
     for file in [".stylelintrc", ".stylelintrc.yaml", ".stylelintrc.yml"] {
-        let (handed, problems) = configured(&[(file, &laughs(9))]);
+        let (handed, problems) = configured(&[(file, &laughs(5))]);
 
         assert!(handed.file.is_none(), "{file}");
         assert_eq!(problems.len(), 1, "{file}: {problems:?}");
         assert!(
             problems[0].message.starts_with(
-                "cannot be read, so nothing of it is handed to Stylelint: aliases that stand for \
-                 more than 100000 values in all, and the tool expands at most 100000"
+                "cannot be read, so nothing of it is handed to Stylelint: aliases expand to more \
+                 than 100000 values, which the tool does not read; write the values out instead \
+                 of using aliases."
             ),
             "{file}: {problems:?}"
         );

@@ -663,14 +663,14 @@ fn a_configuration_nested_deeper_than_the_tool_reads_cannot_be_read() {
 }
 
 #[test]
-fn a_configuration_whose_aliases_stand_for_too_many_values_cannot_be_read() {
-    let found = findings_for(&[(".github/dependabot.yml", Ok(&laughs(9)))]);
+fn a_configuration_whose_aliases_expand_to_too_many_values_cannot_be_read() {
+    let found = findings_for(&[(".github/dependabot.yml", Ok(&laughs(5)))]);
 
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
         found[0].message.contains(
-            "cannot be read (aliases that stand for more than 100000 values in all, and the \
-             tool expands at most 100000; write the values out where they are used instead at"
+            "cannot be read (aliases expand to more than 100000 values, which the tool does not \
+             read; write the values out instead of using aliases. at byte 290 line 6 column 45)"
         ),
         "{}",
         found[0]

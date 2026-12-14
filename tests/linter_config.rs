@@ -762,16 +762,16 @@ fn a_file_nested_deeper_than_the_tool_reads_hands_nothing_over() {
 }
 
 #[test]
-fn a_file_whose_aliases_stand_for_too_many_values_hands_nothing_over() {
+fn a_file_whose_aliases_expand_to_too_many_values_hands_nothing_over() {
     for file in [".markdownlint.yaml", ".markdownlint-cli2.yaml"] {
-        let (handed, problems) = handed(&[(file, &laughs(9))]);
+        let (handed, problems) = handed(&[(file, &laughs(5))]);
 
         assert!(handed.rules.is_empty(), "{file}");
         assert!(
             messages(&problems)[0].starts_with(&format!(
                 "{file}: cannot be read, so nothing of it is handed to markdownlint: aliases \
-                 that stand for more than 100000 values in all, and the tool expands at most \
-                 100000"
+                 expand to more than 100000 values, which the tool does not read; write the \
+                 values out instead of using aliases."
             )),
             "{problems:?}"
         );

@@ -306,8 +306,9 @@ pub fn printed(text: &str) -> String {
 /// A YAML file of `levels` lines after its first, the "billion laughs": the
 /// first line anchors one scalar as `l0`, and each line after it anchors a
 /// list of ten aliases of the anchor before it, so that the anchor of line
-/// `n` stands for `(10^(n+1) - 1) / 9` values while the file grows by one
-/// short line.
+/// `n` expands to `(10^(n+1) - 1) / 9` values while the file grows by one
+/// short line. Five levels pass the tool's bound on aliases and load as some
+/// 120000 values, so a test of the bound stays small should the count fail.
 pub fn laughs(levels: usize) -> String {
     let mut lines = vec!["l0: &l0 x".to_owned()];
     for level in 1..=levels {
