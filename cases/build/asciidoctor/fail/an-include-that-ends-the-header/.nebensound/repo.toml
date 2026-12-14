@@ -1,0 +1,9 @@
+# The include in the header brings in a blank line, which ends the header for
+# Asciidoctor. The version writer asciidoc does not read what an include brings
+# in and writes 2.0.0 after the include, where Asciidoctor reads it as a line
+# of a paragraph, so the page would state no version. The included file is a
+# part and gets no page.
+[repo]
+audience        = "public"
+minimum-version = "2.0.0"
+pipeline        = { version = ["asciidoc"], check = ["asciidoc"], build = "asciidoctor" }

@@ -237,10 +237,10 @@ have a release already, or the pull request fails (see
 
 A version writer receives a unit's version as a derived copy.
 
-| Writer     | Writes                                                              |
-| ---------- | ------------------------------------------------------------------- |
-| `asciidoc` | the :revnumber: attribute in the unit's AsciiDoc source document    |
-| `cargo`    | the package version in the unit's Cargo.toml, written through Cargo |
+| Writer     | Writes                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------- |
+| `asciidoc` | the :revnumber: attribute in the header of each AsciiDoc document of the unit that has a title |
+| `cargo`    | the package version in the unit's Cargo.toml, written through Cargo                            |
 
 ## Ecosystems
 

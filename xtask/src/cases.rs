@@ -103,7 +103,7 @@ impl Owner {
 /// The call of the tool that writes the versions of a version writer.
 pub(crate) fn writer_call(writer: &str) -> Result<&'static [&'static str], Error> {
     match writer {
-        "cargo" => Ok(&["write-versions"]),
+        "cargo" | "asciidoc" => Ok(&["write-versions"]),
         other => Err(Error::new(format!(
             "the tool writes no versions for the version writer `{other}`, so its cases and a \
              build that selects it cannot run"
