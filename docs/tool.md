@@ -972,7 +972,9 @@ opens with the same line. A temporary folder a build makes lies in the folder
 `build asciidoctor` builds a page of HTML for every AsciiDoc document of the
 unit that no other document of the unit includes, with Asciidoctor.js, the
 pinned copy in the tool's folder, on the Node.js found for it as `run` finds it
-for the check `asciidoc`. Its version is the unit's version of the run,
+for the check `asciidoc`, and a PDF of each such document beside its page,
+with Asciidoctor PDF, the pinned gems in the tool's folder, on the computer's
+Ruby. Its version is the unit's version of the run,
 resolved from the history as `plan` resolves it, for the pull request the
 variables of the run name, or taken from `--plan <file>`. Its steps, each in a
 group of the log, up to the first that fails:
@@ -1058,7 +1060,32 @@ group of the log, up to the first that fails:
    folder of the work, inside the build's folder, so the pages of the
    documents that become none stay behind there.
 
-3. The site packed: the tool packs the folder `site` itself, with the `tar`
+3. The PDFs: Ruby started in the repository root, with its own folder in front
+   of the `PATH`, the folders of the pinned gems in front of its load path
+   (`-I`) and `RUBYOPT` and `RUBYLIB` taken away, on a script of the tool,
+   handed the documents that became pages and a folder of the build. The script
+   loads each document from the folder it lies in, so that a relative path in
+   `pdf-theme`, `pdf-themesdir` or `pdf-fontsdir` reads from there, in the
+   safe mode `safe` with that folder as the base directory, with no
+   extension, and with `allow-uri-read`, `source-highlighter` and `optimize`
+   unset and `backend` set to `pdf` in a way the document cannot change, and
+   writes its PDF into that folder. A document Asciidoctor PDF cannot convert,
+   such as one whose theme names a font that is not found, is a finding at it,
+   and so is every message the converter logs for it, whatever its level, at
+   the file and line the message names, or else at the document. When the
+   unit selects the version writer `asciidoc`, each PDF is held to the version
+   of the run as its page is. The script also names every file Ruby opened by
+   its path while the document was loaded and converted, and whether it was
+   opened to be written; every file it read that lies neither below the
+   folder of the document nor in the pinned gems, each compared once every
+   link in its path is followed, is a finding at the document, and so a theme,
+   a font or an image above the folder of the document, or behind a link that
+   leads out of it, fails the build. A file the converter wrote for the same
+   document before it reads it, such as an image embedded in the document as
+   data, is its own. Each PDF then goes beside its page in the folder `site`,
+   named as its document with `.pdf` in place of its extension: the one
+   document of a unit gives `index.html` and `<name>.pdf`.
+4. The site packed: the tool packs the folder `site` itself, with the `tar`
    library and no program, into one plain tar file, `artifact.tar`, in the
    build's folder, in the form GitHub Pages documents for a site. Its entries
    are everything below the folder at its path from there, without an entry
@@ -1337,7 +1364,16 @@ only wheels, so that no build code of a dependency runs. The installer gets the
 program's companions with it, the packages the register pins beside it that
 are no command (Stylelint's: the configurations the pipeline's default extends
 and the syntax it reads SCSS with; Asciidoctor's: its library), each held
-against its digest as well.
+against its digest as well. The gems of a program on Ruby, Asciidoctor PDF and
+every gem it depends on, have no installer: the tool unpacks the files of each
+gem into a folder of its own, `gems/<name>-<version>`, and writes the folders
+Ruby loads them from, each gem's `require_paths` as its description names
+them, into `load-path.json`, last. Nothing of a gem runs while it is put in
+place, and a gem whose description names a native extension is refused, since
+the tool compiles nothing. Ruby itself has no build in the register: it comes
+from the computer alone, on GitHub Actions from the runner image, and a
+computer without it, or with one older than a program on it needs, cannot run
+that program; `setup` says so and installs none.
 
 A download that fails for a reason that can pass is tried again: four attempts
 in all, with a pause of 2, 4 and 8 seconds before the second, third and fourth.

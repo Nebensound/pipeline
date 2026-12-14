@@ -110,7 +110,8 @@ or those of the checks and builds it is named (see
 [the tool](tool.md#setting-up-the-programs)).
 A program on a runtime is one package, which the runtime's installer puts in
 place together with its companions, the packages pinned beside it that are
-no command, and needs at least the version of the runtime its package states;
+no command (the gems of a program on Ruby the tool unpacks itself), and needs
+at least the version of the runtime its package states;
 one that is a library has no command and is used only in its pinned copy;
 every other one is a build per platform. Each download is refused unless it
 has the digest the register pins; the addresses and digests stand in
@@ -169,7 +170,8 @@ What a program on a runtime runs on. A runtime on the computer is used as it is,
 whatever its version, as long as it prints one and can run the programs on it;
 one that prints none is passed over, and so is one older than a program on it
 needs. With none left, the runtime counts as missing. The pinned one is
-installed only when the runtime is missing and someone agrees.
+installed only when the runtime is missing and someone agrees. A runtime
+without a build comes from the computer alone, and nothing installs it.
 
 | Runtime  | Name    | Version   | Installs with | Builds                                                                                                |
 | -------- | ------- | --------- | ------------- | ----------------------------------------------------------------------------------------------------- |

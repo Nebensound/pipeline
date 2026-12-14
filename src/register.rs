@@ -497,6 +497,10 @@ impl Register {
         // against the version its runtime pins, which has to be one itself.
         for (name, runtime) in &self.runtime {
             pinned(name, &runtime.version)?;
+            // A runtime without a build comes from the computer alone.
+            if runtime.download.is_empty() {
+                continue;
+            }
             if let Some(problem) = download_problem(&runtime.download, false) {
                 return Err(RegisterError::Download {
                     holder: name.to_string(),
@@ -524,13 +528,24 @@ impl Register {
             minimum(name, runtime, program.runtime_minimum.as_deref())?;
             companions(name, program, runtime.is_some())?;
             // A program without a command is a library, which only npm puts
-            // where a check finds it.
-            let npm = runtime.is_some_and(|(_, runtime)| runtime.installer == Installer::Npm);
-            if program.command.is_none() && !npm {
+            // where a check finds it, and the gems the tool unpacks are
+            // always one: nothing puts a command of theirs in place.
+            let installer = runtime.map(|(_, runtime)| runtime.installer);
+            let problem = match (installer, &program.command) {
+                (Some(Installer::Gem), Some(_)) => Some(
+                    "names a command, and gems are unpacked as a library, which the tool starts \
+                     through Ruby with a script of its own",
+                ),
+                (Some(Installer::Npm | Installer::Gem), _) | (_, Some(_)) => None,
+                (_, None) => Some(
+                    "names no command, and only a package installed with npm or unpacked from \
+                     gems may be a library",
+                ),
+            };
+            if let Some(problem) = problem {
                 return Err(RegisterError::Download {
                     holder: name.to_string(),
-                    problem: "names no command, and only a package installed with npm may be a \
-                              library",
+                    problem,
                 });
             }
         }

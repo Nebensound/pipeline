@@ -1334,7 +1334,7 @@ fn a_library_is_installed_pinned_and_never_looked_for_on_the_computer() {
 }
 
 #[test]
-fn only_a_package_installed_with_npm_may_be_a_library() {
+fn only_a_package_installed_with_npm_or_unpacked_from_gems_may_be_a_library() {
     let zero = format!("sha256:{}", "0".repeat(64));
     let library = |installer: &str| {
         Register::parse(&format!(
@@ -1355,10 +1355,12 @@ fn only_a_package_installed_with_npm_may_be_a_library() {
         ))
     };
     library("npm").expect("a library installed with npm");
+    library("gem").expect("a library unpacked from gems");
     let refused = library("pip").expect_err("a library installed with pip");
     assert_eq!(
         refused.to_string(),
-        "lib names no command, and only a package installed with npm may be a library"
+        "lib names no command, and only a package installed with npm or unpacked from gems may \
+         be a library"
     );
     let native = native("lib", "1.0.0", "https://example.invalid/lib", &zero, "lib")
         .replace("command = \"lib\"\n", "");
@@ -1369,7 +1371,24 @@ fn only_a_package_installed_with_npm_may_be_a_library() {
     .expect_err("a library without a runtime");
     assert_eq!(
         refused.to_string(),
-        "lib names no command, and only a package installed with npm may be a library"
+        "lib names no command, and only a package installed with npm or unpacked from gems may \
+         be a library"
+    );
+    // Gems are always a library: nothing puts a command of theirs in place.
+    let commanded = Register::parse(&format!(
+        "[version]\n[build]\n[target]\n[preset]\n[ecosystem]\n{}",
+        [
+            check(&[]),
+            packaged("lib", "rb", "https://example.invalid/lib", &zero),
+            ruby(),
+        ]
+        .concat()
+    ))
+    .expect_err("gems with a command");
+    assert_eq!(
+        commanded.to_string(),
+        "lib names a command, and gems are unpacked as a library, which the tool starts through \
+         Ruby with a script of its own"
     );
 }
 
@@ -2318,6 +2337,16 @@ fn windows_keeps_its_programs_elsewhere() {
         find::installed(Installer::Npm, dir, &name, &library, false),
         dir.join("node_modules").join("tool").join("package.json")
     );
+    // Gems have no command: the list of the folders to load them from shows
+    // they are there.
+    assert_eq!(
+        find::installed(Installer::Gem, dir, &name, &library, true),
+        dir.join("load-path.json")
+    );
+    assert_eq!(
+        find::installed_by(Installer::Gem, dir, "tool", false),
+        dir.join("load-path.json")
+    );
 }
 
 #[test]
@@ -2804,4 +2833,280 @@ fn setup_pinned_is_a_call_of_its_own() {
     ]);
     assert_eq!(code, 1, "{text}");
     assert!(text.starts_with("there is nothing to set up"), "{text}");
+}
+
+/// The runtime `rb`, which comes from the computer alone and has its gems
+/// unpacked.
+fn ruby() -> String {
+    "[runtime.rb]\ntitle = \"Ruby\"\nversion = \"3.3.8\"\ncommands = [\"rb\"]\n\
+     installer = \"gem\"\n"
+        .to_owned()
+}
+
+/// A gem: its description and its files, `lib/<name>.rb` and what `extra`
+/// adds to the description.
+fn gem(name: &str, version: &str, extra: &str) -> Vec<u8> {
+    let metadata = format!(
+        "--- !ruby/object:Gem::Specification\nname: {name}\nversion: \
+         !ruby/object:Gem::Version\n  version: {version}\nplatform: ruby\n{extra}"
+    );
+    let file = format!("lib/{name}.rb");
+    let data = tar_gz(&[(file.as_str(), b"# a library\n" as &[u8])]);
+    tar(&[
+        ("metadata.gz", &gzip(metadata.as_bytes())),
+        ("data.tar.gz", &data),
+        ("checksums.yaml.gz", &gzip(b"--- {}\n")),
+    ])
+}
+
+/// A program on Ruby, its gem and one companion, served by the fixture.
+fn on_ruby(fixture: &Fixture, companion: &[u8]) -> Register {
+    let main = gem("press", "7.8.9", "extensions: []\nrequire_paths:\n- lib\n");
+    register(
+        &[
+            check(&["press"]),
+            packaged_from(
+                "press",
+                "rb",
+                "3.2.0",
+                &fixture.serve("press-7.8.9.gem", &main),
+                &sha256(&main),
+            )
+            .replace("command = \"press\"\n", ""),
+            format!(
+                "[[program.press.companion]]\nname = \"ink\"\nversion = \"1.0.0\"\n\
+                 url = \"{}\"\ndigest = \"{}\"\n",
+                fixture.serve("ink-1.0.0.gem", companion),
+                sha256(companion)
+            ),
+            ruby(),
+        ]
+        .concat(),
+    )
+}
+
+#[test]
+fn gems_are_unpacked_by_the_tool_and_start_through_ruby_from_the_computer() {
+    let _alone = alone();
+    let fixture = Fixture::new();
+    fixture.install("rb", &prints("ruby 3.4.1 (2025-01-01) +PRISM"));
+    let companion = gem(
+        "ink",
+        "1.0.0",
+        "extensions: []\nrequire_paths:\n- lib/ink\n- lib\n",
+    );
+    let register = on_ruby(&fixture, &companion);
+    let (text, code) = run(&register, Mode::Pinned, false, &mut fixture.env());
+    assert_eq!(code, 0, "{text}");
+    let dir = fixture.path("cache/programs/press/7.8.9");
+    assert!(
+        text.contains(&format!(
+            "  press 7.8.9 (json): pinned, {}\n",
+            dir.join("load-path.json").display()
+        )),
+        "{text}"
+    );
+    // Ruby is needed to start them, and it is the computer's.
+    assert!(
+        text.contains(&format!(
+            "  rb 3.3.8: on the computer, {}, version 3.4.1\n",
+            fixture.path("bin/rb").display()
+        )),
+        "{text}"
+    );
+    // Each gem in a folder of its own, the folders to load from in the
+    // order of the gems.
+    assert_eq!(
+        fs::read_to_string(dir.join("gems/press-7.8.9/lib/press.rb")).expect("unpacked"),
+        "# a library\n"
+    );
+    assert_eq!(
+        setup::gem::load_path(&dir).expect("a list"),
+        [
+            dir.join("gems/press-7.8.9/lib"),
+            dir.join("gems/ink-1.0.0/lib/ink"),
+            dir.join("gems/ink-1.0.0/lib"),
+        ]
+    );
+    let location = find::locate(
+        &register,
+        &ProgramName::new("press").expect("a name"),
+        &fixture.env(),
+    )
+    .expect("the pinned copy");
+    assert!(location.pinned);
+    assert_eq!(location.runtime, Some(fixture.path("bin/rb")));
+}
+
+#[test]
+fn a_gem_that_names_a_native_extension_is_refused() {
+    let _alone = alone();
+    let fixture = Fixture::new();
+    fixture.install("rb", &prints("ruby 3.4.1"));
+    let companion = gem("ink", "1.0.0", "extensions:\n- ext/ink/extconf.rb\n");
+    let register = on_ruby(&fixture, &companion);
+    let (text, code) = run(&register, Mode::Pinned, false, &mut fixture.env());
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(&format!(
+            "press 7.8.9 was not installed: the gem {} cannot be unpacked: ink 1.0.0 names a \
+             native extension, which would have to be compiled, and the tool compiles nothing\n",
+            fixture
+                .path("cache/downloads/press-7.8.9/ink-1.0.0.gem")
+                .display()
+        )),
+        "{text}"
+    );
+    assert!(
+        !fixture.path("cache/programs/press/7.8.9").exists(),
+        "{text}"
+    );
+}
+
+#[test]
+fn ruby_comes_from_the_computer_alone() {
+    let _alone = alone();
+    let fixture = Fixture::new();
+    let companion = gem("ink", "1.0.0", "");
+    let register = on_ruby(&fixture, &companion);
+    let (text, code) = run(&register, Mode::Pinned, true, &mut fixture.env());
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("  rb 3.3.8 (Ruby), for press: no build for linux-x86_64\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "rb 3.3.8 was not installed: Ruby comes from the computer alone, and the register \
+             pins no build of it\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_description_of_a_gem_names_what_the_tool_needs() {
+    let described = |text: &str| setup::gem::described(text.as_bytes());
+    let gem = described(
+        "--- !ruby/object:Gem::Specification\nname: concurrent-ruby\nversion: \
+         !ruby/object:Gem::Version\n  version: 1.3.8\nextensions: []\nrequire_paths:\n- \
+         lib/concurrent-ruby\n",
+    )
+    .expect("a description");
+    assert_eq!(gem.name, "concurrent-ruby");
+    assert_eq!(gem.version, "1.3.8");
+    assert_eq!(gem.require_paths, ["lib/concurrent-ruby"]);
+    // Without require_paths a gem loads from lib, as RubyGems has it.
+    let gem = described("name: a\nversion:\n  version: 1.0.0\n").expect("a description");
+    assert_eq!(gem.require_paths, ["lib"]);
+
+    assert_eq!(
+        setup::gem::described(b"\xff").expect_err("not UTF-8"),
+        "its description is not UTF-8"
+    );
+    assert!(
+        described("name: [")
+            .expect_err("no YAML")
+            .starts_with("its description is no YAML: "),
+    );
+    for nameless in [
+        "",
+        "version:\n  version: 1.0.0\n",
+        "name: a\nversion: 1.0.0\n",
+        "name: ../a\nversion:\n  version: 1.0.0\n",
+        "name: a b\nversion:\n  version: 1.0.0\n",
+        "name: ''\nversion:\n  version: 1.0.0\n",
+    ] {
+        assert_eq!(
+            described(nameless).expect_err(nameless),
+            "its description names no name and version of letters, digits, '.', '-' and '_'"
+        );
+    }
+    for outside in ["../lib", "/lib", "lib/./x", "lib\\\\x", "", "lib//x"] {
+        let text = format!("name: a\nversion:\n  version: 1.0.0\nrequire_paths:\n- '{outside}'\n");
+        assert_eq!(
+            described(&text).expect_err(outside),
+            "a 1.0.0 names a folder to load from that is no path inside the gem"
+        );
+    }
+    assert_eq!(
+        described("name: a\nversion:\n  version: 1.0.0\nrequire_paths: lib\n")
+            .expect_err("no list"),
+        "a 1.0.0 names a folder to load from that is no path inside the gem"
+    );
+}
+
+#[test]
+fn a_gem_that_cannot_be_read_or_unpacked_is_named() {
+    let _alone = alone();
+    let fixture = Fixture::new();
+    let dir = fixture.path("dir");
+    let file = |name: &str, bytes: &[u8]| {
+        let path = fixture.path("server").join(name);
+        fs::write(&path, bytes).expect("a gem");
+        path
+    };
+    let missing = fixture.path("server/missing.gem");
+    let failure = setup::gem::unpack(std::slice::from_ref(&missing), &dir).expect_err("missing");
+    assert!(
+        failure.starts_with(&format!("{} cannot be read as a gem: ", missing.display())),
+        "{failure}"
+    );
+    let partial = file("partial.gem", &tar(&[("metadata.gz", &gzip(b"name: a\n"))]));
+    assert_eq!(
+        setup::gem::unpack(std::slice::from_ref(&partial), &dir).expect_err("no data"),
+        format!(
+            "{} is no gem: a gem holds metadata.gz and data.tar.gz",
+            partial.display()
+        )
+    );
+    let plain = file(
+        "plain.gem",
+        &tar(&[("metadata.gz", b"not gzip"), ("data.tar.gz", b"")]),
+    );
+    let failure = setup::gem::unpack(std::slice::from_ref(&plain), &dir).expect_err("not gzip");
+    assert!(
+        failure.starts_with(&format!("{} cannot be read as a gem: ", plain.display())),
+        "{failure}"
+    );
+    let metadata = gzip(b"name: a\nversion:\n  version: 1.0.0\n");
+    let broken = file(
+        "broken.gem",
+        &tar(&[("metadata.gz", &metadata), ("data.tar.gz", b"not a tar")]),
+    );
+    let failure = setup::gem::unpack(std::slice::from_ref(&broken), &dir).expect_err("no tar");
+    assert!(
+        failure.starts_with(&format!("{} cannot be unpacked: ", broken.display())),
+        "{failure}"
+    );
+    // The list is written last, and a folder in its place stops it.
+    let sound = file("sound.gem", &gem("a", "1.0.0", ""));
+    fs::create_dir_all(dir.join("load-path.json")).expect("a folder");
+    let failure = setup::gem::unpack(std::slice::from_ref(&sound), &dir).expect_err("no list");
+    assert!(
+        failure.starts_with(&format!(
+            "{} cannot be written: ",
+            dir.join("load-path.json").display()
+        )),
+        "{failure}"
+    );
+    let empty = fixture.path("empty");
+    let failure = setup::gem::load_path(&empty).expect_err("no list");
+    assert!(
+        failure.starts_with(&format!(
+            "{} cannot be read: ",
+            empty.join("load-path.json").display()
+        )),
+        "{failure}"
+    );
+    fs::create_dir_all(&empty).expect("a folder");
+    fs::write(empty.join("load-path.json"), "{}").expect("written");
+    let failure = setup::gem::load_path(&empty).expect_err("no list of paths");
+    assert!(
+        failure.starts_with(&format!(
+            "{} is no list of the folders to load from: ",
+            empty.join("load-path.json").display()
+        )),
+        "{failure}"
+    );
 }

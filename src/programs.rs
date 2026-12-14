@@ -3,9 +3,10 @@
 //! A check is carried out by external programs: formatters, linters, a link
 //! checker. The register pins each of them to one version and says, per
 //! operating system and architecture, where that version comes from and which
-//! digest the download has. A program written in JavaScript or Python names
-//! its runtime instead of a build per platform: its one package is installed
-//! through the runtime's own installer.
+//! digest the download has. A program written in JavaScript, Python or Ruby
+//! names its runtime instead of a build per platform: its one package is
+//! installed through the runtime's own installer, or, for Ruby, unpacked by the
+//! tool with the gems pinned beside it.
 //!
 //! This is data. Finding a program on a computer, downloading and unpacking it
 //! belong to whatever runs the checks.
@@ -25,9 +26,9 @@ pub struct Program {
     /// them when asked for its version.
     pub version: String,
     /// The name it is called by on a computer, or [`None`] for a library: a
-    /// package of npm with no command, which a check calls through its
-    /// runtime from the pinned copy alone, and which is never looked for on
-    /// the computer.
+    /// package of npm or a gem with no command, which a check or a build
+    /// calls through its runtime from the pinned copy alone, and which is
+    /// never looked for on the computer.
     #[serde(default)]
     pub command: Option<String>,
     /// The arguments that make it print its version.
@@ -38,7 +39,8 @@ pub struct Program {
     pub runtime: Option<RuntimeName>,
     /// The lowest version of its runtime it runs on, three numbers, as its
     /// package states it (`requires_python` in the Python Package Index,
-    /// `engines.node` in the npm registry). A program on a runtime names one;
+    /// `engines.node` in the npm registry, the highest `required_ruby_version`
+    /// of its gems on RubyGems). A program on a runtime names one;
     /// any other names none. A runtime on the computer below it cannot run
     /// the program.
     #[serde(default)]
@@ -92,13 +94,15 @@ impl Companion {
     }
 }
 
-/// A runtime some programs run on, such as Node.js or Python.
+/// A runtime some programs run on, such as Node.js, Python or Ruby.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Runtime {
     /// What it is called in words.
     pub title: String,
-    /// The version the register pins, three numbers.
+    /// The version the register pins, three numbers. For a runtime without a
+    /// build, the version the Linux runners of GitHub bring, which `setup`
+    /// names where the computer's differs.
     pub version: String,
     /// The names it is called by on a computer, tried in this order.
     pub commands: Vec<String>,
@@ -107,7 +111,11 @@ pub struct Runtime {
     pub version_args: Vec<String>,
     /// How a program on it is installed.
     pub installer: Installer,
-    /// Where the pinned version comes from, a build per platform.
+    /// Where the pinned version comes from, a build per platform. Empty for a
+    /// runtime that comes from the computer alone, such as Ruby: there is no
+    /// build of it to pin, so a computer without it cannot run the programs on
+    /// it.
+    #[serde(default)]
     pub download: BTreeMap<Platform, Download>,
 }
 
@@ -123,6 +131,9 @@ pub enum Installer {
     Npm,
     /// pip, in a virtual environment of its own.
     Pip,
+    /// No installer: the tool unpacks the gems itself, each into a folder of
+    /// its own, and nothing of them runs while they are put in place.
+    Gem,
 }
 
 impl fmt::Display for Installer {
@@ -130,6 +141,7 @@ impl fmt::Display for Installer {
         f.write_str(match self {
             Self::Npm => "npm",
             Self::Pip => "pip",
+            Self::Gem => "gem",
         })
     }
 }

@@ -203,14 +203,15 @@ produces = "firmware"
 
 # A page of HTML for every AsciiDoc document of the unit that no other
 # document of the unit includes, built with the Asciidoctor.js the check
-# `asciidoc` calls, in the same safe mode. Each page stands alone: the
-# stylesheet the document names and the images it shows are embedded, so the
-# site holds pages and nothing else. In a unit that selects the version writer
-# `asciidoc`, every page with a header states the version of the run, or the
-# build fails.
+# `asciidoc` calls, in the same safe mode, and beside it a PDF of the same
+# document, built with Asciidoctor PDF in that safe mode as well. Each page
+# stands alone: the stylesheet the document names and the images it shows are
+# embedded, so the site holds pages and PDFs and nothing else. In a unit that
+# selects the version writer `asciidoc`, every page and every PDF with a header
+# states the version of the run, or the build fails.
 [build.asciidoctor]
 produces = "site"
-programs = ["asciidoctor"]
+programs = ["asciidoctor", "asciidoctor-pdf"]
 
 [build.typst]
 produces = "document"
@@ -424,7 +425,8 @@ digest     = "sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d7
 #
 # A program on a runtime names the lowest version of the runtime it runs on
 # (`runtime-minimum`), as its package states it: `requires_python` on PyPI,
-# `engines.node` on npm. A runtime on the computer below it counts as missing.
+# `engines.node` on npm, the highest `required_ruby_version` of its gems on
+# RubyGems. A runtime on the computer below it counts as missing.
 
 # actionlint_1.7.12_checksums.txt of the release; the same digests stand on
 # the release assets.
@@ -483,6 +485,144 @@ name    = "@asciidoctor/core"
 version = "4.4.0"
 url     = "https://registry.npmjs.org/@asciidoctor/core/-/core-4.4.0.tgz"
 digest  = "sha512:f634ab0aa140048d6bbe937f85c34425a3f19e476d026aeab181f13c7ee98428cd3504379363df2b6d51120b4f0cf02faf0281e17b6553965f43b9fbda341eaa"
+
+# Asciidoctor PDF, the converter of the Asciidoctor project that writes a PDF,
+# with every gem it depends on as a companion, resolved to the newest versions
+# its requirements and theirs allow. The digests are the SHA-256 RubyGems
+# states for each .gem file (`sha` of the version in its API). Its gems ask for
+# Ruby 3.2 or later at most (`required_ruby_version` of afm and
+# public_suffix). A library, with no command: the build `asciidoctor` calls it
+# through Ruby from the pinned copy alone. No gem names a native extension;
+# what the gems take from Ruby itself, such as bigdecimal, logger and json,
+# comes with every Ruby.
+[program.asciidoctor-pdf]
+version         = "2.3.28"
+runtime         = "ruby"
+runtime-minimum = "3.2.0"
+
+[program.asciidoctor-pdf.download.any]
+url    = "https://rubygems.org/downloads/asciidoctor-pdf-2.3.28.gem"
+digest = "sha256:bda933fc79b484988f5e90aeb376283a08487ea4d2a532a53024098c4f56fb21"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "addressable"
+version = "2.10.0"
+url     = "https://rubygems.org/downloads/addressable-2.10.0.gem"
+digest  = "sha256:5e13b9c001adf01dd65ad6e0d2a91d2bc07885c0ff2b83f48cbcd95e08d9de62"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "afm"
+version = "1.0.1"
+url     = "https://rubygems.org/downloads/afm-1.0.1.gem"
+digest  = "sha256:4fc98c6ea9cad60c25ae12bad517513b0d6fdbedc099e25be88bf47977b7d879"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "Ascii85"
+version = "2.0.2"
+url     = "https://rubygems.org/downloads/Ascii85-2.0.2.gem"
+digest  = "sha256:b3e3101d74a0af28e4bdad58778758c7418112917d11db0a79e89af1e8f336e1"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "asciidoctor"
+version = "2.0.26"
+url     = "https://rubygems.org/downloads/asciidoctor-2.0.26.gem"
+digest  = "sha256:16e3accf1fc206bbd6335848649d7fd65f31d2daa60d85af13d47a8ee4b071c1"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "concurrent-ruby"
+version = "1.3.8"
+url     = "https://rubygems.org/downloads/concurrent-ruby-1.3.8.gem"
+digest  = "sha256:b2f1be836e968ccc78ccfce277ea79c72a88633f22306782c16ff23fb415d1e1"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "css_parser"
+version = "1.22.0"
+url     = "https://rubygems.org/downloads/css_parser-1.22.0.gem"
+digest  = "sha256:f274988a40c6178305530d60e7deb5162f7b5538b701b61b5488fc703e5b40c1"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "hashery"
+version = "2.2.2"
+url     = "https://rubygems.org/downloads/hashery-2.2.2.gem"
+digest  = "sha256:786b64d98ecb889caa854c7dc916ee016a87c817a7af0dd8d0df66bb585f19e5"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "matrix"
+version = "0.4.3"
+url     = "https://rubygems.org/downloads/matrix-0.4.3.gem"
+digest  = "sha256:a0d5ab7ddcc1973ff690ab361b67f359acbb16958d1dc072b8b956a286564c5b"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "pdf-core"
+version = "0.9.0"
+url     = "https://rubygems.org/downloads/pdf-core-0.9.0.gem"
+digest  = "sha256:4f368b2f12b57ec979872d4bf4bd1a67e8648e0c81ab89801431d2fc89f4e0bb"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "pdf-reader"
+version = "2.16.0"
+url     = "https://rubygems.org/downloads/pdf-reader-2.16.0.gem"
+digest  = "sha256:bf1b5564c085264d8279bde3cf1467778b75841494d20c0fe7da3dad475f3732"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "polyglot"
+version = "0.3.5"
+url     = "https://rubygems.org/downloads/polyglot-0.3.5.gem"
+digest  = "sha256:59d66ef5e3c166431c39cb8b7c1d02af419051352f27912f6a43981b3def16af"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "prawn"
+version = "2.4.0"
+url     = "https://rubygems.org/downloads/prawn-2.4.0.gem"
+digest  = "sha256:82062744f7126c2d77501da253a154271790254dfa8c309b8e52e79bc5de2abd"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "prawn-icon"
+version = "3.0.0"
+url     = "https://rubygems.org/downloads/prawn-icon-3.0.0.gem"
+digest  = "sha256:dac8d481dee0f60a769c0cab0fd1baec7351b4806bf9ba959cd6c65f6694b6f5"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "prawn-svg"
+version = "0.34.2"
+url     = "https://rubygems.org/downloads/prawn-svg-0.34.2.gem"
+digest  = "sha256:afff79d332940f6d59604d0b2810f54d46e9335533a2aa4e892fb7d514777a90"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "prawn-table"
+version = "0.2.2"
+url     = "https://rubygems.org/downloads/prawn-table-0.2.2.gem"
+digest  = "sha256:336d46e39e003f77bf973337a958af6a68300b941c85cb22288872dc2b36addb"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "prawn-templates"
+version = "0.1.2"
+url     = "https://rubygems.org/downloads/prawn-templates-0.1.2.gem"
+digest  = "sha256:117aa03db570147cb86fcd7de4fd896994f702eada1d699848a9529a87cd31f1"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "public_suffix"
+version = "7.1.0"
+url     = "https://rubygems.org/downloads/public_suffix-7.1.0.gem"
+digest  = "sha256:065ce917c650e71ed3b79f29f950cc64bcec8bf360baf664e0d850a8f3d79db9"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "rexml"
+version = "3.4.7"
+url     = "https://rubygems.org/downloads/rexml-3.4.7.gem"
+digest  = "sha256:b54f660eccf6bde386725e01292b2e9552d522a14750021034656444b8f31618"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "treetop"
+version = "1.6.18"
+url     = "https://rubygems.org/downloads/treetop-1.6.18.gem"
+digest  = "sha256:a3043f32f1c652aa2abdf3a3848edb2d2f69897257af2675516ac61355c183da"
+
+[[program.asciidoctor-pdf.companion]]
+name    = "ttfunk"
+version = "1.7.0"
+url     = "https://rubygems.org/downloads/ttfunk-1.7.0.gem"
+digest  = "sha256:2370ba484b1891c70bdcafd3448cfd82a32dd794802d81d720a64c15d3ef2a96"
 
 # The digests GitHub states for the release assets, the same as the `.sha256`
 # file beside each. Since 0.21 there is no build for macOS on Intel; there a
@@ -1189,3 +1329,13 @@ executable = "python/python.exe"
 url        = "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.14.10%2B20261110-aarch64-pc-windows-msvc-install_only.tar.gz"
 digest     = "sha256:d1a855c3debb8c66e2ad684373f807d35ce9a2b5abf9241a846a8054d8ff2bdf"
 executable = "python/python.exe"
+
+# Ruby, which comes from the computer alone: there is no build of it to pin.
+# The runner images of GitHub bring it; the version is the one `ubuntu-latest`
+# brings (Ubuntu 26.04), which `setup` names where the computer's differs. The
+# gems of a program on it are unpacked by the tool, with no installer.
+[runtime.ruby]
+title     = "Ruby"
+version   = "3.3.8"
+commands  = ["ruby"]
+installer = "gem"
