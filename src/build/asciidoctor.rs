@@ -65,8 +65,13 @@
 //!    drawn, and after converting, when the running content of every page
 //!    is. Every file the converter reads for a document has to lie below the
 //!    document's folder or in the pinned copy
-//!    ([`outside`](super::asciidoctor_pdf::outside)). Each PDF goes beside its
-//!    page, named as its document ([`pdf`](super::asciidoctor_pdf::pdf)).
+//!    ([`outside`](super::asciidoctor_pdf::outside)). A character the
+//!    converter does not draw as itself in the font it sets it in, which it
+//!    would replace without a message, fails the build at the document,
+//!    unless it shows nothing or is a space and nothing visible takes its
+//!    place ([`undrawn`](super::asciidoctor_pdf::undrawn)). Each PDF goes
+//!    beside its page, named as its document
+//!    ([`pdf`](super::asciidoctor_pdf::pdf)).
 //! 4. **The site packed**: the pages and the PDFs, packed by the tool into
 //!    one plain tar file, [`TAR`], in the build's folder ([`pack`]), and its
 //!    SHA-256 named.
@@ -671,6 +676,11 @@ fn pdfs(
         findings.extend(unversioned(&documents, &found.version, Product::Pdf));
     }
     findings.extend(asciidoctor_pdf::outside(
+        &results.documents,
+        context.root,
+        &library.folder,
+    ));
+    findings.extend(asciidoctor_pdf::undrawn(
         &results.documents,
         context.root,
         &library.folder,

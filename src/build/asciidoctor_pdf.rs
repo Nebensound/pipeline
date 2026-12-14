@@ -5,8 +5,9 @@
 //! What the script gives for each document the tool reads ([`Results`]) and
 //! judges: a document the converter cannot convert, every message it logs,
 //! a header that states another version than the run's where the unit selects
-//! the version writer `asciidoc`, and every file it reads that lies where the
-//! document may not read ([`outside`]).
+//! the version writer `asciidoc`, every file it reads that lies where the
+//! document may not read ([`outside`]), and every character it does not draw
+//! in the font it is set in ([`undrawn`]).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -61,6 +62,33 @@ pub const RESULTS: &str = "asciidoctor-pdf-results.json";
 /// such as `Kernel#open` and `Pathname#open`, and `IO.read`, `IO.binread`,
 /// `IO.foreach` and `IO.readlines`, which open a file without `File.new`.
 /// What Ruby loads with `require` is not counted.
+///
+/// It also writes every character that reached a font and was not drawn as
+/// itself (`missing`), once for each font and each thing set in its place,
+/// with the font's family as the theme names it, for a font from a file the
+/// file, and what the converter set in its place (`instead`). It reads that
+/// where the converter replaces such a character, in the PDF it writes rather
+/// than in the copy it only measures with (`scratch?`), and changes nothing of
+/// what is drawn; which of them pass is decided in Rust ([`undrawn`]).
+///
+/// A font every PDF reader carries holds only the characters of Windows-1252,
+/// and the converter turns the text it hands such a font into that character
+/// set: with a table of its own for a few characters, where every character
+/// of the text is in the character set or in the table, and with `¬` for
+/// every character outside the character set otherwise. Each character of
+/// the text outside Windows-1252 is written, with `¬` in its place where the
+/// text came out with more `¬` than it holds, and else with what the
+/// converter gives for that character alone. Since the converter turns the
+/// text into Windows-1252 before it breaks it into lines and when it measures
+/// it, a character it was handed is named even where the text is then cut
+/// off, such as running content longer than its line: the document holds it.
+///
+/// A font from a file draws the empty glyph of the font for a character it
+/// has no glyph for; each character of the text as it is drawn that the font
+/// has no glyph for is written, with nothing named in its place (`null`). A
+/// character a fallback font of the theme holds is drawn in that font, and
+/// one that none holds is drawn, and named, in the font it is set in; the
+/// converter turns to no fallback font for a font every PDF reader carries.
 pub const ASCIIDOCTOR_PDF: &str = r##"
 require "json"
 
@@ -102,6 +130,56 @@ IO.singleton_class.prepend(Module.new do
   end
 end)
 
+module Missing
+  NOT_SIGN = "\u00ac".encode("windows-1252")
+
+  class << self
+    attr_accessor :characters
+
+    def note(character, font, file, instead)
+      return if characters.nil?
+      characters[[character, font, file, instead]] ||= {
+        "character" => character,
+        "font" => font,
+        "file" => file,
+        "instead" => instead,
+      }
+    end
+
+    def windows_1252?(character)
+      character.encode("windows-1252")
+      true
+    rescue EncodingError
+      false
+    end
+  end
+end
+
+Prawn::Fonts::AFM.prepend(Module.new do
+  def normalize_encoding(text)
+    encoded = super
+    if !@document.scratch? && text.encoding == Encoding::UTF_8 && !text.ascii_only?
+      marked = encoded.count(Missing::NOT_SIGN) > text.count("\u00ac")
+      text.each_char.uniq.each do |char|
+        next if Missing.windows_1252?(char)
+        instead = marked ? Missing::NOT_SIGN : super(char)
+        Missing.note(char, family.to_s, nil, instead.encode("UTF-8"))
+      end
+    end
+    encoded
+  end
+end)
+Prawn::Fonts::TTF.prepend(Module.new do
+  def encode_text(text, options = {})
+    unless @document.scratch?
+      text.chomp.each_char.uniq.each do |char|
+        Missing.note(char, family.to_s, name, nil) unless glyph_present?(char)
+      end
+    end
+    super
+  end
+end)
+
 documents = job.fetch("files").each_with_index.map do |file, index|
   logger = Asciidoctor::MemoryLogger.new
   Asciidoctor::LoggerManager.logger = logger
@@ -112,6 +190,7 @@ documents = job.fetch("files").each_with_index.map do |file, index|
   revnumber = nil
   converted = nil
   Opened.files = []
+  Missing.characters = {}
   begin
     Dir.chdir(folder) do
       doc = Asciidoctor.load_file(
@@ -138,6 +217,8 @@ documents = job.fetch("files").each_with_index.map do |file, index|
   end
   opened = Opened.files
   Opened.files = nil
+  missing = Missing.characters.values
+  Missing.characters = nil
   messages = logger.messages.map do |message|
     text = message[:message]
     location = text.is_a?(Hash) ? text[:source_location] : nil
@@ -156,6 +237,7 @@ documents = job.fetch("files").each_with_index.map do |file, index|
     "revnumber" => revnumber,
     "converted" => converted,
     "opened" => opened,
+    "missing" => missing,
   }
 end
 File.write(ENV.fetch("RESULTS"), JSON.generate({ "documents" => documents }))
@@ -233,6 +315,9 @@ pub struct Converted {
     pub converted: Option<String>,
     /// Every file opened while it was loaded and converted, in order.
     pub opened: Vec<Opened>,
+    /// Every character the converter could not draw in the font it set it
+    /// in, once for each font, in the order it met them.
+    pub missing: Vec<Missing>,
 }
 
 impl Converted {
@@ -265,6 +350,22 @@ pub struct Opened {
     /// converter writes for itself, such as an image embedded in the document
     /// as data, which it reads again afterwards.
     pub written: bool,
+}
+
+/// One character that reached a font and was not drawn as itself.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Missing {
+    /// The character.
+    pub character: String,
+    /// The family of the font, as the theme names it.
+    pub font: String,
+    /// The file of the font, as an absolute path, or [`None`] for a font
+    /// every PDF reader carries.
+    pub file: Option<String>,
+    /// What the converter set in its place, empty where it left it out, or
+    /// [`None`] where the font draws its empty glyph.
+    pub instead: Option<String>,
 }
 
 /// The PDF of a document at this path, as a path in the site: beside its
@@ -357,6 +458,128 @@ pub fn outside<'c>(
         }
     }
     found
+}
+
+/// Every character Asciidoctor PDF did not draw for a document, each with the
+/// finding at the document, which names the character, the font it is set in
+/// and, for a font from a file, the file: a path below `root` named from the
+/// root, and one in the pinned copy `carried` from there.
+///
+/// A character counts as drawn when the PDF shows that character, and else
+/// only when it shows nothing or is a space and the converter left it out or
+/// set nothing visible in its place ([`passes`]): so the thin spaces
+/// Asciidoctor sets around a dash pass in a font every PDF reader carries,
+/// where the converter sets plain spaces, and a marker of a nested list it
+/// sets as another visible character does not. Where a font has no glyph for
+/// a character, a font every PDF reader carries draws another character in
+/// its place and a font from a file its empty glyph, and the converter says
+/// nothing of either.
+#[must_use]
+pub fn undrawn<'c>(
+    converted: &'c [Converted],
+    root: &Path,
+    carried: &Path,
+) -> Vec<(&'c str, String)> {
+    let carried = real(carried);
+    converted
+        .iter()
+        .flat_map(|document| {
+            document
+                .missing
+                .iter()
+                .filter(|missing| !passes(missing))
+                .map(|missing| (document.file.as_str(), not_drawn(missing, root, &carried)))
+        })
+        .collect()
+}
+
+/// Whether a character the converter did not draw as itself counts as drawn:
+/// one that shows nothing or is a space, such as the zero-width space, the
+/// invisible separator or the thin and the narrow space, in whose place the
+/// converter set nothing or only what shows nothing or is a space.
+#[must_use]
+pub fn passes(missing: &Missing) -> bool {
+    missing.instead.as_deref().is_some_and(|instead| {
+        !missing.character.is_empty()
+            && missing.character.chars().all(blank)
+            && instead.chars().all(blank)
+    })
+}
+
+/// Whether a character shows nothing or is a space: white space, the soft
+/// hyphen, the zero-width characters and joiners, the invisible operators and
+/// the byte order mark.
+fn blank(character: char) -> bool {
+    character.is_whitespace()
+        || matches!(
+            character,
+            '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
+        )
+}
+
+/// Whether a character does not show on its own: a control character, one
+/// that shows nothing or is a space, or a combining mark, which sits on the
+/// character before it.
+fn unseen(character: char) -> bool {
+    character.is_control()
+        || blank(character)
+        || matches!(
+            character,
+            '\u{0300}'..='\u{036F}'
+                | '\u{1AB0}'..='\u{1AFF}'
+                | '\u{1DC0}'..='\u{1DFF}'
+                | '\u{20D0}'..='\u{20FF}'
+                | '\u{FE20}'..='\u{FE2F}'
+        )
+}
+
+/// The finding at a character the converter did not draw.
+fn not_drawn(missing: &Missing, root: &Path, carried: &Path) -> String {
+    let character = named(&missing.character);
+    let font = &missing.font;
+    let Some(file) = &missing.file else {
+        let shown = if missing.instead.as_deref().is_some_and(str::is_empty) {
+            "nothing"
+        } else {
+            "another character"
+        };
+        return format!(
+            "Asciidoctor PDF cannot draw {character} in {font}, the font it is set in, so its PDF \
+             would show {shown} in its place: the fonts every PDF reader carries, Helvetica, \
+             Times-Roman and Courier, hold only the characters of Windows-1252. Set it in a font \
+             that holds it, from a font file tracked in the repository that the theme names, or, \
+             for a marker of a list, name one in the theme that the font holds."
+        );
+    };
+    let file = real(Path::new(file));
+    let file = if let Ok(below) = file.strip_prefix(root) {
+        below.display().to_string()
+    } else if let Ok(below) = file.strip_prefix(carried) {
+        format!("{} among the pinned gems", below.display())
+    } else {
+        file.display().to_string()
+    };
+    format!(
+        "Asciidoctor PDF cannot draw {character} in {font}, the font it is set in, from {file}, \
+         which has no glyph for it, so its PDF would show a box or nothing in its place. Set it \
+         in a font that holds it, from a font file tracked in the repository that the theme \
+         names, or name a fallback font that holds it in the theme (`font-fallbacks`)."
+    )
+}
+
+/// A character as a finding names it: itself and its code point, or its code
+/// point alone where it does not show on its own ([`unseen`]).
+fn named(character: &str) -> String {
+    let points: Vec<String> = character
+        .chars()
+        .map(|char| format!("U+{:04X}", u32::from(char)))
+        .collect();
+    let points = points.join(" ");
+    if character.chars().any(unseen) {
+        points
+    } else {
+        format!("{character} ({points})")
+    }
 }
 
 /// A path with every link in it followed, or the path as it is where it

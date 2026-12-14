@@ -1096,9 +1096,26 @@ group of the log, up to the first that fails:
    a font or an image above the folder of the document, or behind a link that
    leads out of it, fails the build. A file the converter wrote for the same
    document before it reads it, such as an image embedded in the document as
-   data, is its own. Each PDF then goes beside its page in the folder `site`,
-   named as its document with `.pdf` in place of its extension: the one
-   document of a unit gives `index.html` and `<name>.pdf`.
+   data, is its own. The script also names every character that reached a
+   font and was not drawn as itself, with the font's family, for a font from
+   a file the file, and what the converter set in its place. It reads them
+   where the converter replaces them and changes nothing of what is drawn. In
+   a font every PDF reader carries, that is each character outside
+   Windows-1252 that the converter turns into that character set, with `¬`
+   in its place where the text came out with more `¬` than it holds, and
+   else what the converter's own table gives for it. The converter does that
+   before it breaks the text into lines and when it measures it, so a
+   character it was handed is named even where the text is then cut off,
+   such as running content longer than its line: the document holds it. In a
+   font from a file, it is each character the text holds when it is drawn
+   that the font has no glyph for. The tool decides which pass: a character
+   that shows nothing or is a space, in whose place the converter set nothing
+   or only what shows nothing or is a space, such as a thin space set as a
+   plain space. Every other one is a finding at the document that names the
+   character with its code point, the font and its file. Each PDF then goes
+   beside its page in the folder `site`, named as its document with `.pdf`
+   in place of its extension: the one document of a unit gives `index.html`
+   and `<name>.pdf`.
 4. The site packed: the tool packs the folder `site` itself, with the `tar`
    library and no program, into one plain tar file, `artifact.tar`, in the
    build's folder, in the form GitHub Pages documents for a site. Its entries

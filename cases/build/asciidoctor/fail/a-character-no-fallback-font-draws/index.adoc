@@ -1,0 +1,3 @@
+:pdf-theme: default-with-font-fallbacks
+
+Turn left at the ☃.
