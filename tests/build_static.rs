@@ -147,7 +147,7 @@ impl Fixture {
         )]);
         let read = |name: &str| variables.get(name).cloned();
         let mut env = Environment::current();
-        env.search_path = search_path.to_owned();
+        search_path.clone_into(&mut env.search_path);
         let register = Register::builtin().unwrap();
         let machine = Machine::current();
         let context = Context {
