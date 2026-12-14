@@ -104,7 +104,7 @@ Cargo's configuration files, which the tool does not neutralise.
 
 **Today.** The checks for AsciiDoc, C and C++, CSS, Dockerfiles, the examples of an environment
 file, HTML, JSON, Markdown, Python, Rust, shell scripts, TOML, Typst and YAML run from the tool, each job of the checks as one call, and
-so do the builds `asciidoctor`, `cargo-package`, `cargo-release` and `docker`
+so do the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker` and `typst`
 with the version writers `cargo` and `asciidoc`, each job of the builds as one call. Phase 0, the release stage
 in `Publish` and every other step of `nebensound.yml` are one call of the tool
 each, beside the steps of GitHub's own actions that check out the repository,
@@ -352,6 +352,19 @@ yet, it says so.
   build's does: a pull request can fail for an advisory published since its
   last run, without a change of its own. Whether and how to pin it is open. No
   issue exists yet.
+- **A library of the computer outside RubyGems** (rule 4). The PDFs of the
+  build `asciidoctor` limit RubyGems to the Ruby's own gems and fail when it
+  loaded a gem that is neither pinned nor part of the Ruby (see
+  [the tool](tool.md#setting-up-the-programs)), but Ruby also finds a library
+  in the folders of the site and of the vendor on its load path, without
+  RubyGems, and such a library is not judged: #379.
+- **A version of a bundled gem installed in place of the shipped one**
+  (rule 4). A Ruby built with ruby-build or from source installs further gems
+  into the folder of its bundled gems, and nothing there records which
+  version it shipped. A second version there fails the PDF build of
+  `asciidoctor`, but a version that took the place of the shipped one, with
+  the shipped one removed, as `gem update` followed by `gem cleanup` leaves
+  it, cannot be told from it and passes. No issue exists yet.
 - **One list in a form an updater reads** (rule 4). The register pins programs
   with digests, but Dependabot does not read it, and `AGENTS.md` allows actions
   pinned to a major version, without a digest. The Dependabot file does not

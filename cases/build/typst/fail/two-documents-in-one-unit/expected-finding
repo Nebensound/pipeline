@@ -1,0 +1,1 @@
+::error::'.' holds 2 Typst documents, files no other file of it reads: operation.typ, setup.typ. A unit builds the PDF of one document: give each document a unit of its own, or have one of them include the others.

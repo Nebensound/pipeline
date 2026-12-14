@@ -1,0 +1,8 @@
+# One document with an arrow whose theme sets the text in Helvetica, one of
+# the fonts every PDF reader carries, which hold the characters of
+# Windows-1252 alone. The converter would draw another character in place of
+# the arrow without a message, so the build fails at the document and names
+# the arrow and the font.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc", "yaml"], build = "asciidoctor" }

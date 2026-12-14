@@ -3,7 +3,11 @@
 //! A building block checks exactly these files and reads no ignore mechanism
 //! of its own tools, so `.nebensound/repo.toml` is the only place where a
 //! repository takes a file out of a check: what an `[[exclude]]` entry takes
-//! out, with its reason, is not named here.
+//! out, with its reason, is not in the list of a check. [`excluded`] names it
+//! for a build that has to see every file of its kind.
+//!
+//! How far a unit reaches is decided in one place: every file below its path,
+//! for the list of a check and for what is excluded from it alike.
 //!
 //! The answer is asked for a check and a unit **as the plan starts them**.
 //! A check runs once, at the outermost unit it is in force for, and covers
@@ -92,15 +96,52 @@ pub fn covered<'a>(
     check: &str,
     unit: &RelativePath,
 ) -> Vec<&'a RelativePath> {
+    reached(analysis, unit)
+        .into_iter()
+        .filter(
+            |(_, coverage)| matches!(coverage, Coverage::Covered(name) if name.as_str() == check),
+        )
+        .map(|(path, _)| path)
+        .collect()
+}
+
+/// The files below this path whose kind the check covers and that an
+/// `[[exclude]]` entry takes out as a whole, in path order: the files of that
+/// kind which [`covered`] leaves out because they are excluded. A build that
+/// has to see every file of its kind in the unit fails on each of them.
+#[must_use]
+pub fn excluded<'a>(
+    analysis: &'a Analysis,
+    central: &Central,
+    check: &str,
+    unit: &RelativePath,
+) -> Vec<&'a RelativePath> {
+    reached(analysis, unit)
+        .into_iter()
+        .filter(|(path, coverage)| {
+            matches!(coverage, Coverage::Excluded { .. })
+                && central
+                    .register()
+                    .check_for(&path.to_string())
+                    .is_some_and(|kind| kind.as_str() == check)
+        })
+        .map(|(path, _)| path)
+        .collect()
+}
+
+/// The files the unit at this path reaches, each with what holds for it, in
+/// path order: every file below its path. [`covered`] and [`excluded`] both
+/// ask here, so that the reach of a unit is decided in one place.
+fn reached<'a>(
+    analysis: &'a Analysis,
+    unit: &RelativePath,
+) -> Vec<(&'a RelativePath, &'a Coverage)> {
     analysis
         .tree
         .files()
         .into_iter()
-        .filter(|(node, coverage)| {
-            unit.contains(&node.path)
-                && matches!(coverage, Coverage::Covered(name) if name.as_str() == check)
-        })
-        .map(|(node, _)| &node.path)
+        .filter(|(node, _)| unit.contains(&node.path))
+        .map(|(node, coverage)| (&node.path, coverage))
         .collect()
 }
 

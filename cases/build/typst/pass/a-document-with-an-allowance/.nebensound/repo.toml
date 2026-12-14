@@ -1,0 +1,7 @@
+# A document that includes a chapter, with an allowance in the document: an
+# exception of a place inside a file, which leaves the file to the check and so
+# to the build. The document is still the one file no other file reads, and its
+# PDF, handbook.pdf, is what the build hands on.
+[repo]
+audience = "public"
+pipeline = "typst-document"

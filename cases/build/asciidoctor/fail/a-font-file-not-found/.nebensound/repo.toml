@@ -1,0 +1,6 @@
+# One document whose theme registers a font from a file beside it that is
+# not there: the converter cannot find the font, and the build fails at the
+# document.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc", "yaml"], build = "asciidoctor" }

@@ -1,0 +1,7 @@
+# A document at the root that imports a template beside it and includes a
+# chapter below it, with the preset for a Typst document. The template and the
+# chapter are read by the document, so they are its parts, and the PDF of the
+# document, handbook.pdf, is what the build hands on.
+[repo]
+audience = "public"
+pipeline = "typst-document"

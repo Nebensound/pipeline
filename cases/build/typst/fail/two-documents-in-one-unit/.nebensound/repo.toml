@@ -1,0 +1,5 @@
+# Two documents in one unit, neither of which reads the other: a unit builds
+# the PDF of one document, so the build fails and names both.
+[repo]
+audience = "public"
+pipeline = "typst-document"

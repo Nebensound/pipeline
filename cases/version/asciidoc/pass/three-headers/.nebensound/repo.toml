@@ -1,6 +1,8 @@
 # Three documents with a title, one with a title alone, one with a revision
 # line that states another number and one with a :revnumber: entry, each get
-# the version of the run in its header; a part without a title gets nothing.
+# the version of the run, 1.4.0, which minimum-version fixes, in its header;
+# a part without a title gets nothing. expected-files states the three.
 [repo]
-audience = "public"
-pipeline = { version = ["asciidoc"], check = ["asciidoc"] }
+audience        = "public"
+minimum-version = "1.4.0"
+pipeline        = { version = ["asciidoc"], check = ["asciidoc"] }

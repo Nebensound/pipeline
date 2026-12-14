@@ -72,6 +72,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
     for (name, version, runtime) in [
         ("actionlint", "1.7.12", None),
         ("asciidoctor", "4.4.0", Some(("node", "20.0.0"))),
+        ("asciidoctor-pdf", "2.3.28", Some(("ruby", "3.2.0"))),
         ("cargo-deny", "0.22.2", None),
         ("cargo-llvm-cov", "0.9.0", None),
         ("clang-format", "23.1.5", None),
@@ -106,8 +107,10 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
             runtime.map(|(_, minimum)| minimum),
             "{name}"
         );
-        // markdownlint and Asciidoctor are libraries, with no command.
-        let command = (!matches!(name, "markdownlint" | "asciidoctor")).then_some(name);
+        // markdownlint, Asciidoctor and Asciidoctor PDF are libraries, with
+        // no command.
+        let command =
+            (!matches!(name, "markdownlint" | "asciidoctor" | "asciidoctor-pdf")).then_some(name);
         assert_eq!(program.command.as_deref(), command, "{name}");
         let every = program.download.contains_key(&Platform::Any);
         assert_eq!(every, runtime.is_some(), "{name}");
@@ -116,12 +119,16 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
             assert!(download.url.contains(version), "{name} {platform}");
         }
     }
-    assert_eq!(register.program.len(), 23);
+    assert_eq!(register.program.len(), 24);
 
     // Stylelint brings the configurations the pipeline's default extends and
-    // the syntax it reads SCSS with, and Asciidoctor its library; no other
-    // program brings anything.
+    // the syntax it reads SCSS with, Asciidoctor its library, and Asciidoctor
+    // PDF every gem it depends on; no other program brings anything.
     for (name, program) in &register.program {
+        // Asciidoctor PDF brings its gems: see the test of its own.
+        if name.as_str() == "asciidoctor-pdf" {
+            continue;
+        }
         let companions: Vec<(&str, &str)> = program
             .companions
             .iter()
@@ -160,6 +167,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
         [
             ("node".to_owned(), "24.22.3".to_owned(), Installer::Npm),
             ("python".to_owned(), "3.14.10".to_owned(), Installer::Pip),
+            ("ruby".to_owned(), "3.3.8".to_owned(), Installer::Gem),
         ]
     );
 }
@@ -386,6 +394,7 @@ fn a_version_is_three_numbers() {
     assert!(!is_version("+1.2.3"));
     assert_eq!(Installer::Npm.to_string(), "npm");
     assert_eq!(Installer::Pip.to_string(), "pip");
+    assert_eq!(Installer::Gem.to_string(), "gem");
 }
 
 #[test]
@@ -457,4 +466,74 @@ fn a_program_on_a_runtime_names_the_lowest_version_it_runs_on() {
         )
         .is_ok()
     );
+}
+
+#[test]
+fn a_runtime_without_a_build_comes_from_the_computer_alone() {
+    // Ruby has no build to pin; a runtime with one still has to fit it.
+    let ruby =
+        &builtin().runtime[&nebensound_repo::names::RuntimeName::new("ruby").expect("a name")];
+    assert!(ruby.download.is_empty());
+    assert_eq!(ruby.installer, Installer::Gem);
+    let without = SOUND.replace(
+        "[runtime.rt.download.macos-aarch64]\nurl = \"https://example.org/rt.zip\"\n\
+         digest = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n\
+         executable = \"rt/bin/rt\"\n",
+        "",
+    );
+    assert_ne!(without, SOUND);
+    let register = Register::parse(&without).expect("a runtime from the computer alone");
+    assert!(
+        register
+            .runtime
+            .values()
+            .all(|runtime| runtime.download.is_empty())
+    );
+}
+
+#[test]
+fn asciidoctor_pdf_brings_every_gem_it_depends_on_from_rubygems() {
+    let register = builtin();
+    let program = &register.program[&ProgramName::new("asciidoctor-pdf").expect("a name")];
+    let companions: Vec<(&str, &str)> = program
+        .companions
+        .iter()
+        .map(|companion| (companion.name.as_str(), companion.version.as_str()))
+        .collect();
+    assert_eq!(
+        companions,
+        [
+            ("addressable", "2.10.0"),
+            ("afm", "1.0.1"),
+            ("Ascii85", "2.0.2"),
+            ("asciidoctor", "2.0.26"),
+            ("concurrent-ruby", "1.3.8"),
+            ("css_parser", "1.22.0"),
+            ("hashery", "2.2.2"),
+            ("matrix", "0.4.3"),
+            ("pdf-core", "0.9.0"),
+            ("pdf-reader", "2.16.0"),
+            ("polyglot", "0.3.5"),
+            ("prawn", "2.4.0"),
+            ("prawn-icon", "3.0.0"),
+            ("prawn-svg", "0.34.2"),
+            ("prawn-table", "0.2.2"),
+            ("prawn-templates", "0.1.2"),
+            ("public_suffix", "7.1.0"),
+            ("rexml", "3.4.7"),
+            ("treetop", "1.6.18"),
+            ("ttfunk", "1.7.0"),
+        ]
+    );
+    // Gems come from RubyGems, by the SHA-256 it states for each file.
+    for companion in &program.companions {
+        assert_eq!(
+            companion.url,
+            format!(
+                "https://rubygems.org/downloads/{}-{}.gem",
+                companion.name, companion.version
+            )
+        );
+        assert_eq!(companion.digest.algorithm(), Algorithm::Sha256);
+    }
 }

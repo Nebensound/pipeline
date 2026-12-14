@@ -1,0 +1,10 @@
+= Pruning
+Jane Gardener
+v9.9.9
+ifdef::env-github[]
+:toc:
+
+endif::[]
+:revnumber: 0.1
+
+Prune in winter.

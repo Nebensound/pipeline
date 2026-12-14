@@ -7,13 +7,14 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io::{Read as _, Write as _};
 use std::net::{Shutdown, TcpStream};
 use std::path::Path;
 use std::process::Command;
 
-use nebensound_repo::run::typst::{self, Diagnostic, Offline, Said};
+use nebensound_repo::run::typst::{self, Diagnostic, Judged, Offline, Reported, Said};
 
 #[test]
 fn a_document_is_compiled_on_its_own_into_the_folder_that_is_thrown_away() {
@@ -44,6 +45,130 @@ fn a_document_is_compiled_on_its_own_into_the_folder_that_is_thrown_away() {
     .collect();
     assert_eq!(arguments, expected);
     assert_eq!(typst::TYPSTYLE, ["--check"]);
+}
+
+#[test]
+fn a_compilation_takes_more_flags_and_another_output_and_keeps_every_limit() {
+    let flags: Vec<OsString> = ["--creation-timestamp", "0"]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+    let arguments = typst::compiling(
+        ".",
+        Path::new("/handed"),
+        "main.typ",
+        &flags,
+        Path::new("/handed/0.pdf"),
+    );
+    let expected: Vec<OsString> = [
+        "--color",
+        "never",
+        "compile",
+        "--root",
+        ".",
+        "--ignore-system-fonts",
+        "--font-path",
+        "/handed/fonts",
+        "--package-path",
+        "/handed/packages",
+        "--package-cache-path",
+        "/handed/cache",
+        "--creation-timestamp",
+        "0",
+        "--diagnostic-format",
+        "short",
+        "--format",
+        "pdf",
+        "--",
+        "main.typ",
+        "/handed/0.pdf",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    assert_eq!(arguments, expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_compilation_is_judged_and_a_finding_is_reported_once() {
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::process::{ExitStatus, Output};
+
+    let output = |code: i32, stderr: &str| Output {
+        status: ExitStatus::from_raw(code << 8),
+        stdout: Vec::new(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+    let mut seen = BTreeSet::new();
+    let part = "part.typ:1:0: error: unknown variable: y\n";
+    let first = typst::judge("a.typ", &output(1, part), &[], &mut seen, "build");
+    assert_eq!(
+        first,
+        Judged {
+            passed: false,
+            findings: vec![Reported {
+                file: "part.typ".to_owned(),
+                place: Some(("1".to_owned(), "1".to_owned())),
+                message: "unknown variable: y".to_owned(),
+            }],
+        }
+    );
+    // It is annotated at its line and column.
+    assert_eq!(first.findings[0].position(), Some(("1", Some("1"))));
+    // The same diagnostic in another document fails it as well, and is not
+    // reported again.
+    let second = typst::judge("b.typ", &output(1, part), &[], &mut seen, "build");
+    assert_eq!(
+        second,
+        Judged {
+            passed: false,
+            findings: Vec::new(),
+        }
+    );
+    // A compilation without a diagnostic passes; one that asked the network,
+    // or that ended in a way that does not fit, does not.
+    assert_eq!(
+        typst::judge("c.typ", &output(0, ""), &[], &mut seen, "build"),
+        Judged {
+            passed: true,
+            findings: Vec::new(),
+        }
+    );
+    let asked = typst::judge(
+        "d.typ",
+        &output(0, ""),
+        &["CONNECT packages.typst.org:443 HTTP/1.1".to_owned()],
+        &mut seen,
+        "build",
+    );
+    assert!(!asked.passed);
+    // A finding without a place is annotated at its file alone.
+    assert_eq!(asked.findings[0].position(), None);
+    assert_eq!(
+        asked.findings,
+        [Reported {
+            file: "d.typ".to_owned(),
+            place: None,
+            message: typst::network(
+                &["CONNECT packages.typst.org:443 HTTP/1.1".to_owned()],
+                "build"
+            ),
+        }]
+    );
+    assert_eq!(
+        typst::judge("e.typ", &output(2, ""), &[], &mut seen, "build"),
+        Judged {
+            passed: false,
+            findings: vec![Reported {
+                file: "e.typ".to_owned(),
+                place: None,
+                message: "Typst ended with exit status 2 although it printed no error, so its \
+                          result cannot be trusted; its output stands in the log"
+                    .to_owned(),
+            }],
+        }
+    );
 }
 
 #[test]
@@ -136,11 +261,14 @@ fn what_typst_prints_is_read_as_diagnostics() {
 fn a_diagnostic_becomes_a_finding_that_says_what_the_check_adds() {
     let at = Some(("a.typ", "1", 1));
     let finding = |warning: bool, message: &str| {
-        typst::finding(&Diagnostic {
-            place: at,
-            warning,
-            message,
-        })
+        typst::finding(
+            &Diagnostic {
+                place: at,
+                warning,
+                message,
+            },
+            "check",
+        )
     };
     assert_eq!(finding(false, "unknown variable: x"), "unknown variable: x");
     assert_eq!(
@@ -154,13 +282,37 @@ fn a_diagnostic_becomes_a_finding_that_says_what_the_check_adds() {
          Typst, which fails the check as an error does)"
     );
     assert_eq!(
-        typst::network(&[
-            "CONNECT packages.typst.org:443 HTTP/1.1".to_owned(),
-            String::new(),
-        ]),
+        typst::network(
+            &[
+                "CONNECT packages.typst.org:443 HTTP/1.1".to_owned(),
+                String::new(),
+            ],
+            "check"
+        ),
         "imports a package, which Typst would fetch from the network, and the check fetches \
          nothing: Typst asked to reach packages.typst.org:443, an address it did not name, and \
          the request was refused before it left the computer"
+    );
+    // The build that compiles a document says so in its own words.
+    assert_eq!(
+        typst::finding(
+            &Diagnostic {
+                place: at,
+                warning: true,
+                message: "no text within stars",
+            },
+            "build",
+        ),
+        "no text within stars (a warning of Typst, which fails the build as an error does)"
+    );
+    assert_eq!(
+        typst::network(
+            &["CONNECT packages.typst.org:443 HTTP/1.1".to_owned()],
+            "build"
+        ),
+        "imports a package, which Typst would fetch from the network, and the build fetches \
+         nothing: Typst asked to reach packages.typst.org:443, and the request was refused \
+         before it left the computer"
     );
 }
 

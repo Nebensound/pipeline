@@ -291,20 +291,20 @@ pub enum Command {
     },
     /// Run one build of one unit, as the job of its entry runs it after the
     /// version writers: for the builds asciidoctor, cargo-package,
-    /// cargo-release and docker. Names the artifact it leaves as outputs of
-    /// the step.
-    // It starts Cargo and the Rust toolchain, Docker and Trivy, or Node.js
-    // with Asciidoctor.js, and unpacks what it built, so it is part of the
-    // feature `program`.
+    /// cargo-release, docker and typst. Names the artifact it leaves as
+    /// outputs of the step.
+    // It starts Cargo and the Rust toolchain, Docker and Trivy, Node.js with
+    // Asciidoctor.js, or the Typst compiler, and unpacks what it built, so it
+    // is part of the feature `program`.
     #[cfg(feature = "program")]
     Build {
         /// The unit's version of the run, which the build docker labels the
         /// image with, the build cargo-release holds the binary's `--version`
-        /// to and the build asciidoctor names the site after: from a plan
-        /// `nebensound-repo plan` printed, for a checkout without the history
-        /// to resolve it from. Without it, it is resolved from the history, as
-        /// `plan` resolves it, for the pull request the variables of a run
-        /// name, as `declare` reads it.
+        /// to and the builds asciidoctor and typst name their artifacts after:
+        /// from a plan `nebensound-repo plan` printed, for a checkout without
+        /// the history to resolve it from. Without it, it is resolved from the
+        /// history, as `plan` resolves it, for the pull request the variables
+        /// of a run name, as `declare` reads it.
         #[arg(long, value_name = "FILE")]
         plan: Option<PathBuf>,
         /// The build, as the register names it.
@@ -451,8 +451,8 @@ pub enum Failure {
     /// The build that was named is not one `build` carries out.
     #[cfg(feature = "program")]
     #[error(
-        "`build` carries out the builds asciidoctor, cargo-package, cargo-release and docker; \
-         {build:?} is not one of them"
+        "`build` carries out the builds asciidoctor, cargo-package, cargo-release, docker and \
+         typst; {build:?} is not one of them"
     )]
     NotBuilt {
         /// What was named.
@@ -1739,10 +1739,9 @@ fn build_unit(
         UnitName::Repository => None,
         UnitName::Component(name) => Some(name.to_string()),
     };
-    let version = orders
-        .iter()
-        .find(|order| order.path == *unit)
-        .and_then(|order| order.version.clone());
+    let order = orders.iter().find(|order| order.path == *unit);
+    let version = order.and_then(|order| order.version.clone());
+    let writers = order.map_or(&[][..], |order| order.writers.as_slice());
     let temp = workflow::given(context.variables, "RUNNER_TEMP")
         .map_or_else(std::env::temp_dir, PathBuf::from);
     // What a check covers below the unit, as `files` lists it.
@@ -1752,9 +1751,24 @@ fn build_unit(
             .cloned()
             .collect()
     };
+    // What an `[[exclude]]` takes out of a check below the unit as a whole.
+    let excluded = |check: &str| -> Vec<RelativePath> {
+        files::excluded(analysis, central, check, unit)
+            .into_iter()
+            .cloned()
+            .collect()
+    };
+    let tracked: Vec<RelativePath> = analysis
+        .tree
+        .files()
+        .into_iter()
+        .map(|(node, _)| node.path.clone())
+        .collect();
     let settings = build::Context {
         repository,
         covered: &covered,
+        excluded: &excluded,
+        tracked: &tracked,
         root: &root,
         search_path: &search_path,
         temp: &temp,
@@ -1764,6 +1778,7 @@ fn build_unit(
         machine: &build::Machine::current(),
         component: component.as_deref(),
         version: version.as_deref(),
+        writers,
     };
     build::run(&settings, which, unit, out)
 }

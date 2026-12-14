@@ -1,0 +1,4 @@
+[package]
+name    = "lib"
+edition = "2024"
+version = "0.3.0"

@@ -1,0 +1,7 @@
+# One document that asks its PDF for what the tool holds: a source
+# highlighter and the optimizer, each of which would load a library or start
+# a program the register does not pin. The tool keeps both unset, so the PDF
+# is built without either and without a message.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

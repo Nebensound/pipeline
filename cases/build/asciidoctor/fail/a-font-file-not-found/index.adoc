@@ -1,0 +1,5 @@
+= Meadow
+:pdf-theme: meadow
+:pdf-themesdir: {docdir}
+
+The meadow is mown twice a year.
