@@ -1401,7 +1401,9 @@ and then reads the images, an `idn-ruby` is loaded with `addressable`, and a
 build. The others are kept off by what the tool holds: the source
 highlighters by `source-highlighter`, `rghost` by `optimize` and
 `open-uri-cached` by `allow-uri-read`. The runner images of GitHub install no
-gem beyond those of Ruby itself.
+gem beyond those of Ruby itself. Nothing fails the build yet when such a gem
+was loaded; #368 closes that gap: the build will fail when a gem that is
+neither pinned nor part of the runtime was loaded.
 
 A download that fails for a reason that can pass is tried again: four attempts
 in all, with a pause of 2, 4 and 8 seconds before the second, third and fourth.

@@ -1379,7 +1379,7 @@ fn only_a_package_installed_with_npm_or_unpacked_from_gems_may_be_a_library() {
         "[version]\n[build]\n[target]\n[preset]\n[ecosystem]\n{}",
         [
             check(&[]),
-            packaged("lib", "rb", "https://example.invalid/lib", &zero),
+            packaged_from("lib", "rb", "3.2.0", "https://example.invalid/lib", &zero),
             ruby(),
         ]
         .concat()

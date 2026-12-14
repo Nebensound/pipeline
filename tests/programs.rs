@@ -121,6 +121,10 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
     // the syntax it reads SCSS with, Asciidoctor its library, and Asciidoctor
     // PDF every gem it depends on; no other program brings anything.
     for (name, program) in &register.program {
+        // Asciidoctor PDF brings its gems: see the test of its own.
+        if name.as_str() == "asciidoctor-pdf" {
+            continue;
+        }
         let companions: Vec<(&str, &str)> = program
             .companions
             .iter()
@@ -133,45 +137,9 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
                 ("postcss-scss", "4.0.9"),
             ],
             "asciidoctor" => &[("@asciidoctor/core", "4.4.0")],
-            "asciidoctor-pdf" => &[
-                ("addressable", "2.10.0"),
-                ("afm", "1.0.1"),
-                ("Ascii85", "2.0.2"),
-                ("asciidoctor", "2.0.26"),
-                ("concurrent-ruby", "1.3.8"),
-                ("css_parser", "1.22.0"),
-                ("hashery", "2.2.2"),
-                ("matrix", "0.4.3"),
-                ("pdf-core", "0.9.0"),
-                ("pdf-reader", "2.16.0"),
-                ("polyglot", "0.3.5"),
-                ("prawn", "2.4.0"),
-                ("prawn-icon", "3.0.0"),
-                ("prawn-svg", "0.34.2"),
-                ("prawn-table", "0.2.2"),
-                ("prawn-templates", "0.1.2"),
-                ("public_suffix", "7.1.0"),
-                ("rexml", "3.4.7"),
-                ("treetop", "1.6.18"),
-                ("ttfunk", "1.7.0"),
-            ],
             _ => &[],
         };
         assert_eq!(companions, expected, "{name}");
-        // Gems come from RubyGems, by the SHA-256 it states for each file.
-        if name.as_str() == "asciidoctor-pdf" {
-            for companion in &program.companions {
-                assert_eq!(
-                    companion.url,
-                    format!(
-                        "https://rubygems.org/downloads/{}-{}.gem",
-                        companion.name, companion.version
-                    )
-                );
-                assert_eq!(companion.digest.algorithm(), Algorithm::Sha256);
-            }
-            continue;
-        }
         for companion in &program.companions {
             let download = companion.download();
             assert!(download.url.starts_with("https://registry.npmjs.org/"));
@@ -517,4 +485,51 @@ fn a_runtime_without_a_build_comes_from_the_computer_alone() {
             .values()
             .all(|runtime| runtime.download.is_empty())
     );
+}
+
+#[test]
+fn asciidoctor_pdf_brings_every_gem_it_depends_on_from_rubygems() {
+    let register = builtin();
+    let program = &register.program[&ProgramName::new("asciidoctor-pdf").expect("a name")];
+    let companions: Vec<(&str, &str)> = program
+        .companions
+        .iter()
+        .map(|companion| (companion.name.as_str(), companion.version.as_str()))
+        .collect();
+    assert_eq!(
+        companions,
+        [
+            ("addressable", "2.10.0"),
+            ("afm", "1.0.1"),
+            ("Ascii85", "2.0.2"),
+            ("asciidoctor", "2.0.26"),
+            ("concurrent-ruby", "1.3.8"),
+            ("css_parser", "1.22.0"),
+            ("hashery", "2.2.2"),
+            ("matrix", "0.4.3"),
+            ("pdf-core", "0.9.0"),
+            ("pdf-reader", "2.16.0"),
+            ("polyglot", "0.3.5"),
+            ("prawn", "2.4.0"),
+            ("prawn-icon", "3.0.0"),
+            ("prawn-svg", "0.34.2"),
+            ("prawn-table", "0.2.2"),
+            ("prawn-templates", "0.1.2"),
+            ("public_suffix", "7.1.0"),
+            ("rexml", "3.4.7"),
+            ("treetop", "1.6.18"),
+            ("ttfunk", "1.7.0"),
+        ]
+    );
+    // Gems come from RubyGems, by the SHA-256 it states for each file.
+    for companion in &program.companions {
+        assert_eq!(
+            companion.url,
+            format!(
+                "https://rubygems.org/downloads/{}-{}.gem",
+                companion.name, companion.version
+            )
+        );
+        assert_eq!(companion.digest.algorithm(), Algorithm::Sha256);
+    }
 }

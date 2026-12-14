@@ -1547,7 +1547,8 @@ build, so that its page shows it.
   still be loaded for what neither answers: `prawn-gmagick`, which then reads
   the images, `idn-ruby` and `text-hyphen` (see
   [the tool](docs/tool.md#setting-up-the-programs)). The runner images of
-  GitHub install none of them.
+  GitHub install none of them. That the build fails when such a gem was
+  loaded is #368.
 - Every message Asciidoctor PDF logs fails the build, whatever its level, as
   for the page, and so does a document it cannot convert.
 - In a unit that selects the version writer `asciidoc`, every PDF is held to

@@ -40,7 +40,7 @@ pub struct Program {
     /// The lowest version of its runtime it runs on, three numbers, as its
     /// package states it (`requires_python` in the Python Package Index,
     /// `engines.node` in the npm registry, the highest `required_ruby_version`
-    /// of its gems on RubyGems). A program on a runtime names one;
+    /// of its gems on `RubyGems`). A program on a runtime names one;
     /// any other names none. A runtime on the computer below it cannot run
     /// the program.
     #[serde(default)]

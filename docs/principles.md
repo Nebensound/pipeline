@@ -341,6 +341,13 @@ yet, it says so.
   build's does: a pull request can fail for an advisory published since its
   last run, without a change of its own. Whether and how to pin it is open. No
   issue exists yet.
+- **A gem installed on the computer** (rule 4). The PDFs of the build
+  `asciidoctor` load the gems the register pins and what Ruby carries, but a
+  gem installed on the computer can still be loaded for a few optional
+  requires of the pinned gems, among them `prawn-gmagick`, which then reads
+  the images (see [the tool](tool.md#setting-up-the-programs)): #368 makes the
+  build fail when a gem that is neither pinned nor part of the runtime was
+  loaded.
 - **One list in a form an updater reads** (rule 4). The register pins programs
   with digests, but Dependabot does not read it, and `AGENTS.md` allows actions
   pinned to a major version, without a digest. The Dependabot file does not

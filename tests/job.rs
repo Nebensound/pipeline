@@ -99,7 +99,12 @@ impl Computer {
         let base = fs::canonicalize(dir.path()).unwrap();
         let computer = Self { _dir: dir, base };
         fs::create_dir_all(computer.base.join("home")).unwrap();
-        for (name, script) in [("node", NODE), ("rustup", RUSTUP), ("cargo", CARGO)] {
+        for (name, script) in [
+            ("node", NODE),
+            ("ruby", "#!/bin/sh\necho 'ruby 3.3.8 (2025-04-09 revision b200bad6cd) +PRISM'\n"),
+            ("rustup", RUSTUP),
+            ("cargo", CARGO),
+        ] {
             executable(&computer.base.join("bin").join(name), script);
         }
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -1106,6 +1111,7 @@ fn a_build_entry_writes_the_version_into_the_asciidoc_documents_and_then_builds(
     let root = fs::canonicalize(git.path()).unwrap();
     let computer = Computer::new();
     computer.pin("asciidoctor", "{}\n");
+    computer.pin("asciidoctor-pdf", "[]\n");
     let pull_request = [
         ("NEBENSOUND_PULL_REQUEST", "4"),
         ("NEBENSOUND_TITLE", "fix: change the site"),
@@ -1132,6 +1138,7 @@ fn a_build_entry_writes_the_version_into_the_asciidoc_documents_and_then_builds(
 fn a_build_entry_whose_documents_get_no_version_builds_nothing() {
     let computer = Computer::new();
     computer.pin("asciidoctor", "{}\n");
+    computer.pin("asciidoctor-pdf", "[]\n");
     // A document that is not UTF-8 fails at that document.
     let git = asciidoc_site(&[("index.adoc", b"= Caf\xe9\n")]);
     let root = fs::canonicalize(git.path()).unwrap();
