@@ -199,8 +199,9 @@ holds them, or phase 0 fails (see
 what the build calls (see [Programs](#programs)), the images what it starts
 (see [Images](#images)). A build with targets builds once per target, each
 in a job of its own on the runner named beside it (see
-[the Build phase](phases.md#build)). A build runs code of the repository by
-definition, so it is executing, as an executing check is, and names no side.
+[the Build phase](phases.md#build)). A build may run code of the repository,
+so every build is executing, as an executing check is, and names no side,
+also one that runs none, such as `static`.
 
 Whatever it produces, a build hands on one file. A `site` is one plain tar
 file of its files, `artifact.tar`, in the form GitHub Pages documents for a

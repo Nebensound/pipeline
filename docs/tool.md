@@ -1208,10 +1208,10 @@ pull request the variables of the run name, or taken from `--plan <file>`.
 Its steps, each in a group of the log, up to the first that fails:
 
 1. The files of the unit: every file below the unit's path that Git tracks,
-   less what an `[[exclude]]` entry of the declaration takes out, in path
-   order. The defaults' list of what nobody checks takes nothing out. Each is
-   held to be a regular file reached through no symbolic link, as a file of
-   the repository is before it is read: a link, the file itself or a folder
+   less what the repository's own `[[exclude]]` entries take out, in path
+   order. The defaults' patterns for what nobody checks take nothing out.
+   Each is held to be a regular file reached through no symbolic link, as a
+   file of the repository is before it is read: a link, the file itself or a folder
    on its way, is a finding at the link; anything else that is no regular
    file, such as the folder of a submodule, is a finding at the file, and so
    is a file the file system cannot tell anything about, such as one the

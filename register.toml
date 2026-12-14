@@ -23,8 +23,8 @@ copy = "the :revnumber: attribute in the unit's AsciiDoc source document"
 # that is data, "executing" when it runs code of the repository, such as its
 # build scripts and tests. The two never share a job. A check that is not
 # written yet names none: its side is decided when it is written, and it fails
-# by name until then. A build runs code of the repository by definition, so it
-# executes and names no side.
+# by name until then. A build may run code of the repository, so every build
+# executes and names no side, also one that runs none, such as `static`.
 [check.markdown]
 extensions = [".md", ".markdown"]
 programs   = ["lychee", "markdownlint", "prettier"]
@@ -210,9 +210,10 @@ produces = "firmware"
 produces = "site"
 programs = ["asciidoctor"]
 
-# The files of the unit that Git tracks, as they are, less what an
-# `[[exclude]]` entry of the declaration takes out: a site that needs no
-# generator, such as logo files and fonts. The unit's path is the folder
+# The files of the unit that Git tracks, as they are, less what the
+# repository's own `[[exclude]]` entries take out: a site that needs no
+# generator, such as logo files and fonts. The defaults' patterns for what
+# nobody checks take nothing out of it. The unit's path is the folder
 # published. It starts no program and no code of the repository.
 [build.static]
 produces = "site"

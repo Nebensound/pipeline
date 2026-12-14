@@ -11,8 +11,8 @@
 //! fails ends the build:
 //!
 //! 1. **The files of the unit**: every file below the unit's path that Git
-//!    tracks, less what an `[[exclude]]` entry of the declaration takes out
-//!    ([`Context::files`]). The defaults' list of what nobody checks takes
+//!    tracks, less what the repository's own `[[exclude]]` entries take out
+//!    ([`Context::files`]). The defaults' patterns for what nobody checks take
 //!    nothing out, so a logo or a font is published like any other file. Each
 //!    is held to what a file of the repository has to be to be read
 //!    ([`plain_file`]): a symbolic link, or a file behind one, fails the build

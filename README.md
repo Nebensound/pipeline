@@ -1614,12 +1614,12 @@ checks of the base set and those the unit names, and the build adds none.
 - The unit is the site: its path names the folder that is published, and each
   file lies in the site at its path from there. A unit that is one file is a
   site of that one file, under its name.
-- The files are every file below the unit's path that Git tracks, less what an
-  `[[exclude]]` entry of the declaration takes out, so a file nobody added is
-  not in the site. The list of what nobody checks takes nothing out of a site:
-  images and fonts stand on it because no check reads them, and they are what
-  such a site is for. A unit whose every file an `[[exclude]]` entry takes out
-  fails.
+- The files are every file below the unit's path that Git tracks, less what
+  the repository's own `[[exclude]]` entries take out, so a file nobody added
+  is not in the site. The defaults' patterns for what nobody checks take
+  nothing out of a site: images and fonts match them because no check reads
+  them, and they are what such a site is for. A unit whose every file the
+  repository's `[[exclude]]` entries take out fails.
 - Each file is taken as it stands in the repository. A symbolic link, or a
   file behind one, fails the build at the link, since GitHub Pages takes
   nothing but files and folders; so does anything that is no regular file,
