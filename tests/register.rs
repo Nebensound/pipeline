@@ -855,6 +855,8 @@ fn a_build_names_the_programs_it_calls() {
     assert_eq!(calls("docker"), ["trivy"]);
     // The pages are built with the Asciidoctor.js the check asciidoc calls.
     assert_eq!(calls("asciidoctor"), ["asciidoctor"]);
+    // The document is compiled with the Typst compiler the check typst calls.
+    assert_eq!(calls("typst"), ["typst"]);
     assert!(calls("cargo-package").is_empty());
 }
 

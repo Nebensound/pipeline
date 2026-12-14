@@ -407,6 +407,7 @@ impl Run<'_> {
         let context = Context {
             repository: &repository,
             covered: &|_| Vec::new(),
+            tracked: &[],
             root: &root,
             search_path: &search_path,
             temp: &self.temp,

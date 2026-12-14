@@ -214,7 +214,7 @@ times, owners and modes (see [Running a build](tool.md#running-a-build)).
 | `docker`        | `container`  | none                  | `deploy/Dockerfile` | `trivy`       | `buildkit` | none                                                                                                                                |
 | `esphome`       | `firmware`   | none                  | none                | none          | none       | none                                                                                                                                |
 | `platformio`    | `firmware`   | none                  | none                | none          | none       | none                                                                                                                                |
-| `typst`         | `document`   | none                  | none                | none          | none       | none                                                                                                                                |
+| `typst`         | `document`   | none                  | none                | `typst`       | none       | none                                                                                                                                |
 
 ## Publish targets
 

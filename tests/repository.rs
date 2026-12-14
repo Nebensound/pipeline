@@ -247,6 +247,50 @@ fn without_a_git_program_there_is_no_history_either() {
     assert!(error.to_string().contains("git does not list"), "{error}");
 }
 
+#[test]
+fn the_commit_at_hand_is_known_with_the_time_it_was_committed() {
+    let git = Git::new();
+    git.write(&[(".nebensound/repo.toml", QUIET)]);
+    let commit = git.commit("chore: start");
+    let repository = Repository::at(git.path());
+
+    assert_eq!(repository.head().expect("a commit"), commit);
+    // The fixture commits at 2026-01-01T00:00:00Z.
+    assert_eq!(repository.committed().expect("a commit"), 1_767_225_600);
+
+    let error = Repository::at(git.path())
+        .with_git("git-that-is-not-installed-here")
+        .committed()
+        .expect_err("there is no such program");
+    assert!(error.to_string().contains("git does not list"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_time_git_does_not_print_as_a_number_is_reported() {
+    let git = Git::new();
+    git.write(&[(".nebensound/repo.toml", QUIET)]);
+    git.commit("chore: start");
+    let tools = tempfile::tempdir().expect("a directory");
+    let path = tools.path().join("git-answering-soon");
+    support::program::executable(
+        &path,
+        "#!/bin/sh\nfor argument in \"$@\"; do\n  if [ \"$argument\" = '--format=%ct' ]; then\n    \
+         echo soon\n    exit 0\n  fi\ndone\nexec git \"$@\"\n",
+    );
+
+    let error = Repository::at(git.path())
+        .with_git(&path)
+        .committed()
+        .expect_err("soon is no time");
+    assert!(
+        error
+            .to_string()
+            .contains("\"soon\" is not the time of a commit"),
+        "{error}"
+    );
+}
+
 /// A git that refuses every call naming `word` and passes every other one on.
 #[cfg(unix)]
 fn refusing(dir: &std::path::Path, word: &str) -> std::path::PathBuf {

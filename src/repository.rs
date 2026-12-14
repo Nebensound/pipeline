@@ -300,6 +300,28 @@ impl Repository {
         Ok(String::from_utf8_lossy(&printed).trim().to_owned())
     }
 
+    /// When the commit at hand, `HEAD`, was committed, as its committer date
+    /// gives it: in seconds since 1970, the way a Unix timestamp counts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Git`] when git does not run, names no commit, or
+    /// prints something other than a time.
+    pub fn committed(&self) -> Result<i64, Error> {
+        let printed = self.git_output(&[
+            "show",
+            "--no-patch",
+            "--no-notes",
+            "--no-show-signature",
+            "--format=%ct",
+            "HEAD^{commit}",
+        ])?;
+        let text = String::from_utf8_lossy(&printed);
+        let text = text.trim();
+        text.parse()
+            .map_err(|_| self.git_failed(&format!("{text:?} is not the time of a commit")))
+    }
+
     /// What the repository holds, according to Git.
     ///
     /// # Errors

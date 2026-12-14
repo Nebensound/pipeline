@@ -807,7 +807,7 @@ The check `typst` reads; it checks every `.typ` file of the unit with the
 Typst compiler 0.15.1 and typstyle 0.15.4, the formatter the common editor
 tooling for Typst builds on, the release binaries the register pins by
 SHA-256, through `nebensound-repo run typst`. Building the document and
-attaching it to a release is the build `typst`, which is not written yet.
+attaching it to a release is [the build `typst`](#the-build-typst).
 
 - Formatted the way typstyle writes it (`typstyle --check`), with its own
   defaults: typstyle reads no configuration file, so its style is the one of
@@ -1282,7 +1282,8 @@ after it uploads that file with `actions/upload-artifact` under that name: a
 build hands on one file, whatever it built. A build added to
 the register and the tool changes no workflow file. The builds are
 [`asciidoctor`](#asciidoctor), [`cargo-package`](#cargo-package),
-[`cargo-release`](#cargo-release) and [`docker`](#docker).
+[`cargo-release`](#cargo-release), [`docker`](#docker) and
+[`typst`](#the-build-typst).
 
 ### The version writer `cargo`
 
@@ -1595,6 +1596,58 @@ the end, whatever happened, and so is everything it made but the layout it
 hands on. Docker, its Buildx and Trivy start without the variables that steer
 them (see
 [the tool](docs/tool.md#starting-docker-and-trivy)).
+
+### The build `typst`
+
+The build `typst` builds the PDF of one unit's Typst document, in the unit's
+job of the Build phase, with the unit's version of the run resolved from the
+history. The call sets up the program the register pins for the build first,
+the Typst compiler 0.15.1 the check [`typst`](#typst) calls, then runs each of
+the steps below in a group of the log, up to the first that fails, and names
+the artifact and its one file, the PDF, as outputs of its step, as
+`nebensound-repo build typst <unit>` does (see
+[the tool](docs/tool.md#running-a-build)). The tool refuses a unit the plan
+starts no `typst` build for. The preset `typst-document` selects it with the
+publish target `release-assets`, which attaches the PDF to the unit's release.
+
+- The Typst files of the unit are the files below the unit's path that the
+  check `typst` checks, the ones `nebensound-repo files typst` lists: a file
+  an `[[exclude]]` takes out of the check is none of them, so what is
+  published has been checked. Each is read as that check reads it: a symbolic
+  link is left out, and a file that is not UTF-8 fails the build at that file.
+  A unit without a Typst file fails.
+- Every Typst file is compiled on its own, under the limits of the check: the
+  unit's folder as the root, so that nothing outside the unit is read; the
+  fonts Typst carries and the font files Git tracks in the unit, and none of
+  the computer's; no package, behind the proxy that refuses every request, so
+  nothing is fetched from the network; fixed flags, and none of Typst's own
+  variables. Every diagnostic of Typst fails the build, a warning as an error
+  does, at the file, line and column it names.
+- The document is the one Typst file of the unit that no other one reads, by
+  `include`, `import` or `read`, as Typst names what each compilation read;
+  every other file is a part of it. A unit builds the PDF of one document: a
+  unit with two files that no other reads fails and names them. Several
+  documents need a unit each, such as a folder each with
+  `versioning = "child-folders"` (see
+  [the declaration](docs/declaration.md#versioning)).
+- The same commit gives the same PDF. The date Typst writes into the document,
+  and the one `datetime.today()` gives, is the time the commit was committed,
+  never the time of the build.
+- The PDF is named after its document: the name of the document's file with
+  `.pdf` in place of `.typ`, so `handbook.typ`, or `docs/handbook.typ`, gives
+  `handbook.pdf`. That is its name on the release; GitHub itself renames an
+  asset whose name holds a character it does not keep, such as a space. A name
+  the upload of an artifact refuses, one that holds `"`, `:`, `<`, `>`, `|`,
+  `*` or `?`, fails the build at the document.
+- The PDF is uploaded as an artifact of the run named
+  `document-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
+  It holds exactly that file. A second attempt of the same job replaces it.
+
+Nothing is cached, for the same reason as for a crate. The PDF carries no
+version: no version writer for Typst exists, and the version stands in the
+name of the release it is attached to. A document can do in the build what it
+can do in the check (see [`typst`](#typst)), in a job that holds a token that
+only reads and no secret.
 
 ## A repository's own checks
 

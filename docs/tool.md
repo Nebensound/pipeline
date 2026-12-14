@@ -76,7 +76,7 @@ nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branc
 | `version`           | The version of every unit that carries one, as a table: current version and the version of the commit at hand. `--markdown` prints it as the preparing job `Declare` writes it. See [The versions](#the-versions).                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `files`             | The files one check covers in one unit, less what `[[exclude]]` takes out: exactly what the check checks there. One per line, or each ended by a zero byte with `-z`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `run`               | Runs one check over the files `files` names for it in one unit, with the programs `setup` finds or installs, the way a job of the checks runs it: for the checks `asciidoc`, `css`, `dockerfile`, `dotenv`, `html`, `json`, `markdown`, `python`, `rust`, `shell`, `toml`, `typst` and `yaml`. The rust check writes the versions of `--plan <file>` before its package test, or, without it, the versions resolved from the history, for the pull request the variables of a run name as `declare` reads it. Every finding names its file, and its line and column where the program gives them; in a workflow run it is an annotation. See [Running a check](#running-a-check). |
-| `build`             | Runs one build of one unit the way the job of its entry runs it, for the builds `asciidoctor`, `cargo-package`, `cargo-release` and `docker`, and names the artifact it leaves as outputs of the step. The builds `asciidoctor`, `docker` and `cargo-release` take the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `asciidoctor` names the site after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build).                                  |
+| `build`             | Runs one build of one unit the way the job of its entry runs it, for the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker` and `typst`, and names the artifact it leaves as outputs of the step. The builds `asciidoctor`, `docker`, `cargo-release` and `typst` take the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `asciidoctor` and `typst` name the artifact after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build). |
 | `excluded-packages` | The Rust packages `[[exclude]]` takes out as a whole, each with its reason, as one line of JSON: what the Rust check leaves out of every step, and what `declare` names in the summary of the run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `write-versions`    | Writes the version of every unit with the version writer `cargo` into its `Cargo.toml`, the path dependencies on it and `Cargo.lock`, in the working tree; never committed. With `--plan <file>`, takes the versions from a printed plan instead of the history; without it, resolves them from the history for the pull request the variables of a run name; with `--workspace <path>`, starts from the units of the workspace at that path.                                                                                                                                                                                                                                     |
 | `setup`             | Finds or installs the programs that the checks the plan starts call, or those of the checks and builds named, as the register pins them: by default it uses those on the computer and installs the pinned version of what is missing; `--pinned` installs every one into its own folder; `--check` changes nothing. See [Setting up the programs](#setting-up-the-programs).                                                                                                                                                                                                                                                                                                      |
@@ -948,7 +948,7 @@ stays. Elsewhere nothing saves a cache, and what Cargo built is left alone.
 `build <build> <unit>` carries out one build of one unit the way the job of its
 entry runs it (see [The entries of the checks](#the-entries-of-the-checks)),
 after the version writers the unit selects: the builds `asciidoctor`,
-`cargo-package`, `cargo-release` and `docker`. The unit has to be
+`cargo-package`, `cargo-release`, `docker` and `typst`. The unit has to be
 one the plan starts that build for; a repository with errors builds nothing. As
 for `run`, the gate decides, and every call of `build` outside a workflow run
 opens with the same line. A temporary folder a build makes lies in the folder
@@ -1200,6 +1200,50 @@ only as an OCI artifact is pulled, against the digests of the manifest the
 registry serves for that tag at that moment; nothing pins it, and no signature
 of it is checked. An image that holds Java archives makes Trivy fetch its Java
 database, `trivy-java-db`, the same way.
+
+`build typst` builds the PDF of the unit's one Typst document with the Typst
+compiler, the pinned copy in the tool's folder or the one on the computer, as
+`run` finds it for the check `typst`. Its version is the unit's version of the
+run, resolved from the history as `plan` resolves it, for the pull request the
+variables of the run name, or taken from `--plan <file>`. Its steps, each in a
+group of the log, up to the first that fails:
+
+1. The Typst files of the unit: every file below the unit's path that the
+   check `typst` checks, as `files typst` lists it, in path order, so a file an
+   `[[exclude]]` takes out of the check is none of them. Each is read as that
+   check reads a file: a symbolic link, or a file behind one, is left out with
+   a line in the log; a file that cannot be read, or that is not UTF-8, is a
+   finding at it. A unit without a Typst file fails, and so does one the plan
+   gives no version of this run. The commit is `HEAD`, and the date of the
+   document the time it was committed, its committer date
+   (`git show --format=%ct`). The artifact is named
+   `document-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
+2. The files compiled: Typst started in the repository root with the `PATH` of
+   the run compiles every Typst file of the unit on its own, with the flags,
+   the folder of fonts and packages and the proxy of the check `typst` (see
+   [Running a check](#running-a-check)), and two more fixed flags:
+   `--creation-timestamp` with the time of the commit, so the date Typst
+   writes into the document, and the one `datetime.today()` gives, come from
+   the commit and not from the clock, and `--deps` with `--deps-format json`,
+   so that Typst names every file the compilation read. Each writes its PDF
+   into a folder of the work. Every diagnostic, a warning as an error does,
+   every request the proxy refused and an end that does not fit what Typst
+   printed is a finding at the file, as in the check; a diagnostic in a part
+   is reported once. Every file is compiled even when another failed.
+3. The document handed on: the document is the one Typst file that no
+   compilation of another file of the unit read, by `include`, `import` or
+   `read`; every other file is a part of it. A unit with several such files,
+   or with none, fails and names them. The PDF of the document is moved into
+   the build's folder as `<name>.pdf`, the name of the document's file with
+   `.pdf` in place of `.typ`; a name that holds a character the upload of an
+   artifact refuses (`"`, `:`, `<`, `>`, `|`, `*`, `?`, a line break) fails
+   the build at the document. Its SHA-256 is printed. Then the folder of the
+   work goes, with the PDFs of the parts and everything else Typst wrote, so
+   the PDF is the one file the build's folder holds.
+
+Then it names the artifact and the PDF as the outputs `artifact` and `path` of
+the step, for the step that uploads it with `actions/upload-artifact`. The PDF
+stays in the build's folder in the temporary directory.
 
 ## Starting the Rust toolchain
 
