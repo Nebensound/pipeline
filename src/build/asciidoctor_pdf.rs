@@ -6,10 +6,11 @@
 //! judges: a document the converter cannot convert, every message it logs,
 //! a header that states another version than the run's where the unit selects
 //! the version writer `asciidoc`, every file it reads that lies where the
-//! document may not read ([`outside`]), and every character it does not draw
-//! in the font it is set in ([`undrawn`]).
+//! document may not read ([`outside`]), every character it does not draw in
+//! the font it is set in ([`undrawn`]), and every gem `RubyGems` activated
+//! that is not part of the Ruby it ran on ([`unpinned`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -89,7 +90,30 @@ pub const RESULTS: &str = "asciidoctor-pdf-results.json";
 /// character a fallback font of the theme holds is drawn in that font, and
 /// one that none holds is drawn, and named, in the font it is set in; the
 /// converter turns to no fallback font for a font every PDF reader carries.
+///
+/// Before it loads anything, it limits `RubyGems` to that Ruby's own gem
+/// folder, the folder `gems/<ruby_version>` below its `rubylibprefix`, beside
+/// its own library (`Gem.use_paths`): `RubyGems` always knows the default
+/// gems besides, and a gem in the user's folder or in the folder a
+/// distribution gives to `gem install` is not found. Ruby starts without the
+/// features it would otherwise activate as gems before the script runs
+/// ([`DISABLED`]), so nothing has been activated from elsewhere by then.
+///
+/// Once every document is converted, it writes every gem `RubyGems` activated
+/// (`activated`), each with its name, its version and the file of its
+/// specification as `RubyGems` names it (`specification`): the pinned gems
+/// are found on the load path and are never among them. And it writes what
+/// [`unpinned`] needs of that Ruby (`ruby`): its version, its folder of
+/// default specifications as `RubyGems` reads it, its own gem folder, where a
+/// Ruby without a distribution's patch installs further gems as well, every
+/// specification in that folder with its name and version, both `null` where
+/// it cannot be read (`in_gem_folder`), and the list `RubyGems` keeps of the
+/// gems that became bundled, each with the version of Ruby in which it became
+/// bundled (`Gem::BUNDLED_GEMS::SINCE`), or `null` for a Ruby that keeps no
+/// such list, as one before 3.3 does (`became_bundled`).
 pub const ASCIIDOCTOR_PDF: &str = r##"
+gem_folder = File.join(RbConfig::CONFIG["rubylibprefix"], "gems", RbConfig::CONFIG["ruby_version"])
+Gem.use_paths(gem_folder, [gem_folder])
 require "json"
 
 job = JSON.parse(File.read(ENV.fetch("JOB"), encoding: "UTF-8"))
@@ -240,7 +264,32 @@ documents = job.fetch("files").each_with_index.map do |file, index|
     "missing" => missing,
   }
 end
-File.write(ENV.fetch("RESULTS"), JSON.generate({ "documents" => documents }))
+activated = Gem.loaded_specs.values.map do |spec|
+  { "name" => spec.name, "version" => spec.version.to_s, "specification" => spec.loaded_from.to_s }
+end
+in_gem_folder = Dir.glob(File.join(gem_folder, "specifications", "*.gemspec")).sort.map do |file|
+  name = version = nil
+  begin
+    stub = Gem::StubSpecification.gemspec_stub(file, gem_folder, File.join(gem_folder, "gems"))
+    name = stub.name&.to_s
+    version = stub.version&.to_s
+  rescue StandardError, ScriptError
+    name = version = nil
+  end
+  name = version = nil if name.nil? || version.nil?
+  { "specification" => file, "name" => name, "version" => version }
+end
+ruby = {
+  "version" => RUBY_VERSION,
+  "default_specifications" => Gem.default_specifications_dir,
+  "gem_folder" => gem_folder,
+  "in_gem_folder" => in_gem_folder,
+  "became_bundled" => defined?(Gem::BUNDLED_GEMS::SINCE) ? Gem::BUNDLED_GEMS::SINCE : nil,
+}
+File.write(
+  ENV.fetch("RESULTS"),
+  JSON.generate({ "documents" => documents, "activated" => activated, "ruby" => ruby }),
+)
 "##;
 
 /// The variables Ruby does not inherit: they would make it load more, or
@@ -248,7 +297,8 @@ File.write(ENV.fetch("RESULTS"), JSON.generate({ "documents" => documents }))
 /// `RUBYLIB` add options and folders to load from; `GEM_HOME`, `GEM_PATH` and
 /// `GEM_SPEC_CACHE` name further folders of gems and of their descriptions;
 /// `RUBYGEMS_GEMDEPS` names a file of gems to activate at start. Without them
-/// `RubyGems` still finds the gems bundled with Ruby, in Ruby's own folder.
+/// `RubyGems` still finds the gems bundled with Ruby, in Ruby's own folder,
+/// to which the script then limits it.
 pub const REMOVED: &[&str] = &[
     "RUBYOPT",
     "RUBYLIB",
@@ -258,10 +308,19 @@ pub const REMOVED: &[&str] = &[
     "RUBYGEMS_GEMDEPS",
 ];
 
-/// A command that starts Ruby, `ruby`, with the folders of `load_path` in
-/// front of its load path, hands it [`ASCIIDOCTOR_PDF`], and the job and the
-/// results in `folder`, without the variables of [`REMOVED`].
+/// The features Ruby starts without: `did_you_mean`, `error_highlight` and
+/// `syntax_suggest` would otherwise be activated as gems before the script
+/// runs, the newest version `RubyGems` finds, in the user's folder as well,
+/// before the script can limit it to Ruby's own gems. Without them nothing is
+/// activated before the script.
+pub const DISABLED: &str = "--disable=did_you_mean,error_highlight,syntax_suggest";
+
+/// A command that starts Ruby, `ruby`, without the features of [`DISABLED`],
+/// with the folders of `load_path` in front of its load path, hands it
+/// [`ASCIIDOCTOR_PDF`], and the job and the results in `folder`, without the
+/// variables of [`REMOVED`].
 pub fn started(command: &mut Command, load_path: &[PathBuf], folder: &Path) {
+    command.arg(DISABLED);
     for path in load_path {
         command.arg("-I").arg(path);
     }
@@ -291,6 +350,54 @@ pub fn read(text: &str) -> Result<Results, String> {
 pub struct Results {
     /// One entry for each document.
     pub documents: Vec<Converted>,
+    /// Every gem `RubyGems` activated while the documents were converted.
+    pub activated: Vec<Activated>,
+    /// What [`unpinned`] needs of the Ruby the converter ran on.
+    pub ruby: Ruby,
+}
+
+/// One gem `RubyGems` activated.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Activated {
+    /// Its name.
+    pub name: String,
+    /// Its version.
+    pub version: String,
+    /// The file of its specification, as `RubyGems` names it.
+    pub specification: String,
+}
+
+/// The Ruby the converter ran on, as far as [`unpinned`] judges by it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ruby {
+    /// Its version, `RUBY_VERSION`.
+    pub version: String,
+    /// Its folder of default specifications, as `RubyGems` reads it.
+    pub default_specifications: String,
+    /// Its own gem folder, `gems/<ruby_version>` below its `rubylibprefix`.
+    pub gem_folder: String,
+    /// Every specification in that folder.
+    pub in_gem_folder: Vec<Gem>,
+    /// The list `RubyGems` keeps of the gems that became bundled
+    /// (`Gem::BUNDLED_GEMS::SINCE`), each name with the version of Ruby in
+    /// which it became bundled, or [`None`] where it keeps none. It holds no
+    /// gem that was bundled from the start, and a newer Ruby drops the older
+    /// entries.
+    pub became_bundled: Option<BTreeMap<String, String>>,
+}
+
+/// A specification in the gem folder of a Ruby.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gem {
+    /// The file of the specification.
+    pub specification: String,
+    /// The name of its gem, or [`None`] where it cannot be read.
+    pub name: Option<String>,
+    /// The version of its gem, or [`None`] where it cannot be read.
+    pub version: Option<String>,
 }
 
 /// What Asciidoctor PDF gave for one document.
@@ -580,6 +687,114 @@ fn named(character: &str) -> String {
     } else {
         format!("{character} ({points})")
     }
+}
+
+/// Every gem `RubyGems` activated that is not part of the Ruby the converter
+/// ran on, and every specification in that Ruby's own gem folder that cannot
+/// be read, each with the finding, which names the gem, its version and the
+/// file of its specification, or the file that cannot be read. The pinned
+/// gems are found on the load path and are never activated, and the script
+/// limits `RubyGems` to that Ruby's own gem folder beside its default gems;
+/// a Ruby without a distribution's patch installs further gems into that very
+/// folder, so every gem activated is judged.
+///
+/// A default gem is part of the runtime when its specification lies in that
+/// Ruby's folder of default specifications, which holds exactly the versions
+/// it ships and nothing installed later. A bundled gem is part of the runtime
+/// when all three hold: its specification lies in that Ruby's own gem folder;
+/// its name is on the list of gems that became bundled, from a version of
+/// Ruby no later than its own; and it is the only version of that name in
+/// that folder, since nothing there records which version the Ruby shipped.
+/// The file of a specification is taken as `RubyGems` names it, and only the
+/// folder it lies in is compared once every link in it is followed: a link
+/// to a default specification from another folder does not make its gem a
+/// default gem, since `RubyGems` loads the gem's code from beside the link.
+#[must_use]
+pub fn unpinned(results: &Results) -> Vec<String> {
+    let ruby = &results.ruby;
+    let defaults = real(Path::new(&ruby.default_specifications));
+    let own = real(&Path::new(&ruby.gem_folder).join("specifications"));
+    let mut found: Vec<String> = results
+        .activated
+        .iter()
+        .filter_map(|gem| {
+            let folder = Path::new(&gem.specification).parent().map(real);
+            if folder.as_ref() == Some(&defaults) {
+                return None;
+            }
+            let (why, advice) = if folder.as_ref() != Some(&own) {
+                (
+                    "which lies outside the folders of Ruby's own gems".to_owned(),
+                    "Build with a Ruby that has only its own gems.".to_owned(),
+                )
+            } else if !became_bundled(ruby, &gem.name) {
+                (
+                    format!(
+                        "which lies in the gem folder of Ruby {} but is not on the list of gems \
+                         that became bundled (Gem::BUNDLED_GEMS::SINCE), so the tool cannot take \
+                         it for Ruby's own",
+                        ruby.version
+                    ),
+                    "Build with a Ruby that has only its own gems, or remove the gem from the \
+                     gem folder of this Ruby."
+                        .to_owned(),
+                )
+            } else {
+                let versions: Vec<&str> = ruby
+                    .in_gem_folder
+                    .iter()
+                    .filter(|other| other.name.as_deref() == Some(gem.name.as_str()))
+                    .filter_map(|other| other.version.as_deref())
+                    .collect();
+                if versions == [gem.version.as_str()] {
+                    return None;
+                }
+                (
+                    format!(
+                        "which is one of {} versions of it in the gem folder of Ruby {} ({}), \
+                         where Ruby ships one, so the tool cannot tell which of them Ruby shipped",
+                        versions.len(),
+                        ruby.version,
+                        versions.join(", ")
+                    ),
+                    format!(
+                        "Leave only the version of {} that this Ruby shipped in its gem folder, \
+                         or build with a Ruby that has only its own gems.",
+                        gem.name
+                    ),
+                )
+            };
+            Some(format!(
+                "Asciidoctor PDF loaded the gem {} {} from {}, {why}: a PDF is built only from \
+                 the gems the register pins and from what Ruby itself carries. {advice}",
+                gem.name, gem.version, gem.specification
+            ))
+        })
+        .collect();
+    found.extend(
+        ruby.in_gem_folder
+            .iter()
+            .filter(|gem| gem.name.is_none() || gem.version.is_none())
+            .map(|gem| {
+                format!(
+                    "The specification {} in the gem folder of Ruby {} cannot be read, so the \
+                     tool cannot tell which gems that folder holds: a PDF is built only from \
+                     the gems the register pins and from what Ruby itself carries. Repair or \
+                     remove that file, or build with a Ruby that has only its own gems.",
+                    gem.specification, ruby.version
+                )
+            }),
+    );
+    found
+}
+
+/// Whether a gem of this name is on a Ruby's list of gems that became
+/// bundled, from a version of Ruby no later than its own.
+fn became_bundled(ruby: &Ruby, name: &str) -> bool {
+    ruby.became_bundled
+        .as_ref()
+        .and_then(|list| list.get(name))
+        .is_some_and(|since| crate::programs::at_least(&ruby.version, since))
 }
 
 /// A path with every link in it followed, or the path as it is where it
