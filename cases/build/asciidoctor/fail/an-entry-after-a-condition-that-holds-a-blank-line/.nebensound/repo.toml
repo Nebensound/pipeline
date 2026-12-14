@@ -1,0 +1,8 @@
+# For the version writer asciidoc, the header ends at the blank line inside
+# ifdef::env-github[], so it writes 2.0.0 above the condition and does not see
+# the entry of 0.1 after it. The condition does not hold, so Asciidoctor skips
+# the blank line with it, reads on in the header, and the page would state 0.1.
+[repo]
+audience        = "public"
+minimum-version = "2.0.0"
+pipeline        = { version = ["asciidoc"], check = ["asciidoc"], build = "asciidoctor" }

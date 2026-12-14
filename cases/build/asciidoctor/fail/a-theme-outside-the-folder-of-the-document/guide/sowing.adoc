@@ -1,0 +1,5 @@
+= Sowing
+:pdf-theme: garden
+:pdf-themesdir: {docdir}/..
+
+Sow the beans after the last frost.

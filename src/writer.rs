@@ -72,8 +72,14 @@ use crate::repository::Repository;
 use crate::versions::of_pull_request;
 use crate::workspace::{self, Manifests, resolve};
 
+pub mod asciidoc;
+
 /// The writer this module is, as the register names it.
 pub const CARGO: &str = "cargo";
+
+/// Every version writer the tool carries out: this one and
+/// [`asciidoc::ASCIIDOC`]. Any other the register names fails by name.
+pub const WRITTEN: [&str; 2] = [CARGO, asciidoc::ASCIIDOC];
 
 /// The tables a manifest lists its dependencies in. A published package
 /// needs a version for each of them: Cargo drops a path dev-dependency without

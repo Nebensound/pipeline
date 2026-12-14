@@ -1,0 +1,8 @@
+# The header ends at a blank line inside ifndef::env-github[], which holds,
+# and the condition sets revnumber to 0.1. The version writer asciidoc leaves
+# the lines of a condition alone and writes 2.0.0 above it, so Asciidoctor sets
+# 2.0.0 and then 0.1, and the page would state 0.1.
+[repo]
+audience        = "public"
+minimum-version = "2.0.0"
+pipeline        = { version = ["asciidoc"], check = ["asciidoc"], build = "asciidoctor" }

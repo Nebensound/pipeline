@@ -1,14 +1,17 @@
-//! `nebensound-repo build asciidoctor`: the pages of the `AsciiDoc` documents of
-//! one unit, built into a site, run from the tool.
+//! `nebensound-repo build asciidoctor`: the pages and the PDFs of the
+//! `AsciiDoc` documents of one unit, built into a site, run from the tool.
 //!
 //! No real Asciidoctor runs here. Node.js is a shell script that prints how it
 //! was called and what it was handed, and acts the way the fixture tells it:
 //! it writes the results the fixture wrote, with `ROOT` replaced by the folder
 //! it runs in, and the pages the fixture wrote into the folder of the job, or a
-//! symbolic link there in place of the first page. That
-//! the real Asciidoctor.js builds the pages is shown by the cases of the build,
-//! which `cargo xtask check --all` runs through `build`. Hence Unix only: the
-//! gate runs on Linux.
+//! symbolic link there in place of the first page. Ruby is one as well: it
+//! writes the results of Asciidoctor PDF the fixture wrote, or else for each
+//! document one without a header, a message or a file it opened, and a PDF
+//! for each document unless the fixture says not to. That the real
+//! Asciidoctor.js builds the pages and the real Asciidoctor PDF the PDFs is
+//! shown by the cases of the build, which `cargo xtask check --all` runs
+//! through `build`. Hence Unix only: the gate runs on Linux.
 
 #![cfg(unix)]
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
@@ -21,13 +24,16 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use nebensound_repo::Register;
-use nebensound_repo::build::asciidoctor::{TAR, artifact, pack, page, pages};
+use nebensound_repo::build::asciidoctor::{Product, TAR, artifact, pack, page, pages, unversioned};
+use nebensound_repo::build::asciidoctor_pdf::{self, Converted, outside, pdf};
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
 use nebensound_repo::files;
+use nebensound_repo::names::VersionWriterName;
 use nebensound_repo::output::Output;
 use nebensound_repo::path::RelativePath;
 use nebensound_repo::repository::Repository;
+use nebensound_repo::run::asciidoc::Document;
 use nebensound_repo::setup::Environment;
 use nebensound_repo::setup::find;
 use support::{Git, call_with, program::executable};
@@ -44,7 +50,38 @@ echo "job: $(cat "$JOB")"
 pages=$(sed -n 's/.*"pages":"\([^"]*\)".*/\1/p' "$JOB")
 [ -d "$here/converted" ] && cp "$here"/converted/* "$pages"/
 [ -f "$here/linked" ] && ln -s nowhere.html "$pages/0.html"
+[ -f "$here/block-pdfs" ] && mkdir "$(dirname "$pages")/pdfs"
 [ -f "$here/results" ] && sed "s#ROOT#$PWD#g" "$here/results" > "$RESULTS"
+exit 0
+"#;
+
+/// Ruby: its version, or the script it is handed run the way the fixture
+/// says. It prints the folders of its load path, whether `RUBYOPT` reached
+/// it, and the job.
+const RUBY: &str = r#"#!/bin/sh
+here=$(cd "$(dirname "$0")/.." && pwd -P)
+if [ "$1" = "--version" ]; then echo "ruby 3.3.8 (2025-04-09 revision b200bad6cd) +PRISM"; exit 0; fi
+line=ruby
+while [ "$1" != "-e" ]; do line="$line $1"; shift; done
+echo "$line -e RUBYOPT=${RUBYOPT-unset}"
+echo "pdf job: $(cat "$JOB")"
+[ -f "$here/ruby-fails" ] && { echo "ruby: it failed" >&2; exit 4; }
+pdfs=$(sed -n 's/.*"pdfs":"\([^"]*\)".*/\1/p' "$JOB")
+files=$(sed -n 's/.*"files":\[\([^]]*\)\].*/\1/p' "$JOB" | tr ',' ' ')
+if [ -f "$here/pdf-results" ]; then
+  sed "s#ROOT#$PWD#g" "$here/pdf-results" > "$RESULTS"
+elif [ ! -f "$here/no-pdf-results" ]; then
+  out=""
+  for file in $files; do
+    entry="{\"file\":$file,\"failed\":null,\"messages\":[],\"titled\":false,\"revnumber\":null,\"converted\":null,\"opened\":[]}"
+    out="$out${out:+,}$entry"
+  done
+  echo "{\"documents\":[$out]}" > "$RESULTS"
+fi
+if [ ! -f "$here/no-pdfs" ]; then
+  index=0
+  for file in $files; do echo "pdf of $file" > "$pdfs/$index.pdf"; index=$((index + 1)); done
+fi
 exit 0
 "#;
 
@@ -75,6 +112,8 @@ struct Fixture {
 struct Call {
     unit: &'static str,
     version: Option<&'static str>,
+    /// The version writers the unit selects.
+    writers: &'static [&'static str],
     root: Option<PathBuf>,
     temp: Option<PathBuf>,
     outputs: Option<PathBuf>,
@@ -85,6 +124,7 @@ impl Call {
         Self {
             unit,
             version: Some("1.2.3-pr.4"),
+            writers: &[],
             root: None,
             temp: None,
             outputs: None,
@@ -98,10 +138,11 @@ impl Fixture {
     fn new() -> Self {
         let base = tempfile::tempdir().unwrap();
         executable(&base.path().join("bin/node"), NODE);
+        executable(&base.path().join("bin/ruby"), RUBY);
         let utilities = base.path().join("utilities");
         fs::create_dir_all(&utilities).unwrap();
         let computer = std::env::var_os("PATH").unwrap_or_default();
-        for utility in ["cat", "cp", "dirname", "ln", "sed"] {
+        for utility in ["cat", "cp", "dirname", "ln", "mkdir", "sed", "tr"] {
             let found = find::search(utility, &computer, false).unwrap();
             std::os::unix::fs::symlink(found, utilities.join(utility)).unwrap();
         }
@@ -121,7 +162,7 @@ impl Fixture {
         fixture
     }
 
-    /// Asciidoctor.js, pinned in the tool's folder.
+    /// Asciidoctor.js and Asciidoctor PDF, pinned in the tool's folder.
     fn pin(&self) {
         let folder = self.folder();
         executable(
@@ -129,11 +170,29 @@ impl Fixture {
             "{}\n",
         );
         fs::write(folder.join(find::MARK), "").unwrap();
+        let gems = self.gems();
+        fs::create_dir_all(&gems).unwrap();
+        fs::write(
+            gems.join("load-path.json"),
+            "[\"gems/asciidoctor-pdf-2.3.28/lib\",\"gems/concurrent-ruby-1.3.8/lib/concurrent-ruby\"]",
+        )
+        .unwrap();
+        fs::write(gems.join(find::MARK), "").unwrap();
     }
 
     /// The folder of the pinned Asciidoctor.js.
     fn folder(&self) -> PathBuf {
         self.base().join("cache/programs/asciidoctor/4.4.0")
+    }
+
+    /// The folder of the pinned Asciidoctor PDF.
+    fn gems(&self) -> PathBuf {
+        self.base().join("cache/programs/asciidoctor-pdf/2.3.28")
+    }
+
+    /// The results Ruby writes, `ROOT` standing for the repository root.
+    fn pdf_results(&self, documents: &str) -> &Self {
+        self.mark("pdf-results", &format!("{{\"documents\":[{documents}]}}"))
     }
 
     fn root(&self) -> PathBuf {
@@ -210,6 +269,11 @@ impl Fixture {
             interval: Duration::from_millis(5),
             answer: Duration::from_secs(5),
         };
+        let writers: Vec<VersionWriterName> = call
+            .writers
+            .iter()
+            .map(|name| VersionWriterName::new(name).unwrap())
+            .collect();
         let context = Context {
             repository: &repository,
             covered: &covered,
@@ -224,6 +288,7 @@ impl Fixture {
             machine: &machine,
             component: Some("site"),
             version: call.version,
+            writers: &writers,
         };
         let mut out = Vec::new();
         let mut console = Console::new(&mut out, true);
@@ -332,6 +397,73 @@ fn document(file: &str) -> String {
     format!("{{\"file\":\"{file}\",\"includes\":[],\"failed\":null,\"messages\":[]}}")
 }
 
+/// A value of `revnumber` as JSON: `null` where it is not set.
+fn json(value: Option<&str>) -> String {
+    value.map_or_else(|| "null".to_owned(), |value| format!("\"{value}\""))
+}
+
+/// One document of the results, without an include or a message, to which
+/// Asciidoctor gave a header with a title, with the attribute `revnumber`
+/// after loading and after converting.
+fn titled(file: &str, revnumber: Option<&str>, converted: Option<&str>) -> String {
+    format!(
+        "{{\"file\":\"{file}\",\"includes\":[],\"failed\":null,\"messages\":[],\"asks\":[],\
+         \"titled\":true,\"revnumber\":{},\"converted\":{}}}",
+        json(revnumber),
+        json(converted)
+    )
+}
+
+/// What Asciidoctor gave for one document of a page, held only to its
+/// version: whether it has a header with a title, and the attribute
+/// `revnumber` after loading and after converting.
+fn header(file: &str, titled: bool, revnumber: Option<&str>, converted: Option<&str>) -> Document {
+    Document {
+        file: file.to_owned(),
+        includes: Vec::new(),
+        failed: None,
+        messages: Vec::new(),
+        asks: Vec::new(),
+        titled,
+        revnumber: revnumber.map(str::to_owned),
+        converted: converted.map(str::to_owned),
+    }
+}
+
+/// One document of the results of Asciidoctor PDF, without a message: whether
+/// Asciidoctor gave it a header with a title, the attribute `revnumber` once
+/// it was loaded and once it was converted, and the files it opened, each
+/// with whether it was written.
+fn pdf_of(
+    file: &str,
+    titled: bool,
+    (revnumber, after): (Option<&str>, Option<&str>),
+    opened: &[(&str, bool)],
+) -> String {
+    let value = |value: Option<&str>| {
+        value.map_or_else(|| "null".to_owned(), |value| format!("\"{value}\""))
+    };
+    let (revnumber, after) = (value(revnumber), value(after));
+    let opened: Vec<String> = opened
+        .iter()
+        .map(|(path, written)| format!("{{\"path\":\"{path}\",\"written\":{written}}}"))
+        .collect();
+    format!(
+        "{{\"file\":\"{file}\",\"failed\":null,\"messages\":[],\"titled\":{titled},\
+         \"revnumber\":{revnumber},\"converted\":{after},\"opened\":[{}]}}",
+        opened.join(",")
+    )
+}
+
+/// What Asciidoctor PDF gave for one document that opened these files.
+fn opening(file: &str, opened: &[(&str, bool)]) -> Converted {
+    let text = format!(
+        "{{\"documents\":[{}]}}",
+        pdf_of(file, false, (None, None), opened)
+    );
+    asciidoctor_pdf::read(&text).unwrap().documents.remove(0)
+}
+
 fn has(text: &str, line: &str) {
     assert!(
         text.lines().any(|found| found == line),
@@ -420,6 +552,28 @@ fn the_one_document_of_a_unit_becomes_its_front_page() {
     );
     has(&text, "report.adoc -> index.html");
     has(&text, "The site of 'site' holds 1 page(s).");
+    // Ruby runs the script of Asciidoctor PDF on the pinned gems, with the
+    // documents built and the folder the PDFs go to, and without RUBYOPT.
+    let gems = fixture.gems();
+    has(
+        &text,
+        &format!(
+            "ruby -I {} -I {} -e RUBYOPT=unset",
+            gems.join("gems/asciidoctor-pdf-2.3.28/lib").display(),
+            gems.join("gems/concurrent-ruby-1.3.8/lib/concurrent-ruby")
+                .display()
+        ),
+    );
+    let pdf_job = text
+        .lines()
+        .find_map(|line| line.strip_prefix("pdf job: "))
+        .unwrap();
+    assert!(
+        pdf_job.starts_with("{\"files\":[\"site/report.adoc\"],\"pdfs\":\""),
+        "{pdf_job}"
+    );
+    has(&text, "report.adoc -> report.pdf");
+    has(&text, "The site of 'site' holds 1 PDF(s).");
     has(&text, "The site of 'site' is packed into artifact.tar.");
     let commit = fixture.git.head();
     let tar = fixture.tar();
@@ -448,10 +602,17 @@ fn the_one_document_of_a_unit_becomes_its_front_page() {
             tar.display()
         ),
     );
-    // The tar holds the page and nothing else.
+    // The tar holds the page and the PDF beside it, named as the document,
+    // and nothing else.
     assert_eq!(
         site(&bytes),
-        [("index.html".to_owned(), "<p>The report.</p>\n".to_owned())]
+        [
+            ("index.html".to_owned(), "<p>The report.</p>\n".to_owned()),
+            (
+                "report.pdf".to_owned(),
+                "pdf of \"site/report.adoc\"\n".to_owned()
+            ),
+        ]
     );
 }
 
@@ -485,6 +646,22 @@ fn several_documents_become_pages_at_their_paths_and_a_part_becomes_none() {
     has(&text, "guide/sowing.adoc -> guide/sowing.html");
     has(&text, "index.adoc -> index.html");
     has(&text, "report.adoc -> report.html");
+    // A PDF of each document that became a page, beside it, and none of the
+    // part.
+    let pdf_job = text
+        .lines()
+        .find_map(|line| line.strip_prefix("pdf job: "))
+        .unwrap();
+    assert!(
+        pdf_job.starts_with(
+            "{\"files\":[\"site/guide/sowing.adoc\",\"site/index.adoc\",\"site/report.adoc\"],"
+        ),
+        "{pdf_job}"
+    );
+    has(&text, "guide/sowing.adoc -> guide/sowing.pdf");
+    has(&text, "index.adoc -> index.pdf");
+    has(&text, "report.adoc -> report.pdf");
+    has(&text, "The site of 'site' holds 3 PDF(s).");
     // Each folder before what it holds, and no folder of a part that became
     // no page.
     let held = site(&fs::read(fixture.tar()).unwrap());
@@ -493,8 +670,11 @@ fn several_documents_become_pages_at_their_paths_and_a_part_becomes_none() {
         [
             ("guide/", ""),
             ("guide/sowing.html", "sowing\n"),
+            ("guide/sowing.pdf", "pdf of \"site/guide/sowing.adoc\"\n"),
             ("index.html", "index\n"),
+            ("index.pdf", "pdf of \"site/index.adoc\"\n"),
             ("report.html", "report\n"),
+            ("report.pdf", "pdf of \"site/report.adoc\"\n"),
         ]
         .map(|(path, content)| (path.to_owned(), content.to_owned()))
     );
@@ -540,9 +720,13 @@ fn a_page_below_a_hidden_folder_and_one_the_upload_would_refuse_are_in_the_tar()
         [
             ".drafts/",
             ".drafts/sowing.html",
+            ".drafts/sowing.pdf",
             "index.html",
+            "index.pdf",
             "notes:2026.html",
-            "report.html"
+            "notes:2026.pdf",
+            "report.html",
+            "report.pdf",
         ]
     );
 }
@@ -578,7 +762,15 @@ fn the_same_pages_give_the_same_bytes() {
     assert_eq!(first, second);
     assert_eq!(
         paths(&first),
-        ["guide/", "guide/sowing.html", "index.html", "report.html"]
+        [
+            "guide/",
+            "guide/sowing.html",
+            "guide/sowing.pdf",
+            "index.html",
+            "index.pdf",
+            "report.html",
+            "report.pdf",
+        ]
     );
 }
 
@@ -1003,5 +1195,564 @@ fn the_call_hands_the_build_the_documents_the_check_covers() {
         text.lines()
             .any(|line| line.starts_with("'site' holds 1 AsciiDoc file(s) at ")),
         "{text}"
+    );
+}
+
+#[test]
+fn a_document_with_a_header_is_held_to_the_version_in_the_header_and_the_footer_of_its_page() {
+    let documents = [
+        header("another.adoc", true, Some("0.1"), Some("0.1")),
+        header("none.adoc", true, None, None),
+        header("empty.adoc", true, Some(""), Some("")),
+        // The body sets the version again, so the footer differs.
+        header("body.adoc", true, Some("2.0.0"), Some("7.7.7")),
+        header("unset.adoc", true, Some("2.0.0"), None),
+        header("late.adoc", true, Some("0.1"), Some("2.0.0")),
+        header("held.adoc", true, Some("2.0.0"), Some("2.0.0")),
+        // Without a header with a title, a document is not held to a
+        // version, whatever the attribute holds.
+        header("part.adoc", false, Some("0.1"), Some("0.1")),
+        header("untitled.adoc", false, None, None),
+    ];
+    let built: Vec<&Document> = documents.iter().collect();
+    let found = unversioned(&built, "2.0.0", Product::Page);
+    let files: Vec<&str> = found.iter().map(|(file, _)| *file).collect();
+    assert_eq!(
+        files,
+        [
+            "another.adoc",
+            "none.adoc",
+            "empty.adoc",
+            "body.adoc",
+            "unset.adoc",
+            "late.adoc"
+        ]
+    );
+    assert_eq!(
+        found[0].1,
+        "The header and the footer of its page would show the version 0.1, and the version of \
+         this run is 2.0.0, so its page would not state the version it was built from. Outside a \
+         job, write the versions first (nebensound-repo write-versions). Where the header shows \
+         another version or none although the version writer asciidoc wrote this document, the \
+         writer reads this header differently from Asciidoctor: write the title on one line with \
+         no block metadata above it, keep entries of revnumber and blank lines out of the \
+         conditions in the header, let no include in the header set revnumber or end the \
+         header, and leave no continued value open at its end. Where the footer differs from \
+         the header, the body sets revnumber, through an entry, a {set:revnumber:…} or an \
+         include: leave revnumber to the header."
+    );
+    let starts = [
+        "The header and the footer of its page would show no version, and the version of this \
+         run is 2.0.0, so ",
+        "The header and the footer of its page would show an empty version, and the version of \
+         this run is 2.0.0, so ",
+        "The header of its page would show the version 2.0.0 and its footer the version 7.7.7, \
+         and the version of this run is 2.0.0, so ",
+        "The header of its page would show the version 2.0.0 and its footer no version, and the \
+         version of this run is 2.0.0, so ",
+        "The header of its page would show the version 0.1 and its footer the version 2.0.0, \
+         and the version of this run is 2.0.0, so ",
+    ];
+    for ((file, message), start) in found[1..].iter().zip(starts) {
+        assert!(message.starts_with(start), "{file}: {message}");
+    }
+    assert!(unversioned(&built[6..], "2.0.0", Product::Pdf).is_empty());
+    // A PDF names its own places: the title page, drawn before the body, and
+    // the running content, drawn after it.
+    let pdf = unversioned(&built[1..2], "2.0.0", Product::Pdf);
+    assert!(
+        pdf[0].1.starts_with(
+            "Its PDF would show no version on a title page and in running content that a theme \
+             fills with the version, and the version of this run is 2.0.0, so its PDF would not \
+             state the version it was built from."
+        ),
+        "{}",
+        pdf[0].1
+    );
+}
+
+#[test]
+fn a_unit_that_selects_the_writer_asciidoc_builds_pages_that_state_the_version_of_the_run() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&titled(
+            "site/report.adoc",
+            Some("1.2.3-pr.4"),
+            Some("1.2.3-pr.4"),
+        ))
+        .converted(&["<p>The report.</p>\n"]);
+    let mut call = Call::of("site");
+    call.writers = &["asciidoc"];
+    let (code, text) = fixture.run(&call);
+    assert_eq!(code, 0, "{text}");
+    has(
+        &text,
+        "'site' selects the version writer asciidoc, and every page whose document has a header \
+         with a title states 1.2.3-pr.4, the version of this run, in its header and its footer.",
+    );
+    has(&text, "report.adoc -> index.html");
+    has(
+        &text,
+        "'site' selects the version writer asciidoc, and every PDF whose document has a header \
+         with a title states 1.2.3-pr.4, the version of this run, wherever its title page or its \
+         running content shows the version.",
+    );
+    has(&text, "report.adoc -> report.pdf");
+}
+
+#[test]
+fn a_page_that_would_state_another_version_or_none_fails_the_build_at_its_document() {
+    let fixture = Fixture::new();
+    fixture.results(
+        &[
+            titled("site/another.adoc", Some("0.1"), Some("0.1")),
+            titled("site/body.adoc", Some("1.2.3-pr.4"), Some("7.7.7")),
+            titled("site/index.adoc", Some("1.2.3-pr.4"), Some("1.2.3-pr.4")),
+            titled("site/none.adoc", None, None),
+            document("site/untitled.adoc"),
+            // A message is a finding beside the version.
+            "{\"file\":\"site/warned.adoc\",\"includes\":[],\"failed\":null,\"messages\":[\
+             {\"severity\":\"WARN\",\"text\":\"section title out of sequence\",\"file\":null,\
+             \"line\":null}],\"asks\":[],\"titled\":true,\"revnumber\":\"9.9.9\",\
+             \"converted\":\"9.9.9\"}"
+                .to_owned(),
+        ]
+        .join(","),
+    );
+    let mut call = Call::of("site");
+    call.writers = &["cargo", "asciidoc"];
+    let (code, text) = fixture.run(&call);
+    assert_eq!(code, 1, "{text}");
+    for (file, found) in [
+        (
+            "another",
+            "The header and the footer of its page would show the version 0.1",
+        ),
+        (
+            "body",
+            "The header of its page would show the version 1.2.3-pr.4 and its footer the version \
+             7.7.7",
+        ),
+        (
+            "none",
+            "The header and the footer of its page would show no version",
+        ),
+        (
+            "warned",
+            "The header and the footer of its page would show the version 9.9.9",
+        ),
+    ] {
+        assert!(
+            text.contains(&format!(
+                "::error file=site/{file}.adoc::{found}, and the version of this run is \
+                 1.2.3-pr.4, so its page would not state the version it was built from. "
+            )),
+            "{file}: {text}"
+        );
+    }
+    has(
+        &text,
+        "::error file=site/warned.adoc::section title out of sequence",
+    );
+    assert!(!text.contains("file=site/index.adoc"), "{text}");
+    assert!(!text.contains("file=site/untitled.adoc"), "{text}");
+    assert!(
+        !text.contains("selects the version writer asciidoc"),
+        "{text}"
+    );
+    has(&text, "Build the pages: failed");
+    // Nothing is placed, and nothing is handed on.
+    assert!(!text.contains(" -> "), "{text}");
+    assert_eq!(fixture.outputs(), "");
+}
+
+#[test]
+fn a_unit_that_does_not_select_the_writer_asciidoc_is_held_to_no_version() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&titled("site/report.adoc", Some("9.9.9"), Some("7.7.7")))
+        .converted(&["<p>The report.</p>\n"]);
+    let mut call = Call::of("site");
+    call.writers = &["cargo"];
+    fixture.pdf_results(&pdf_of(
+        "site/report.adoc",
+        true,
+        (Some("9.9.9"), Some("7.7.7")),
+        &[],
+    ));
+    let (code, text) = fixture.run(&call);
+    assert_eq!(code, 0, "{text}");
+    assert!(!text.contains("would show"), "{text}");
+    assert!(
+        !text.contains("selects the version writer asciidoc"),
+        "{text}"
+    );
+    has(&text, "report.adoc -> index.html");
+    has(&text, "report.adoc -> report.pdf");
+}
+
+#[test]
+fn a_pdf_lies_beside_its_page_and_is_named_as_its_document() {
+    assert_eq!(pdf("report.adoc", "index.html"), "report.pdf");
+    assert_eq!(pdf("docs/report.adoc", "index.html"), "report.pdf");
+    assert_eq!(
+        pdf("guide/sowing.adoc", "guide/sowing.html"),
+        "guide/sowing.pdf"
+    );
+    assert_eq!(pdf("index.adoc", "index.html"), "index.pdf");
+    assert_eq!(pdf("NOTES", "NOTES.html"), "NOTES.pdf");
+    assert_eq!(pdf("a.b.adoc", "a.b.html"), "a.b.pdf");
+}
+
+#[test]
+fn every_message_asciidoctor_pdf_logs_and_a_document_it_cannot_convert_fail_the_build() {
+    let fixture = Fixture::new();
+    fixture.git.write(&[("site/index.adoc", "= Index\n")]);
+    fixture.git.commit("feat: an index");
+    fixture
+        .results(
+            &["site/index.adoc", "site/report.adoc"]
+                .map(document)
+                .join(","),
+        )
+        .converted(&["index\n", "report\n"])
+        .pdf_results(
+            "{\"file\":\"site/index.adoc\",\"failed\":\"Arial (normal) is not a known font.\",\
+             \"messages\":[],\"titled\":false,\"revnumber\":null,\"opened\":[]},\
+             {\"file\":\"site/report.adoc\",\"failed\":\"orchard.ttf not found in ROOT/site or \
+             GEM_FONTS_DIR\",\"messages\":[\
+             {\"severity\":\"DEBUG\",\"text\":\"a note\",\"file\":null,\"line\":null},\
+             {\"severity\":\"ERROR\",\"text\":\"could not locate or load the pdf theme `hive' in \
+             ROOT/site\",\"file\":\"ROOT/site/report.adoc\",\"line\":2}],\
+             \"titled\":false,\"revnumber\":null,\"opened\":[]}",
+        );
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=site/index.adoc::Asciidoctor PDF cannot convert it: Arial (normal) is not a \
+         known font.",
+    );
+    has(
+        &text,
+        "::error file=site/report.adoc::Asciidoctor PDF cannot convert it: orchard.ttf not found \
+         in site or GEM_FONTS_DIR",
+    );
+    has(&text, "::error file=site/report.adoc::a note");
+    has(
+        &text,
+        "::error file=site/report.adoc,line=2::could not locate or load the pdf theme `hive' in \
+         site",
+    );
+    has(&text, "Build the PDFs: failed");
+    // Nothing is placed, and nothing is handed on.
+    assert!(!text.contains(" -> report.pdf"), "{text}");
+    assert_eq!(fixture.outputs(), "");
+}
+
+#[test]
+fn a_pdf_that_would_state_another_version_fails_the_build_at_its_document() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&titled(
+            "site/report.adoc",
+            Some("1.2.3-pr.4"),
+            Some("1.2.3-pr.4"),
+        ))
+        .converted(&["<p>The report.</p>\n"])
+        .pdf_results(&pdf_of(
+            "site/report.adoc",
+            true,
+            (Some("1.2.3-pr.4"), Some("0.1")),
+            &[],
+        ));
+    let mut call = Call::of("site");
+    call.writers = &["asciidoc"];
+    let (code, text) = fixture.run(&call);
+    assert_eq!(code, 1, "{text}");
+    has(&text, "report.adoc -> index.html");
+    assert!(
+        text.contains(
+            "::error file=site/report.adoc::Its PDF would show the version 1.2.3-pr.4 on a title \
+             page and the version 0.1 in running content that a theme fills with the version, and \
+             the version of this run is 1.2.3-pr.4, so its PDF would not state the version it was built from. Outside a \
+             job, write the versions first (nebensound-repo write-versions). Where the title \
+             page shows another version or none although the version writer asciidoc wrote this \
+             document, the writer reads this header differently from Asciidoctor: "
+        ),
+        "{text}"
+    );
+    has(&text, "Build the PDFs: failed");
+    assert!(!text.contains("report.adoc -> report.pdf"), "{text}");
+    assert_eq!(fixture.outputs(), "");
+}
+
+#[test]
+fn a_file_asciidoctor_pdf_reads_outside_the_folder_of_the_document_fails_the_build() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&document("site/report.adoc"))
+        .converted(&["<p>The report.</p>\n"])
+        .pdf_results(&pdf_of(
+            "site/report.adoc",
+            false,
+            (None, None),
+            &[
+                ("ROOT/site/report.adoc", false),
+                ("ROOT/orchard-theme.yml", false),
+            ],
+        ));
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=site/report.adoc::Asciidoctor PDF reads orchard-theme.yml for it, which \
+         lies outside the folder of the document: a PDF is built from what lies below that \
+         folder, where safe mode lets the document read, and from what the converter carries, \
+         so keep the theme, its fonts and the images beside the document.",
+    );
+    assert!(!text.contains("site/report.adoc for it"), "{text}");
+    has(&text, "Build the PDFs: failed");
+    assert_eq!(fixture.outputs(), "");
+}
+
+#[test]
+fn a_pdf_reads_below_the_folder_of_its_document_and_what_the_converter_carries() {
+    let folder = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(folder.path()).unwrap();
+    let root = base.join("repo");
+    let carried = base.join("carried");
+    let elsewhere = base.join("elsewhere");
+    for dir in [
+        root.join("site/fonts"),
+        carried.join("themes"),
+        elsewhere.clone(),
+    ] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(root.join("site/report.adoc"), "= Report\n").unwrap();
+    fs::write(root.join("site/fonts/orchard.ttf"), "").unwrap();
+    fs::write(root.join("theme.yml"), "").unwrap();
+    fs::write(carried.join("themes/default-theme.yml"), "").unwrap();
+    fs::write(elsewhere.join("secret.ttf"), "").unwrap();
+    std::os::unix::fs::symlink(elsewhere.join("secret.ttf"), root.join("site/linked.ttf")).unwrap();
+    let path = |path: &std::path::Path| path.display().to_string();
+    let inside = path(&root.join("site/fonts/orchard.ttf"));
+    let theme = path(&root.join("theme.yml"));
+    let default = path(&carried.join("themes/default-theme.yml"));
+    let linked = path(&root.join("site/linked.ttf"));
+    let secret = path(&elsewhere.join("secret.ttf"));
+    let missing = path(&elsewhere.join("missing.png"));
+    let temporary = path(&elsewhere.join("image-1.png"));
+    let documents = [opening(
+        "site/report.adoc",
+        &[
+            (&inside, false),
+            (&default, false),
+            // A file the converter wrote for itself and reads again.
+            (&temporary, true),
+            (&temporary, false),
+            (&theme, false),
+            // Named once, however often it is read.
+            (&theme, false),
+            (&linked, false),
+            (&secret, false),
+            (&missing, false),
+        ],
+    )];
+    let found = outside(&documents, &root, &carried);
+    let shown: Vec<String> = found
+        .iter()
+        .map(|(file, message)| {
+            assert_eq!(*file, "site/report.adoc");
+            message
+                .strip_prefix("Asciidoctor PDF reads ")
+                .and_then(|rest| rest.split_once(" for it, "))
+                .unwrap()
+                .0
+                .to_owned()
+        })
+        .collect();
+    // A link is followed, so the file it leads to is named, once; a file
+    // that is not there is named as it is.
+    assert_eq!(shown, ["theme.yml".to_owned(), secret, missing]);
+}
+
+#[test]
+fn a_failing_ruby_builds_no_pdf() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&document("site/report.adoc"))
+        .converted(&["<p>The report.</p>\n"])
+        .mark("ruby-fails", "");
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    has(&text, "ruby: it failed");
+    has(
+        &text,
+        "::error::Asciidoctor PDF failed, so no PDF is built.",
+    );
+}
+
+#[test]
+fn what_asciidoctor_pdf_gave_has_to_be_there_and_read() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&document("site/report.adoc"))
+        .converted(&["<p>The report.</p>\n"])
+        .mark("no-pdf-results", "");
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::what Asciidoctor PDF gave cannot be read: "),
+        "{text}"
+    );
+    fixture.mark("pdf-results", "not JSON");
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::what Asciidoctor PDF gave does not read: "),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_pdf_asciidoctor_pdf_did_not_write_fails_the_build() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&document("site/report.adoc"))
+        .converted(&["<p>The report.</p>\n"])
+        .mark("no-pdfs", "");
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::the PDF report.pdf of 'report.adoc' cannot be written: "),
+        "{text}"
+    );
+    assert_eq!(fixture.outputs(), "");
+}
+
+#[test]
+fn without_a_folder_for_the_pdfs_none_is_built() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&document("site/report.adoc"))
+        .converted(&["<p>The report.</p>\n"])
+        .mark("block-pdfs", "");
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::no folder can be made for the PDFs: "),
+        "{text}"
+    );
+    assert!(!text.contains("pdf job: "), "{text}");
+}
+
+#[test]
+fn asciidoctor_pdf_is_taken_pinned_only_with_the_folders_it_loads_from() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&document("site/report.adoc"))
+        .converted(&["<p>The report.</p>\n"]);
+    fs::write(fixture.gems().join("load-path.json"), "not JSON").unwrap();
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(&format!(
+            "::error::{} is no list of the folders to load from: ",
+            fixture.gems().join("load-path.json").display()
+        )),
+        "{text}"
+    );
+    fs::remove_file(fixture.gems().join(find::MARK)).unwrap();
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::asciidoctor-pdf 2.3.28 is not pinned in the tool's folder, and the build calls \
+         the internals of the pinned copy only; `nebensound-repo setup --pinned asciidoctor` \
+         installs it",
+    );
+}
+
+#[test]
+fn asciidoctor_pdf_needs_ruby_from_the_computer() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&document("site/report.adoc"))
+        .converted(&["<p>The report.</p>\n"]);
+    let bin = fixture.base().join("node-only");
+    fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(fixture.base().join("bin/node"), bin.join("node")).unwrap();
+    let (code, text) = fixture.run_with(&Call::of("site"), &bin);
+    assert_eq!(code, 1, "{text}");
+    has(&text, "report.adoc -> index.html");
+    has(
+        &text,
+        "::error::asciidoctor-pdf 2.3.28 runs on Ruby, and there is none it can run on: Ruby \
+         comes from the computer alone, 3.2.0 or later",
+    );
+}
+
+#[test]
+fn a_reason_asciidoctor_pdf_gives_is_written_from_the_root() {
+    let text = "{\"documents\":[{\"file\":\"report.adoc\",\"failed\":\"/repo/fonts/a.ttf not \
+                found\",\"messages\":[],\"titled\":false,\"revnumber\":null,\"opened\":[]},\
+                {\"file\":\"index.adoc\",\"failed\":null,\"messages\":[],\"titled\":false,\
+                \"revnumber\":null,\"opened\":[]}]}";
+    let results = asciidoctor_pdf::read(text).unwrap();
+    assert_eq!(
+        asciidoctor_pdf::failed(&results.documents, std::path::Path::new("/repo")),
+        [(
+            "report.adoc",
+            "Asciidoctor PDF cannot convert it: fonts/a.ttf not found".to_owned()
+        )]
+    );
+    // The page's rules see the document with its header and its messages, and
+    // without the reason, which the PDF names in its own words.
+    let document = results.documents[0].as_document();
+    assert_eq!(document.failed, None);
+    assert_eq!(document.file, "report.adoc");
+}
+
+#[test]
+fn ruby_starts_without_the_variables_that_would_make_it_load_more() {
+    let mut command = std::process::Command::new("ruby");
+    let load_path = [PathBuf::from("/gems/a/lib"), PathBuf::from("/gems/b/lib")];
+    asciidoctor_pdf::started(&mut command, &load_path, std::path::Path::new("/work"));
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args[..4], ["-I", "/gems/a/lib", "-I", "/gems/b/lib"]);
+    assert_eq!(args[4], "-e");
+    assert_eq!(args[5], asciidoctor_pdf::ASCIIDOCTOR_PDF);
+    let envs: BTreeMap<String, Option<String>> = command
+        .get_envs()
+        .map(|(name, value)| {
+            (
+                name.to_string_lossy().into_owned(),
+                value.map(|value| value.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    for name in [
+        "RUBYOPT",
+        "RUBYLIB",
+        "GEM_HOME",
+        "GEM_PATH",
+        "GEM_SPEC_CACHE",
+        "RUBYGEMS_GEMDEPS",
+    ] {
+        assert!(asciidoctor_pdf::REMOVED.contains(&name), "{name}");
+        assert_eq!(envs.get(name), Some(&None), "{name}");
+    }
+    assert_eq!(
+        envs.get("JOB"),
+        Some(&Some(format!("/work/{}", asciidoctor_pdf::JOB)))
+    );
+    assert_eq!(
+        envs.get("RESULTS"),
+        Some(&Some(format!("/work/{}", asciidoctor_pdf::RESULTS)))
     );
 }

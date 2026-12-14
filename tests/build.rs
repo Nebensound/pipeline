@@ -243,6 +243,7 @@ impl Fixture {
             machine: &Machine::current(),
             component: Some("app"),
             version: None,
+            writers: &[],
         };
         let mut out = Vec::new();
         let mut console = Console::new(&mut out, workflow);
