@@ -1,0 +1,1 @@
+::error file=index.adoc::Asciidoctor PDF cannot draw ☃ (U+2603) in Noto Serif, the font it is set in, from gems/asciidoctor-pdf-*/data/fonts/notoserif-regular-subset.ttf among the pinned gems, which has no glyph for it, so its PDF would show a box or nothing in its place. Set it in a font that holds it, from a font file tracked beside the theme.

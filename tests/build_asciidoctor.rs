@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use nebensound_repo::Register;
 use nebensound_repo::build::asciidoctor::{Product, TAR, artifact, pack, page, pages, unversioned};
-use nebensound_repo::build::asciidoctor_pdf::{self, Converted, outside, pdf};
+use nebensound_repo::build::asciidoctor_pdf::{self, Converted, outside, pdf, undrawn};
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
 use nebensound_repo::files;
@@ -73,7 +73,7 @@ if [ -f "$here/pdf-results" ]; then
 elif [ ! -f "$here/no-pdf-results" ]; then
   out=""
   for file in $files; do
-    entry="{\"file\":$file,\"failed\":null,\"messages\":[],\"titled\":false,\"revnumber\":null,\"converted\":null,\"opened\":[]}"
+    entry="{\"file\":$file,\"failed\":null,\"messages\":[],\"titled\":false,\"revnumber\":null,\"converted\":null,\"opened\":[],\"missing\":[]}"
     out="$out${out:+,}$entry"
   done
   echo "{\"documents\":[$out]}" > "$RESULTS"
@@ -448,7 +448,7 @@ fn pdf_of(
         .collect();
     format!(
         "{{\"file\":\"{file}\",\"failed\":null,\"messages\":[],\"titled\":{titled},\
-         \"revnumber\":{revnumber},\"converted\":{after},\"opened\":[{}]}}",
+         \"revnumber\":{revnumber},\"converted\":{after},\"opened\":[{}],\"missing\":[]}}",
         opened.join(",")
     )
 }
@@ -1416,13 +1416,13 @@ fn every_message_asciidoctor_pdf_logs_and_a_document_it_cannot_convert_fail_the_
         .converted(&["index\n", "report\n"])
         .pdf_results(
             "{\"file\":\"site/index.adoc\",\"failed\":\"Arial (normal) is not a known font.\",\
-             \"messages\":[],\"titled\":false,\"revnumber\":null,\"opened\":[]},\
+             \"messages\":[],\"titled\":false,\"revnumber\":null,\"opened\":[],\"missing\":[]},\
              {\"file\":\"site/report.adoc\",\"failed\":\"orchard.ttf not found in ROOT/site or \
              GEM_FONTS_DIR\",\"messages\":[\
              {\"severity\":\"DEBUG\",\"text\":\"a note\",\"file\":null,\"line\":null},\
              {\"severity\":\"ERROR\",\"text\":\"could not locate or load the pdf theme `hive' in \
              ROOT/site\",\"file\":\"ROOT/site/report.adoc\",\"line\":2}],\
-             \"titled\":false,\"revnumber\":null,\"opened\":[]}",
+             \"titled\":false,\"revnumber\":null,\"opened\":[],\"missing\":[]}",
         );
     let (code, text) = fixture.build();
     assert_eq!(code, 1, "{text}");
@@ -1576,6 +1576,134 @@ fn a_pdf_reads_below_the_folder_of_its_document_and_what_the_converter_carries()
     assert_eq!(shown, ["theme.yml".to_owned(), secret, missing]);
 }
 
+/// What Asciidoctor PDF gave for one document that it could not draw these
+/// characters for, each with the family of the font and its file.
+fn missing(file: &str, characters: &[(&str, &str, Option<&str>)]) -> String {
+    let missing: Vec<String> = characters
+        .iter()
+        .map(|(character, font, path)| {
+            format!(
+                "{{\"character\":\"{character}\",\"font\":\"{font}\",\"file\":{}}}",
+                json(*path)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"file\":\"{file}\",\"failed\":null,\"messages\":[],\"titled\":false,\
+         \"revnumber\":null,\"converted\":null,\"opened\":[],\"missing\":[{}]}}",
+        missing.join(",")
+    )
+}
+
+#[test]
+fn a_character_asciidoctor_pdf_cannot_draw_fails_the_build_at_its_document() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&document("site/report.adoc"))
+        .converted(&["<p>The report.</p>\n"])
+        .pdf_results(&missing(
+            "site/report.adoc",
+            &[
+                ("→", "Helvetica", None),
+                ("漢", "Orchard", Some("ROOT/site/fonts/orchard.ttf")),
+            ],
+        ));
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    has(&text, "report.adoc -> index.html");
+    has(
+        &text,
+        "::error file=site/report.adoc::Asciidoctor PDF cannot draw → (U+2192) in Helvetica, the \
+         font it is set in, so its PDF would show ¬ in its place: the fonts every PDF reader \
+         carries, Helvetica, Times-Roman and Courier, hold the characters of Windows-1252 alone. \
+         Set it in a font that holds it, from a font file tracked beside the theme.",
+    );
+    has(
+        &text,
+        "::error file=site/report.adoc::Asciidoctor PDF cannot draw 漢 (U+6F22) in Orchard, the \
+         font it is set in, from site/fonts/orchard.ttf, which has no glyph for it, so its PDF \
+         would show a box or nothing in its place. Set it in a font that holds it, from a font \
+         file tracked beside the theme.",
+    );
+    has(&text, "Build the PDFs: failed");
+    assert!(!text.contains("report.adoc -> report.pdf"), "{text}");
+    assert_eq!(fixture.outputs(), "");
+}
+
+#[test]
+fn the_script_of_asciidoctor_pdf_reads_alike_in_every_locale() {
+    // Ruby reads a script handed with -e in the encoding of the locale, so a
+    // character beyond ASCII in it, such as the ¬ it looks for, is written as
+    // an escape.
+    assert!(asciidoctor_pdf::ASCIIDOCTOR_PDF.is_ascii());
+}
+
+#[test]
+fn a_character_not_drawn_names_the_file_of_its_font_from_where_it_lies() {
+    let folder = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(folder.path()).unwrap();
+    let root = base.join("repo");
+    let carried = base.join("carried");
+    let path = |path: &std::path::Path| path.display().to_string();
+    let tracked = path(&root.join("site/fonts/orchard.ttf"));
+    let gem = path(&carried.join("gems/fonts/serif.ttf"));
+    let elsewhere = path(&base.join("elsewhere/sans.ttf"));
+    let text = format!(
+        "{{\"documents\":[{},{}]}}",
+        missing(
+            "site/report.adoc",
+            &[
+                ("Ω", "Orchard", Some(&tracked)),
+                ("☃", "Noto Serif", Some(&gem)),
+                ("✓", "Sans", Some(&elsewhere)),
+            ],
+        ),
+        missing("site/index.adoc", &[("\\u0007", "Helvetica", None)]),
+    );
+    let results = asciidoctor_pdf::read(&text).unwrap();
+    let found = undrawn(&results.documents, &root, &carried);
+    let named: Vec<(&str, &str)> = found
+        .iter()
+        .map(|(file, message)| {
+            (
+                *file,
+                message
+                    .strip_prefix("Asciidoctor PDF cannot draw ")
+                    .and_then(|rest| rest.split_once(", the font it is set in"))
+                    .unwrap()
+                    .0,
+            )
+        })
+        .collect();
+    // A control character is named by its code point alone.
+    assert_eq!(
+        named,
+        [
+            ("site/report.adoc", "Ω (U+03A9) in Orchard"),
+            ("site/report.adoc", "☃ (U+2603) in Noto Serif"),
+            ("site/report.adoc", "✓ (U+2713) in Sans"),
+            ("site/index.adoc", "U+0007 in Helvetica"),
+        ]
+    );
+    let files: Vec<&str> = found
+        .iter()
+        .filter_map(|(_, message)| {
+            message
+                .split_once(", from ")
+                .and_then(|(_, rest)| rest.split_once(", which has no glyph"))
+                .map(|(file, _)| file)
+        })
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "site/fonts/orchard.ttf",
+            "gems/fonts/serif.ttf among the pinned gems",
+            elsewhere.as_str(),
+        ]
+    );
+}
+
 #[test]
 fn a_failing_ruby_builds_no_pdf() {
     let fixture = Fixture::new();
@@ -1695,9 +1823,9 @@ fn asciidoctor_pdf_needs_ruby_from_the_computer() {
 #[test]
 fn a_reason_asciidoctor_pdf_gives_is_written_from_the_root() {
     let text = "{\"documents\":[{\"file\":\"report.adoc\",\"failed\":\"/repo/fonts/a.ttf not \
-                found\",\"messages\":[],\"titled\":false,\"revnumber\":null,\"opened\":[]},\
-                {\"file\":\"index.adoc\",\"failed\":null,\"messages\":[],\"titled\":false,\
-                \"revnumber\":null,\"opened\":[]}]}";
+                found\",\"messages\":[],\"titled\":false,\"revnumber\":null,\"opened\":[],\
+                \"missing\":[]},{\"file\":\"index.adoc\",\"failed\":null,\"messages\":[],\"titled\":false,\
+                \"revnumber\":null,\"opened\":[],\"missing\":[]}]}";
     let results = asciidoctor_pdf::read(text).unwrap();
     assert_eq!(
         asciidoctor_pdf::failed(&results.documents, std::path::Path::new("/repo")),

@@ -1,0 +1,7 @@
+# One document with an arrow, which the fonts every PDF reader carries cannot
+# draw, whose theme sets the text in a font file tracked beside it that holds
+# every character of the document: a subset of Noto Serif, with its licence
+# beside it. The PDF draws every character, and the build passes.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc", "yaml"], build = "asciidoctor" }

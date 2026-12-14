@@ -1,0 +1,1 @@
+::error file=index.adoc::Asciidoctor PDF cannot draw → (U+2192) in Helvetica, the font it is set in, so its PDF would show ¬ in its place: the fonts every PDF reader carries, Helvetica, Times-Roman and Courier, hold the characters of Windows-1252 alone. Set it in a font that holds it, from a font file tracked beside the theme.

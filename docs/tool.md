@@ -1096,7 +1096,18 @@ group of the log, up to the first that fails:
    a font or an image above the folder of the document, or behind a link that
    leads out of it, fails the build. A file the converter wrote for the same
    document before it reads it, such as an image embedded in the document as
-   data, is its own. Each PDF then goes beside its page in the folder `site`,
+   data, is its own. The script also names every character the converter
+   could not draw in the font it set it in, with the font's family and, for
+   a font from a file, the file. It reads them where the converter replaces
+   them in the PDF it writes, and changes nothing of what is drawn: in a font
+   every PDF reader carries, each character the converter turns into `¬` as
+   it turns the text into Windows-1252, other than `¬` itself; the few
+   characters its own table replaces on purpose, its markers of nested lists
+   and some spaces, are drawn. In a font from a file, it is each character
+   the text holds when it is drawn that the font has no glyph for. Each is a
+   finding at
+   the document that names the character with its code point, the font and
+   its file. Each PDF then goes beside its page in the folder `site`,
    named as its document with `.pdf` in place of its extension: the one
    document of a unit gives `index.html` and `<name>.pdf`.
 4. The site packed: the tool packs the folder `site` itself, with the `tar`

@@ -1,0 +1,7 @@
+extends: base
+font:
+  catalog:
+    Gate Serif:
+      normal: fonts/gate-serif-regular.ttf
+base:
+  font-family: Gate Serif

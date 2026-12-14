@@ -1534,11 +1534,24 @@ build, so that its page shows it.
   those every PDF reader carries, or font files beside it. A theme that
   cannot be loaded is a message of the converter, and a font the theme names
   that is not found, in its catalog or among the fonts the converter carries,
-  fails the build at the document. The fonts every PDF reader carries,
-  Helvetica, Times-Roman and Courier, hold the characters of Windows-1252,
-  among them the German umlauts and typographic quotes; any other character,
-  such as an arrow, a check mark or a Greek letter, is replaced in the PDF
-  without a message until #373 makes it fail the build.
+  fails the build at the document.
+- A PDF shows every character of its document, or the build fails. The fonts
+  every PDF reader carries, Helvetica, Times-Roman and Courier, hold the
+  characters of Windows-1252 alone: the Latin letters with the accents and
+  umlauts of Western European languages, typographic quotes and dashes, `€`
+  and a few more signs. A document with any other character, such as an
+  arrow, a check mark or a Greek letter, sets it in a font from a file that
+  holds it, which its theme names and which is tracked beside the theme.
+  Where a font has no glyph for a character, the converter draws `¬` in its
+  place in a font every reader carries, and the empty glyph of the font, a
+  box or nothing, in a font from a file, both without a message. The build
+  reads each such character and fails at the document with a finding that
+  names the character, its code point, the font it is set in and, for a font
+  from a file, the file. A fallback font the theme names draws a character
+  that a font from a file lacks; the converter never turns to one for a font
+  every reader carries. The few characters the converter replaces on purpose
+  in the fonts every reader carries, its markers of nested lists and some
+  spaces, count as drawn.
 - Every file the converter reads for a PDF has to lie below the folder of its
   document, where safe mode lets the document read, or in the pinned gems,
   with every link in its path followed. A theme, a font or an image elsewhere,
