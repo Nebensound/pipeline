@@ -22,6 +22,16 @@
 //! unless the reader stops at its own limit first; a YAML file is counted
 //! while it is read, so one broken before the collection that reaches the
 //! limit gets the reader's error, and one broken only after it the refusal.
+//!
+//! A YAML file is held to two bounds more in the same count: how many values
+//! its aliases expand to in total ([`ALIASED`]), and how many bytes of text
+//! those values hold ([`ALIASED_BYTES`]). The loader copies the value of an
+//! anchor wherever an alias names it, the text of every scalar in it as well,
+//! and an anchor may hold aliases itself. So a file of a few lines with
+//! aliases of aliases ("billion laughs") would grow, in memory and in every
+//! walk of its value, by a factor for each line, and so would one long scalar
+//! named by many aliases. Behind the bounds, what the aliases of a file add
+//! to what its text holds is at most a fixed amount.
 
 use std::collections::BTreeMap;
 
@@ -49,11 +59,67 @@ pub fn refused() -> String {
     )
 }
 
-/// Whether a YAML text stays below [`LIMIT`]: block and flow collections
-/// count alike, and so does the value an alias stands for, as deep as the
-/// node its anchor names. The refusal is an error at the place of the
-/// collection or the alias that passes the limit, whose text is
-/// [`refused`].
+/// How many values the aliases of a YAML file may expand to in total: each
+/// alias expands to the value its anchor names, counted with every value that
+/// one holds, each scalar, list and mapping once, and each alias within it
+/// with the values it expands to. A file whose aliases expand to more is
+/// refused at the alias that passes the bound, with [`aliased`].
+///
+/// The bound is far above what anchors are used for, a block of settings
+/// written once and named in a few places: a hundred places that each name a
+/// thousand values stay within it.
+pub const ALIASED: usize = 100_000;
+
+/// How many bytes of text the values the aliases of a YAML file expand to may
+/// hold in total: the text of every scalar among them, a key as well. A file
+/// whose aliases expand to more is refused at the alias that passes the
+/// bound, with [`aliased_bytes`].
+///
+/// [`ALIASED`] alone would let one long scalar, named by many aliases, be
+/// copied as often: a scalar of a megabyte, named a hundred thousand times,
+/// is a hundred gigabytes once loaded. With both bounds, what the aliases of
+/// a file add stays at some tens of megabytes, however the file is written,
+/// while a block of settings of some kilobytes may still be named in a
+/// hundred places.
+pub const ALIASED_BYTES: usize = 1_000_000;
+
+/// What the tool says of a YAML file whose aliases expand to more than
+/// [`ALIASED`] values, at the place of the alias that passes it. The reader
+/// that names the place adds it after this text, which ends the sentence.
+#[must_use]
+pub fn aliased() -> String {
+    format!(
+        "aliases expand to more than {ALIASED} values, which the tool does not read; write the \
+         values out instead of using aliases."
+    )
+}
+
+/// What the tool says of a YAML file whose aliases expand to more than
+/// [`ALIASED_BYTES`] bytes of text, at the place of the alias that passes it,
+/// as [`aliased`] does.
+#[must_use]
+pub fn aliased_bytes() -> String {
+    format!(
+        "aliases expand to more than {ALIASED_BYTES} bytes of text, which the tool does not \
+         read; write the values out instead of using aliases."
+    )
+}
+
+/// Whether the tool's count refuses a YAML text with `error`, for
+/// [`LIMIT`], [`ALIASED`] or [`ALIASED_BYTES`], rather than the parser
+/// naming an error of the text.
+#[must_use]
+pub fn refuses(error: &ScanError) -> bool {
+    [refused(), aliased(), aliased_bytes()].contains(&error.info().to_owned())
+}
+
+/// Whether a YAML text stays below [`LIMIT`] and within [`ALIASED`] and
+/// [`ALIASED_BYTES`]: block and flow collections count alike, and so does
+/// the value an alias expands to, as deep as the node its anchor names and
+/// with as many values and bytes of text as that node holds. The refusal is
+/// an error at the place of the collection or the alias that passes the
+/// limit, whose text is [`refused`], or of the alias that passes a bound,
+/// whose text is [`aliased`] or [`aliased_bytes`].
 ///
 /// A text that does not parse is counted up to where the parser stops: one
 /// broken before it reaches the limit stays below it, and the reader that
@@ -61,12 +127,12 @@ pub fn refused() -> String {
 ///
 /// # Errors
 ///
-/// Where the text reaches the limit; or, on a line the scanner stops at for
-/// its own limit on flow collections, the error the text before that place
-/// holds, which the parser would have named.
+/// Where the text reaches the limit or passes a bound; or, on a line the
+/// scanner stops at for its own limit on flow collections, the error the
+/// text before that place holds, which the parser would have named.
 pub fn yaml(text: &str) -> Result<(), ScanError> {
     match counted(text) {
-        Err(error) if error.info() == refused() => Err(error),
+        Err(error) if refuses(&error) => Err(error),
         // The scanner holds a limit of its own, 255 flow collections inside
         // one another, and looks ahead along a line for a key before it hands
         // the parser a token: on a line that opens more, it stops before the
@@ -86,22 +152,24 @@ pub fn yaml(text: &str) -> Result<(), ScanError> {
 const FLOW_LIMIT: &str = "recursion limit exceeded";
 
 /// The collections of a YAML text counted on the parser's events, one by
-/// one: the refusal where they reach [`LIMIT`], or the error the parser stops
-/// at.
+/// one, and the values and the bytes of text its aliases expand to: the
+/// refusal where they reach [`LIMIT`] or pass [`ALIASED`] or
+/// [`ALIASED_BYTES`], or the error the parser stops at.
 fn counted(text: &str) -> Result<(), ScanError> {
     let mut parser = Parser::new_from_str(text);
-    // The collections open now; for each, its anchor and the most
-    // collections it holds inside one another, itself included.
-    let mut open: Vec<(usize, usize)> = Vec::new();
-    // The anchors of the document so far, by the parser's number, with as
-    // many collections as the node each names holds inside one another. A
-    // node without an anchor is written under 0, which no alias names.
-    let mut anchors: BTreeMap<usize, usize> = BTreeMap::new();
+    // The collections open now; for each, its anchor and its node's measure
+    // so far.
+    let mut open: Vec<(usize, Measure)> = Vec::new();
+    // The anchors of the document so far, by the parser's number, with the
+    // measure of the node each names. A node without an anchor is written
+    // under 0, which no alias names.
+    let mut anchors: BTreeMap<usize, Measure> = BTreeMap::new();
+    // What the aliases of the file expand to so far.
+    let mut expanded = Measure::default();
     loop {
         let (event, mark) = parser.next_token()?;
-        // How many collections the node that ends here holds inside one
-        // another, itself included.
-        let height = match event {
+        // The measure of the node that ends here.
+        let measure = match event {
             Event::StreamEnd => return Ok(()),
             Event::DocumentStart => {
                 // An alias names an anchor of its own document only.
@@ -110,28 +178,79 @@ fn counted(text: &str) -> Result<(), ScanError> {
             }
             Event::SequenceStart(anchor, _) | Event::MappingStart(anchor, _) => {
                 too_deep(open.len() + 1, mark)?;
-                open.push((anchor, 1));
+                open.push((anchor, Measure::COLLECTION));
                 continue;
             }
             Event::SequenceEnd | Event::MappingEnd => {
-                let (anchor, height) = open.pop().unwrap_or_default();
-                anchors.insert(anchor, height);
-                height
+                let (anchor, measure) = open.pop().unwrap_or_default();
+                anchors.insert(anchor, measure);
+                measure
             }
             Event::Alias(anchor) => {
-                let height = anchors.get(&anchor).copied().unwrap_or(0);
-                too_deep(open.len() + height, mark)?;
-                height
+                // An alias of its own anchor while that is still open expands
+                // to what the loader holds of it then: one value, empty.
+                let measure = anchors.get(&anchor).copied().unwrap_or(Measure::EMPTY);
+                too_deep(open.len() + measure.height, mark)?;
+                expanded.add(measure);
+                if expanded.values > ALIASED {
+                    return Err(ScanError::new_string(mark, aliased()));
+                }
+                if expanded.bytes > ALIASED_BYTES {
+                    return Err(ScanError::new_string(mark, aliased_bytes()));
+                }
+                measure
             }
-            Event::Scalar(_, _, anchor, _) => {
-                anchors.insert(anchor, 0);
-                0
+            Event::Scalar(text, _, anchor, _) => {
+                let measure = Measure {
+                    bytes: text.len(),
+                    ..Measure::EMPTY
+                };
+                anchors.insert(anchor, measure);
+                measure
             }
             _ => continue,
         };
         if let Some((_, holding)) = open.last_mut() {
-            *holding = (*holding).max(height + 1);
+            holding.height = holding.height.max(measure.height + 1);
+            holding.add(measure);
         }
+    }
+}
+
+/// What a node of YAML holds, as the loader builds it: how many collections
+/// inside one another, how many values and how many bytes of the scalars'
+/// text, itself included and an alias within it counted as what it expands
+/// to.
+#[derive(Debug, Clone, Copy, Default)]
+struct Measure {
+    /// How many collections it holds inside one another, itself included.
+    height: usize,
+    /// How many values it holds, itself included.
+    values: usize,
+    /// How many bytes of text its scalars hold, its own if it is one.
+    bytes: usize,
+}
+
+impl Measure {
+    /// A scalar without text: no collection, one value.
+    const EMPTY: Self = Self {
+        height: 0,
+        values: 1,
+        bytes: 0,
+    };
+
+    /// A collection that holds nothing yet.
+    const COLLECTION: Self = Self {
+        height: 1,
+        values: 1,
+        bytes: 0,
+    };
+
+    /// Adds the values and the bytes of `other`, which this node holds or
+    /// an alias expands to; the height is the caller's.
+    fn add(&mut self, other: Self) {
+        self.values = self.values.saturating_add(other.values);
+        self.bytes = self.bytes.saturating_add(other.bytes);
     }
 }
 
@@ -146,11 +265,12 @@ fn too_deep(depth: usize, mark: Marker) -> Result<(), ScanError> {
 }
 
 /// Every document of a YAML text, as `yaml-rust2` loads it, once the text
-/// stays below [`LIMIT`] ([`yaml`]).
+/// stays below [`LIMIT`] and within [`ALIASED`] and [`ALIASED_BYTES`]
+/// ([`yaml`]).
 ///
 /// # Errors
 ///
-/// Where the text passes the limit or does not load.
+/// Where the text reaches the limit, passes a bound or does not load.
 pub fn load_yaml(text: &str) -> Result<Vec<Yaml>, ScanError> {
     yaml(text)?;
     YamlLoader::load_from_str(text)

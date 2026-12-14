@@ -23,7 +23,7 @@ use nebensound_repo::path::RelativePath;
 use nebensound_repo::programs::Program;
 use nebensound_repo::rules::STYLELINT;
 use serde_json::{Value, json};
-use support::analysis;
+use support::{analysis, laughs};
 
 fn register() -> Register {
     Register::builtin().expect("the register")
@@ -1255,6 +1255,24 @@ fn a_file_nested_deeper_than_the_tool_reads_is_not_read() {
             problems[0].message.starts_with(&format!(
                 "cannot be read, so nothing of it is handed to Stylelint: {refusal}"
             )),
+            "{file}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn a_file_whose_aliases_expand_to_too_many_values_is_not_read() {
+    for file in [".stylelintrc", ".stylelintrc.yaml", ".stylelintrc.yml"] {
+        let (handed, problems) = configured(&[(file, &laughs(5))]);
+
+        assert!(handed.file.is_none(), "{file}");
+        assert_eq!(problems.len(), 1, "{file}: {problems:?}");
+        assert!(
+            problems[0].message.starts_with(
+                "cannot be read, so nothing of it is handed to Stylelint: aliases expand to more \
+                 than 100000 values, which the tool does not read; write the values out instead \
+                 of using aliases."
+            ),
             "{file}: {problems:?}"
         );
     }
