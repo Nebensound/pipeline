@@ -70,7 +70,7 @@ echo "$line -e RUBYOPT=${RUBYOPT-unset}"
 echo "pdf job: $(cat "$JOB")"
 [ -f "$here/ruby-fails" ] && { echo "ruby: it failed" >&2; exit 4; }
 pdfs=$(sed -n 's/.*"pdfs":"\([^"]*\)".*/\1/p' "$JOB")
-OWN='"activated":[],"ruby":{"version":"3.3.8","default_specifications":"/ruby/specifications/default","gem_folder":"/ruby","in_gem_folder":[],"bundled":null}'
+OWN='"activated":[],"ruby":{"version":"3.3.8","default_specifications":"/ruby/specifications/default","gem_folder":"/ruby","in_gem_folder":[],"became_bundled":null}'
 files=$(sed -n 's/.*"files":\[\([^]]*\)\].*/\1/p' "$JOB" | tr ',' ' ')
 if [ -f "$here/pdf-results" ]; then
   sed "s#ROOT#$PWD#g" "$here/pdf-results" > "$RESULTS"
@@ -92,7 +92,7 @@ exit 0
 /// What Ruby gives beside the documents where it activated no gem.
 const OWN: &str = "\"activated\":[],\"ruby\":{\"version\":\"3.3.8\",\"default_specifications\":\
                    \"/ruby/specifications/default\",\"gem_folder\":\"/ruby\",\"in_gem_folder\":[],\
-                   \"bundled\":null}";
+                   \"became_bundled\":null}";
 
 /// What Asciidoctor PDF gives for these documents, on a Ruby that activated
 /// no gem.
@@ -563,12 +563,13 @@ fn the_one_document_of_a_unit_becomes_its_front_page() {
     has(&text, "report.adoc -> index.html");
     has(&text, "The site of 'site' holds 1 page(s).");
     // Ruby runs the script of Asciidoctor PDF on the pinned gems, with the
-    // documents built and the folder the PDFs go to, and without RUBYOPT.
+    // documents built and the folder the PDFs go to, without the features it
+    // would activate as gems before the script, and without RUBYOPT.
     let gems = fixture.gems();
     has(
         &text,
         &format!(
-            "ruby -I {} -I {} -e RUBYOPT=unset",
+            "ruby --disable=did_you_mean,error_highlight,syntax_suggest -I {} -I {} -e RUBYOPT=unset",
             gems.join("gems/asciidoctor-pdf-2.3.28/lib").display(),
             gems.join("gems/concurrent-ruby-1.3.8/lib/concurrent-ruby")
                 .display()
@@ -1957,9 +1958,25 @@ fn ruby_starts_without_the_variables_that_would_make_it_load_more() {
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    assert_eq!(args[..4], ["-I", "/gems/a/lib", "-I", "/gems/b/lib"]);
-    assert_eq!(args[4], "-e");
-    assert_eq!(args[5], asciidoctor_pdf::ASCIIDOCTOR_PDF);
+    assert_eq!(
+        args[..5],
+        [
+            "--disable=did_you_mean,error_highlight,syntax_suggest",
+            "-I",
+            "/gems/a/lib",
+            "-I",
+            "/gems/b/lib"
+        ]
+    );
+    assert_eq!(args[0], asciidoctor_pdf::DISABLED);
+    assert_eq!(args[5], "-e");
+    assert_eq!(args[6], asciidoctor_pdf::ASCIIDOCTOR_PDF);
+    // The script limits RubyGems to the Ruby's own gem folder before it loads
+    // anything.
+    assert!(asciidoctor_pdf::ASCIIDOCTOR_PDF.trim_start().starts_with(
+        "gem_folder = File.join(RbConfig::CONFIG[\"rubylibprefix\"], \"gems\", \
+                 RbConfig::CONFIG[\"ruby_version\"])\nGem.use_paths(gem_folder, [gem_folder])\n"
+    ));
     let envs: BTreeMap<String, Option<String>> = command
         .get_envs()
         .map(|(name, value)| {
@@ -1990,105 +2007,314 @@ fn ruby_starts_without_the_variables_that_would_make_it_load_more() {
     );
 }
 
-/// A Ruby as the script reports it: its version, its folder of default
-/// specifications, its own gem folder, the gems in that folder and its list
-/// of bundled gems, if it keeps one.
+/// The list of gems that became bundled (`Gem::BUNDLED_GEMS::SINCE`) and the
+/// specifications in the own gem folder of Ruby 3.3.13, as Homebrew's Ruby
+/// 3.3.13 reports them.
+const LIST_33: &[(&str, &str)] = &[
+    ("rexml", "3.0.0"),
+    ("rss", "3.0.0"),
+    ("webrick", "3.0.0"),
+    ("matrix", "3.1.0"),
+    ("net-ftp", "3.1.0"),
+    ("net-imap", "3.1.0"),
+    ("net-pop", "3.1.0"),
+    ("net-smtp", "3.1.0"),
+    ("prime", "3.1.0"),
+    ("racc", "3.3.0"),
+    ("abbrev", "3.4.0"),
+    ("base64", "3.4.0"),
+    ("bigdecimal", "3.4.0"),
+    ("csv", "3.4.0"),
+    ("drb", "3.4.0"),
+    ("getoptlong", "3.4.0"),
+    ("mutex_m", "3.4.0"),
+    ("nkf", "3.4.0"),
+    ("observer", "3.4.0"),
+    ("resolv-replace", "3.4.0"),
+    ("rinda", "3.4.0"),
+    ("syslog", "3.4.0"),
+];
+const GEMS_33: &[(&str, &str)] = &[
+    ("debug", "1.9.2"),
+    ("matrix", "0.4.2"),
+    ("minitest", "5.20.0"),
+    ("net-ftp", "0.3.4"),
+    ("net-imap", "0.4.25"),
+    ("net-pop", "0.1.2"),
+    ("net-smtp", "0.5.1"),
+    ("power_assert", "2.0.3"),
+    ("prime", "0.1.2"),
+    ("racc", "1.7.3"),
+    ("rake", "13.1.0"),
+    ("rbs", "3.4.0"),
+    ("rexml", "3.4.4"),
+    ("rss", "0.3.1"),
+    ("test-unit", "3.6.1"),
+    ("typeprof", "0.21.9"),
+];
+
+/// The same of Ruby 3.4.1, from its source: `lib/bundled_gems.rb` and
+/// `gems/bundled_gems` at the tag `v3_4_1`.
+const LIST_34: &[(&str, &str)] = &[
+    ("matrix", "3.1.0"),
+    ("net-ftp", "3.1.0"),
+    ("net-imap", "3.1.0"),
+    ("net-pop", "3.1.0"),
+    ("net-smtp", "3.1.0"),
+    ("prime", "3.1.0"),
+    ("racc", "3.3.0"),
+    ("abbrev", "3.4.0"),
+    ("base64", "3.4.0"),
+    ("bigdecimal", "3.4.0"),
+    ("csv", "3.4.0"),
+    ("drb", "3.4.0"),
+    ("getoptlong", "3.4.0"),
+    ("mutex_m", "3.4.0"),
+    ("nkf", "3.4.0"),
+    ("observer", "3.4.0"),
+    ("resolv-replace", "3.4.0"),
+    ("rinda", "3.4.0"),
+    ("syslog", "3.4.0"),
+    ("ostruct", "3.5.0"),
+    ("pstore", "3.5.0"),
+    ("rdoc", "3.5.0"),
+    ("win32ole", "3.5.0"),
+    ("fiddle", "3.5.0"),
+    ("logger", "3.5.0"),
+    ("benchmark", "3.5.0"),
+    ("irb", "3.5.0"),
+    ("reline", "3.5.0"),
+];
+const GEMS_34: &[(&str, &str)] = &[
+    ("minitest", "5.25.4"),
+    ("power_assert", "2.0.5"),
+    ("rake", "13.2.1"),
+    ("test-unit", "3.6.7"),
+    ("rexml", "3.4.0"),
+    ("rss", "0.3.1"),
+    ("net-ftp", "0.3.8"),
+    ("net-imap", "0.5.4"),
+    ("net-pop", "0.1.2"),
+    ("net-smtp", "0.5.0"),
+    ("matrix", "0.4.2"),
+    ("prime", "0.1.3"),
+    ("rbs", "3.8.0"),
+    ("typeprof", "0.30.1"),
+    ("debug", "1.10.0"),
+    ("racc", "1.8.1"),
+    ("mutex_m", "0.3.0"),
+    ("getoptlong", "0.2.1"),
+    ("base64", "0.2.0"),
+    ("bigdecimal", "3.1.8"),
+    ("observer", "0.1.2"),
+    ("abbrev", "0.1.2"),
+    ("resolv-replace", "0.1.1"),
+    ("rinda", "0.2.0"),
+    ("drb", "2.2.1"),
+    ("nkf", "0.2.0"),
+    ("syslog", "0.2.0"),
+    ("csv", "3.3.2"),
+    ("repl_type_completor", "0.1.9"),
+];
+
+/// The same of Ruby 4.0.9, as Homebrew's Ruby 4.0.9 reports them.
+const LIST_40: &[(&str, &str)] = &[
+    ("racc", "3.3.0"),
+    ("abbrev", "3.4.0"),
+    ("base64", "3.4.0"),
+    ("bigdecimal", "3.4.0"),
+    ("csv", "3.4.0"),
+    ("drb", "3.4.0"),
+    ("getoptlong", "3.4.0"),
+    ("mutex_m", "3.4.0"),
+    ("nkf", "3.4.0"),
+    ("observer", "3.4.0"),
+    ("resolv-replace", "3.4.0"),
+    ("rinda", "3.4.0"),
+    ("syslog", "3.4.0"),
+    ("ostruct", "4.0.0"),
+    ("pstore", "4.0.0"),
+    ("rdoc", "4.0.0"),
+    ("win32ole", "4.0.0"),
+    ("fiddle", "4.0.0"),
+    ("logger", "4.0.0"),
+    ("benchmark", "4.0.0"),
+    ("irb", "4.0.0"),
+    ("reline", "4.0.0"),
+    ("tsort", "4.1.0"),
+];
+const GEMS_40: &[(&str, &str)] = &[
+    ("abbrev", "0.1.2"),
+    ("base64", "0.3.0"),
+    ("benchmark", "0.5.0"),
+    ("bigdecimal", "4.0.1"),
+    ("csv", "3.3.5"),
+    ("debug", "1.11.1"),
+    ("drb", "2.2.3"),
+    ("fiddle", "1.1.8"),
+    ("getoptlong", "0.2.1"),
+    ("irb", "1.16.0"),
+    ("logger", "1.7.0"),
+    ("matrix", "0.4.3"),
+    ("minitest", "6.0.0"),
+    ("mutex_m", "0.3.0"),
+    ("net-ftp", "0.3.9"),
+    ("net-imap", "0.6.4.1"),
+    ("net-pop", "0.1.2"),
+    ("net-smtp", "0.5.1"),
+    ("nkf", "0.2.0"),
+    ("observer", "0.1.2"),
+    ("ostruct", "0.6.3"),
+    ("power_assert", "3.0.1"),
+    ("prime", "0.1.4"),
+    ("pstore", "0.2.1"),
+    ("racc", "1.8.1"),
+    ("rake", "13.3.1"),
+    ("rbs", "3.10.0"),
+    ("rdoc", "7.0.4"),
+    ("readline", "0.0.4"),
+    ("reline", "0.6.3"),
+    ("repl_type_completor", "0.1.12"),
+    ("resolv-replace", "0.1.1"),
+    ("rexml", "3.4.4"),
+    ("rinda", "0.2.0"),
+    ("rss", "0.3.2"),
+    ("syslog", "0.3.0"),
+    ("test-unit", "3.7.5"),
+    ("typeprof", "0.31.1"),
+];
+
+/// The specifications in the own gem folder of Ruby 3.2.3, from its source:
+/// `gems/bundled_gems` at the tag `v3_2_3`. Ruby 3.2 keeps no list of gems
+/// that became bundled: `lib/bundled_gems.rb` came with 3.3.
+const GEMS_32: &[(&str, &str)] = &[
+    ("minitest", "5.16.3"),
+    ("power_assert", "2.0.3"),
+    ("rake", "13.0.6"),
+    ("test-unit", "3.5.7"),
+    ("rexml", "3.2.5"),
+    ("rss", "0.2.9"),
+    ("net-ftp", "0.2.1"),
+    ("net-imap", "0.3.4.1"),
+    ("net-pop", "0.1.2"),
+    ("net-smtp", "0.3.4"),
+    ("matrix", "0.4.2"),
+    ("prime", "0.1.2"),
+    ("rbs", "2.8.2"),
+    ("typeprof", "0.21.3"),
+    ("debug", "1.7.1"),
+];
+
+/// A Ruby as the script reports it: its version, its folder `lib/ruby/gems/
+/// <ruby_version>` below `root` with the folder of default specifications in
+/// it, the gems in that folder, each with its specification there, and the
+/// list of gems that became bundled, if it keeps one.
 fn ruby(
-    version: &str,
-    (defaults, gem_folder): (&str, &str),
+    (version, root): (&str, &str),
     in_gem_folder: &[(&str, &str)],
-    bundled: Option<&[(&str, &str)]>,
+    list: Option<&[(&str, &str)]>,
 ) -> Ruby {
+    let folder = gem_folder(version, root);
     Ruby {
         version: version.to_owned(),
-        default_specifications: defaults.to_owned(),
-        gem_folder: gem_folder.to_owned(),
+        default_specifications: format!("{folder}/specifications/default"),
+        gem_folder: folder.clone(),
         in_gem_folder: in_gem_folder
             .iter()
             .map(|(name, version)| Gem {
-                name: (*name).to_owned(),
-                version: (*version).to_owned(),
+                specification: format!("{folder}/specifications/{name}-{version}.gemspec"),
+                name: Some((*name).to_owned()),
+                version: Some((*version).to_owned()),
             })
             .collect(),
-        bundled: bundled.map(|bundled| {
-            bundled
-                .iter()
+        became_bundled: list.map(|list| {
+            list.iter()
                 .map(|(name, since)| ((*name).to_owned(), (*since).to_owned()))
                 .collect()
         }),
     }
 }
 
+/// The own gem folder of a Ruby of this version below `root`.
+fn gem_folder(version: &str, root: &str) -> String {
+    let (major, rest) = version.split_once('.').unwrap();
+    let minor = rest.split('.').next().unwrap();
+    format!("{root}/lib/ruby/gems/{major}.{minor}.0")
+}
+
+/// A gem activated from the folder of default specifications of a Ruby.
+fn default_gem(ruby: &Ruby, name: &str, version: &str) -> (String, String, String) {
+    (
+        name.to_owned(),
+        version.to_owned(),
+        format!("{}/{name}-{version}.gemspec", ruby.default_specifications),
+    )
+}
+
+/// A gem activated from the own gem folder of a Ruby.
+fn own_gem(ruby: &Ruby, name: &str, version: &str) -> (String, String, String) {
+    (
+        name.to_owned(),
+        version.to_owned(),
+        format!(
+            "{}/specifications/{name}-{version}.gemspec",
+            ruby.gem_folder
+        ),
+    )
+}
+
 /// The findings at the gems a Ruby activated, each a name, a version and the
 /// file of its specification.
-fn unpinned_of(ruby: Ruby, activated: &[(&str, &str, &str)]) -> Vec<String> {
+fn unpinned_of(ruby: &Ruby, activated: &[(String, String, String)]) -> Vec<String> {
     let results = Results {
         documents: Vec::new(),
         activated: activated
             .iter()
             .map(|(name, version, specification)| Activated {
-                name: (*name).to_owned(),
-                version: (*version).to_owned(),
-                specification: (*specification).to_owned(),
+                name: name.clone(),
+                version: version.clone(),
+                specification: specification.clone(),
             })
             .collect(),
-        ruby,
+        ruby: ruby.clone(),
     };
     unpinned(&results)
 }
 
-/// The finding at a gem that is not part of the Ruby, for the reason given.
-fn not_its_own(gem: &str, specification: &str, why: &str) -> String {
+/// The middle of every finding at a gem.
+const CARRIES: &str =
+    "a PDF is built only from the gems the register pins and from what Ruby itself carries.";
+
+/// The finding at a gem that lies outside the folders of Ruby's own gems.
+fn outside_ruby(gem: &str, specification: &str) -> String {
     format!(
-        "Asciidoctor PDF loaded the gem {gem} from {specification}, {why}: a PDF is built only \
-         from the gems the register pins and from what Ruby itself carries. Remove the gem from \
-         this Ruby, or build with a Ruby that has only its own gems."
+        "Asciidoctor PDF loaded the gem {gem} from {specification}, which lies outside the \
+         folders of Ruby's own gems: {CARRIES} Build with a Ruby that has only its own gems."
     )
 }
 
-/// The folders of Ruby 3.3 as a stand-in reports them.
-const RUBY_33: (&str, &str) = (
-    "/ruby-3.3/lib/ruby/gems/3.3.0/specifications/default",
-    "/ruby-3.3/lib/ruby/gems/3.3.0",
-);
-
-/// The list of bundled gems of Ruby 3.3, in part.
-const BUNDLED_33: &[(&str, &str)] = &[
-    ("rexml", "3.0.0"),
-    ("racc", "3.3.0"),
-    ("bigdecimal", "3.4.0"),
-];
-
-/// The list of bundled gems of Ruby 4.0, in part.
-const BUNDLED_40: &[(&str, &str)] = &[
-    ("rexml", "3.0.0"),
-    ("bigdecimal", "3.4.0"),
-    ("logger", "4.0.0"),
-];
+/// The finding at a gem in the gem folder of a Ruby that is not on its list
+/// of gems that became bundled.
+fn not_listed(gem: &str, specification: &str, version: &str) -> String {
+    format!(
+        "Asciidoctor PDF loaded the gem {gem} from {specification}, which lies in the gem folder \
+         of Ruby {version} but is not on the list of gems that became bundled \
+         (Gem::BUNDLED_GEMS::SINCE), so the tool cannot take it for Ruby's own: {CARRIES} Build \
+         with a Ruby that has only its own gems, or remove the gem from the gem folder of this \
+         Ruby."
+    )
+}
 
 #[test]
 fn a_ruby_33_with_only_its_own_gems_passes() {
     // Ruby 3.3 loads `json`, `logger` and `bigdecimal` as default gems.
-    let defaults = RUBY_33.0;
+    let ruby = ruby(("3.3.13", "/ruby-3.3"), GEMS_33, Some(LIST_33));
     let found = unpinned_of(
-        ruby(
-            "3.3.8",
-            RUBY_33,
-            &[("rexml", "3.2.6"), ("racc", "1.7.3")],
-            Some(BUNDLED_33),
-        ),
+        &ruby,
         &[
-            ("json", "2.7.2", &format!("{defaults}/json-2.7.2.gemspec")),
-            (
-                "logger",
-                "1.6.0",
-                &format!("{defaults}/logger-1.6.0.gemspec"),
-            ),
-            (
-                "bigdecimal",
-                "3.1.5",
-                &format!("{defaults}/bigdecimal-3.1.5.gemspec"),
-            ),
+            default_gem(&ruby, "json", "2.7.2"),
+            default_gem(&ruby, "logger", "1.6.0"),
+            default_gem(&ruby, "bigdecimal", "3.1.5"),
         ],
     );
     assert_eq!(found, Vec::<String>::new());
@@ -2097,122 +2323,94 @@ fn a_ruby_33_with_only_its_own_gems_passes() {
 #[test]
 fn a_ruby_from_34_on_with_only_its_own_gems_passes() {
     // Ruby 3.4 bundles `bigdecimal` and keeps `logger` a default gem.
+    let ruby_34 = ruby(("3.4.1", "/ruby-3.4"), GEMS_34, Some(LIST_34));
     let found = unpinned_of(
-        ruby(
-            "3.4.1",
-            (
-                "/ruby-3.4/lib/ruby/gems/3.4.0/specifications/default",
-                "/ruby-3.4/lib/ruby/gems/3.4.0",
-            ),
-            &[("bigdecimal", "3.1.8"), ("rexml", "3.4.0")],
-            Some(&[("bigdecimal", "3.4.0"), ("logger", "4.0.0")]),
-        ),
+        &ruby_34,
         &[
-            (
-                "json",
-                "2.9.1",
-                "/ruby-3.4/lib/ruby/gems/3.4.0/specifications/default/json-2.9.1.gemspec",
-            ),
-            (
-                "logger",
-                "1.6.4",
-                "/ruby-3.4/lib/ruby/gems/3.4.0/specifications/default/logger-1.6.4.gemspec",
-            ),
-            (
-                "bigdecimal",
-                "3.1.8",
-                "/ruby-3.4/lib/ruby/gems/3.4.0/specifications/bigdecimal-3.1.8.gemspec",
-            ),
+            default_gem(&ruby_34, "json", "2.9.1"),
+            default_gem(&ruby_34, "logger", "1.6.4"),
+            own_gem(&ruby_34, "bigdecimal", "3.1.8"),
         ],
     );
     assert_eq!(found, Vec::<String>::new());
 
-    // Ruby 4.0 bundles both, and a Ruby whose gems are linked into a folder of
-    // the computer, as Homebrew links them, loads their specifications through
-    // the links: compared once they are followed, they lie in its own folder.
+    // Ruby 4.0 bundles both. Its folders may be named through a link, as
+    // Homebrew names the folder of a Ruby through `opt`, while RubyGems names
+    // the specifications from where they lie: the folders are compared once
+    // the links in them are followed.
     let folder = tempfile::tempdir().unwrap();
     let base = fs::canonicalize(folder.path()).unwrap();
-    let own = base.join("cellar/ruby/4.0.9/lib/ruby/gems/4.0.0");
-    let linked = base.join("lib/ruby/gems/4.0.0/specifications");
+    let cellar = base.join("cellar/ruby/4.0.9");
+    let own = cellar.join("lib/ruby/gems/4.0.0");
     fs::create_dir_all(own.join("specifications/default")).unwrap();
-    fs::create_dir_all(&linked).unwrap();
-    for gem in ["logger-1.7.0", "bigdecimal-4.0.1"] {
-        let specification = own.join(format!("specifications/{gem}.gemspec"));
-        fs::write(&specification, "").unwrap();
-        std::os::unix::fs::symlink(&specification, linked.join(format!("{gem}.gemspec"))).unwrap();
-    }
-    let path = |path: PathBuf| path.to_string_lossy().into_owned();
+    fs::create_dir_all(base.join("opt")).unwrap();
+    std::os::unix::fs::symlink(&cellar, base.join("opt/ruby")).unwrap();
+    let linked = ruby(
+        ("4.0.9", &base.join("opt/ruby").to_string_lossy()),
+        GEMS_40,
+        Some(LIST_40),
+    );
+    let real = ruby(("4.0.9", &cellar.to_string_lossy()), GEMS_40, Some(LIST_40));
     let found = unpinned_of(
-        ruby(
-            "4.0.9",
-            (
-                &path(own.join("specifications/default")),
-                &path(own.clone()),
-            ),
-            &[
-                ("bigdecimal", "4.0.1"),
-                ("logger", "1.7.0"),
-                ("rexml", "3.4.4"),
-            ],
-            Some(BUNDLED_40),
-        ),
+        &linked,
         &[
-            (
-                "json",
-                "2.18.0",
-                &path(own.join("specifications/default/json-2.18.0.gemspec")),
-            ),
-            (
-                "logger",
-                "1.7.0",
-                &path(linked.join("logger-1.7.0.gemspec")),
-            ),
-            (
-                "bigdecimal",
-                "4.0.1",
-                &path(linked.join("bigdecimal-4.0.1.gemspec")),
-            ),
+            default_gem(&real, "json", "2.18.0"),
+            own_gem(&real, "logger", "1.7.0"),
+            own_gem(&real, "bigdecimal", "4.0.1"),
         ],
     );
     assert_eq!(found, Vec::<String>::new());
 }
 
 #[test]
-fn a_gem_installed_on_the_computer_that_the_pinned_set_would_load_fails_the_build() {
+fn a_link_to_a_default_specification_from_another_folder_makes_no_default_gem() {
+    // RubyGems loads the code of a gem from beside its specification, so a
+    // link in the user's folder to a default specification fails.
+    let folder = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(folder.path()).unwrap();
+    let ruby = ruby(("4.0.9", &base.to_string_lossy()), GEMS_40, Some(LIST_40));
+    let defaults = PathBuf::from(&ruby.default_specifications);
+    let user = base.join("home/.gem/ruby/4.0.0/specifications");
+    fs::create_dir_all(&defaults).unwrap();
+    fs::create_dir_all(&user).unwrap();
+    let specification = defaults.join("forwardable-1.4.0.gemspec");
+    fs::write(&specification, "").unwrap();
+    let link = user.join("forwardable-1.4.0.gemspec");
+    std::os::unix::fs::symlink(&specification, &link).unwrap();
+    let link = link.to_string_lossy().into_owned();
     let found = unpinned_of(
-        ruby("3.3.8", RUBY_33, &[], Some(BUNDLED_33)),
+        &ruby,
+        &[("forwardable".to_owned(), "1.4.0".to_owned(), link.clone())],
+    );
+    assert_eq!(found, [outside_ruby("forwardable 1.4.0", &link)]);
+}
+
+#[test]
+fn a_gem_installed_on_the_computer_that_the_pinned_set_would_load_fails_the_build() {
+    let ruby = ruby(("3.3.13", "/ruby-3.3"), GEMS_33, Some(LIST_33));
+    let gmagick = "/computer/gems/3.3.0/specifications/prawn-gmagick-0.0.9.gemspec";
+    let hyphen = "/home/.gem/ruby/3.3.0/specifications/text-hyphen-1.5.0.gemspec";
+    let found = unpinned_of(
+        &ruby,
         &[
+            default_gem(&ruby, "json", "2.7.2"),
             (
-                "json",
-                "2.7.2",
-                "/ruby-3.3/lib/ruby/gems/3.3.0/specifications/default/json-2.7.2.gemspec",
+                "prawn-gmagick".to_owned(),
+                "0.0.9".to_owned(),
+                gmagick.to_owned(),
             ),
             (
-                "prawn-gmagick",
-                "0.0.9",
-                "/computer/gems/3.3.0/specifications/prawn-gmagick-0.0.9.gemspec",
-            ),
-            (
-                "text-hyphen",
-                "1.5.0",
-                "/home/.gem/ruby/3.3.0/specifications/text-hyphen-1.5.0.gemspec",
+                "text-hyphen".to_owned(),
+                "1.5.0".to_owned(),
+                hyphen.to_owned(),
             ),
         ],
     );
-    let beside = "which is installed beside Ruby, not part of it";
     assert_eq!(
         found,
         [
-            not_its_own(
-                "prawn-gmagick 0.0.9",
-                "/computer/gems/3.3.0/specifications/prawn-gmagick-0.0.9.gemspec",
-                beside
-            ),
-            not_its_own(
-                "text-hyphen 1.5.0",
-                "/home/.gem/ruby/3.3.0/specifications/text-hyphen-1.5.0.gemspec",
-                beside
-            ),
+            outside_ruby("prawn-gmagick 0.0.9", gmagick),
+            outside_ruby("text-hyphen 1.5.0", hyphen),
         ]
     );
 }
@@ -2221,43 +2419,21 @@ fn a_gem_installed_on_the_computer_that_the_pinned_set_would_load_fails_the_buil
 fn a_newer_version_of_a_gem_of_ruby_installed_beside_it_fails_the_build() {
     // A newer `json` takes the place of the default gem, and a newer `logger`
     // the place of the bundled one: their specifications lie beside Ruby.
+    let ruby = ruby(("4.0.9", "/ruby-4.0"), GEMS_40, Some(LIST_40));
+    let json = "/computer/gems/4.0.0/specifications/json-2.19.0.gemspec";
+    let logger = "/computer/gems/4.0.0/specifications/logger-1.7.1.gemspec";
     let found = unpinned_of(
-        ruby(
-            "4.0.9",
-            (
-                "/ruby-4.0/lib/ruby/gems/4.0.0/specifications/default",
-                "/ruby-4.0/lib/ruby/gems/4.0.0",
-            ),
-            &[("logger", "1.7.0")],
-            Some(BUNDLED_40),
-        ),
+        &ruby,
         &[
-            (
-                "json",
-                "2.19.0",
-                "/computer/gems/4.0.0/specifications/json-2.19.0.gemspec",
-            ),
-            (
-                "logger",
-                "1.7.1",
-                "/computer/gems/4.0.0/specifications/logger-1.7.1.gemspec",
-            ),
+            ("json".to_owned(), "2.19.0".to_owned(), json.to_owned()),
+            ("logger".to_owned(), "1.7.1".to_owned(), logger.to_owned()),
         ],
     );
-    let beside = "which is installed beside Ruby, not part of it";
     assert_eq!(
         found,
         [
-            not_its_own(
-                "json 2.19.0",
-                "/computer/gems/4.0.0/specifications/json-2.19.0.gemspec",
-                beside
-            ),
-            not_its_own(
-                "logger 1.7.1",
-                "/computer/gems/4.0.0/specifications/logger-1.7.1.gemspec",
-                beside
-            ),
+            outside_ruby("json 2.19.0", json),
+            outside_ruby("logger 1.7.1", logger),
         ]
     );
 }
@@ -2265,95 +2441,109 @@ fn a_newer_version_of_a_gem_of_ruby_installed_beside_it_fails_the_build() {
 #[test]
 fn a_ruby_that_installs_gems_into_the_folder_of_its_bundled_gems_passes_only_those_it_ships() {
     // Such a Ruby keeps `prawn-gmagick` beside its bundled gems, and a second
-    // `bigdecimal`, newer or older, beside the one it shipped.
-    let own = "/opt/ruby/lib/ruby/gems/3.4.0";
-    let folders = ("/opt/ruby/lib/ruby/gems/3.4.0/specifications/default", own);
-    let bundled: &[(&str, &str)] = &[("bigdecimal", "3.4.0"), ("rexml", "3.0.0")];
+    // `bigdecimal`, newer or older, beside the one it shipped. `rexml` was
+    // bundled before 3.3 and Ruby 4.0 no longer lists it, so it fails by name
+    // as a gem bundled from the start would.
+    let mut gems = GEMS_40.to_vec();
+    gems.extend([("prawn-gmagick", "0.0.9"), ("bigdecimal", "4.0.2")]);
+    let newer = ruby(("4.0.9", "/opt/ruby"), &gems, Some(LIST_40));
+    let folder = "/opt/ruby/lib/ruby/gems/4.0.0/specifications";
     let found = unpinned_of(
-        ruby(
-            "3.4.1",
-            folders,
-            &[
-                ("bigdecimal", "3.1.8"),
-                ("bigdecimal", "3.1.9"),
-                ("prawn-gmagick", "0.0.9"),
-            ],
-            Some(bundled),
-        ),
+        &newer,
         &[
-            (
-                "prawn-gmagick",
-                "0.0.9",
-                &format!("{own}/specifications/prawn-gmagick-0.0.9.gemspec"),
-            ),
-            (
-                "bigdecimal",
-                "3.1.9",
-                &format!("{own}/specifications/bigdecimal-3.1.9.gemspec"),
-            ),
+            own_gem(&newer, "prawn-gmagick", "0.0.9"),
+            own_gem(&newer, "bigdecimal", "4.0.2"),
+            own_gem(&newer, "rexml", "3.4.4"),
+            own_gem(&newer, "logger", "1.7.0"),
         ],
     );
     assert_eq!(
         found,
         [
-            not_its_own(
+            not_listed(
                 "prawn-gmagick 0.0.9",
-                &format!("{own}/specifications/prawn-gmagick-0.0.9.gemspec"),
-                "which lies in the gem folder of Ruby 3.4.1 but is not one it lists as bundled, \
-                 so it was installed there"
+                &format!("{folder}/prawn-gmagick-0.0.9.gemspec"),
+                "4.0.9"
             ),
-            not_its_own(
-                "bigdecimal 3.1.9",
-                &format!("{own}/specifications/bigdecimal-3.1.9.gemspec"),
-                "which is one of 2 versions of it in the gem folder of Ruby 3.4.1 (3.1.8, \
-                 3.1.9), where Ruby ships one, so a version was installed beside the one it \
-                 shipped"
+            format!(
+                "Asciidoctor PDF loaded the gem bigdecimal 4.0.2 from \
+                 {folder}/bigdecimal-4.0.2.gemspec, which is one of 2 versions of it in the gem \
+                 folder of Ruby 4.0.9 (4.0.1, 4.0.2), where Ruby ships one, so the tool cannot \
+                 tell which of them Ruby shipped: {CARRIES} Leave only the version of bigdecimal \
+                 that this Ruby shipped in its gem folder, or build with a Ruby that has only its \
+                 own gems."
+            ),
+            not_listed(
+                "rexml 3.4.4",
+                &format!("{folder}/rexml-3.4.4.gemspec"),
+                "4.0.9"
             ),
         ]
     );
-    // The one version of a gem it bundles is its own.
-    let found = unpinned_of(
-        ruby("3.4.1", folders, &[("bigdecimal", "3.1.8")], Some(bundled)),
-        &[(
-            "bigdecimal",
-            "3.1.8",
-            &format!("{own}/specifications/bigdecimal-3.1.8.gemspec"),
-        )],
+    // An older version beside the one it shipped fails as well, even where
+    // RubyGems activated the shipped one.
+    let mut gems = GEMS_40.to_vec();
+    gems.push(("bigdecimal", "3.1.8"));
+    let older = ruby(("4.0.9", "/opt/ruby"), &gems, Some(LIST_40));
+    let found = unpinned_of(&older, &[own_gem(&older, "bigdecimal", "4.0.1")]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains(
+            "which is one of 2 versions of it in the gem folder of Ruby 4.0.9 \
+                           (4.0.1, 3.1.8)"
+        ),
+        "{found:?}"
     );
-    assert_eq!(found, Vec::<String>::new());
 }
 
 #[test]
 fn a_gem_is_bundled_only_from_the_version_of_ruby_its_list_names() {
-    // A Ruby 3.4 lists `logger` as bundled only from 4.0, and a Ruby without
-    // a list of bundled gems, as one before 3.3, bundles none by it.
-    let own = "/ruby/lib/ruby/gems/3.4.0";
-    let folders = ("/ruby/lib/ruby/gems/3.4.0/specifications/default", own);
-    let specification = format!("{own}/specifications/logger-1.7.0.gemspec");
-    for (version, bundled) in [("3.4.1", Some(&[("logger", "4.0.0")][..])), ("3.2.3", None)] {
+    // Ruby 3.4.1 lists `logger` as bundled only from 3.5.0, and Ruby 3.2,
+    // which keeps no list, has no bundled gem that passes; its default gems
+    // do.
+    let ruby_34 = ruby(("3.4.1", "/ruby"), GEMS_34, Some(LIST_34));
+    let ruby_32 = ruby(("3.2.3", "/ruby"), GEMS_32, None);
+    for (ruby, json, gem) in [
+        (&ruby_34, "2.9.1", ("logger", "1.6.4")),
+        (&ruby_32, "2.6.3", ("bigdecimal", "3.1.3")),
+    ] {
+        let specification = format!(
+            "{}/specifications/{}-{}.gemspec",
+            ruby.gem_folder, gem.0, gem.1
+        );
         let found = unpinned_of(
-            ruby(version, folders, &[("logger", "1.7.0")], bundled),
-            &[
-                (
-                    "json",
-                    "2.9.1",
-                    "/ruby/lib/ruby/gems/3.4.0/specifications/default/json-2.9.1.gemspec",
-                ),
-                ("logger", "1.7.0", &specification),
-            ],
+            ruby,
+            &[default_gem(ruby, "json", json), own_gem(ruby, gem.0, gem.1)],
         );
         assert_eq!(
             found,
-            [not_its_own(
-                "logger 1.7.0",
+            [not_listed(
+                &format!("{} {}", gem.0, gem.1),
                 &specification,
-                &format!(
-                    "which lies in the gem folder of Ruby {version} but is not one it lists as \
-                     bundled, so it was installed there"
-                )
+                &ruby.version
             )]
         );
     }
+}
+
+#[test]
+fn a_specification_in_the_gem_folder_that_cannot_be_read_fails_the_build_by_name() {
+    let mut ruby = ruby(("4.0.9", "/ruby-4.0"), GEMS_40, Some(LIST_40));
+    let broken = "/ruby-4.0/lib/ruby/gems/4.0.0/specifications/broken-1.0.gemspec";
+    ruby.in_gem_folder.push(Gem {
+        specification: broken.to_owned(),
+        name: None,
+        version: None,
+    });
+    let found = unpinned_of(&ruby, &[own_gem(&ruby, "logger", "1.7.0")]);
+    assert_eq!(
+        found,
+        [format!(
+            "The specification {broken} in the gem folder of Ruby 4.0.9 cannot be read, so the \
+             tool cannot tell which gems that folder holds: {CARRIES} Repair or remove that file, \
+             or build with a Ruby that has only its own gems."
+        )]
+    );
 }
 
 #[test]
@@ -2367,9 +2557,9 @@ fn a_gem_ruby_activated_that_is_not_its_own_fails_the_build() {
             &format!(
                 "{{\"documents\":[{}],\"activated\":[{{\"name\":\"idn-ruby\",\"version\":\
                  \"0.1.5\",\"specification\":\"/computer/specifications/idn-ruby-0.1.5.gemspec\"\
-                 }}],\"ruby\":{{\"version\":\"3.3.8\",\"default_specifications\":\
+                 }}],\"ruby\":{{\"version\":\"3.3.13\",\"default_specifications\":\
                  \"/ruby/specifications/default\",\"gem_folder\":\"/ruby\",\"in_gem_folder\":[],\
-                 \"bundled\":{{}}}}}}",
+                 \"became_bundled\":{{}}}}}}",
                 pdf_of("site/report.adoc", false, (None, None), &[])
             ),
         );
@@ -2379,10 +2569,9 @@ fn a_gem_ruby_activated_that_is_not_its_own_fails_the_build() {
         &text,
         &format!(
             "::error::{}",
-            not_its_own(
+            outside_ruby(
                 "idn-ruby 0.1.5",
-                "/computer/specifications/idn-ruby-0.1.5.gemspec",
-                "which is installed beside Ruby, not part of it"
+                "/computer/specifications/idn-ruby-0.1.5.gemspec"
             )
         ),
     );

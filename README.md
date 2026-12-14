@@ -1580,22 +1580,23 @@ build, so that its page shows it.
   such as in the folder above the document or behind a symbolic link that
   leads out of it, fails the build at the document. A file counts when Ruby
   opens it by its path; what Ruby loads as code does not.
-- What a Ruby carries, its standard library and the gems bundled with it such
-  as `bigdecimal` and `logger`, is part of the runtime, as with Node.js; only
-  the gems the tool fetches are pinned. A gem installed on the computer can
-  still be loaded in two ways: for a `require` that neither the pinned gems
-  nor that Ruby answer (`prawn-gmagick`, which then reads the images,
-  `idn-ruby` and `text-hyphen`), and in place of a default or bundled gem of
-  that Ruby, such as `json` or `logger`, when a newer version of it is
-  installed. The build fails, naming the gem, its version and the file of its
-  specification, when RubyGems loaded a gem that is not that Ruby's own: a
-  default gem counts in the version the Ruby ships, and a bundled gem only
-  as the one version of a gem the Ruby lists as bundled in its own gem
-  folder, so a gem installed into that folder later fails as well (see
-  [the tool](docs/tool.md#setting-up-the-programs)). The runner images of
-  GitHub install no gem beyond those of Ruby itself. A library Ruby finds in
-  the folders of the site or of the vendor, without RubyGems, is not judged
-  yet (#379).
+- What a Ruby carries, its standard library, its default gems and the gems
+  bundled with it such as `bigdecimal` and `logger`, is part of the runtime,
+  as with Node.js; only the gems the tool fetches are pinned. Before anything
+  is loaded, RubyGems is limited to that Ruby's own gem folder beside its
+  default gems, so a gem in the user's folder or in the folder a distribution
+  gives to `gem install` is not found: on a computer with gems installed for
+  other work, such as a runner image with a tool written in Ruby, the build
+  runs on Ruby's own gems. A Ruby built with ruby-build or from source
+  installs further gems into its own gem folder, so the build then fails,
+  naming the gem, its version and the file of its specification, when
+  RubyGems loaded one that is not that Ruby's own: a default gem counts in the
+  version the Ruby ships, and a bundled gem only as the one version in that
+  folder of a gem on the list of gems that became bundled. A version installed
+  in place of the shipped one, with the shipped one removed, cannot be told
+  from it and passes (see [the tool](docs/tool.md#setting-up-the-programs)).
+  A library Ruby finds in the folders of the site or of the vendor, without
+  RubyGems, is not judged yet (#379).
 - Every message Asciidoctor PDF logs fails the build, whatever its level, as
   for the page, and so does a document it cannot convert.
 - In a unit that selects the version writer `asciidoc`, every PDF is held to
