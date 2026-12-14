@@ -33,11 +33,11 @@ kind       = "reading"
 # A configuration file the tool reads for a linter belongs to the check for the
 # format the tool reads it in: by its extension, or else by its name. The tool
 # reads a name without an extension as YAML, which holds JSON as well, so
-# `.prettierrc` and `.stylelintrc` belong to `yaml`; it reads
+# `.prettierrc`, `.stylelintrc` and `.clang-format` belong to `yaml`; it reads
 # `.prettierrc.json5` as JSON5, which the JSON check reads by that extension.
 [check.yaml]
 extensions = [".yml", ".yaml"]
-filenames  = [".prettierrc", ".stylelintrc"]
+filenames  = [".prettierrc", ".stylelintrc", ".clang-format"]
 programs   = ["actionlint", "prettier"]
 kind       = "reading"
 
@@ -572,9 +572,18 @@ executable = "cargo-llvm-cov.exe"
 # publishes clang-format only inside its whole toolchain, an archive of up to
 # 2 GB per platform. The Linux builds are the manylinux ones, linked against
 # glibc.
+#
+# `configuration` names the file a repository writes its configuration of
+# clang-format in, at the root; the tool reads it as data and hands
+# clang-format the file it wrote. `configuration-not-read` names the files
+# clang-format would read by itself as well: the configuration under its other
+# name and the list of files it leaves out. The tool reads none of them and
+# names each.
 [program.clang-format]
-version = "23.1.5"
-command = "clang-format"
+version                = "23.1.5"
+command                = "clang-format"
+configuration          = [".clang-format"]
+configuration-not-read = ["_clang-format", ".clang-format-ignore"]
 
 [program.clang-format.download.linux-x86_64]
 url        = "https://files.pythonhosted.org/packages/0e/cc/06adcfb7dfaea4d2c1929202021d4afcdc26915dc75fc0c72d63855da553/clang_format-23.1.5-py2.py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"

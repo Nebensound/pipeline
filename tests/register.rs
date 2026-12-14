@@ -316,7 +316,11 @@ const COVERAGE_TABLE: &[Coverage] = &[
         ],
     ),
     ("typst", &[".typ"], &[]),
-    ("yaml", &[".yml", ".yaml"], &[".prettierrc", ".stylelintrc"]),
+    (
+        "yaml",
+        &[".yml", ".yaml"],
+        &[".prettierrc", ".stylelintrc", ".clang-format"],
+    ),
 ];
 
 /// The manifest table, ecosystem for ecosystem: the file names each one is
