@@ -1,0 +1,8 @@
+= Cellar
+:source-highlighter: rouge
+:optimize:
+
+[source,ruby]
+----
+puts "the cider is ready"
+----

@@ -1403,11 +1403,13 @@ that none of them passes in silence.
 
 ### `asciidoctor`
 
-The build `asciidoctor` builds the pages of one unit's AsciiDoc documents, in
-the unit's job of the Build phase, after the version writers the unit selects,
-with the unit's version of the run resolved from the history. The call sets up
+The build `asciidoctor` builds the pages of one unit's AsciiDoc documents, and
+a PDF of each beside its page, in the unit's job of the Build phase, after the
+version writers the unit selects, with the unit's version of the run resolved
+from the history. The call sets up
 the programs the register pins for the build first, Asciidoctor.js and the
-Node.js it runs on, as `nebensound-repo setup --pinned --with-runtimes
+Node.js it runs on, and Asciidoctor PDF with every gem it depends on, whose
+Ruby comes from the computer, as `nebensound-repo setup --pinned --with-runtimes
 asciidoctor` does, then runs each of the steps below in a group of the log, up
 to the first that fails, and names the artifact and its one file, the tar of
 the site, as outputs of its step, as `nebensound-repo build asciidoctor <unit>`
@@ -1511,11 +1513,40 @@ build, so that its page shows it.
   not count. A page whose document has no header with a title shows no
   version and is not held to one, and neither is any page of a unit that does
   not select the writer.
+- Every document that becomes a page gets a PDF beside it, named as the
+  document with `.pdf` in place of its extension: the one document of a unit
+  becomes `index.html` and `<name>.pdf`, and of several `guide/setup.adoc`
+  becomes `guide/setup.html` and `guide/setup.pdf`. Asciidoctor PDF, the
+  converter of the Asciidoctor project, builds it on Ruby from the gems the
+  register pins, under the limits of the page: the safe mode `safe` with the
+  document's own folder as the base, no extension, `allow-uri-read` and
+  `source-highlighter` unset, and `optimize` unset and `backend` held at `pdf`
+  in the same way, so nothing is read from the network and no other program
+  starts. Each document is converted from the folder it lies in, so a relative
+  path in `pdf-theme`, `pdf-themesdir` or `pdf-fontsdir` reads from there.
+- The theme of a PDF is data of the unit: a document names its theme file as
+  Asciidoctor PDF reads it anywhere, with `pdf-theme` and `pdf-themesdir`, and
+  the theme uses the fonts the converter carries, among them those every PDF
+  reader carries, or font files beside it. A theme that cannot be loaded is a
+  message of the converter, and a font the theme names that is not found, in
+  its catalog or among the fonts the converter carries, fails the build at the
+  document.
+- Every file the converter reads for a PDF has to lie below the folder of its
+  document, where safe mode lets the document read, or in the pinned gems,
+  with every link in its path followed. A theme, a font or an image elsewhere,
+  such as in the folder above the document or behind a symbolic link that
+  leads out of it, fails the build at the document. A file counts when Ruby
+  opens it by its path; what Ruby loads as code does not.
+- Every message Asciidoctor PDF logs fails the build, whatever its level, as
+  for the page, and so does a document it cannot convert. In a unit that
+  selects the version writer `asciidoc`, every PDF is held to the version of
+  the run as its page is.
 - A site, the product of the build, is one plain tar file, `artifact.tar`, in
-  the form GitHub Pages documents for a site. The tool packs the pages into it
-  itself and starts no program for it. It holds the pages at their paths below
-  the root of the site, each folder before what it holds, and nothing but files
-  and folders: no link of either kind, and anything else among the pages fails
+  the form GitHub Pages documents for a site. The tool packs the pages and the
+  PDFs into it itself and starts no program for it. It holds them at their
+  paths below the root of the site, each folder before what it holds, and
+  nothing but files and folders: no link of either kind, and anything else
+  among the pages fails
   the build by its path. Every entry has the modification time 0, the owner and
   group 0 without names, and the mode `644` for a file and `755` for a folder,
   so the same pages give the same bytes. Since the tool packs the pages, a page
@@ -1818,8 +1849,8 @@ setup --pinned <name>`, what the call of a job does first: it installs the
 pinned version of every program the check or build calls where it is missing
 (for `cargo-package`, none), so that the cases do not depend on which checks
 and builds ran before the xtask. A runtime one of those programs needs, such as the
-Node.js of Stylelint, Prettier, markdownlint and Asciidoctor, is the one
-`nebensound-repo` finds: a pinned one in the tool's folder first, else the
+Node.js of Stylelint, Prettier, markdownlint and Asciidoctor or the Ruby of
+Asciidoctor PDF, is the one `nebensound-repo` finds: a pinned one in the tool's folder first, else the
 computer's, when it is new enough for the programs. On a developer's computer
 the setup goes without `--with-runtimes` and installs no runtime, so a missing
 or too old one is installed only by `cargo xtask setup --with-runtimes` or with
@@ -1829,7 +1860,9 @@ Node.js the runner image lacks or carries too old is installed in the version
 the register pins, into the tool's folder, where `nebensound-repo run` finds it
 and puts it in front of the `PATH` of the programs that need it. So the cases
 pass whatever Node.js the image carries; one that is new enough is used as it
-is. A setup that fails is a problem of its own, and the cases still run with
+is. Ruby has no build in the register and is never installed: the cases of the
+build `asciidoctor` need a Ruby on the computer, which the runner images
+carry. A setup that fails is a problem of its own, and the cases still run with
 the programs that are there.
 
 A passing case needs every call to succeed. A passing case of a build also

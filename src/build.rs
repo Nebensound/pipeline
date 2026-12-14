@@ -18,13 +18,14 @@
 //! hunting down the settings that come as files. The image build starts
 //! Docker and Trivy under a rule of the same kind ([`docker::steers`]). The
 //! build of a site starts Node.js with Asciidoctor.js as the check `asciidoc`
-//! starts it.
+//! starts it, and Ruby with Asciidoctor PDF ([`asciidoctor_pdf`]).
 //!
 //! The builds are `asciidoctor` ([`asciidoctor`](mod@asciidoctor)),
 //! `cargo-package` ([`cargo_package`]), `cargo-release` ([`cargo_release`])
 //! and `docker` ([`docker`](mod@docker)).
 
 pub mod asciidoctor;
+pub mod asciidoctor_pdf;
 pub mod cargo_package;
 pub mod cargo_release;
 pub mod docker;
@@ -43,8 +44,9 @@ use crate::workflow::{Log, Variables};
 /// One of the builds `build` carries out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Build {
-    /// A page of every `AsciiDoc` document of the unit that no other includes,
-    /// each standing alone, in a site packed into one tar file.
+    /// A page and a PDF of every `AsciiDoc` document of the unit that no
+    /// other includes, each page standing alone, in a site packed into one
+    /// tar file.
     Asciidoctor,
     /// The one Cargo package at the unit's path, packaged and tested from its
     /// own contents.

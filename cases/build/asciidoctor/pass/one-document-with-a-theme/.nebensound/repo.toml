@@ -1,0 +1,7 @@
+# One document, not called index.adoc, that names a theme file beside it, as
+# the theme of its PDF: the theme extends the default theme and names only
+# fonts every PDF reader carries. The unit gets the page index.html and the
+# PDF orchard.pdf beside it.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc", "yaml"], build = "asciidoctor" }
