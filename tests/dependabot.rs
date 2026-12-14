@@ -11,7 +11,7 @@ use nebensound_repo::dependabot::{Entry, differences, entries, findings, render}
 use nebensound_repo::finding::{Rule, Severity};
 use nebensound_repo::path::RelativePath;
 use nebensound_repo::register::{BUILTIN_DEFAULTS, BUILTIN_REGISTER};
-use support::{DEPENDABOT, QUIET, analysis, call, central, repository};
+use support::{DEPENDABOT, QUIET, analysis, call, central, laughs, repository};
 use yaml_rust2::{Yaml, YamlLoader};
 
 /// A service in Rust at the root: its workspace, its Dockerfile, its workflow.
@@ -656,6 +656,21 @@ fn a_configuration_nested_deeper_than_the_tool_reads_cannot_be_read() {
     assert!(
         found[0].message.contains(
             "cannot be read (128 collections inside one another, and the tool reads at most 127 at"
+        ),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_configuration_whose_aliases_expand_to_too_many_values_cannot_be_read() {
+    let found = findings_for(&[(".github/dependabot.yml", Ok(&laughs(5)))]);
+
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].message.contains(
+            "cannot be read (aliases expand to more than 100000 values, which the tool does not \
+             read; write the values out instead of using aliases. at byte 290 line 6 column 45)"
         ),
         "{}",
         found[0]

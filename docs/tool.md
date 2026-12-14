@@ -2306,6 +2306,29 @@ read the repository's configuration themselves
    below it, and one written in JavaScript, wherever it lies. A file an
    `[[exclude]]` entry takes out is not named.
 
+A file of YAML may use anchors and aliases, but what its aliases expand to is
+bounded. An alias expands to a copy of the value its anchor names, the text of
+every scalar in it included, and an anchor may itself hold aliases. So a file
+of a few lines with aliases of aliases ("billion laughs") would expand to any
+number of values, and one long scalar named by many aliases to any amount of
+text. The aliases of a file may expand to at most 100000 values and to at most
+1000000 bytes of scalar text in total. Each scalar, list and mapping counts as
+one value, a key as well, and an alias inside an anchor counts with everything
+it expands to. A file whose aliases expand to more fails the check at the file
+with one of these two findings, followed by the line and column of the alias
+that passes the bound, and none of it is handed on:
+
+- `aliases expand to more than 100000 values, which the tool does not read; write the values out instead of using aliases.`
+- `aliases expand to more than 1000000 bytes of text, which the tool does not read; write the values out instead of using aliases.`
+
+The tool counts while it reads, before it builds any value, so refusing such a
+file takes as little time and memory as reading its text, and what the aliases
+of a file that passes can add stays at some tens of megabytes. A configuration
+that names a block of settings in a few places stays far below both bounds.
+Every YAML file the tool reads is held to the same bounds
+([`src/nesting.rs`](../src/nesting.rs)), the YAML check's files and the
+Dependabot configuration as well.
+
 For markdownlint the file is an options file of markdownlint-cli2
 (`.markdownlint-cli2.jsonc` or `.markdownlint-cli2.yaml`), whose rules stand
 under `config`, or a file of rules only (`.markdownlint.jsonc`, `.json`,

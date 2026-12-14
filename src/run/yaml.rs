@@ -463,7 +463,10 @@ pub fn is_workflow(file: &str) -> bool {
 ///
 /// A file that opens [`nesting::LIMIT`] collections inside one another is
 /// that one finding, at the place of the last, counted before the parser
-/// reads the file by recursion; one broken before that is its error.
+/// reads the file by recursion; one broken before that is its error. So is a
+/// file whose aliases expand to more than [`nesting::ALIASED`] values or
+/// [`nesting::ALIASED_BYTES`] bytes of text, at the alias that passes the
+/// bound.
 #[must_use]
 pub fn findings(bytes: &[u8]) -> Vec<Finding> {
     let text = match super::utf8(bytes, "YAML") {
@@ -482,13 +485,13 @@ pub fn findings(bytes: &[u8]) -> Vec<Finding> {
 
 /// The finding of an error that stopped the parser in `text`, at its line
 /// and column. An alias that names no anchor is named, and a file that opens
-/// [`nesting::LIMIT`] collections inside one another is valid YAML the tool
-/// does not read.
+/// [`nesting::LIMIT`] collections inside one another, or whose aliases expand
+/// to more than [`nesting::ALIASED`] values or [`nesting::ALIASED_BYTES`]
+/// bytes of text, is valid YAML the tool does not read.
 fn broken(text: &str, error: &ScanError) -> Finding {
     let mark = *error.marker();
-    let refused = nesting::refused();
-    let message = if error.info() == refused {
-        refused
+    let message = if nesting::refuses(error) {
+        error.info().to_owned()
     } else if error.info() == "while parsing node, found unknown anchor" {
         // The parser counts its places in characters.
         let alias: String = text
