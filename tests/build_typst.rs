@@ -188,15 +188,20 @@ impl Fixture {
     fn run_with(&self, call: &Call, bin: &Path) -> (u8, String) {
         let root = call.root.clone().unwrap_or_else(|| self.root());
         let repository = Repository::at(&root);
-        // What the check typst covers below the unit, and every file Git
-        // tracks, as the tool hands them to the build, read off the fixture's
-        // own repository.
-        let analysis = Repository::at(self.root())
-            .analyse_files(&support::central())
-            .unwrap();
+        // What the check typst covers below the unit, what an `[[exclude]]`
+        // takes out of it there, and every file Git tracks, as the tool hands
+        // them to the build, read off the fixture's own repository.
+        let central = support::central();
+        let analysis = Repository::at(self.root()).analyse_files(&central).unwrap();
         let unit = RelativePath::new(call.unit).unwrap();
         let covered = |check: &str| -> Vec<RelativePath> {
             files::covered(&analysis, check, &unit)
+                .into_iter()
+                .cloned()
+                .collect()
+        };
+        let excluded = |check: &str| -> Vec<RelativePath> {
+            files::excluded(&analysis, &central, check, &unit)
                 .into_iter()
                 .cloned()
                 .collect()
@@ -236,6 +241,7 @@ impl Fixture {
         let context = Context {
             repository: &repository,
             covered: &covered,
+            excluded: &excluded,
             tracked: &tracked,
             root: &root,
             search_path: &search_path,
@@ -692,6 +698,39 @@ fn the_files_are_read_as_the_check_reads_them() {
     );
     has(&text, "Find the Typst files of the unit: failed");
     assert!(compiled(&text).is_empty(), "{text}");
+}
+
+#[test]
+fn a_typst_file_of_the_unit_excluded_as_a_whole_fails_the_build() {
+    // Without the document, nothing would read the chapter, and the chapter
+    // would come out as the document. A Typst file excluded outside the unit,
+    // and a file of the unit excluded that is no Typst file, are no concern
+    // of the build.
+    let fixture = Fixture::new();
+    let declaration = format!(
+        "{DECLARATION}\n\
+         [[exclude]]\npath = \"handbook/handbook.typ\"\nreason = \"a draft\"\n\n\
+         [[exclude]]\npath = \"handbook/notes.md\"\nreason = \"a draft\"\n\n\
+         [[exclude]]\npath = \"outside.typ\"\nreason = \"a draft\"\n"
+    );
+    fixture.git.write(&[
+        (".nebensound/repo.toml", declaration.as_str()),
+        ("handbook/notes.md", "# Notes\n"),
+    ]);
+    fixture.git.commit("docs: exclude the document");
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=handbook/handbook.typ::is taken out of the check typst as a whole by an \
+         [[exclude]] entry, and the build needs every Typst file of the unit to know which one is \
+         the document: remove the entry, or move the file out of the unit",
+    );
+    assert!(!text.contains("file=outside.typ"), "{text}");
+    assert!(!text.contains("file=handbook/notes.md"), "{text}");
+    has(&text, "Find the Typst files of the unit: failed");
+    assert!(compiled(&text).is_empty(), "{text}");
+    assert!(!text.contains("is the document of"), "{text}");
 }
 
 #[test]

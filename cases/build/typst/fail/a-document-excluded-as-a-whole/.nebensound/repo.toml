@@ -1,0 +1,11 @@
+# A document that includes a chapter, with the document taken out of the check
+# as a whole. Nothing would then read the chapter, and the chapter would come
+# out as the document, so the build fails at the excluded document instead: it
+# needs every Typst file of the unit to know which one is the document.
+[repo]
+audience = "public"
+pipeline = "typst-document"
+
+[[exclude]]
+path   = "handbook.typ"
+reason = "a draft of the document that is not ready to be checked"

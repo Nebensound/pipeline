@@ -146,6 +146,12 @@ pub struct Context<'a> {
     /// path order, as `nebensound-repo files` lists them for the unit that
     /// runs the check.
     pub covered: &'a dyn Fn(&str) -> Vec<RelativePath>,
+    /// The files of the repository below the unit whose kind a check of the
+    /// register, by its name, covers and that an `[[exclude]]` entry takes
+    /// out as a whole, in path order: the files of that kind that `covered`
+    /// leaves out. The build of a Typst document fails on each, since it
+    /// needs every Typst file of the unit to know which one is the document.
+    pub excluded: &'a dyn Fn(&str) -> Vec<RelativePath>,
     /// Every file Git tracks, as a path from the repository root: the build
     /// of a document hands Typst the font files among them, as the check
     /// `typst` does.

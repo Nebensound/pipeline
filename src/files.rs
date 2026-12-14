@@ -104,6 +104,33 @@ pub fn covered<'a>(
         .collect()
 }
 
+/// The files below this path whose kind the check covers and that an
+/// `[[exclude]]` entry takes out as a whole, in path order: the files of that
+/// kind which [`covered`] leaves out because they are excluded. A build that
+/// has to see every file of its kind in the unit fails on each of them.
+#[must_use]
+pub fn excluded<'a>(
+    analysis: &'a Analysis,
+    central: &Central,
+    check: &str,
+    unit: &RelativePath,
+) -> Vec<&'a RelativePath> {
+    analysis
+        .tree
+        .files()
+        .into_iter()
+        .filter(|(node, coverage)| {
+            unit.contains(&node.path)
+                && matches!(coverage, Coverage::Excluded { .. })
+                && central
+                    .register()
+                    .check_for(&node.path.to_string())
+                    .is_some_and(|kind| kind.as_str() == check)
+        })
+        .map(|(node, _)| &node.path)
+        .collect()
+}
+
 /// The list as it is printed: one path per line, escaped like every other
 /// path the tool prints, or with `zero` each path as it stands, ended by a
 /// zero byte, for a program to read.
