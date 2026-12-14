@@ -1913,7 +1913,8 @@ fn check(
 /// Every exception that takes effect in the repository, in one list
 /// ([`exception`]): the `[[exclude]]` entries of its declaration that take
 /// out a file, the allowances that let a place stay, those of markers of open
-/// tasks (`allowed`) and those of the example of an environment file, and the
+/// tasks (`allowed`), those of the example of an environment file and those of
+/// the stretches clang-format leaves as written, and the
 /// entries of its file of exceptions to the policy for the dependencies of
 /// Rust. Phase 0 has read the declaration before; should it no longer read,
 /// that read has said why, and the list holds no exclusion.
@@ -1933,6 +1934,11 @@ fn exceptions(
     exceptions.extend(allowed);
     #[cfg(feature = "program")]
     exceptions.extend(run::dotenv::excepted(
+        files.iter().map(|(node, coverage)| (&node.path, *coverage)),
+        &repository.byte_reader(),
+    ));
+    #[cfg(feature = "program")]
+    exceptions.extend(run::cpp::format::excepted(
         files.iter().map(|(node, coverage)| (&node.path, *coverage)),
         &repository.byte_reader(),
     ));

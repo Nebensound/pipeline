@@ -288,9 +288,8 @@ fn the_page_names_the_side_of_every_check() {
         );
     }
     assert!(
-        rows.iter()
-            .any(|row| row[0] == "`cpp`"
-                && row.last().map(String::as_str) == Some("not written yet")),
+        rows.iter().any(|row| row[0] == "`javascript`"
+            && row.last().map(String::as_str) == Some("not written yet")),
         "{text}"
     );
 }

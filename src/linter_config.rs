@@ -36,7 +36,9 @@
 //! ([`editorconfig`]); Prettier has no default of the pipeline, so the rules
 //! report shows nothing of it. [`stylelint`] is the third, in the CSS check:
 //! the check hands Stylelint a configuration object the tool built, and every
-//! package it loads by its place in the pinned install.
+//! package it loads by its place in the pinned install. [`clang_format`] is
+//! the fourth, in the C and C++ check: the tool writes the keys it carries
+//! over into a file of its own and hands clang-format that file by its place.
 //!
 //! The link check's configuration ([`crate::lychee_config`]) follows the same
 //! shape and is older: lychee's `lychee.toml` is data by design and lychee
@@ -63,6 +65,7 @@
 //! names the files of a program the pipeline runs. Nothing runs that would
 //! follow them, so each is a warning, not an error.
 
+pub mod clang_format;
 pub mod editorconfig;
 pub mod markdownlint;
 pub mod prettier;

@@ -1,0 +1,3 @@
+# Neither file in the folder is read: the indentation of four the
+# configuration would set still fails, in a file the ignore file names.
+::error file=src/calc.c,line=3,col=*::not formatted the way clang-format writes it*

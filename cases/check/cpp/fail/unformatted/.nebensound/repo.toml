@@ -1,0 +1,5 @@
+# The C case with a function written on one line the way clang-format does not
+# write it: the finding stands at the first place the file differs.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

@@ -102,7 +102,7 @@ says in its first line that its result can differ, and can differ through
 settings that come as files, such as a rustup override on the checkout or
 Cargo's configuration files, which the tool does not neutralise.
 
-**Today.** The checks for AsciiDoc, CSS, Dockerfiles, the examples of an environment
+**Today.** The checks for AsciiDoc, C and C++, CSS, Dockerfiles, the examples of an environment
 file, HTML, JSON, Markdown, Python, Rust, shell scripts, TOML, Typst and YAML run from the tool, each job of the checks as one call, and
 so do the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker` and `typst`
 with the version writers `cargo` and `asciidoc`, each job of the builds as one call. Phase 0, the release stage
@@ -143,7 +143,7 @@ version and the digest of every download, and the tool refuses a download
 without that digest. Dependabot does not read the register. Actions are pinned
 to a major version. The Dependabot file of the repository covers the actions of
 the workflows, not those used inside the actions under `.github/actions/`. Git,
-curl, Cargo, rustup and Docker come from the runner image, unpinned, and so
+curl, Cargo, rustup, Docker and Clang come from the runner image, unpinned, and so
 does `gh`, with which the action `tool` verifies the release's binary, at
 least in version 2.93.0. The
 image build's BuildKit and Trivy stand in the register and nowhere else; the
@@ -220,7 +220,7 @@ one job asks for more:
 | -------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Declare`                                                      | read                                           | No. The tool reads the files and the history; when the event does not name the visibility, phase 0 asks for it with the read token.                                                                                             |
 | `Check files`                                                  | `contents: read`, set on the job               | No. It runs only programs of the pipeline on the repository's files, and starts no toolchain of a language.                                                                                                                     |
-| `Check <check> (<unit>)` for an executing check, `Check xtask` | `contents: read`, set on the job               | Yes: the Rust check, the Python check and `cargo xtask check --all`. The jobs of the Rust check and `Check xtask` save the Cargo cache they restored, which only the same entry restores again.                                 |
+| `Check <check> (<unit>)` for an executing check, `Check xtask` | `contents: read`, set on the job               | Yes: the Rust check, the Python check, the C and C++ check and `cargo xtask check --all`. The jobs of the Rust check and `Check xtask` save the Cargo cache they restored, which only the same entry restores again.            |
 | `Build repository`, `Build component`                          | `contents: read`, set on the job               | Yes: the builds compile the code, start what they built and build images, a build with targets in one job per target. They start only when every job of the checks passed.                                                      |
 | `Check`                                                        | read                                           | No. It gets the tool and gathers results.                                                                                                                                                                                       |
 | `Publish`                                                      | `contents: write`, after a push to `main` only | No. It runs the tool, fetched or built without the cache, with Git and curl, and gh, which only reads, to verify a fetched tool; it uploads the builds' archives and crates, has their sites deployed, and starts none of them. |
@@ -293,7 +293,8 @@ yet, it says so.
   the build of the tool from source, for a commit that carries no release. No
   issue exists yet for the fingerprint and the build.
 - **Linters read their configuration themselves** (rule 2). markdownlint,
-  Prettier, Stylelint and the link check get their configuration from the tool,
+  Prettier, Stylelint, clang-format and the link check get their configuration
+  from the tool,
   and so does the Rust check's cargo-deny.
   The other linters find the repository's configuration and read it, and some
   of their ways load code of the repository: a configuration file in
@@ -328,9 +329,19 @@ yet, it says so.
 - **The programs the tool may start.** The rule in
   [`AGENTS.md`](../AGENTS.md#the-tool) and the README names each program and
   who may start it, and uv, which provides the Python of the Python check, is
-  pinned in the register. Git, curl, Cargo, rustup and Docker, and further
+  pinned in the register. Git, curl, Cargo, rustup, Docker and Clang, and further
   programs the workflow and its actions call, come from the runner image without
   a pinned version or digest (rule 4). No issue exists yet.
+- **An option of Clang outside its documented interface** (rule 4). The C and
+  C++ check counts a region of coverage for the file it lies in, and Clang lays
+  the code of a system header's macro, such as the branch of `assert` a
+  passing test never takes, into that header only with
+  `-mllvm -system-headers-coverage`, an option of LLVM's code generation that
+  Clang's documentation does not name. A Clang that no longer knows it builds
+  no unit of the check at all, with a finding that says so; one that keeps it
+  and changes what it does is caught by the passing case of the check whose
+  test calls `assert`, which then fails in the gate:
+  [#384](https://github.com/Nebensound/pipeline/issues/384).
 - **The database the image build's scan uses** (rule 4). Trivy fetches its
   database of vulnerabilities fresh in every run, verified only by the digests
   the registry serves for its tag at that moment; it is pinned nowhere. Whether

@@ -1641,9 +1641,9 @@ runtime on the computer that is too old for the program is not given.
 
 ## Running a check
 
-`run` carries out the checks for AsciiDoc, CSS, Dockerfiles, the examples of an
-environment file, HTML, JSON, Markdown, Python, Rust, shell scripts, TOML,
-Typst and YAML the way the
+`run` carries out the checks for AsciiDoc, C and C++, CSS, Dockerfiles, the
+examples of an environment file, HTML, JSON, Markdown, Python, Rust, shell
+scripts, TOML, Typst and YAML the way the
 jobs of the checks run them, on any computer the programs run on:
 
 ```bash
@@ -1743,8 +1743,8 @@ package ([`typst`](../README.md#typst)).
 
 Every part of a check runs even when one before it failed, so one run reports
 every finding; the Rust check is the exception ([below](#the-rust-check)), and
-the Python check leaves out what needs a step that failed
-([below](#the-python-check)). What the programs print stands in the output. A
+the Python check and the C and C++ check leave out what needs a step that
+failed ([below](#the-python-check), [below](#the-c-and-c-check)). What the programs print stands in the output. A
 finding names
 its file, and its line and column where the program gives them: in a workflow
 run (`GITHUB_ACTIONS=true` without a terminal) as an annotation, elsewhere as a
@@ -2081,6 +2081,93 @@ does not hunt them down: the variables of uv it does not set, such as an index,
 and uv's configuration files in the user's folders. A hosted runner has none,
 so they are ways a local result can differ from the gate's.
 
+### The C and C++ check
+
+`run cpp` checks the C and C++ files of the unit and builds and runs its tests
+with CMake and CTest, and like the Rust and the Python check it runs code of
+the repository. It runs these steps in this order, each in a group of the log,
+and names every step that fails below its group as `<step>: failed`. Every
+step runs even when one before it failed; a unit without a `CMakeLists.txt`
+that Git tracks ends the check after the formatting, a build that fails ends
+it before the tests, and a unit that registers no test before the tests run:
+
+1. Find clang-format, CMake and Ninja as the register pins them and `setup`
+   finds them, CTest beside CMake, `clang` and `clang++` on the `PATH`, and
+   `llvm-profdata` and `llvm-cov` in the folder that Clang lies in, as Clang
+   names it when it prints its version (`InstalledDir`, the folder of its own
+   program with links followed, also where the `clang` on the `PATH` is a
+   stand-in that starts it, as on macOS); each of them prints its version. A
+   Clang that names no such folder, or one without `llvm-profdata` or
+   `llvm-cov` there, fails the step: another version elsewhere on the `PATH` is
+   never taken, since it may not read what this Clang wrote. Where that folder
+   holds an `llvm-symbolizer`, the tests get it as `ASAN_SYMBOLIZER_PATH`, so
+   that AddressSanitizer names the file and line of each frame.
+2. Formatting: `.clang-format` read as data
+   ([the configuration of a linter](#the-configuration-of-a-linter)) and
+   written into the check's folder, and every file of the list handed to
+   clang-format on its standard input with `--style=file:<that file>` (or
+   `--style=LLVM` without one) and `--assume-filename=<path>`, started in the
+   check's folder outside the repository, so that it finds no
+   `.clang-format-ignore` from the name it assumes upwards; what clang-format
+   writes is held against the file, the first difference counted in
+   characters. The allowances of the stretches switched off are read here and
+   listed by phase 0 among the exceptions.
+3. The build: `cmake -S <unit> -B <check's folder>/build -G Ninja` with
+   `CMAKE_MAKE_PROGRAM`, `CMAKE_C_COMPILER`, `CMAKE_CXX_COMPILER`,
+   `CMAKE_BUILD_TYPE=Debug` and the flags in `CMAKE_C_FLAGS` and
+   `CMAKE_CXX_FLAGS`: `-fsanitize=address,undefined -fno-sanitize-recover=all
+-fno-omit-frame-pointer -fprofile-instr-generate -fcoverage-mapping -mllvm
+-system-headers-coverage`, then `cmake --build`. An error of the compiler
+   (`file:line[:column]: error:`) and of CMake (`CMake Error at file:line`) is a
+   finding there; one outside the repository names its place in the message.
+   A Clang that refuses `-system-headers-coverage` gets a finding of its own
+   that says so.
+4. The tests: `ctest --show-only=json-v1` lists them, and `ctest
+--output-on-failure --output-junit=<file>` runs them with
+   `LLVM_PROFILE_FILE` in the check's folder. The tool reads the JUnit report:
+   each test that failed or did not run is a finding, at the place of
+   UndefinedBehaviorSanitizer's `runtime error`, at the first frame of
+   LeakSanitizer's report that lies in the repository, its summary
+   (`7 byte(s) leaked in 1 allocation(s)`) as its words, or at the `SUMMARY`
+   line of another sanitizer, where that is a file of the repository. A path
+   such as `src/../include/a.h` is normalised first. The report of a test that
+   passes is not read: with the flags the tool sets, a report ends the program
+   it is in, so one in a test that passes comes from a program the test
+   started on purpose to see it fail.
+5. Coverage: the profiles merged with `llvm-profdata merge -sparse`, and
+   `llvm-cov export` over the programs CTest starts that CMake built, each
+   once. The tool reads the regions of every function the report names and
+   counts each for the file it lies in: a region of code counts, an expansion
+   and a gap do not; a line counts where a region covers it and is covered
+   where a region that starts on it ran, or, where none starts on it, the
+   innermost region around it; a function counts for the file its first region
+   lies in, and the records of one function, such as a `static inline` one in
+   a header that several programs include, are one function, covered when any
+   of them ran. llvm-cov's summary of a file is not read, since it counts the
+   code of a macro where the macro is expanded. A test started through another
+   program, such as `cmake -E env` or a script, names no program CMake built,
+   and code built only into a shared library is not measured; the findings say
+   so. Each file of the list that falls
+   short is a finding at its first region no test ran, and each source file of
+   the list the report does not name a finding at the file.
+
+The option `-system-headers-coverage` is no part of Clang's documented
+interface (see [the principles](principles.md#what-does-not-hold-yet)).
+
+The build and the tests run in the check's folder in the system's temporary
+directory, which `run` removes again, and nothing is written into the
+checkout. CMake, CTest and the programs they start run without `CC`, `CXX`,
+`CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS` and `LLVM_PROFILE_FILE`, without
+the variables Clang reads itself (`CCC_OVERRIDE_OPTIONS`, `CPATH`,
+`C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`,
+`OBJCPLUS_INCLUDE_PATH`, `MACOSX_DEPLOYMENT_TARGET`, `LIBRARY_PATH` and
+`COMPILER_PATH`), without every variable whose name starts with `CMAKE_`,
+`CTEST_`, `ASAN_`, `UBSAN_` or `LSAN_`, and without those a step of the
+workflow hands the tool. Settings that come as files still apply, and `run`
+does not hunt them down, such as CMake's package registry in the user's
+folder. A hosted runner
+has none, so they are ways a local result can differ from the gate's.
+
 ### The page rules
 
 The HTML check reads its page rules off each file itself, with html5ever, the
@@ -2282,8 +2369,10 @@ A reading check starts no code of the repository, so a linter under this rule
 never looks for its configuration itself: the tool reads it, in one place
 ([`src/linter_config.rs`](../src/linter_config.rs)), and hands the linter the
 configuration it wrote. The rules report and phase 0 read through the same
-place, so what the report shows is what runs. markdownlint, Prettier and
-Stylelint are the linters under the rule today; the link check's lychee gets its
+place, so what the report shows is what runs. markdownlint, Prettier,
+Stylelint and clang-format are the linters under the rule today
+([the C and C++ check](#the-c-and-c-check) reads clang-format's); the link
+check's lychee gets its
 configuration from the tool the same way
 ([`src/lychee_config.rs`](../src/lychee_config.rs)). The others still find and
 read the repository's configuration themselves

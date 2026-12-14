@@ -73,7 +73,7 @@ then the check fails by name.
 | Check        | Extensions                                               | File names                                                         | Programs                             | Coverage toolchain   | Side            |
 | ------------ | -------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------ | -------------------- | --------------- |
 | `asciidoc`   | `.adoc`, `.asciidoc`                                     | none                                                               | `asciidoctor`                        | none                 | `reading`       |
-| `cpp`        | `.c`, `.h`, `.cpp`, `.hpp`, `.cc`, `.hh`, `.cxx`, `.ino` | none                                                               | none                                 | none                 | not written yet |
+| `cpp`        | `.c`, `.h`, `.cpp`, `.hpp`, `.cc`, `.hh`, `.cxx`, `.ino` | none                                                               | `clang-format`, `cmake`, `ninja`     | none                 | `executing`     |
 | `css`        | `.css`, `.scss`                                          | none                                                               | `prettier`, `stylelint`              | none                 | `reading`       |
 | `dockerfile` | `.dockerfile`                                            | `Dockerfile`, `Containerfile`                                      | `dockerfmt`, `hadolint`              | none                 | `reading`       |
 | `dotenv`     | none                                                     | `.env.example`, `.env.sample`, `.env.template`                     | none                                 | none                 | `reading`       |
@@ -90,7 +90,7 @@ then the check fails by name.
 | `sql`        | `.sql`                                                   | none                                                               | none                                 | none                 | not written yet |
 | `toml`       | `.toml`                                                  | `Cargo.lock`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`      | `taplo`                              | none                 | `reading`       |
 | `typst`      | `.typ`                                                   | none                                                               | `typst`, `typstyle`                  | none                 | `reading`       |
-| `yaml`       | `.yml`, `.yaml`                                          | `.prettierrc`, `.stylelintrc`                                      | `actionlint`, `prettier`             | none                 | `reading`       |
+| `yaml`       | `.yml`, `.yaml`                                          | `.prettierrc`, `.stylelintrc`, `.clang-format`                     | `actionlint`, `prettier`             | none                 | `reading`       |
 
 ## Never committed
 
@@ -126,11 +126,14 @@ without a build only the computer's copy can be used: the default mode of
 | `asciidoctor-pdf` | `2.3.28`  | `ruby`, `3.2.0` or later    | one package for every platform, with `addressable` `2.10.0`, `afm` `1.0.1`, `Ascii85` `2.0.2`, `asciidoctor` `2.0.26`, `concurrent-ruby` `1.3.8`, `css_parser` `1.22.0`, `hashery` `2.2.2`, `matrix` `0.4.3`, `pdf-core` `0.9.0`, `pdf-reader` `2.16.0`, `polyglot` `0.3.5`, `prawn` `2.4.0`, `prawn-icon` `3.0.0`, `prawn-svg` `0.34.2`, `prawn-table` `0.2.2`, `prawn-templates` `0.1.2`, `public_suffix` `7.1.0`, `rexml` `3.4.7`, `treetop` `1.6.18`, `ttfunk` `1.7.0` |
 | `cargo-deny`      | `0.22.2`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `windows-x86_64`                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `cargo-llvm-cov`  | `0.9.0`   | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                                                                                                                                                                                                                                                                                                                                                      |
+| `clang-format`    | `23.1.5`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                                                                                                                                                                                                                                                                                                                                                      |
+| `cmake`           | `4.5.1`   | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                                                                                                                                                                                                                                                                                                                                                      |
 | `coverage`        | `7.17.4`  | `python`, `3.11.0` or later | one package for every platform                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `dockerfmt`       | `1.0.0`   | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `hadolint`        | `2.15.1`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`                                                                                                                                                                                                                                                                                                                                                                                         |
 | `lychee`          | `0.24.2`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`                                                                                                                                                                                                                                                                                                                                                                                         |
 | `markdownlint`    | `0.41.1`  | `node`, `22.0.0` or later   | one package for every platform                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `ninja`           | `1.13.2`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                                                                                                                                                                                                                                                                                                                                                      |
 | `prettier`        | `3.9.6`   | `node`, `14.0.0` or later   | one package for every platform                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `pyright`         | `1.1.414` | `node`, `14.0.0` or later   | one package for every platform                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `ruff`            | `0.17.6`  | none                        | `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`, `windows-aarch64`                                                                                                                                                                                                                                                                                                                                                                      |
@@ -161,6 +164,7 @@ A program not named here still reads its configuration itself.
 | Program        | Read                                                                                                                                          | Not read                                                                                                                                                                                                                                                                                                                                                                                       |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cargo-deny`   | `rust-dependencies.toml`                                                                                                                      | `deny.toml`, `.deny.toml`, `.cargo/deny.toml`, `.config/deny.toml`, `deny.exceptions.toml`, `.deny.exceptions.toml`, `.cargo/deny.exceptions.toml`, `.config/deny.exceptions.toml`                                                                                                                                                                                                             |
+| `clang-format` | `.clang-format`                                                                                                                               | `_clang-format`, `.clang-format-ignore`                                                                                                                                                                                                                                                                                                                                                        |
 | `markdownlint` | `.markdownlint-cli2.jsonc`, `.markdownlint-cli2.yaml`, `.markdownlint.jsonc`, `.markdownlint.json`, `.markdownlint.yaml`, `.markdownlint.yml` | `.markdownlint-cli2.cjs`, `.markdownlint-cli2.mjs`, `.markdownlint.cjs`, `.markdownlint.mjs`                                                                                                                                                                                                                                                                                                   |
 | `prettier`     | `.prettierrc`, `.prettierrc.json`, `.prettierrc.yml`, `.prettierrc.yaml`, `.prettierrc.json5`, `.prettierrc.toml`                             | `.prettierrc.js`, `prettier.config.js`, `.prettierrc.ts`, `prettier.config.ts`, `.prettierrc.mjs`, `prettier.config.mjs`, `.prettierrc.mts`, `prettier.config.mts`, `.prettierrc.cjs`, `prettier.config.cjs`, `.prettierrc.cts`, `prettier.config.cts`                                                                                                                                         |
 | `stylelint`    | `.stylelintrc`, `.stylelintrc.json`, `.stylelintrc.yaml`, `.stylelintrc.yml`                                                                  | `.config/stylelintrc`, `.config/stylelintrc.json`, `.config/stylelintrc.yaml`, `.config/stylelintrc.yml`, `.stylelintrc.js`, `.stylelintrc.ts`, `.stylelintrc.cjs`, `.stylelintrc.mjs`, `.config/stylelintrc.js`, `.config/stylelintrc.ts`, `.config/stylelintrc.cjs`, `.config/stylelintrc.mjs`, `stylelint.config.js`, `stylelint.config.ts`, `stylelint.config.cjs`, `stylelint.config.mjs` |
@@ -345,48 +349,49 @@ What nobody checks, in any repository. A declaration can pull an entry back in
 with `[[include]]`; it cannot add a pattern of its own. An entry that holds only
 while the file is empty excuses nothing once the file holds content.
 
-| Pattern              | Reason                                                                        |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `*.png`              | image, binary; no tool has an opinion about it                                |
-| `*.jpg`              | image, binary; no tool has an opinion about it                                |
-| `*.jpeg`             | image, binary; no tool has an opinion about it                                |
-| `*.gif`              | image, binary; no tool has an opinion about it                                |
-| `*.webp`             | image, binary; no tool has an opinion about it                                |
-| `*.svg`              | image as source text; checkable, but without a formatter in the organization  |
-| `*.ico`              | image, binary; no tool has an opinion about it                                |
-| `*.pdf`              | rendered result, not the source                                               |
-| `*.xlsx`             | spreadsheet document; packed XML that no tool here opens                      |
-| `*.docx`             | text document; packed XML that no tool here opens                             |
-| `*.odt`              | text document; packed XML that no tool here opens                             |
-| `*.woff`             | font, binary; no tool has an opinion about it                                 |
-| `*.woff2`            | font, binary; no tool has an opinion about it                                 |
-| `*.ttf`              | font, binary; no tool has an opinion about it                                 |
-| `*.otf`              | font, binary; no tool has an opinion about it                                 |
-| `*.ttc`              | font, binary; no tool has an opinion about it                                 |
-| `*.otc`              | font, binary; no tool has an opinion about it                                 |
-| `*.zip`              | archive; its content is reachable by no check                                 |
-| `*.gz`               | archive; its content is reachable by no check                                 |
-| `*.tar`              | archive; its content is reachable by no check                                 |
-| `*.bin`              | binary artifact; not a source, and no tool reads it                           |
-| `*.hex`              | firmware image; a generated result, not the source                            |
-| `*.elf`              | firmware image; a generated result, not the source                            |
-| `*.stl`              | CAD geometry; partly readable as text, but without a tool in the organization |
-| `*.step`             | CAD geometry; partly readable as text, but without a tool in the organization |
-| `*.gcode`            | machine code; generated by the slicer, not written                            |
-| `*.db`               | database file, binary; no tool reads it                                       |
-| `*.adocproject`      | project file of the editor adoc Studio; written by the editor on every save   |
-| `**/LICENSE`         | legal text, taken over unchanged                                              |
-| `**/NOTICE`          | legal text, taken over unchanged                                              |
-| `**/CODEOWNERS`      | a syntax of its own, read by GitHub; no formatter for it                      |
-| `**/.gitignore`      | tool configuration without a formatter                                        |
-| `**/.gitattributes`  | tool configuration without a formatter                                        |
-| `**/.dockerignore`   | tool configuration without a formatter                                        |
-| `**/.editorconfig`   | tool configuration without a formatter                                        |
-| `**/yarn.lock`       | lockfile in a format of its own; no tool in the organization checks it        |
-| `**/Gemfile.lock`    | lockfile in a format of its own; no tool in the organization checks it        |
-| `**/justfile`        | command list in a syntax of its own; no tool in the organization checks it    |
-| `**/Makefile`        | command list in a syntax of its own; no tool in the organization checks it    |
-| `**/.gitkeep`        | an empty marker that keeps a folder; only while the file is empty             |
-| `**/.keep`           | an empty marker that keeps a folder; only while the file is empty             |
-| `**/py.typed`        | an empty marker of a typed package (PEP 561); only while the file is empty    |
-| `**/.python-version` | a version number read by uv; no tool has an opinion about its format          |
+| Pattern              | Reason                                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `*.png`              | image, binary; no tool has an opinion about it                                                                                  |
+| `*.jpg`              | image, binary; no tool has an opinion about it                                                                                  |
+| `*.jpeg`             | image, binary; no tool has an opinion about it                                                                                  |
+| `*.gif`              | image, binary; no tool has an opinion about it                                                                                  |
+| `*.webp`             | image, binary; no tool has an opinion about it                                                                                  |
+| `*.svg`              | image as source text; checkable, but without a formatter in the organization                                                    |
+| `*.ico`              | image, binary; no tool has an opinion about it                                                                                  |
+| `*.pdf`              | rendered result, not the source                                                                                                 |
+| `*.xlsx`             | spreadsheet document; packed XML that no tool here opens                                                                        |
+| `*.docx`             | text document; packed XML that no tool here opens                                                                               |
+| `*.odt`              | text document; packed XML that no tool here opens                                                                               |
+| `*.woff`             | font, binary; no tool has an opinion about it                                                                                   |
+| `*.woff2`            | font, binary; no tool has an opinion about it                                                                                   |
+| `*.ttf`              | font, binary; no tool has an opinion about it                                                                                   |
+| `*.otf`              | font, binary; no tool has an opinion about it                                                                                   |
+| `*.ttc`              | font, binary; no tool has an opinion about it                                                                                   |
+| `*.otc`              | font, binary; no tool has an opinion about it                                                                                   |
+| `*.zip`              | archive; its content is reachable by no check                                                                                   |
+| `*.gz`               | archive; its content is reachable by no check                                                                                   |
+| `*.tar`              | archive; its content is reachable by no check                                                                                   |
+| `*.bin`              | binary artifact; not a source, and no tool reads it                                                                             |
+| `*.hex`              | firmware image; a generated result, not the source                                                                              |
+| `*.elf`              | firmware image; a generated result, not the source                                                                              |
+| `*.stl`              | CAD geometry; partly readable as text, but without a tool in the organization                                                   |
+| `*.step`             | CAD geometry; partly readable as text, but without a tool in the organization                                                   |
+| `*.gcode`            | machine code; generated by the slicer, not written                                                                              |
+| `*.db`               | database file, binary; no tool reads it                                                                                         |
+| `*.adocproject`      | project file of the editor adoc Studio; written by the editor on every save                                                     |
+| `**/LICENSE`         | legal text, taken over unchanged                                                                                                |
+| `**/NOTICE`          | legal text, taken over unchanged                                                                                                |
+| `**/CODEOWNERS`      | a syntax of its own, read by GitHub; no formatter for it                                                                        |
+| `**/.gitignore`      | tool configuration without a formatter                                                                                          |
+| `**/.gitattributes`  | tool configuration without a formatter                                                                                          |
+| `**/.dockerignore`   | tool configuration without a formatter                                                                                          |
+| `**/.editorconfig`   | tool configuration without a formatter                                                                                          |
+| `**/yarn.lock`       | lockfile in a format of its own; no tool in the organization checks it                                                          |
+| `**/Gemfile.lock`    | lockfile in a format of its own; no tool in the organization checks it                                                          |
+| `**/justfile`        | command list in a syntax of its own; no tool in the organization checks it                                                      |
+| `**/Makefile`        | command list in a syntax of its own; no tool in the organization checks it                                                      |
+| `**/CMakeLists.txt`  | build description in CMake's language; the C and C++ check builds the tests with it, and no tool in the organization formats it |
+| `**/.gitkeep`        | an empty marker that keeps a folder; only while the file is empty                                                               |
+| `**/.keep`           | an empty marker that keeps a folder; only while the file is empty                                                               |
+| `**/py.typed`        | an empty marker of a typed package (PEP 561); only while the file is empty                                                      |
+| `**/.python-version` | a version number read by uv; no tool has an opinion about its format                                                            |

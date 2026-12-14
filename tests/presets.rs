@@ -486,7 +486,8 @@ fn a_check_a_build_or_a_version_writer_that_is_not_written_is_seen() {
     // The check above would pass for a plan of checks, builds and writers
     // that are all missing if it looked in the wrong place.
     assert!(runs("python"));
-    assert!(!runs("cpp"));
+    assert!(runs("cpp"));
+    assert!(!runs("javascript"));
     assert!(!runs("nothing-like-it"));
     assert!(builds("docker"));
     assert!(!builds("platformio"));

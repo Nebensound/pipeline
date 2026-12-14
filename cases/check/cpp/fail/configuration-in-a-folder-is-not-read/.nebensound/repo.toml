@@ -1,0 +1,18 @@
+# A second .clang-format and a .clang-format-ignore, in the folder of the
+# sources. Phase 0 names such files as not read, and so does the check,
+# wherever no exclusion takes them out; here one does, so that the check runs.
+# Either way neither is read: the source in the folder is held to
+# clang-format's own style at the root, not to the indentation of four the
+# file in the folder would set, and it is formatted although the ignore file
+# names it.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }
+
+[[exclude]]
+path   = "src/.clang-format"
+reason = "the configuration in a folder under test, which phase 0 would name as not read"
+
+[[exclude]]
+path   = "src/.clang-format-ignore"
+reason = "the list of files clang-format leaves out under test, which phase 0 would name as not read"

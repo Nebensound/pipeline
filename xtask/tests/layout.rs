@@ -24,6 +24,7 @@ fn this_repository_agrees() {
         owners,
         [
             "check asciidoc",
+            "check cpp",
             "check css",
             "check dockerfile",
             "check dotenv",

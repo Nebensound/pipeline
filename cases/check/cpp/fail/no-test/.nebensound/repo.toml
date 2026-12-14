@@ -1,0 +1,5 @@
+# The C case whose CMakeLists.txt builds the test and registers it with CTest
+# nowhere.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

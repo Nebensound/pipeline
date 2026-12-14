@@ -1,0 +1,1 @@
+::error file=src/calc.c,line=3,col=18::not formatted the way clang-format writes it: it first differs here

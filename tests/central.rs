@@ -459,6 +459,11 @@ const UNCHECKED_TABLE: &[(&str, &str)] = &[
     ("**/Gemfile.lock", LOCKFILE),
     ("**/justfile", COMMANDS),
     ("**/Makefile", COMMANDS),
+    (
+        "**/CMakeLists.txt",
+        "build description in CMake's language; the C and C++ check builds the tests with it, \
+         and no tool in the organization formats it",
+    ),
     ("**/.gitkeep", MARKER),
     ("**/.keep", MARKER),
     (

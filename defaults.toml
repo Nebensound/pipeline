@@ -316,6 +316,10 @@ reason = "command list in a syntax of its own; no tool in the organization check
 path   = "**/Makefile"
 reason = "command list in a syntax of its own; no tool in the organization checks it"
 
+[[exclude]]
+path   = "**/CMakeLists.txt"
+reason = "build description in CMake's language; the C and C++ check builds the tests with it, and no tool in the organization formats it"
+
 # A folder Git would drop for being empty is kept with a marker file. The
 # marker holds nothing, so there is nothing to check; one that holds content is
 # a file like any other, and only-if-empty takes the excuse away from it.

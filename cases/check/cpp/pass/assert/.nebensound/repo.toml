@@ -1,0 +1,8 @@
+# The C case whose test checks with assert. The branch of assert that a
+# passing test never takes lies in a header of the system, so it is not
+# counted, and the test reaches 100 % of lines, regions and functions. Each run
+# of this case shows that Clang still lays the code of such a macro into the
+# header that defines it.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }
