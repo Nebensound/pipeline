@@ -1,0 +1,6 @@
+extends: default
+base:
+  font-family: Helvetica
+heading:
+  font-family: Times-Roman
+  font-color: "2f5d3a"
