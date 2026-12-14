@@ -1212,7 +1212,7 @@ group of the log, up to the first that fails:
    check `typst` checks, as `files typst` lists it, in path order. A Typst
    file below the unit's path that an `[[exclude]]` takes out of the check as
    a whole is a finding at it: the build needs every Typst file of the unit to
-   know which one is the document. Each is read as that check reads a file: a
+   tell which one is the document. Each is read as that check reads a file: a
    symbolic link, or a file behind one, is left out with a line in the log; a
    file that cannot be read, or that is not UTF-8, is a finding at it. A unit
    without a Typst file fails, and so does one the plan gives no version of

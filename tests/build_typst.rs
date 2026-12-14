@@ -723,8 +723,9 @@ fn a_typst_file_of_the_unit_excluded_as_a_whole_fails_the_build() {
     has(
         &text,
         "::error file=handbook/handbook.typ::is taken out of the check typst as a whole by an \
-         [[exclude]] entry, and the build needs every Typst file of the unit to know which one is \
-         the document: remove the entry, or move the file out of the unit",
+         [[exclude]] entry, and the build needs every Typst file of the unit to tell which one is \
+         the document: remove the entry, or, if the file is not part of the document, move it out \
+         of the unit",
     );
     assert!(!text.contains("file=outside.typ"), "{text}");
     assert!(!text.contains("file=handbook/notes.md"), "{text}");

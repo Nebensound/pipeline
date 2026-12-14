@@ -1614,12 +1614,14 @@ publish target `release-assets`, which attaches the PDF to the unit's release.
   check `typst` checks, the ones `nebensound-repo files typst` lists, so what
   is published has been checked. A Typst file of the unit that an
   `[[exclude]]` takes out of the check as a whole fails the build at that
-  file: the build needs every Typst file of the unit to know which one is the
+  file: the build needs every Typst file of the unit to tell which one is the
   document, and without the document's own file one of its parts would come
-  out as the document. An allowance, which excepts a place inside a file,
-  leaves the file to the check and so to the build. Each file is read as that
-  check reads it: a symbolic link is left out, and a file that is not UTF-8
-  fails the build at that file. A unit without a Typst file fails.
+  out as the document. The way out is to remove the entry, or, for a file
+  that is not part of the document, such as a stray draft, to move it out of
+  the unit. An allowance, which excepts a place inside a file, leaves the
+  file to the check and so to the build. Each file is read as that check reads
+  it: a symbolic link is left out, and a file that is not UTF-8 fails the build
+  at that file. A unit without a Typst file fails.
 - Every Typst file is compiled on its own, under the limits of the check: the
   unit's folder as the root, so that nothing outside the unit is read, except
   what a symbolic link inside the unit reaches, which Typst follows and which

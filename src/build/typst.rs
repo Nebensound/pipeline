@@ -72,8 +72,9 @@ pub const NAME: &str = "typst";
 /// The finding at a Typst file of the unit that an `[[exclude]]` entry takes
 /// out of the check as a whole.
 const EXCLUDED: &str = "is taken out of the check typst as a whole by an [[exclude]] entry, and \
-                        the build needs every Typst file of the unit to know which one is the \
-                        document: remove the entry, or move the file out of the unit";
+                        the build needs every Typst file of the unit to tell which one is the \
+                        document: remove the entry, or, if the file is not part of the document, \
+                        move it out of the unit";
 
 /// Whether the upload of an artifact takes `name` as it is and GitHub keeps it
 /// as the name of a release asset: ASCII letters, digits, `.`, `-` and `_`,
