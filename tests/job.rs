@@ -101,7 +101,10 @@ impl Computer {
         fs::create_dir_all(computer.base.join("home")).unwrap();
         for (name, script) in [
             ("node", NODE),
-            ("ruby", "#!/bin/sh\necho 'ruby 3.3.8 (2025-04-09 revision b200bad6cd) +PRISM'\n"),
+            (
+                "ruby",
+                "#!/bin/sh\necho 'ruby 3.3.8 (2025-04-09 revision b200bad6cd) +PRISM'\n",
+            ),
             ("rustup", RUSTUP),
             ("cargo", CARGO),
         ] {

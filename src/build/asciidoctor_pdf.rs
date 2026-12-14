@@ -22,11 +22,11 @@ pub const NAME: &str = "asciidoctor-pdf";
 
 /// What the script is handed: the documents and the folder their PDFs go
 /// to, in the folder of the work.
-pub(crate) const JOB: &str = "asciidoctor-pdf.json";
+pub const JOB: &str = "asciidoctor-pdf.json";
 
 /// What Asciidoctor PDF gave for each document, as the script writes it, in
 /// the folder of the work.
-pub(crate) const RESULTS: &str = "asciidoctor-pdf-results.json";
+pub const RESULTS: &str = "asciidoctor-pdf-results.json";
 
 /// What runs Asciidoctor PDF on Ruby, through its library, for the build
 /// `asciidoctor`.
@@ -161,18 +161,33 @@ end
 File.write(ENV.fetch("RESULTS"), JSON.generate({ "documents" => documents }))
 "##;
 
+/// The variables Ruby does not inherit: they would make it load more, or
+/// steer where RubyGems looks for the gems it activates. `RUBYOPT` and
+/// `RUBYLIB` add options and folders to load from; `GEM_HOME`, `GEM_PATH` and
+/// `GEM_SPEC_CACHE` name further folders of gems and of their descriptions;
+/// `RUBYGEMS_GEMDEPS` names a file of gems to activate at start. Without them
+/// RubyGems still finds the gems bundled with Ruby, in Ruby's own folder.
+pub const REMOVED: &[&str] = &[
+    "RUBYOPT",
+    "RUBYLIB",
+    "GEM_HOME",
+    "GEM_PATH",
+    "GEM_SPEC_CACHE",
+    "RUBYGEMS_GEMDEPS",
+];
+
 /// A command that starts Ruby, `ruby`, with the folders of `load_path` in
 /// front of its load path, hands it [`ASCIIDOCTOR_PDF`], and the job and the
-/// results in `folder`. The variables that would make Ruby load more,
-/// `RUBYOPT` and `RUBYLIB`, are taken away.
-pub(crate) fn started(command: &mut Command, load_path: &[PathBuf], folder: &Path) {
+/// results in `folder`, without the variables of [`REMOVED`].
+pub fn started(command: &mut Command, load_path: &[PathBuf], folder: &Path) {
     for path in load_path {
         command.arg("-I").arg(path);
     }
+    for name in REMOVED {
+        command.env_remove(name);
+    }
     command
         .args(["-e", ASCIIDOCTOR_PDF])
-        .env_remove("RUBYOPT")
-        .env_remove("RUBYLIB")
         .env("JOB", folder.join(JOB))
         .env("RESULTS", folder.join(RESULTS));
 }

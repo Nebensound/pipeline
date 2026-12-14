@@ -1528,13 +1528,17 @@ build, so that its page shows it.
   in the same way, so nothing is read from the network and no other program
   starts. Each document is converted from the folder it lies in, so a relative
   path in `pdf-theme`, `pdf-themesdir` or `pdf-fontsdir` reads from there.
-- The theme of a PDF is data of the unit: a document names its theme file as
-  Asciidoctor PDF reads it anywhere, with `pdf-theme` and `pdf-themesdir`, and
-  the theme uses the fonts the converter carries, among them those every PDF
-  reader carries, or font files beside it. A theme that cannot be loaded is a
-  message of the converter, and a font the theme names that is not found, in
-  its catalog or among the fonts the converter carries, fails the build at the
-  document.
+- The theme of a PDF is data of the unit: a document names its theme file
+  with `pdf-theme` and `pdf-themesdir`, as Asciidoctor PDF reads them
+  elsewhere, and the theme uses the fonts the converter carries, among them
+  those every PDF reader carries, or font files beside it. A theme that
+  cannot be loaded is a message of the converter, and a font the theme names
+  that is not found, in its catalog or among the fonts the converter carries,
+  fails the build at the document. The fonts every PDF reader carries,
+  Helvetica, Times-Roman and Courier, hold the characters of Windows-1252,
+  among them the German umlauts and typographic quotes; any other character,
+  such as an arrow, a check mark or a Greek letter, is replaced in the PDF
+  without a message until #373 makes it fail the build.
 - Every file the converter reads for a PDF has to lie below the folder of its
   document, where safe mode lets the document read, or in the pinned gems,
   with every link in its path followed. A theme, a font or an image elsewhere,
@@ -1544,11 +1548,13 @@ build, so that its page shows it.
 - What a Ruby carries, its standard library and the gems bundled with it such
   as `bigdecimal` and `logger`, is part of the runtime, as with Node.js; only
   the gems the tool fetches are pinned. A gem installed on the computer can
-  still be loaded for what neither answers: `prawn-gmagick`, which then reads
-  the images, `idn-ruby` and `text-hyphen` (see
-  [the tool](docs/tool.md#setting-up-the-programs)). The runner images of
-  GitHub install none of them. That the build fails when such a gem was
-  loaded is #368.
+  still be loaded in two ways: for a `require` that neither the pinned gems
+  nor that Ruby answer (`prawn-gmagick`, which then reads the images,
+  `idn-ruby` and `text-hyphen`), and in place of a default or bundled gem of
+  that Ruby, such as `json` or `logger`, when a newer version of it is
+  installed (see [the tool](docs/tool.md#setting-up-the-programs)). The runner
+  images of GitHub install no gem beyond those of Ruby itself. That the build
+  fails when a gem was loaded from anywhere else is #368.
 - Every message Asciidoctor PDF logs fails the build, whatever its level, as
   for the page, and so does a document it cannot convert.
 - In a unit that selects the version writer `asciidoc`, every PDF is held to

@@ -61,9 +61,10 @@
 //!    a font the theme names that is not found is one it cannot convert. For
 //!    a unit that selects the version writer `asciidoc`, a document is held
 //!    to the version of the run as for its page, at the two moments its PDF
-//!    can show it ([`PDF`]): after loading, when the title page is drawn, and
-//!    after converting, when the running content of every page is. Every file the converter reads for a document has to
-//!    lie below the document's folder or in the pinned copy
+//!    can show it ([`Product::Pdf`]): after loading, when a title page is
+//!    drawn, and after converting, when the running content of every page
+//!    is. Every file the converter reads for a document has to lie below the
+//!    document's folder or in the pinned copy
 //!    ([`outside`](super::asciidoctor_pdf::outside)). Each PDF goes beside its
 //!    page, named as its document ([`pdf`](super::asciidoctor_pdf::pdf)).
 //! 4. **The site packed**: the pages and the PDFs, packed by the tool into
@@ -179,32 +180,57 @@ pub fn pages<'d>(unit: &str, documents: &[&'d str]) -> Result<Vec<(&'d str, Stri
 /// version: one drawn from the header as loading left it, and one drawn
 /// after the body is converted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Product {
-    /// What it is called.
-    pub noun: &'static str,
-    /// The place that shows the version after loading.
-    pub early: &'static str,
-    /// The place that shows the version after converting.
-    pub late: &'static str,
+pub enum Product {
+    /// A page: its header shows the version after loading, its footer after
+    /// converting.
+    Page,
+    /// A PDF, which shows the version where it shows one at all: on a title
+    /// page, which only a book or a document that sets `title-page` has,
+    /// drawn before the body, with the version after loading; and in the
+    /// running content of its pages, the header and the footer, where a theme
+    /// fills it with the version, drawn once the whole body is converted,
+    /// with the version after converting.
+    Pdf,
 }
 
-/// A page: its header shows the version after loading, its footer after
-/// converting.
-pub const PAGE: Product = Product {
-    noun: "page",
-    early: "header",
-    late: "footer",
-};
+impl Product {
+    /// What it is called.
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Page => "page",
+            Self::Pdf => "PDF",
+        }
+    }
 
-/// A PDF: its title page is drawn before the body and shows the version
-/// after loading; the running content of its pages, the header and the
-/// footer a theme can make show the version, is drawn once the whole body is
-/// converted and shows it after converting.
-pub const PDF: Product = Product {
-    noun: "PDF",
-    early: "title page",
-    late: "running content",
-};
+    /// The places that show the version after loading and after converting.
+    fn places(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Page => ("header", "footer"),
+            Self::Pdf => ("title page", "running content"),
+        }
+    }
+
+    /// Where it would show `early`, the version after loading, and
+    /// `late`, the version after converting where that is another.
+    fn showing(self, early: &str, late: Option<&str>) -> String {
+        match (self, late) {
+            (Self::Page, None) => {
+                format!("The header and the footer of its page would show {early}")
+            }
+            (Self::Page, Some(late)) => {
+                format!("The header of its page would show {early} and its footer {late}")
+            }
+            (Self::Pdf, None) => format!(
+                "Its PDF would show {early} on a title page and in running content that a theme \
+                 fills with the version"
+            ),
+            (Self::Pdf, Some(late)) => format!(
+                "Its PDF would show {early} on a title page and {late} in running content that a \
+                 theme fills with the version"
+            ),
+        }
+    }
+}
 
 /// The documents built that would not state `version`, the unit's version of
 /// the run, in what they are built into, `product`, each with the finding at
@@ -215,7 +241,7 @@ pub const PDF: Product = Product {
 /// loading and after converting. What shows each depends on the product: the
 /// header of a page shows the first, its footer the second; the title page of
 /// a PDF the first, the running content of its pages, drawn once the whole
-/// body is converted, the second ([`PAGE`], [`PDF`]). One with another
+/// body is converted, the second, each where the PDF has it ([`Product`]). One with another
 /// version, an empty one or none at either point is a finding that names
 /// which place of the product would show which version, and the version of
 /// the run. A document without a header with a title is not held to a
@@ -231,7 +257,8 @@ pub fn unversioned<'d>(
     version: &str,
     product: Product,
 ) -> Vec<(&'d str, String)> {
-    let Product { noun, early, late } = product;
+    let noun = product.noun();
+    let (early, late) = product.places();
     let holds = |value: Option<&str>| value == Some(version);
     built
         .iter()
@@ -241,12 +268,9 @@ pub fn unversioned<'d>(
         })
         .map(|&document| {
             let header = shown(document.revnumber.as_deref());
-            let places = if document.revnumber == document.converted {
-                format!("The {early} and the {late} of its {noun} would show {header}")
-            } else {
-                let footer = shown(document.converted.as_deref());
-                format!("The {early} of its {noun} would show {header} and its {late} {footer}")
-            };
+            let footer = (document.revnumber != document.converted)
+                .then(|| shown(document.converted.as_deref()));
+            let places = product.showing(&header, footer.as_deref());
             let message = format!(
                 "{places}, and the version of this run is {version}, so its {noun} would not \
                  state the version it was built from. Outside a job, write the versions first \
@@ -565,7 +589,7 @@ fn build(
     }
     let held = held(context);
     let misstated = if held {
-        unversioned(&built, &found.version, PAGE)
+        unversioned(&built, &found.version, Product::Page)
     } else {
         Vec::new()
     };
@@ -644,7 +668,7 @@ fn pdfs(
     let mut findings = asciidoctor_pdf::failed(&results.documents, context.root);
     let held = held(context);
     if held {
-        findings.extend(unversioned(&documents, &found.version, PDF));
+        findings.extend(unversioned(&documents, &found.version, Product::Pdf));
     }
     findings.extend(asciidoctor_pdf::outside(
         &results.documents,
@@ -670,8 +694,8 @@ fn pdfs(
     if held {
         log.line(&format!(
             "'{unit}' selects the version writer asciidoc, and every PDF whose document has a \
-             header with a title states {}, the version of this run, on its title page and in \
-             its running content.",
+             header with a title states {}, the version of this run, wherever its title page or \
+             its running content shows the version.",
             found.version
         ));
     }

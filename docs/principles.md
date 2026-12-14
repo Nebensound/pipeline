@@ -343,11 +343,13 @@ yet, it says so.
   issue exists yet.
 - **A gem installed on the computer** (rule 4). The PDFs of the build
   `asciidoctor` load the gems the register pins and what Ruby carries, but a
-  gem installed on the computer can still be loaded for a few optional
+  gem installed on the computer can still be loaded, for a few optional
   requires of the pinned gems, among them `prawn-gmagick`, which then reads
-  the images (see [the tool](tool.md#setting-up-the-programs)): #368 makes the
-  build fail when a gem that is neither pinned nor part of the runtime was
-  loaded.
+  the images, and in place of a default or bundled gem of Ruby, such as
+  `json` or `logger`, when a newer version of it is installed (see
+  [the tool](tool.md#setting-up-the-programs)): #368 makes the build fail when
+  a gem was loaded from a folder that holds neither the pinned gems nor the
+  gems that came with Ruby.
 - **One list in a form an updater reads** (rule 4). The register pins programs
   with digests, but Dependabot does not read it, and `AGENTS.md` allows actions
   pinned to a major version, without a digest. The Dependabot file does not

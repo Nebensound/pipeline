@@ -1068,25 +1068,28 @@ group of the log, up to the first that fails:
 
 3. The PDFs: Ruby started in the repository root, with its own folder in front
    of the `PATH`, the folders of the pinned gems in front of its load path
-   (`-I`) and `RUBYOPT` and `RUBYLIB` taken away, on a script of the tool,
+   (`-I`) and `RUBYOPT`, `RUBYLIB`, `GEM_HOME`, `GEM_PATH`, `GEM_SPEC_CACHE`
+   and `RUBYGEMS_GEMDEPS` taken away, on a script of the tool,
    handed the documents that became pages and a folder of the build. The script
    loads each document from the folder it lies in, so that a relative path in
    `pdf-theme`, `pdf-themesdir` or `pdf-fontsdir` reads from there, in the
    safe mode `safe` with that folder as the base directory, with no
    extension, and with `allow-uri-read`, `source-highlighter` and `optimize`
    unset and `backend` set to `pdf` in a way the document cannot change, and
-   writes its PDF into that folder. A document Asciidoctor PDF cannot convert,
+   writes its PDF into the folder of the build. A document Asciidoctor PDF cannot convert,
    such as one whose theme names a font that is not found, is a finding at it,
    and so is every message the converter logs for it, whatever its level, at
    the file and line the message names, or else at the document. When the
    unit selects the version writer `asciidoc`, each PDF is held to the version
    of the run as its page is, at the two points a PDF can show it: the value
-   once the document is loaded, which its title page shows, drawn before the
+   once the document is loaded, which a title page shows, drawn before the
    body for a book or a document that sets `title-page`, and the value once it
-   is converted, which the running content of its pages shows, the header and
-   the footer a theme can make show `revnumber`, drawn after the whole body.
-   The finding names the title page and the running content. The script also names every file Ruby opened by
-   its path while the document was loaded and converted, and whether it was
+   is converted, which the running content of its pages shows where a theme
+   fills the header or the footer with `revnumber`, drawn after the whole
+   body. The finding names where the PDF would show which version, on a title
+   page and in such running content. The script also names every file Ruby
+   opened by its path while the document was loaded and converted, and
+   whether it was
    opened to be written; every file it read that lies neither below the
    folder of the document nor in the pinned gems, each compared once every
    link in its path is followed, is a finding at the document, and so a theme,
@@ -1390,20 +1393,32 @@ What a Ruby carries is part of the runtime, as with Node.js: its standard
 library and the gems bundled with it, such as `bigdecimal`, `logger` and
 `json`, which come compiled with every Ruby and which Asciidoctor PDF and its
 gems load. Only what the tool fetches, the gems the register names, is pinned
-by digest. RubyGems stays on when Ruby starts the converter, since the gems
-bundled with a Ruby from 3.4 on are found only through it, so a `require` that
-neither the pinned gems nor that Ruby can answer goes to the gems installed on
-the computer. Of the pinned gems' requires, three can reach such a gem: a
-`prawn-gmagick` installed on the computer is loaded when the converter starts
-and then reads the images, an `idn-ruby` is loaded with `addressable`, and a
-`text-hyphen` is loaded when a document or its theme asks for hyphenation
-(`hyphens`); without it, that is a message of the converter and fails the
-build. The others are kept off by what the tool holds: the source
-highlighters by `source-highlighter`, `rghost` by `optimize` and
-`open-uri-cached` by `allow-uri-read`. The runner images of GitHub install no
-gem beyond those of Ruby itself. Nothing fails the build yet when such a gem
-was loaded; #368 closes that gap: the build will fail when a gem that is
-neither pinned nor part of the runtime was loaded.
+by digest. Ruby starts the converter without `RUBYOPT`, `RUBYLIB`, `GEM_HOME`,
+`GEM_PATH`, `GEM_SPEC_CACHE` and `RUBYGEMS_GEMDEPS`, so no variable adds a
+folder to load from or a folder of gems. RubyGems stays on, since the gems
+bundled with a Ruby from 3.4 on are found only through it, and it still
+searches the folders of gems that Ruby knows by itself: its own and the
+user's (`gem install --user-install`). So a gem installed on the computer can
+be loaded in two ways:
+
+- for a `require` that neither the pinned gems nor that Ruby answer. Of the
+  pinned gems' requires, three can reach such a gem: a `prawn-gmagick` is
+  loaded when the converter starts and then reads the images, an `idn-ruby`
+  is loaded with `addressable`, and a `text-hyphen` is loaded when a document
+  or its theme asks for hyphenation (`hyphens`); without it, that is a
+  message of the converter and fails the build. The other optional requires
+  are kept off by what the tool holds: the source highlighters by
+  `source-highlighter`, `rghost` by `optimize` and `open-uri-cached` by
+  `allow-uri-read`.
+- in place of a default or bundled gem of that Ruby, such as `json`,
+  `logger` or `bigdecimal`, which the script and the converter load, when a
+  newer version of it is installed: RubyGems activates the newest version it
+  finds, not the one that came with Ruby.
+
+The runner images of GitHub install no gem beyond those of Ruby itself.
+Nothing fails the build yet when such a gem was loaded; #368 closes that gap:
+the build will fail when a gem was loaded from a folder that holds neither
+the pinned gems nor the gems that came with Ruby.
 
 A download that fails for a reason that can pass is tried again: four attempts
 in all, with a pause of 2, 4 and 8 seconds before the second, third and fourth.

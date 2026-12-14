@@ -24,9 +24,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use nebensound_repo::Register;
-use nebensound_repo::build::asciidoctor::{
-    PAGE, PDF, TAR, artifact, pack, page, pages, unversioned,
-};
+use nebensound_repo::build::asciidoctor::{Product, TAR, artifact, pack, page, pages, unversioned};
 use nebensound_repo::build::asciidoctor_pdf::{self, Converted, outside, pdf};
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
@@ -1215,7 +1213,7 @@ fn a_document_with_a_header_is_held_to_the_version_in_the_header_and_the_footer_
         header("untitled.adoc", false, None, None),
     ];
     let built: Vec<&Document> = documents.iter().collect();
-    let found = unversioned(&built, "2.0.0", PAGE);
+    let found = unversioned(&built, "2.0.0", Product::Page);
     let files: Vec<&str> = found.iter().map(|(file, _)| *file).collect();
     assert_eq!(
         files,
@@ -1256,15 +1254,15 @@ fn a_document_with_a_header_is_held_to_the_version_in_the_header_and_the_footer_
     for ((file, message), start) in found[1..].iter().zip(starts) {
         assert!(message.starts_with(start), "{file}: {message}");
     }
-    assert!(unversioned(&built[6..], "2.0.0", PDF).is_empty());
+    assert!(unversioned(&built[6..], "2.0.0", Product::Pdf).is_empty());
     // A PDF names its own places: the title page, drawn before the body, and
     // the running content, drawn after it.
-    let pdf = unversioned(&built[1..2], "2.0.0", PDF);
+    let pdf = unversioned(&built[1..2], "2.0.0", Product::Pdf);
     assert!(
         pdf[0].1.starts_with(
-            "The title page and the running content of its PDF would show no version, and the \
-             version of this run is 2.0.0, so its PDF would not state the version it was built \
-             from."
+            "Its PDF would show no version on a title page and in running content that a theme \
+             fills with the version, and the version of this run is 2.0.0, so its PDF would not \
+             state the version it was built from."
         ),
         "{}",
         pdf[0].1
@@ -1294,8 +1292,8 @@ fn a_unit_that_selects_the_writer_asciidoc_builds_pages_that_state_the_version_o
     has(
         &text,
         "'site' selects the version writer asciidoc, and every PDF whose document has a header \
-         with a title states 1.2.3-pr.4, the version of this run, on its title page and in its \
-         running content.",
+         with a title states 1.2.3-pr.4, the version of this run, wherever its title page or its \
+         running content shows the version.",
     );
     has(&text, "report.adoc -> report.pdf");
 }
@@ -1473,9 +1471,9 @@ fn a_pdf_that_would_state_another_version_fails_the_build_at_its_document() {
     has(&text, "report.adoc -> index.html");
     assert!(
         text.contains(
-            "::error file=site/report.adoc::The title page of its PDF would show the version \
-             1.2.3-pr.4 and its running content the version 0.1, and the version of this run is \
-             1.2.3-pr.4, so its PDF would not state the version it was built from. Outside a \
+            "::error file=site/report.adoc::Its PDF would show the version 1.2.3-pr.4 on a title \
+             page and the version 0.1 in running content that a theme fills with the version, and \
+             the version of this run is 1.2.3-pr.4, so its PDF would not state the version it was built from. Outside a \
              job, write the versions first (nebensound-repo write-versions). Where the title \
              page shows another version or none although the version writer asciidoc wrote this \
              document, the writer reads this header differently from Asciidoctor: "
@@ -1713,4 +1711,46 @@ fn a_reason_asciidoctor_pdf_gives_is_written_from_the_root() {
     let document = results.documents[0].as_document();
     assert_eq!(document.failed, None);
     assert_eq!(document.file, "report.adoc");
+}
+
+#[test]
+fn ruby_starts_without_the_variables_that_would_make_it_load_more() {
+    let mut command = std::process::Command::new("ruby");
+    let load_path = [PathBuf::from("/gems/a/lib"), PathBuf::from("/gems/b/lib")];
+    asciidoctor_pdf::started(&mut command, &load_path, std::path::Path::new("/work"));
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args[..4], ["-I", "/gems/a/lib", "-I", "/gems/b/lib"]);
+    assert_eq!(args[4], "-e");
+    assert_eq!(args[5], asciidoctor_pdf::ASCIIDOCTOR_PDF);
+    let envs: BTreeMap<String, Option<String>> = command
+        .get_envs()
+        .map(|(name, value)| {
+            (
+                name.to_string_lossy().into_owned(),
+                value.map(|value| value.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    for name in [
+        "RUBYOPT",
+        "RUBYLIB",
+        "GEM_HOME",
+        "GEM_PATH",
+        "GEM_SPEC_CACHE",
+        "RUBYGEMS_GEMDEPS",
+    ] {
+        assert!(asciidoctor_pdf::REMOVED.contains(&name), "{name}");
+        assert_eq!(envs.get(name), Some(&None), "{name}");
+    }
+    assert_eq!(
+        envs.get("JOB"),
+        Some(&Some(format!("/work/{}", asciidoctor_pdf::JOB)))
+    );
+    assert_eq!(
+        envs.get("RESULTS"),
+        Some(&Some(format!("/work/{}", asciidoctor_pdf::RESULTS)))
+    );
 }
