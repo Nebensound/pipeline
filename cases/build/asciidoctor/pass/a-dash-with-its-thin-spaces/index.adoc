@@ -1,0 +1,4 @@
+:pdf-theme: garden
+:pdf-themesdir: {docdir}
+
+Sow in spring -- or in autumn, when the soil is still warm.

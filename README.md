@@ -1536,22 +1536,44 @@ build, so that its page shows it.
   that is not found, in its catalog or among the fonts the converter carries,
   fails the build at the document.
 - A PDF shows every character of its document, or the build fails. The fonts
-  every PDF reader carries, Helvetica, Times-Roman and Courier, hold the
-  characters of Windows-1252 alone: the Latin letters with the accents and
-  umlauts of Western European languages, typographic quotes and dashes, `€`
-  and a few more signs. A document with any other character, such as an
-  arrow, a check mark or a Greek letter, sets it in a font from a file that
-  holds it, which its theme names and which is tracked beside the theme.
-  Where a font has no glyph for a character, the converter draws `¬` in its
-  place in a font every reader carries, and the empty glyph of the font, a
-  box or nothing, in a font from a file, both without a message. The build
-  reads each such character and fails at the document with a finding that
-  names the character, its code point, the font it is set in and, for a font
-  from a file, the file. A fallback font the theme names draws a character
-  that a font from a file lacks; the converter never turns to one for a font
-  every reader carries. The few characters the converter replaces on purpose
-  in the fonts every reader carries, its markers of nested lists and some
-  spaces, count as drawn.
+  every PDF reader carries, Helvetica, Times-Roman and Courier, hold only the
+  characters of Windows-1252: the Latin letters with the accents and umlauts
+  of Western European languages, typographic quotes and dashes, `€` and a few
+  more signs. A document with any other character, such as an arrow, a check
+  mark or a Greek letter, sets it in a font that holds it, from a font file
+  tracked in the repository that its theme names. Where a font has no glyph
+  for a character, the converter puts another character in its place in a
+  font every reader carries, mostly `¬`, and draws the empty glyph of the
+  font, a box or nothing, in a font from a file, both without a message. The
+  build reads each character that is not drawn as itself and fails at the
+  document with a finding that names the character, its code point, the font
+  it is set in and, for a font from a file, the file.
+- A character that shows nothing or is a space counts as drawn when the
+  converter leaves it out or sets only what shows nothing or is a space in
+  its place: in a font every reader carries, it leaves out the zero-width
+  space, sets a soft hyphen for the invisible separator and plain spaces for
+  the thin and the narrow space. So a dash written `--` between two spaces,
+  which Asciidoctor turns into an em dash between two thin spaces, passes in
+  Helvetica. A visible character replaced by another visible one fails,
+  wherever it comes from.
+- That holds for the markers of nested lists as well. The converter marks
+  the second and the third level of a list with `◦` and `▪`, which lie
+  outside Windows-1252, so a theme that sets its text in a font every reader
+  carries and has lists nested that deep names markers the font holds:
+
+  ```yaml
+  ulist:
+    marker:
+      circle:
+        content: "–"
+      square:
+        content: "·"
+  ```
+
+- A fallback font the theme names (`font-fallbacks`) draws a character that a
+  font from a file lacks, and the character counts as drawn; one that no font
+  holds is named at the font it is set in. The converter never turns to a
+  fallback font for a font every reader carries.
 - Every file the converter reads for a PDF has to lie below the folder of its
   document, where safe mode lets the document read, or in the pinned gems,
   with every link in its path followed. A theme, a font or an image elsewhere,

@@ -1,0 +1,9 @@
+extends: base
+base:
+  font-family: Helvetica
+ulist:
+  marker:
+    circle:
+      content: "–"
+    square:
+      content: "·"

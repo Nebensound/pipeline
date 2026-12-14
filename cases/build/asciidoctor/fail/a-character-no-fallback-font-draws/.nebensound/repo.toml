@@ -1,0 +1,9 @@
+# One document with a snowman in the theme of the converter that names
+# fallback fonts, default-with-font-fallbacks. Neither the subset of Noto
+# Serif its text is set in nor a fallback font holds the snowman, so the
+# converter would draw the empty glyph of Noto Serif in its place without a
+# message, and the build fails at the document and names the snowman at
+# Noto Serif.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

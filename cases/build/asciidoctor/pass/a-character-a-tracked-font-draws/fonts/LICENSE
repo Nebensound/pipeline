@@ -1,11 +1,12 @@
-Copyright 2012 Google Inc. All Rights Reserved.
+Copyright 2026 Nebensound
 
-gate-serif-regular.ttf is a subset of Noto Serif Regular, version 1.06, as
-Asciidoctor PDF 2.3.28 carries it in notoserif-regular-subset.ttf, cut down
-to the characters of the test case beside it and the ten digits of its
-page numbers. The font states its licence itself, the SIL Open Font
-License, Version 1.1, and names no Reserved Font Name. Noto is a
-trademark of Google Inc.
+Case Sans is a font of a single box, made for the test cases of the Typst check.
+This copy maps the arrow U+2192 to the box as well, for the test cases of the
+build asciidoctor. It was made from
+cases/check/typst/pass/font-tracked-in-the-unit/handbook/fonts/CaseSans-Regular.ttf
+with TTFunk 1.7.0, the version the pinned Asciidoctor PDF 2.3.28 depends on:
+a Unicode subset of that font that uses every code point it maps, with the
+arrow mapped to the glyph of "A" as well, written by TTFunk::Subset#encode.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

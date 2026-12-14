@@ -1,7 +1,7 @@
 extends: base
 font:
   catalog:
-    Gate Serif:
-      normal: fonts/gate-serif-regular.ttf
+    Case Sans:
+      normal: fonts/CaseSans-Regular.ttf
 base:
-  font-family: Gate Serif
+  font-family: Case Sans

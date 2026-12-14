@@ -1,0 +1,6 @@
+:pdf-theme: garden
+:pdf-themesdir: {docdir}
+
+* Beds
+** Vegetables
+*** Beans
