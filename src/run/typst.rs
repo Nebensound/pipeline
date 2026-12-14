@@ -300,9 +300,20 @@ pub struct Reported {
     /// or else the file compiled.
     pub file: String,
     /// The line, and the column from 1, where Typst names a place.
-    pub place: Option<(String, u64)>,
+    pub place: Option<(String, String)>,
     /// What it says.
     pub message: String,
+}
+
+impl Reported {
+    /// Where it is, as an annotation names a place: the line, and the
+    /// column.
+    #[must_use]
+    pub fn position(&self) -> Option<(&str, Option<&str>)> {
+        self.place
+            .as_ref()
+            .map(|(line, column)| (line.as_str(), Some(column.as_str())))
+    }
 }
 
 /// One compilation, judged.
@@ -341,7 +352,7 @@ pub fn judge(
         };
         errors += usize::from(!diagnostic.warning);
         let (at, place) = diagnostic.place.map_or((file, None), |(at, line, column)| {
-            (at, Some((line.to_owned(), column)))
+            (at, Some((line.to_owned(), column.to_string())))
         });
         all.push(Reported {
             file: at.to_owned(),
@@ -667,17 +678,9 @@ fn judged(
     session.log.lines(&String::from_utf8_lossy(&output.stderr));
     let judged = judge(file, output, asked, seen, "check");
     for reported in &judged.findings {
-        let column = reported
-            .place
-            .as_ref()
-            .map(|(_, column)| column.to_string());
-        let position = reported
-            .place
-            .as_ref()
-            .map(|(line, _)| (line.as_str(), column.as_deref()));
         session
             .log
-            .error(Some(&reported.file), position, &reported.message);
+            .error(Some(&reported.file), reported.position(), &reported.message);
     }
     judged.passed
 }

@@ -39,6 +39,7 @@ use crate::Register;
 use crate::path::RelativePath;
 use crate::repository::Repository;
 use crate::setup::Environment;
+use crate::setup::find;
 use crate::workflow::{Log, Variables};
 
 /// One of the builds `build` carries out.
@@ -170,6 +171,33 @@ pub struct Context<'a> {
     /// request the one its merge would get, with `-pr.<number>` behind it.
     /// [`None`] when the plan gives it none.
     pub version: Option<&'a str>,
+}
+
+/// A program of the register that a build calls, `name` as the register names
+/// it: the pinned copy in the tool's folder first, else the one on the
+/// computer; or nothing, with why written, where `setup` is the call that
+/// installs it.
+pub(crate) fn program(
+    context: &Context<'_>,
+    name: &str,
+    setup: &str,
+    log: &mut Log<'_>,
+) -> Option<PathBuf> {
+    let entry = context
+        .register
+        .program
+        .iter()
+        .find(|(known, _)| known.as_str() == name);
+    let location = entry.and_then(|(known, _)| find::locate(context.register, known, context.env));
+    if let Some(location) = location {
+        return Some(location.executable);
+    }
+    let version = entry.map_or_else(String::new, |(_, program)| format!(" {}", program.version));
+    log.error(&format!(
+        "{name}{version} is neither pinned in the tool's folder nor on the computer; `{setup}` \
+         installs it"
+    ));
+    None
 }
 
 /// Runs the build of the unit, prints what its programs print, and returns

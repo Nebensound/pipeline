@@ -1232,12 +1232,14 @@ group of the log, up to the first that fails:
    is reported once. Every file is compiled even when another failed.
 3. The document handed on: the document is the one Typst file that no
    compilation of another file of the unit read, by `include`, `import` or
-   `read`; every other file is a part of it. A unit with several such files,
-   or with none, fails and names them. The PDF of the document is moved into
-   the build's folder as `<name>.pdf`, the name of the document's file with
-   `.pdf` in place of `.typ`; a name that holds a character the upload of an
-   artifact refuses (`"`, `:`, `<`, `>`, `|`, `*`, `?`, a line break) fails
-   the build at the document. Its SHA-256 is printed. Then the folder of the
+   `read`; every other file is a part of it. A unit with several such files
+   fails and names them; a unit with none fails as well. The PDF of the
+   document is moved into the build's folder as `<name>.pdf`, the name of the
+   document's file with `.pdf` in place of `.typ`. That name has to be one the
+   upload of an artifact takes as it is and GitHub keeps as the name of a
+   release asset: ASCII letters, digits, `.`, `-` and `_`, and no dot at the
+   start. A document with another name fails the build at the document. Its
+   SHA-256 is printed. Then the folder of the
    work goes, with the PDFs of the parts and everything else Typst wrote, so
    the PDF is the one file the build's folder holds.
 

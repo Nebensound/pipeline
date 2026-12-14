@@ -1617,7 +1617,10 @@ publish target `release-assets`, which attaches the PDF to the unit's release.
   link is left out, and a file that is not UTF-8 fails the build at that file.
   A unit without a Typst file fails.
 - Every Typst file is compiled on its own, under the limits of the check: the
-  unit's folder as the root, so that nothing outside the unit is read; the
+  unit's folder as the root, so that nothing outside the unit is read, except
+  what a symbolic link inside the unit reaches, which Typst follows and which
+  then ends up in the released PDF
+  ([#279](https://github.com/Nebensound/pipeline/issues/279)); the
   fonts Typst carries and the font files Git tracks in the unit, and none of
   the computer's; no package, behind the proxy that refuses every request, so
   nothing is fetched from the network; fixed flags, and none of Typst's own
@@ -1629,16 +1632,25 @@ publish target `release-assets`, which attaches the PDF to the unit's release.
   unit with two files that no other reads fails and names them. Several
   documents need a unit each, such as a folder each with
   `versioning = "child-folders"` (see
-  [the declaration](docs/declaration.md#versioning)).
+  [the declaration](docs/declaration.md#versioning)). Only the files the
+  check covers are compiled, so a document an `[[exclude]]` takes out of the
+  check as a whole is not compiled, and one of its parts that nothing else
+  reads then comes out as the document, without a finding; until the build
+  fails on such an exclusion
+  ([#371](https://github.com/Nebensound/pipeline/issues/371)), exclude no
+  document of a unit that builds `typst` as a whole.
 - The same commit gives the same PDF. The date Typst writes into the document,
   and the one `datetime.today()` gives, is the time the commit was committed,
   never the time of the build.
 - The PDF is named after its document: the name of the document's file with
   `.pdf` in place of `.typ`, so `handbook.typ`, or `docs/handbook.typ`, gives
-  `handbook.pdf`. That is its name on the release; GitHub itself renames an
-  asset whose name holds a character it does not keep, such as a space. A name
-  the upload of an artifact refuses, one that holds `"`, `:`, `<`, `>`, `|`,
-  `*` or `?`, fails the build at the document.
+  `handbook.pdf`, and that is its name on the release. The name has to be one
+  the upload of an artifact takes as it is and GitHub keeps as the name of a
+  release asset: ASCII letters, digits, `.`, `-` and `_`, and no dot at the
+  start. A document with another name, such as one with a space, a letter
+  outside ASCII or a dot at the start, fails the build at the document: GitHub
+  would rename the asset, and the release stage fails on a name that changed,
+  after the build had passed.
 - The PDF is uploaded as an artifact of the run named
   `document-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
   It holds exactly that file. A second attempt of the same job replaces it.

@@ -297,12 +297,11 @@ pub enum Command {
     Build {
         /// The unit's version of the run, which the build docker labels the
         /// image with, the build cargo-release holds the binary's `--version`
-        /// to and the builds asciidoctor and typst name their artifacts
-        /// after: from a plan
-        /// `nebensound-repo plan` printed, for a checkout without the history
-        /// to resolve it from. Without it, it is resolved from the history, as
-        /// `plan` resolves it, for the pull request the variables of a run
-        /// name, as `declare` reads it.
+        /// to and the builds asciidoctor and typst name their artifacts after:
+        /// from a plan `nebensound-repo plan` printed, for a checkout without
+        /// the history to resolve it from. Without it, it is resolved from the
+        /// history, as `plan` resolves it, for the pull request the variables
+        /// of a run name, as `declare` reads it.
         #[arg(long, value_name = "FILE")]
         plan: Option<PathBuf>,
         /// The build, as the register names it.

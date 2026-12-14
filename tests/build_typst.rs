@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nebensound_repo::Register;
-use nebensound_repo::build::typst::{REFUSED, arguments, artifact, document, pdf};
+use nebensound_repo::build::typst::{arguments, artifact, document, kept, pdf};
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
 use nebensound_repo::files;
@@ -302,12 +302,30 @@ fn the_pdf_is_named_after_its_document() {
     for (document, name) in [
         ("handbook.typ", "handbook.pdf"),
         ("docs/handbook/handbook.typ", "handbook.pdf"),
-        ("Handbook v2.typ", "Handbook v2.pdf"),
+        ("Handbook_v2-final.typ", "Handbook_v2-final.pdf"),
         ("notes.v1.typ", "notes.v1.pdf"),
         ("notes", "notes.pdf"),
-        (".typ", ".typ.pdf"),
     ] {
         assert_eq!(pdf(document), name, "{document}");
+        assert!(kept(name), "{name}");
+    }
+}
+
+#[test]
+fn a_name_is_kept_of_ascii_letters_digits_dots_dashes_and_underscores_alone() {
+    for name in ["handbook.pdf", "Handbook_v2-final.1.pdf", "2026.pdf"] {
+        assert!(kept(name), "{name}");
+    }
+    for name in [
+        "Handbook v2.pdf",
+        "\u{dc}bersicht.pdf",
+        ".notes.pdf",
+        ".typ.pdf",
+        "hand|book.pdf",
+        "hand\\book.pdf",
+        "hand:book.pdf",
+    ] {
+        assert!(!kept(name), "{name:?}");
     }
 }
 
@@ -616,24 +634,35 @@ fn a_pdf_typst_did_not_write_fails_the_build() {
 }
 
 #[test]
-fn a_pdf_whose_name_the_upload_refuses_fails_the_build() {
-    assert_eq!(REFUSED, ['"', ':', '<', '>', '|', '*', '?', '\r', '\n']);
-    let fixture = Fixture::new();
-    fixture.git.remove("handbook/handbook.typ");
-    fixture.git.write(&[(
-        "handbook/hand|book.typ",
-        "#include \"chapters/intro.typ\"\n",
-    )]);
-    fixture.git.commit("docs: renamed");
-    fixture.reads("handbook/hand|book.typ: handbook/chapters/intro.typ\n");
-    let (code, text) = fixture.build();
-    assert_eq!(code, 1, "{text}");
-    has(
-        &text,
-        "::error file=handbook/hand|book.typ::its PDF would be named hand|book.pdf, and the \
-         upload of an artifact refuses '|' in the name of a file: rename the document",
-    );
-    assert_eq!(fixture.outputs(), "");
+fn a_document_whose_pdf_github_would_rename_fails_the_build() {
+    // A space, a letter outside ASCII and a dot at the start: GitHub would
+    // rename the first two as an asset, and the upload leaves out the third.
+    for (document, name) in [
+        ("hand book.typ", "hand book.pdf"),
+        ("\u{dc}bersicht.typ", "\u{dc}bersicht.pdf"),
+        (".notes.typ", ".notes.pdf"),
+    ] {
+        let fixture = Fixture::new();
+        fixture.git.remove("handbook/handbook.typ");
+        fixture.git.remove("handbook/chapters/intro.typ");
+        let path = format!("handbook/{document}");
+        fixture.git.write(&[(path.as_str(), "= Handbook\n")]);
+        fixture.git.commit("docs: renamed");
+        let (code, text) = fixture.build();
+        assert_eq!(code, 1, "{document}: {text}");
+        let said = format!(
+            "::its PDF would be named {name}, which GitHub would not keep as the name of a \
+             release asset as it is: rename the document to a name of ASCII letters, digits, \
+             '.', '-' and '_' that does not start with a dot"
+        );
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with("::error file=handbook/") && line.ends_with(&said)),
+            "{document}: {text}"
+        );
+        assert!(!text.contains("is the document of"), "{document}: {text}");
+        assert_eq!(fixture.outputs(), "", "{document}");
+    }
 }
 
 #[test]

@@ -109,11 +109,13 @@ fn a_compilation_is_judged_and_a_finding_is_reported_once() {
             passed: false,
             findings: vec![Reported {
                 file: "part.typ".to_owned(),
-                place: Some(("1".to_owned(), 1)),
+                place: Some(("1".to_owned(), "1".to_owned())),
                 message: "unknown variable: y".to_owned(),
             }],
         }
     );
+    // It is annotated at its line and column.
+    assert_eq!(first.findings[0].position(), Some(("1", Some("1"))));
     // The same diagnostic in another document fails it as well, and is not
     // reported again.
     let second = typst::judge("b.typ", &output(1, part), &[], &mut seen, "build");
@@ -141,6 +143,8 @@ fn a_compilation_is_judged_and_a_finding_is_reported_once() {
         "build",
     );
     assert!(!asked.passed);
+    // A finding without a place is annotated at its file alone.
+    assert_eq!(asked.findings[0].position(), None);
     assert_eq!(
         asked.findings,
         [Reported {

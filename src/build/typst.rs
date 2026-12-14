@@ -34,7 +34,9 @@
 //!    unit that no compilation of another file read ([`document`]); every
 //!    other file is a part of it. Its PDF, named after it ([`pdf`]), is moved
 //!    into the build's folder, and the folder of the work goes with everything
-//!    else Typst wrote, so the build leaves that one file.
+//!    else Typst wrote, so the build leaves that one file. A name GitHub would
+//!    not keep as the name of a release asset ([`kept`]) fails the build at
+//!    the document.
 //!
 //! The artifact is named after the unit's path, its version and the commit:
 //! `document-<path>@<version>@<sha>`, the path percent-encoded as for a crate
@@ -58,15 +60,22 @@ use crate::path::RelativePath;
 use crate::repository::read_plain;
 use crate::run::asciidoc::without_extension;
 use crate::run::typst::{Offline, Reported, compiling, handed, isolate, judge};
-use crate::setup::find;
 use crate::workflow::{self, Log};
 
 /// The name the register gives the Typst compiler.
 pub const NAME: &str = "typst";
 
-/// The characters the upload of an artifact refuses in the name of a file it
-/// uploads.
-pub const REFUSED: &[char] = &['"', ':', '<', '>', '|', '*', '?', '\r', '\n'];
+/// Whether the upload of an artifact takes `name` as it is and GitHub keeps it
+/// as the name of a release asset: ASCII letters, digits, `.`, `-` and `_`,
+/// and no dot at the start. GitHub renames an asset whose name holds anything
+/// else, and the upload leaves out a file whose name starts with a dot.
+#[must_use]
+pub fn kept(name: &str) -> bool {
+    !name.starts_with('.')
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
+        })
+}
 
 /// The name of the artifact of the unit at `path`: see [`encoded`].
 #[must_use]
@@ -294,26 +303,6 @@ fn files(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
     })
 }
 
-/// The Typst compiler, the pinned copy in the tool's folder first, else the
-/// one on the computer; or nothing, with why written.
-fn program(context: &Context<'_>, log: &mut Log<'_>) -> Option<PathBuf> {
-    let entry = context
-        .register
-        .program
-        .iter()
-        .find(|(name, _)| name.as_str() == NAME);
-    let location = entry.and_then(|(name, _)| find::locate(context.register, name, context.env));
-    if let Some(location) = location {
-        return Some(location.executable);
-    }
-    let version = entry.map_or_else(String::new, |(_, program)| format!(" {}", program.version));
-    log.error(&format!(
-        "typst{version} is neither pinned in the tool's folder nor on the computer; \
-         `nebensound-repo setup typst` installs it"
-    ));
-    None
-}
-
 /// The folders of the build, with what Typst is handed in the folder of the
 /// work, the way the check hands it over; or nothing, with why written.
 fn folders(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option<Folders> {
@@ -361,7 +350,7 @@ fn compile(
     found: &Found,
     log: &mut Log<'_>,
 ) -> Option<Compiled> {
-    let typst = program(context, log)?;
+    let typst = super::program(context, NAME, "nebensound-repo setup typst", log)?;
     let folders = folders(context, unit, log)?;
     let shown = unit.to_string();
     let work = folders.work.path();
@@ -424,17 +413,9 @@ fn judged(
     log.lines(&String::from_utf8_lossy(&output.stderr));
     let judged = judge(file, output, asked, seen, "build");
     for reported in &judged.findings {
-        let column = reported
-            .place
-            .as_ref()
-            .map(|(_, column)| column.to_string());
-        let position = reported
-            .place
-            .as_ref()
-            .map(|(line, _)| (line.as_str(), column.as_deref()));
         log.annotate(&crate::run::annotation(
             Some(&reported.file),
-            position,
+            reported.position(),
             &reported.message,
         ));
     }
@@ -467,12 +448,13 @@ fn hand_on(
     };
     let file = files[index].0;
     let name = pdf(file);
-    if let Some(refused) = name.chars().find(|character| REFUSED.contains(character)) {
+    if !kept(&name) {
         log.error_on(
             file,
             &format!(
-                "its PDF would be named {name}, and the upload of an artifact refuses {refused:?} \
-                 in the name of a file: rename the document"
+                "its PDF would be named {name}, which GitHub would not keep as the name of a \
+                 release asset as it is: rename the document to a name of ASCII letters, digits, \
+                 '.', '-' and '_' that does not start with a dot"
             ),
         );
         return None;

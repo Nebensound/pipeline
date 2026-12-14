@@ -88,7 +88,6 @@ use super::Context;
 use super::cargo_package::encoded;
 use crate::path::RelativePath;
 use crate::setup::fetch::Hashing;
-use crate::setup::find;
 use crate::workflow::{self, Log};
 
 /// The variables that start like those that steer Docker and are kept all
@@ -810,30 +809,10 @@ fn user(context: &Context<'_>, found: &Found, container: &str, log: &mut Log<'_>
     true
 }
 
-/// Trivy, the pinned copy in the tool's folder first, else the one on the
-/// computer; or nothing, with why written.
-fn trivy(context: &Context<'_>, log: &mut Log<'_>) -> Option<PathBuf> {
-    let entry = context
-        .register
-        .program
-        .iter()
-        .find(|(name, _)| name.as_str() == "trivy");
-    let location = entry.and_then(|(name, _)| find::locate(context.register, name, context.env));
-    if let Some(location) = location {
-        return Some(location.executable);
-    }
-    let version = entry.map_or_else(String::new, |(_, program)| format!(" {}", program.version));
-    log.error(&format!(
-        "trivy{version} is neither pinned in the tool's folder nor on the computer; \
-         `nebensound-repo setup docker` installs it"
-    ));
-    None
-}
-
 /// Whether Trivy finds no vulnerability of severity HIGH or CRITICAL with a
 /// fixed version in the layout.
 fn scan(context: &Context<'_>, found: &Found, layout: &Layout, log: &mut Log<'_>) -> bool {
-    let Some(trivy) = trivy(context, log) else {
+    let Some(trivy) = super::program(context, "trivy", "nebensound-repo setup docker", log) else {
         return false;
     };
     let mut version = command(&trivy, context.root, context.search_path);
