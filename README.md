@@ -1416,8 +1416,8 @@ after it uploads that file with `actions/upload-artifact` under that name: a
 build hands on one file, whatever it built. A build added to
 the register and the tool changes no workflow file. The builds are
 [`asciidoctor`](#asciidoctor), [`cargo-package`](#cargo-package),
-[`cargo-release`](#cargo-release), [`docker`](#docker) and
-[`typst`](#the-build-typst).
+[`cargo-release`](#cargo-release), [`docker`](#docker),
+[`static`](#static) and [`typst`](#the-build-typst).
 
 ### The version writer `cargo`
 
@@ -1899,6 +1899,66 @@ the end, whatever happened, and so is everything it made but the layout it
 hands on. Docker, its Buildx and Trivy start without the variables that steer
 them (see
 [the tool](docs/tool.md#starting-docker-and-trivy)).
+
+### `static`
+
+The build `static` publishes the files of one unit as they are, as a site, in
+the unit's job of the Build phase, with the unit's version of the run resolved
+from the history. It converts nothing and generates nothing: a site that is
+built from sources gets a build of its own. The tool runs each of the steps
+below in a group of the log, up to the first that fails, and names the
+artifact and its one file, the tar of the site, as outputs of its step, as
+`nebensound-repo build static <unit>` does (see
+[the tool](docs/tool.md#running-a-build)). The tool refuses a unit the plan
+starts no `static` build for.
+
+The preset `static-site` selects it with the publish target `pages` and no
+check: images and fonts stand on the defaults' list of what nobody checks, and
+the base set checks JSON, Markdown, YAML and TOML. What the files hold is
+judged by those checks, and the build adds none. A site with a file another
+check reads, such as HTML or CSS, writes its pipeline out as a table with that
+check, such as
+`pipeline = { check = ["css"], build = "static", publish = ["pages"] }`.
+
+- The unit is the site: its path names the folder that is published, and each
+  file lies in the site at its path from there. A unit that is one file is a
+  site of that one file, under its name.
+- **Every file Git tracks below the unit's path is published**, hidden files
+  and folders included, such as a `README.md`, a `.gitattributes` or a
+  `.github/` below it; a file nobody added is not. Keep the files of a site in
+  a folder of their own, make that folder a component and name the build
+  there. The log of the build names each file with its place in the site. A
+  unit at the root of the repository fails the build by name: its site would
+  hold the whole repository, its declaration and its workflows among it, and
+  what is once on a public site cannot be taken back.
+- An `[[exclude]]` entry concerns the checks, not the site: it takes nothing
+  out of it. A file that is not to be published does not lie in the folder. A
+  kind of file to be published that no check reads belongs on the defaults'
+  list of what nobody checks, not in an `[[exclude]]` entry of the repository.
+- Each file is taken as it stands in the repository, and what cannot be
+  published as it stands fails the build by name, each once. A symbolic link,
+  or a file behind one, fails at the link, since GitHub Pages takes nothing
+  but files and folders; anything else that is no regular file, such as the
+  folder of a submodule, fails at the file, and so does a file Git tracks that
+  the checkout does not hold. A pointer of Git LFS fails at the file as well:
+  the file it stands for is kept in Git LFS, and the checkout of the build
+  does not fetch it.
+- The build starts no program and no code of the repository, and changes no
+  file of it. The site is one plain tar file, `artifact.tar`, packed by the
+  tool in the same form as the site of [`asciidoctor`](#asciidoctor): the files
+  at their paths below the root of the site, each folder before what it holds,
+  with the modification time 0, the owner and group 0 without names, and the
+  mode `644` for a file and `755` for a folder, whatever mode a file has in the
+  repository, so the same files give the same bytes. A file below a folder
+  whose name starts with a dot is in the tar, and a name the ustar format
+  cannot hold fails the build by its path. The build leaves that one file and
+  nothing else in its folder.
+- The tar is uploaded as an artifact of the run named
+  `site-<path>@<version>@<sha>`, the path percent-encoded as for a crate,
+  stored as it is like every other product. A second attempt of the same job
+  replaces it.
+
+Nothing is cached, for the same reason as for a crate.
 
 ### The build `typst`
 

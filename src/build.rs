@@ -17,19 +17,23 @@
 //! ([`crate::toolchain`]): without the variables that steer them, and without
 //! hunting down the settings that come as files. The image build starts
 //! Docker and Trivy under a rule of the same kind ([`docker::steers`]). The
-//! build of a site starts Node.js with Asciidoctor.js as the check `asciidoc`
-//! starts it, and Ruby with Asciidoctor PDF ([`asciidoctor_pdf`]); the build
-//! of a document starts the Typst compiler as the check `typst` starts it.
+//! build of a site from `AsciiDoc` documents starts Node.js with
+//! Asciidoctor.js as the check `asciidoc` starts it, and Ruby with
+//! Asciidoctor PDF ([`asciidoctor_pdf`]); the build of a site from files as
+//! they are starts no program; the build of a document starts the Typst
+//! compiler as the check `typst` starts it.
 //!
 //! The builds are `asciidoctor` ([`asciidoctor`](mod@asciidoctor)),
 //! `cargo-package` ([`cargo_package`]), `cargo-release` ([`cargo_release`]),
-//! `docker` ([`docker`](mod@docker)) and `typst` ([`typst`](mod@typst)).
+//! `docker` ([`docker`](mod@docker)), `static` (the module `r#static`, as
+//! `static` is a keyword of Rust) and `typst` ([`typst`](mod@typst)).
 
 pub mod asciidoctor;
 pub mod asciidoctor_pdf;
 pub mod cargo_package;
 pub mod cargo_release;
 pub mod docker;
+pub mod r#static;
 pub mod typst;
 
 use std::ffi::OsStr;
@@ -60,6 +64,9 @@ pub enum Build {
     /// The image of the unit's `deploy/Dockerfile`, built, started, held to a
     /// user other than root and scanned.
     Docker,
+    /// The files of the unit that Git tracks, as they are, in a site packed
+    /// into one tar file.
+    Static,
     /// The PDF of the unit's one Typst document, the file of the unit that no
     /// other reads, compiled under the limits of the check `typst`.
     Typst,
@@ -74,6 +81,7 @@ impl Build {
             "cargo-package" => Some(Self::CargoPackage),
             "cargo-release" => Some(Self::CargoRelease),
             "docker" => Some(Self::Docker),
+            "static" => Some(Self::Static),
             "typst" => Some(Self::Typst),
             _ => None,
         }
@@ -87,6 +95,7 @@ impl Build {
             Self::CargoPackage => "cargo-package",
             Self::CargoRelease => "cargo-release",
             Self::Docker => "docker",
+            Self::Static => "static",
             Self::Typst => "typst",
         }
     }
@@ -100,7 +109,7 @@ impl Build {
     pub fn takes_version(self) -> bool {
         matches!(
             self,
-            Self::Asciidoctor | Self::Docker | Self::CargoRelease | Self::Typst
+            Self::Asciidoctor | Self::Docker | Self::CargoRelease | Self::Static | Self::Typst
         )
     }
 }
@@ -155,6 +164,9 @@ pub struct Context<'a> {
     /// leaves out. The build of a Typst document fails on each, since it
     /// needs every Typst file of the unit to tell which one is the document.
     pub excluded: &'a dyn Fn(&str) -> Vec<RelativePath>,
+    /// The files of the repository that Git tracks below the unit, in path
+    /// order, as [`crate::files::below`] lists them.
+    pub files: &'a [RelativePath],
     /// Every file Git tracks, as a path from the repository root: the build
     /// of a document hands Typst the font files among them, as the check
     /// `typst` does.
@@ -223,6 +235,7 @@ pub fn run(context: &Context<'_>, build: Build, unit: &RelativePath, log: &mut L
         Build::CargoPackage => cargo_package::run(context, unit, log),
         Build::CargoRelease => cargo_release::run(context, unit, log),
         Build::Docker => docker::run(context, unit, log),
+        Build::Static => r#static::run(context, unit, log),
         Build::Typst => typst::run(context, unit, log),
     };
     u8::from(!passed)

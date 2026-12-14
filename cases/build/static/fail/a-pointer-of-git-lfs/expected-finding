@@ -1,0 +1,1 @@
+::error file=brand/fonts/open-sans.woff2::is a pointer of Git LFS rather than the file it stands for: the file is kept in Git LFS, and the checkout of the build does not fetch it.

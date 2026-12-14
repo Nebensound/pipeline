@@ -1,0 +1,9 @@
+# A link to the logo among the files of the unit: a site holds no link, so
+# the build fails at the link.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[component.brand]
+path     = "brand"
+pipeline = "static-site"

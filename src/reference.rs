@@ -324,11 +324,12 @@ fn builds(register: &Register) -> String {
          what the build calls (see [Programs](#programs)), the images what it starts\n\
          (see [Images](#images)). A build with targets builds once per target, each\n\
          in a job of its own on the runner named beside it (see\n\
-         [the Build phase](phases.md#build)). A build runs code of the repository by\n\
-         definition, so it is executing, as an executing check is, and names no side.\n\
+         [the Build phase](phases.md#build)). A build may run code of the repository,\n\
+         so every build is executing, as an executing check is, and names no side,\n\
+         even one that runs none, such as `static`.\n\
          \n\
          Whatever it produces, a build hands on one file. A `site` is one plain tar\n\
-         file of its pages, `artifact.tar`, in the form GitHub Pages documents for a\n\
+         file of its files, `artifact.tar`, in the form GitHub Pages documents for a\n\
          site: nothing but files and folders, below the root of the site, with fixed\n\
          times, owners and modes (see [Running a build](tool.md#running-a-build)).",
         &[

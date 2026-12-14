@@ -1,0 +1,6 @@
+# The repository itself as the site: it would publish every file of the
+# repository, this declaration among them, so the build refuses it. The files
+# of a site lie in a folder of their own, and that folder is the unit.
+[repo]
+audience = "public"
+pipeline = "static-site"

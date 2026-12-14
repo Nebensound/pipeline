@@ -2,9 +2,9 @@
 //! the repository's GitHub Pages by the tool itself, through the API of
 //! GitHub, with the three requests `actions/deploy-pages` makes.
 //!
-//! Nothing of the site is fetched or read here. The build `asciidoctor` packed
-//! the pages into one tar file in the form GitHub Pages reads, and handed it
-//! on as an artifact of the run; the stage finds that artifact by the name the
+//! Nothing of the site is fetched or read here. The unit's build of a site,
+//! `asciidoctor` or `static`, packed it into one tar file in the form GitHub
+//! Pages reads, and handed it on as an artifact of the run; the stage finds that artifact by the name the
 //! build gave it, among the artifacts of the run, and hands its number to the
 //! deployment, which GitHub reads itself.
 //!

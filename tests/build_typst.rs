@@ -242,6 +242,7 @@ impl Fixture {
             repository: &repository,
             covered: &covered,
             excluded: &excluded,
+            files: &[],
             tracked: &tracked,
             root: &root,
             search_path: &search_path,

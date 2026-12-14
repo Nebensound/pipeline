@@ -293,6 +293,7 @@ impl Fixture {
             repository: &repository,
             covered: &covered,
             excluded: &|_| Vec::new(),
+            files: &[],
             tracked: &[],
             root: &root,
             search_path: &search_path,

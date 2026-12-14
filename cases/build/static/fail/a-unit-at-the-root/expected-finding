@@ -1,0 +1,1 @@
+::error::'.' is the repository itself, and its site would hold every file of the repository, its declaration and its workflows among them: keep the files of the site in a folder of their own and make that folder the unit.

@@ -408,6 +408,7 @@ impl Run<'_> {
             repository: &repository,
             covered: &|_| Vec::new(),
             excluded: &|_| Vec::new(),
+            files: &[],
             tracked: &[],
             root: &root,
             search_path: &search_path,

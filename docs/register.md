@@ -55,6 +55,7 @@ Its checks come on top of the base set.
 | `rust-library-public-package` | `cargo`    | none                   | `cargo-package` | `crates.io`        | none              |
 | `rust-service`                | `cargo`    | `rust`, `dockerfile`   | `docker`        | `ghcr`             | `cargo`, `docker` |
 | `rust-workspace`              | none       | `rust`                 | none            | nothing            | `cargo`           |
+| `static-site`                 | none       | none                   | `static`        | `pages`            | none              |
 | `typst-document`              | none       | `typst`                | `typst`         | `release-assets`   | none              |
 
 ## Checks
@@ -206,11 +207,12 @@ holds them, or phase 0 fails (see
 what the build calls (see [Programs](#programs)), the images what it starts
 (see [Images](#images)). A build with targets builds once per target, each
 in a job of its own on the runner named beside it (see
-[the Build phase](phases.md#build)). A build runs code of the repository by
-definition, so it is executing, as an executing check is, and names no side.
+[the Build phase](phases.md#build)). A build may run code of the repository,
+so every build is executing, as an executing check is, and names no side,
+even one that runs none, such as `static`.
 
 Whatever it produces, a build hands on one file. A `site` is one plain tar
-file of its pages, `artifact.tar`, in the form GitHub Pages documents for a
+file of its files, `artifact.tar`, in the form GitHub Pages documents for a
 site: nothing but files and folders, below the root of the site, with fixed
 times, owners and modes (see [Running a build](tool.md#running-a-build)).
 
@@ -222,6 +224,7 @@ times, owners and modes (see [Running a build](tool.md#running-a-build)).
 | `docker`        | `container`  | none                  | `deploy/Dockerfile` | `trivy`                          | `buildkit` | none                                                                                                                                |
 | `esphome`       | `firmware`   | none                  | none                | none                             | none       | none                                                                                                                                |
 | `platformio`    | `firmware`   | none                  | none                | none                             | none       | none                                                                                                                                |
+| `static`        | `site`       | none                  | none                | none                             | none       | none                                                                                                                                |
 | `typst`         | `document`   | none                  | none                | `typst`                          | none       | none                                                                                                                                |
 
 ## Publish targets

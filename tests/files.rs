@@ -4,7 +4,7 @@
 
 mod support;
 
-use nebensound_repo::files::{Refusal, excluded, files, render};
+use nebensound_repo::files::{Refusal, below, excluded, files, render};
 use nebensound_repo::path::RelativePath;
 use support::{analysis, central};
 
@@ -186,5 +186,67 @@ fn a_pipfile_goes_to_toml_beside_the_toml_files() {
             "api/Pipfile",
             "pyproject.toml"
         ]
+    );
+}
+
+/// A site of logos and fonts beside the rest of a repository: images and
+/// fonts nobody checks, a stylesheet the CSS check covers, and a draft and a
+/// folder of old logos the declaration takes out of the checks.
+const BRAND: &str = r#"
+[repo]
+audience = "public"
+pipeline = { check = ["css"] }
+
+[component.brand]
+path     = "brand"
+pipeline = "static-site"
+
+[[exclude]]
+path   = "brand/draft.svg"
+reason = "a draft of the next logo, held to no format yet"
+
+[[exclude]]
+path   = "brand/old"
+reason = "the logos from before the change of name, kept as they were made"
+"#;
+
+#[test]
+fn a_unit_holds_every_file_git_tracks_below_it() {
+    let analysis = analysis(
+        BRAND,
+        &[
+            ".nebensound/repo.toml",
+            "README.md",
+            "brand/.well-known/brand.json",
+            "brand/LICENSE",
+            "brand/draft.svg",
+            "brand/fonts/open-sans.woff2",
+            "brand/logo.svg",
+            "brand/old/logo.png",
+            "brand/site.css",
+            "brandnew/logo.svg",
+        ],
+    );
+    assert!(!analysis.failed(), "{:?}", analysis.findings());
+
+    // What no check reads, what the defaults leave out and what the
+    // declaration takes out of the checks are files of the unit all the same;
+    // a file of a folder whose name only starts the same is not.
+    assert_eq!(
+        names(&below(&analysis, &path("brand"))),
+        [
+            "brand/.well-known/brand.json",
+            "brand/LICENSE",
+            "brand/draft.svg",
+            "brand/fonts/open-sans.woff2",
+            "brand/logo.svg",
+            "brand/old/logo.png",
+            "brand/site.css"
+        ]
+    );
+    // A unit that is one file holds that file.
+    assert_eq!(
+        names(&below(&analysis, &path("brand/logo.svg"))),
+        ["brand/logo.svg"]
     );
 }

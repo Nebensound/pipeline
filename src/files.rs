@@ -13,6 +13,9 @@
 //! A check runs once, at the outermost unit it is in force for, and covers
 //! every file below that unit; asking for a pair the plan does not start is
 //! refused rather than answered with a list nobody checks.
+//!
+//! Beside these lists, [`below`] names every file of a unit, for the build
+//! that publishes the files as they are.
 
 use std::fmt;
 
@@ -142,6 +145,21 @@ fn reached<'a>(
         .into_iter()
         .filter(|(node, _)| unit.contains(&node.path))
         .map(|(node, coverage)| (&node.path, coverage))
+        .collect()
+}
+
+/// The files below this path that Git tracks, in path order: every file of
+/// the unit, whatever kind it is and whichever check covers it, as the build
+/// `static` publishes them. An `[[exclude]]` entry concerns the checks, not
+/// what a unit holds, so it takes nothing out here.
+#[must_use]
+pub fn below<'a>(analysis: &'a Analysis, unit: &RelativePath) -> Vec<&'a RelativePath> {
+    analysis
+        .tree
+        .files()
+        .into_iter()
+        .filter(|(node, _)| unit.contains(&node.path))
+        .map(|(node, _)| &node.path)
         .collect()
 }
 

@@ -121,7 +121,7 @@ pub const INDEX: &str = "index.html";
 const CONVERTED: &str = "converted";
 
 /// The folder of the build's folder that holds the site until it is packed.
-const SITE: &str = "site";
+pub(super) const SITE: &str = "site";
 
 /// The folder of the build's folder Asciidoctor PDF writes every PDF into, by
 /// the place of its document in its job.
@@ -393,13 +393,15 @@ fn append(
         })
 }
 
-/// The folders of one build: the folder of the product, which is kept and in
-/// the end holds [`TAR`] alone, and inside it the folder of the work, with
-/// the job, what Asciidoctor gave, the pages it wrote and the site, which is
-/// dropped before the product is handed on.
-struct Folders {
-    product: tempfile::TempDir,
-    work: tempfile::TempDir,
+/// The folders of one build of a site: the folder of the product, which is
+/// kept and in the end holds [`TAR`] alone, and inside it the folder of the
+/// work, which is dropped before the product is handed on. The work holds the
+/// site in its folder [`SITE`], and here also the job, what Asciidoctor gave
+/// and the pages it wrote. The build `static` lays out its site in the same
+/// folders.
+pub(super) struct Folders {
+    pub(super) product: tempfile::TempDir,
+    pub(super) work: tempfile::TempDir,
 }
 
 /// The documents of the unit, as the build carries them from step to step.
@@ -755,7 +757,7 @@ fn judged(
 /// [`TAR`] in the folder of the product, and the folder of the work dropped,
 /// so that the folder of the product, which is kept, holds that one file: its
 /// path; or nothing, with why written.
-fn packed(unit: &RelativePath, folders: Folders, log: &mut Log<'_>) -> Option<PathBuf> {
+pub(super) fn packed(unit: &RelativePath, folders: Folders, log: &mut Log<'_>) -> Option<PathBuf> {
     let Folders { product, work } = folders;
     let tar = product.path().join(TAR);
     let written =

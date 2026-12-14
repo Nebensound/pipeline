@@ -23,8 +23,8 @@ copy = "the :revnumber: attribute in the header of each AsciiDoc document of the
 # that is data, "executing" when it runs code of the repository, such as its
 # build scripts and tests. The two never share a job. A check that is not
 # written yet names none: its side is decided when it is written, and it fails
-# by name until then. A build runs code of the repository by definition, so it
-# executes and names no side.
+# by name until then. A build may run code of the repository, so every build
+# executes and names no side, even one that runs none, such as `static`.
 [check.markdown]
 extensions = [".md", ".markdown"]
 programs   = ["lychee", "markdownlint", "prettier"]
@@ -222,6 +222,15 @@ produces = "firmware"
 produces = "site"
 programs = ["asciidoctor", "asciidoctor-pdf"]
 
+# Every file Git tracks below the unit's path, as it is, hidden files and
+# folders included: a site that needs no generator, such as logo files and
+# fonts. The unit's path is the folder published, so the files of a site lie
+# in a folder of their own; the repository itself is refused as the unit. An
+# [[exclude]] entry concerns the checks and takes nothing out of the site. It
+# starts no program and no code of the repository.
+[build.static]
+produces = "site"
+
 # The PDF of the unit's one Typst document, the Typst file of the unit that no
 # other one reads, compiled with the Typst compiler the check `typst` calls,
 # under the same limits, and dated by the commit rather than the clock.
@@ -363,6 +372,17 @@ dependabot = []
 version    = ["asciidoc"]
 check      = ["asciidoc"]
 build      = "asciidoctor"
+publish    = ["pages"]
+dependabot = []
+
+# A folder of its own whose every file Git tracks is served as it is, hidden
+# files included. The preset names no check: images and fonts stand on the
+# defaults' list of what nobody checks, and the base set checks JSON, Markdown,
+# YAML and TOML. A site with a file another check reads, such as HTML or CSS,
+# writes its pipeline out as a table with that check.
+[preset.static-site]
+check      = []
+build      = "static"
 publish    = ["pages"]
 dependabot = []
 

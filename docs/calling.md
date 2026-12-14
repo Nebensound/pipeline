@@ -190,9 +190,9 @@ in.
 
 ## Publishing to GitHub Pages
 
-A unit that publishes to `pages` (the preset `asciidoc-site`) has the site its
-build handed on deployed to the repository's GitHub Pages by the job
-`Publish`, after a merge to `main`. A pull request deploys nothing: `Publish`
+A unit that publishes to `pages` (the presets `asciidoc-site` and
+`static-site`) has the site its build handed on deployed to the repository's
+GitHub Pages by the job `Publish`, after a merge to `main`. A pull request deploys nothing: `Publish`
 runs only after a push to `main`. The tool makes the deployment itself,
 through the API of GitHub, with the requests `actions/deploy-pages` makes: it
 asks the run for the OIDC token of the job, creates the deployment from the
