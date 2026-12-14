@@ -8,11 +8,15 @@
 //!
 //! 1. **The Typst files of the unit**: every file below the unit's path that
 //!    the check `typst` checks, as `nebensound-repo files` lists it
-//!    ([`Context::covered`]), so that what is published has been checked. Each
-//!    is read as that check reads it: a symbolic link, or a file behind one,
-//!    is left out with a line in the log; a file that cannot be read, or that
-//!    is not UTF-8, fails by name. A unit without a Typst file fails. The
-//!    version is the unit's version of the run, as the plan gives it
+//!    ([`Context::covered`]), so that what is published has been checked. A
+//!    Typst file of the unit that an `[[exclude]]` entry takes out of the
+//!    check as a whole ([`Context::excluded`]) fails the build at that file:
+//!    the document is told by what the other files read, so without one of
+//!    them a part could come out as the document. Each file is read as that
+//!    check reads it: a symbolic link, or a file behind one, is left out with
+//!    a line in the log; a file that cannot be read, or that is not UTF-8,
+//!    fails by name. A unit without a Typst file fails. The version is the
+//!    unit's version of the run, as the plan gives it
 //!    ([`Context::version`]), the commit the one the checkout holds, `HEAD`,
 //!    and the date of the document the time that commit was committed
 //!    ([`Repository::committed`](crate::repository::Repository::committed)),
@@ -64,6 +68,13 @@ use crate::workflow::{self, Log};
 
 /// The name the register gives the Typst compiler.
 pub const NAME: &str = "typst";
+
+/// The finding at a Typst file of the unit that an `[[exclude]]` entry takes
+/// out of the check as a whole.
+const EXCLUDED: &str = "is taken out of the check typst as a whole by an [[exclude]] entry, and \
+                        the build needs every Typst file of the unit to tell which one is the \
+                        document: remove the entry, or, if the file is not part of the document, \
+                        move it out of the unit";
 
 /// Whether the upload of an artifact takes `name` as it is and GitHub keeps it
 /// as the name of a release asset: ASCII letters, digits, `.`, `-` and `_`,
@@ -254,7 +265,11 @@ fn files(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
         }
     };
     let mut files = Vec::new();
-    let mut readable = true;
+    let mut usable = true;
+    for file in (context.excluded)(crate::run::Check::Typst.name()) {
+        log.error_on(&file.to_string(), EXCLUDED);
+        usable = false;
+    }
     for file in (context.covered)(crate::run::Check::Typst.name()) {
         let path = file.to_string();
         match read_plain(context.root, &path) {
@@ -262,7 +277,7 @@ fn files(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
                 Ok(_) => files.push(path),
                 Err(finding) => {
                     log.error_on(&path, &finding.message);
-                    readable = false;
+                    usable = false;
                 }
             },
             Err(refused) if refused.refused() => {
@@ -270,11 +285,11 @@ fn files(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
             }
             Err(error) => {
                 log.error_on(&path, &format!("cannot be read: {error}"));
-                readable = false;
+                usable = false;
             }
         }
     }
-    if !readable {
+    if !usable {
         return None;
     }
     if files.is_empty() {

@@ -4,7 +4,7 @@
 
 mod support;
 
-use nebensound_repo::files::{Refusal, below, files, render};
+use nebensound_repo::files::{Refusal, below, excluded, files, render};
 use nebensound_repo::path::RelativePath;
 use support::{analysis, central};
 
@@ -62,6 +62,21 @@ fn a_check_covers_every_file_below_its_unit_less_what_is_excluded() {
 
     let rust = files(&analysis, &central, "rust", &path("tool")).unwrap();
     assert_eq!(names(&rust), ["tool/src/main.rs"]);
+}
+
+#[test]
+fn what_is_excluded_as_a_whole_is_listed_by_the_kind_the_check_covers() {
+    let analysis = analysis(DECLARATION, PATHS);
+    let central = central();
+
+    // The draft is Markdown that an entry takes out; of the vendored crate's
+    // files, which an entry takes out as well, only the source is Rust.
+    let markdown = excluded(&analysis, &central, "markdown", &RelativePath::root());
+    assert_eq!(names(&markdown), ["docs/draft.md"]);
+    let rust = excluded(&analysis, &central, "rust", &RelativePath::root());
+    assert_eq!(names(&rust), ["tool/vendor/schema/src/lib.rs"]);
+    // Only what lies below the unit.
+    assert!(excluded(&analysis, &central, "markdown", &path("tool")).is_empty());
 }
 
 #[test]

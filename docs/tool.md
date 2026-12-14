@@ -1330,14 +1330,15 @@ variables of the run name, or taken from `--plan <file>`. Its steps, each in a
 group of the log, up to the first that fails:
 
 1. The Typst files of the unit: every file below the unit's path that the
-   check `typst` checks, as `files typst` lists it, in path order, so a file an
-   `[[exclude]]` takes out of the check is none of them. Each is read as that
-   check reads a file: a symbolic link, or a file behind one, is left out with
-   a line in the log; a file that cannot be read, or that is not UTF-8, is a
-   finding at it. A unit without a Typst file fails, and so does one the plan
-   gives no version of this run. The commit is `HEAD`, and the date of the
-   document the time it was committed, its committer date
-   (`git show --format=%ct`). The artifact is named
+   check `typst` checks, as `files typst` lists it, in path order. A Typst
+   file below the unit's path that an `[[exclude]]` takes out of the check as
+   a whole is a finding at it: the build needs every Typst file of the unit to
+   tell which one is the document. Each is read as that check reads a file: a
+   symbolic link, or a file behind one, is left out with a line in the log; a
+   file that cannot be read, or that is not UTF-8, is a finding at it. A unit
+   without a Typst file fails, and so does one the plan gives no version of
+   this run. The commit is `HEAD`, and the date of the document the time it
+   was committed, its committer date (`git show --format=%ct`). The artifact is named
    `document-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
 2. The files compiled: Typst started in the repository root with the `PATH` of
    the run compiles every Typst file of the unit on its own, with the flags,

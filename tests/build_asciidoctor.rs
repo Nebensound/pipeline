@@ -292,6 +292,7 @@ impl Fixture {
         let context = Context {
             repository: &repository,
             covered: &covered,
+            excluded: &|_| Vec::new(),
             files: &[],
             tracked: &[],
             root: &root,

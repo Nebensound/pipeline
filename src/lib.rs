@@ -1753,6 +1753,13 @@ fn build_unit(
     };
     // Every file Git tracks below the unit.
     let unit_files: Vec<RelativePath> = files::below(analysis, unit).into_iter().cloned().collect();
+    // What an `[[exclude]]` takes out of a check below the unit as a whole.
+    let excluded = |check: &str| -> Vec<RelativePath> {
+        files::excluded(analysis, central, check, unit)
+            .into_iter()
+            .cloned()
+            .collect()
+    };
     let tracked: Vec<RelativePath> = analysis
         .tree
         .files()
@@ -1762,6 +1769,7 @@ fn build_unit(
     let settings = build::Context {
         repository,
         covered: &covered,
+        excluded: &excluded,
         files: &unit_files,
         tracked: &tracked,
         root: &root,
