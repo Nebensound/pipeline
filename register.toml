@@ -15,7 +15,7 @@
 copy = "the package version in the unit's Cargo.toml, written through Cargo"
 
 [version.asciidoc]
-copy = "the :revnumber: attribute in the unit's AsciiDoc source document"
+copy = "the :revnumber: attribute in the header of each AsciiDoc document of the unit that has a title"
 
 # A check names the programs it calls; each stands under [program.*] below,
 # pinned. A check the tool runs names its side, `kind`: "reading" when it runs
