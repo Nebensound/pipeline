@@ -47,6 +47,7 @@
 //! differ from the gate's, whose result is the one that counts.
 
 pub mod format;
+pub mod tests;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -54,6 +55,8 @@ use std::process::{Command, Stdio};
 
 use super::rust::{step, stream};
 use super::{Session, Tool};
+use crate::report::shown;
+use crate::setup::find;
 use crate::workflow;
 
 /// The flags the check builds every C and C++ file with: both sanitizers,
@@ -154,6 +157,19 @@ impl Paths {
 pub(super) struct Programs {
     /// clang-format, as the register pins it.
     clang_format: Tool,
+    /// `CMake`, as the register pins it.
+    cmake: Tool,
+    /// The `CTest` beside it.
+    ctest: PathBuf,
+    /// Ninja, as the register pins it, which `CMake` starts.
+    ninja: PathBuf,
+    /// Clang from the computer, for C.
+    clang: PathBuf,
+    /// Clang from the computer, for C++.
+    clangxx: PathBuf,
+    /// The `llvm-symbolizer` of that Clang, where it has one: `AddressSanitizer`
+    /// names the file and line of each frame of its report with it.
+    symbolizer: Option<PathBuf>,
 }
 
 /// Runs the check; whether it found nothing.
@@ -173,15 +189,56 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
         unit,
         temp,
     };
-    let Some(programs) = step(session, "Find clang-format", programs) else {
+    let Some(programs) = step(session, "Find clang-format, CMake, Ninja and Clang", |s| {
+        programs(s)
+    }) else {
         return false;
     };
-    step(
+    let mut passed = step(
         session,
         "Every C and C++ file is formatted the way clang-format writes it",
         |s| format::check(s, &paths, &programs, &configured).then_some(()),
     )
-    .is_some()
+    .is_some();
+    let lists = paths.lists();
+    let has_lists = session
+        .context
+        .packages
+        .tracked
+        .iter()
+        .any(|path| path.to_string() == lists);
+    if !has_lists {
+        session.log.error(
+            None,
+            None,
+            &format!(
+                "the C and C++ check builds the tests of '{}' with CMake, and the unit holds no \
+                 CMakeLists.txt that Git tracks; write one there that registers the tests with \
+                 CTest (enable_testing and add_test)",
+                shown(&paths.unit)
+            ),
+        );
+        return false;
+    }
+    let built = step(session, "The tests build", |s| {
+        tests::build(s, &paths, &programs).then_some(())
+    })
+    .is_some();
+    if !built {
+        return false;
+    }
+    if step(session, "CTest registers tests", |s| {
+        tests::listed(s, &paths, &programs)
+    })
+    .is_none()
+    {
+        return false;
+    }
+    passed &= step(session, "The tests pass", |s| {
+        tests::run(s, &paths, &programs).then_some(())
+    })
+    .is_some();
+    passed
 }
 
 /// A command that starts `program` in `dir`, without the variables of
@@ -211,13 +268,75 @@ pub fn kept(name: &OsStr) -> bool {
             .any(|prefix| text.starts_with(prefix))
 }
 
-/// clang-format as the register pins it and `setup` finds it.
+/// clang-format, `CMake` and Ninja as the register pins them and `setup` finds
+/// them, `CTest` beside `CMake`, Clang from the computer, and the tools of that
+/// Clang that count the coverage.
 fn programs(session: &mut Session<'_, '_, '_>) -> Option<Programs> {
-    let clang_format = session.tool("clang-format", false)?;
+    let clang_format = session.tool("clang-format", false);
+    let cmake = session.tool("cmake", false);
+    let ninja = session.tool("ninja", false);
     let search = session.context.env.search_path.clone();
-    let mut version = command(&clang_format.executable, session.context.root, &search);
-    version.arg("--version");
-    stream(session, version, "clang-format").then_some(Programs { clang_format })
+    let windows = session.context.env.windows;
+    let mut compiler = |name: &str| {
+        let found = find::search(name, &search, windows);
+        if found.is_none() {
+            session.log.error(
+                None,
+                None,
+                &format!(
+                    "{name} is not on the computer: the C and C++ check builds the tests with \
+                     Clang from the computer, which on GitHub Actions comes with the runner \
+                     image; install Clang"
+                ),
+            );
+        }
+        found
+    };
+    let clang = compiler("clang");
+    let clangxx = compiler("clang++");
+    let (Some(clang_format), Some(cmake), Some(ninja), Some(clang), Some(clangxx)) =
+        (clang_format, cmake, ninja, clang, clangxx)
+    else {
+        return None;
+    };
+    let symbolizer = named(session, &clang, "llvm-symbolizer");
+    let ctest = cmake
+        .executable
+        .with_file_name(if windows { "ctest.exe" } else { "ctest" });
+    let mut shown = true;
+    for (program, what) in [
+        (&clang_format.executable, "clang-format"),
+        (&cmake.executable, "cmake"),
+        (&ctest, "ctest"),
+        (&ninja.executable, "ninja"),
+        (&clang, "clang"),
+    ] {
+        let mut version = command(program, session.context.root, &search);
+        version.arg("--version");
+        shown &= stream(session, version, what);
+    }
+    shown.then(|| Programs {
+        ninja: ninja.executable.clone(),
+        clang_format,
+        cmake,
+        ctest,
+        clang,
+        clangxx,
+        symbolizer,
+    })
+}
+
+/// The tool `tool` that Clang names as its own (`-print-prog-name`): a file
+/// beside it or in its own folders. Clang names the bare name where it finds
+/// none, and then there is [`None`].
+fn named(session: &mut Session<'_, '_, '_>, clang: &Path, tool: &str) -> Option<PathBuf> {
+    let search = session.context.env.search_path.clone();
+    let mut asked = command(clang, session.context.root, &search);
+    asked.arg(format!("-print-prog-name={tool}"));
+    let output = session.output(asked, "clang")?;
+    let said = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let path = PathBuf::from(said);
+    (output.status.success() && path.is_absolute() && path.is_file()).then_some(path)
 }
 
 /// An option with a path behind it, as one argument.
