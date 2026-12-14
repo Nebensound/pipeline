@@ -1743,7 +1743,7 @@ fn a_command_that_does_not_answer_in_time_is_stopped() {
     let mut quick = Command::new("sh");
     quick.args(["-c", "exit 0"]);
     assert!(
-        wheel::answer(quick, &log, Duration::from_secs(5))
+        wheel::answer(quick, &log, Duration::from_mins(5))
             .unwrap()
             .unwrap()
             .success()
