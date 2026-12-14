@@ -1,0 +1,7 @@
+extends: base
+font:
+  catalog:
+    Case Sans:
+      normal: fonts/CaseSans-Regular.ttf
+base:
+  font-family: Case Sans

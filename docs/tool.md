@@ -1070,7 +1070,10 @@ group of the log, up to the first that fails:
    of the `PATH`, the folders of the pinned gems in front of its load path
    (`-I`) and `RUBYOPT`, `RUBYLIB`, `GEM_HOME`, `GEM_PATH`, `GEM_SPEC_CACHE`
    and `RUBYGEMS_GEMDEPS` taken away, on a script of the tool,
-   handed the documents that became pages and a folder of the build. The script
+   handed the documents that became pages and a folder of the build. Ruby
+   starts with the features it would activate as gems before the script turned
+   off, and the script first limits RubyGems to that Ruby's own gem folder (see
+   [setting up the programs](#setting-up-the-programs)). The script
    loads each document from the folder it lies in, so that a relative path in
    `pdf-theme`, `pdf-themesdir` or `pdf-fontsdir` reads from there, in the
    safe mode `safe` with that folder as the base directory, with no
@@ -1096,9 +1099,31 @@ group of the log, up to the first that fails:
    a font or an image above the folder of the document, or behind a link that
    leads out of it, fails the build. A file the converter wrote for the same
    document before it reads it, such as an image embedded in the document as
-   data, is its own. Each PDF then goes beside its page in the folder `site`,
-   named as its document with `.pdf` in place of its extension: the one
-   document of a unit gives `index.html` and `<name>.pdf`.
+   data, is its own. The script also names every character that reached a
+   font and was not drawn as itself, with the font's family, for a font from
+   a file the file, and what the converter set in its place. It reads them
+   where the converter replaces them and changes nothing of what is drawn. In
+   a font every PDF reader carries, that is each character outside
+   Windows-1252 that the converter turns into that character set, with `¬`
+   in its place where the text came out with more `¬` than it holds, and
+   else what the converter's own table gives for it. The converter does that
+   before it breaks the text into lines and when it measures it, so a
+   character it was handed is named even where the text is then cut off,
+   such as running content longer than its line: the document holds it. In a
+   font from a file, it is each character the text holds when it is drawn
+   that the font has no glyph for. The tool decides which pass: a character
+   that shows nothing or is a space, in whose place the converter set nothing
+   or only what shows nothing or is a space, such as a thin space set as a
+   plain space. Every other one is a finding at the document that names the
+   character with its code point, the font and its file. Once every
+   document is converted, the script names every gem RubyGems activated and
+   what the tool needs to know of that Ruby, and a gem that is not part of
+   that Ruby, or a specification in its gem folder that cannot be read, fails
+   the build (see
+   [setting up the programs](#setting-up-the-programs)). Each PDF then goes
+   beside its page in the folder `site`, named as its document with `.pdf`
+   in place of its extension: the one document of a unit gives `index.html`
+   and `<name>.pdf`.
 4. The site packed: the tool packs the folder `site` itself, with the `tar`
    library and no program, into one plain tar file, `artifact.tar`, in the
    build's folder, in the form GitHub Pages documents for a site. Its entries
@@ -1437,16 +1462,21 @@ computer without it, or with one older than a program on it needs, cannot run
 that program; `setup` says so and installs none.
 
 What a Ruby carries is part of the runtime, as with Node.js: its standard
-library and the gems bundled with it, such as `bigdecimal`, `logger` and
-`json`, which come compiled with every Ruby and which Asciidoctor PDF and its
-gems load. Only what the tool fetches, the gems the register names, is pinned
-by digest. Ruby starts the converter without `RUBYOPT`, `RUBYLIB`, `GEM_HOME`,
-`GEM_PATH`, `GEM_SPEC_CACHE` and `RUBYGEMS_GEMDEPS`, so no variable adds a
-folder to load from or a folder of gems. RubyGems stays on, since the gems
-bundled with a Ruby from 3.4 on are found only through it, and it still
-searches the folders of gems that Ruby knows by itself: its own and the
-user's (`gem install --user-install`). So a gem installed on the computer can
-be loaded in two ways:
+library, its default gems, such as `json`, and the gems bundled with it, such
+as `bigdecimal` and `logger` from Ruby 3.4 and 4.0 on, which come compiled
+with every Ruby and which Asciidoctor PDF and its gems load. Only what the
+tool fetches, the gems the register names, is pinned by digest. Ruby starts
+the converter without `RUBYOPT`, `RUBYLIB`, `GEM_HOME`, `GEM_PATH`,
+`GEM_SPEC_CACHE` and `RUBYGEMS_GEMDEPS`, so no variable adds a folder to load
+from or a folder of gems. RubyGems stays on, since the gems bundled with a
+Ruby from 3.4 on are found only through it. Left alone, it would also search
+the folders of gems that Ruby knows by itself: the user's
+(`gem install --user-install`) and the one a distribution gives to
+`gem install`, such as `/var/lib/gems` on Debian and Ubuntu or Homebrew's
+`lib/ruby/gems`. A computer that has gems installed for other work keeps
+them there, such as a runner image with a tool written in Ruby, which brings
+newer versions of some of Ruby's own gems with it. A gem from there would be
+loaded in two ways:
 
 - for a `require` that neither the pinned gems nor that Ruby answer. Of the
   pinned gems' requires, three can reach such a gem: a `prawn-gmagick` is
@@ -1462,10 +1492,59 @@ be loaded in two ways:
   newer version of it is installed: RubyGems activates the newest version it
   finds, not the one that came with Ruby.
 
-The runner images of GitHub install no gem beyond those of Ruby itself.
-Nothing fails the build yet when such a gem was loaded; #368 closes that gap:
-the build will fail when a gem was loaded from a folder that holds neither
-the pinned gems nor the gems that came with Ruby.
+So RubyGems is limited to that Ruby's own gems before anything is loaded,
+as a setting of the runtime like the variables taken away. Ruby starts with
+`--disable=did_you_mean,error_highlight,syntax_suggest`, the three features
+it would otherwise activate as gems before the script runs, and the script
+first limits RubyGems to that Ruby's own gem folder (`Gem.use_paths`): the
+folder `gems/<ruby_version>` below its `rubylibprefix`, beside its own
+library, not the one a distribution gives to `gem install`. RubyGems always
+knows the default gems besides. A gem in the user's folder or in a
+distribution's folder for installed gems is then not found, and the build
+runs on Ruby's own gems on such a computer.
+
+A Ruby without a distribution's patch, as one built with ruby-build or from
+source, installs further gems into that very folder, so the limit does not
+keep them out. Once the documents are converted, the script therefore names
+every gem RubyGems activated, with its name, its version and the file of its
+specification as RubyGems names it; the pinned gems are found on the load
+path and are never among them. It also names what the tool needs to know of
+that Ruby: its version, its folder of default specifications, its own gem
+folder, the name and version of every specification in that folder, and the
+list RubyGems keeps of the gems that became bundled
+(`Gem::BUNDLED_GEMS::SINCE`), each with the version of Ruby in which it
+became bundled. The tool judges each gem as follows, comparing the folder a
+specification lies in only after following every link in it, and taking the
+file of the specification as RubyGems names it:
+
+- A default gem is part of the runtime when its specification lies in that
+  Ruby's folder of default specifications. That folder holds exactly the
+  versions the Ruby ships, and nothing installed later is written there, so
+  a newer `json` installed anywhere is not part of it, and neither is a link
+  to a default specification from another folder.
+- A bundled gem is part of the runtime when all three hold: its
+  specification lies in that Ruby's own gem folder; its name is on the list
+  of gems that became bundled, from a version of Ruby no later than its own;
+  and it is the only version of that name in that folder. Nothing in that
+  folder records which version the Ruby shipped, so a second version beside
+  the one it shipped fails, newer or older. A gem that was bundled from the
+  start, such as `minitest`, is not on that list and fails by name; the
+  pinned set loads none. A Ruby that keeps no such list, as one before 3.3
+  does, has no bundled gem that passes; up to 3.3 the converter and the
+  script load only default gems.
+- A specification in that folder that cannot be read fails the build by
+  name, since the tool then cannot tell which gems the folder holds.
+
+Every other gem fails the build, with a finding that names the gem, its
+version and the file of its specification, and says why it is not the
+runtime's: it lies outside Ruby's own folders, it lies in Ruby's gem folder
+but is not on the list of gems that became bundled, or it is one of several
+versions there. One case passes that should not: a version installed in
+place of the shipped one, with the shipped one removed, as `gem update`
+followed by `gem cleanup` leaves it on such a Ruby, is the only version of
+its name in the folder and cannot be told from the shipped one. A library
+that Ruby finds in the folders of the site or of the vendor on its load path
+is loaded without RubyGems and is not judged yet (#379).
 
 A download that fails for a reason that can pass is tried again: four attempts
 in all, with a pause of 2, 4 and 8 seconds before the second, third and fourth.

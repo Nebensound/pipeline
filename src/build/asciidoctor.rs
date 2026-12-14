@@ -65,8 +65,17 @@
 //!    drawn, and after converting, when the running content of every page
 //!    is. Every file the converter reads for a document has to lie below the
 //!    document's folder or in the pinned copy
-//!    ([`outside`](super::asciidoctor_pdf::outside)). Each PDF goes beside its
-//!    page, named as its document ([`pdf`](super::asciidoctor_pdf::pdf)).
+//!    ([`outside`](super::asciidoctor_pdf::outside)). A character the
+//!    converter does not draw as itself in the font it sets it in, which it
+//!    would replace without a message, fails the build at the document,
+//!    unless it shows nothing or is a space and nothing visible takes its
+//!    place ([`undrawn`](super::asciidoctor_pdf::undrawn)). Every gem
+//!    `RubyGems` activated has to be part of the Ruby the converter ran on,
+//!    a default gem in the version it ships or the one version of a gem it
+//!    bundles, or the build fails and names the gem
+//!    ([`unpinned`](super::asciidoctor_pdf::unpinned)). Each PDF goes
+//!    beside its page, named as its document
+//!    ([`pdf`](super::asciidoctor_pdf::pdf)).
 //! 4. **The site packed**: the pages and the PDFs, packed by the tool into
 //!    one plain tar file, [`TAR`], in the build's folder ([`pack`]), and its
 //!    SHA-256 named.
@@ -659,36 +668,8 @@ fn pdfs(
             return None;
         }
     };
-    let documents: Vec<asciidoc::Document> = results
-        .documents
-        .iter()
-        .map(asciidoctor_pdf::Converted::as_document)
-        .collect();
-    let documents: Vec<&asciidoc::Document> = documents.iter().collect();
-    let mut findings = asciidoctor_pdf::failed(&results.documents, context.root);
     let held = held(context);
-    if held {
-        findings.extend(unversioned(&documents, &found.version, Product::Pdf));
-    }
-    findings.extend(asciidoctor_pdf::outside(
-        &results.documents,
-        context.root,
-        &library.folder,
-    ));
-    for (file, message) in &findings {
-        log.annotate(&crate::run::annotation(Some(file), None, message));
-    }
-    let messages = asciidoc::found(&documents, context.root, true);
-    for finding in &messages {
-        let line = finding.line.map(|line| line.to_string());
-        let position = line.as_deref().map(|line| (line, None));
-        log.annotate(&crate::run::annotation(
-            Some(&finding.file),
-            position,
-            &finding.message,
-        ));
-    }
-    if !findings.is_empty() || !messages.is_empty() {
+    if judged(context, found, (&results, &library.folder), held, log) {
         return None;
     }
     if held {
@@ -716,6 +697,58 @@ fn pdfs(
         built.len()
     ));
     Some(())
+}
+
+/// Whether what Asciidoctor PDF gave, `results`, with the pinned copy it ran
+/// from, `carried`, holds a finding, each written: a document it could not
+/// convert, a PDF that states another version where the unit is `held` to
+/// the version of the run, a file read outside the folder of its document, a
+/// character not drawn, a message it logged, and a gem that is not the Ruby's.
+fn judged(
+    context: &Context<'_>,
+    found: &Found,
+    (results, carried): (&asciidoctor_pdf::Results, &Path),
+    held: bool,
+    log: &mut Log<'_>,
+) -> bool {
+    let documents: Vec<asciidoc::Document> = results
+        .documents
+        .iter()
+        .map(asciidoctor_pdf::Converted::as_document)
+        .collect();
+    let documents: Vec<&asciidoc::Document> = documents.iter().collect();
+    let mut findings = asciidoctor_pdf::failed(&results.documents, context.root);
+    if held {
+        findings.extend(unversioned(&documents, &found.version, Product::Pdf));
+    }
+    findings.extend(asciidoctor_pdf::outside(
+        &results.documents,
+        context.root,
+        carried,
+    ));
+    findings.extend(asciidoctor_pdf::undrawn(
+        &results.documents,
+        context.root,
+        carried,
+    ));
+    for (file, message) in &findings {
+        log.annotate(&crate::run::annotation(Some(file), None, message));
+    }
+    let messages = asciidoc::found(&documents, context.root, true);
+    for finding in &messages {
+        let line = finding.line.map(|line| line.to_string());
+        let position = line.as_deref().map(|line| (line, None));
+        log.annotate(&crate::run::annotation(
+            Some(&finding.file),
+            position,
+            &finding.message,
+        ));
+    }
+    let gems = asciidoctor_pdf::unpinned(results);
+    for message in &gems {
+        log.annotate(&crate::run::annotation(None, None, message));
+    }
+    !findings.is_empty() || !messages.is_empty() || !gems.is_empty()
 }
 
 /// The site in the folder [`SITE`] of the folder of the work packed into

@@ -5,10 +5,12 @@
 //! What the script gives for each document the tool reads ([`Results`]) and
 //! judges: a document the converter cannot convert, every message it logs,
 //! a header that states another version than the run's where the unit selects
-//! the version writer `asciidoc`, and every file it reads that lies where the
-//! document may not read ([`outside`]).
+//! the version writer `asciidoc`, every file it reads that lies where the
+//! document may not read ([`outside`]), every character it does not draw in
+//! the font it is set in ([`undrawn`]), and every gem `RubyGems` activated
+//! that is not part of the Ruby it ran on ([`unpinned`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -61,7 +63,57 @@ pub const RESULTS: &str = "asciidoctor-pdf-results.json";
 /// such as `Kernel#open` and `Pathname#open`, and `IO.read`, `IO.binread`,
 /// `IO.foreach` and `IO.readlines`, which open a file without `File.new`.
 /// What Ruby loads with `require` is not counted.
+///
+/// It also writes every character that reached a font and was not drawn as
+/// itself (`missing`), once for each font and each thing set in its place,
+/// with the font's family as the theme names it, for a font from a file the
+/// file, and what the converter set in its place (`instead`). It reads that
+/// where the converter replaces such a character, in the PDF it writes rather
+/// than in the copy it only measures with (`scratch?`), and changes nothing of
+/// what is drawn; which of them pass is decided in Rust ([`undrawn`]).
+///
+/// A font every PDF reader carries holds only the characters of Windows-1252,
+/// and the converter turns the text it hands such a font into that character
+/// set: with a table of its own for a few characters, where every character
+/// of the text is in the character set or in the table, and with `¬` for
+/// every character outside the character set otherwise. Each character of
+/// the text outside Windows-1252 is written, with `¬` in its place where the
+/// text came out with more `¬` than it holds, and else with what the
+/// converter gives for that character alone. Since the converter turns the
+/// text into Windows-1252 before it breaks it into lines and when it measures
+/// it, a character it was handed is named even where the text is then cut
+/// off, such as running content longer than its line: the document holds it.
+///
+/// A font from a file draws the empty glyph of the font for a character it
+/// has no glyph for; each character of the text as it is drawn that the font
+/// has no glyph for is written, with nothing named in its place (`null`). A
+/// character a fallback font of the theme holds is drawn in that font, and
+/// one that none holds is drawn, and named, in the font it is set in; the
+/// converter turns to no fallback font for a font every PDF reader carries.
+///
+/// Before it loads anything, it limits `RubyGems` to that Ruby's own gem
+/// folder, the folder `gems/<ruby_version>` below its `rubylibprefix`, beside
+/// its own library (`Gem.use_paths`): `RubyGems` always knows the default
+/// gems besides, and a gem in the user's folder or in the folder a
+/// distribution gives to `gem install` is not found. Ruby starts without the
+/// features it would otherwise activate as gems before the script runs
+/// ([`DISABLED`]), so nothing has been activated from elsewhere by then.
+///
+/// Once every document is converted, it writes every gem `RubyGems` activated
+/// (`activated`), each with its name, its version and the file of its
+/// specification as `RubyGems` names it (`specification`): the pinned gems
+/// are found on the load path and are never among them. And it writes what
+/// [`unpinned`] needs of that Ruby (`ruby`): its version, its folder of
+/// default specifications as `RubyGems` reads it, its own gem folder, where a
+/// Ruby without a distribution's patch installs further gems as well, every
+/// specification in that folder with its name and version, both `null` where
+/// it cannot be read (`in_gem_folder`), and the list `RubyGems` keeps of the
+/// gems that became bundled, each with the version of Ruby in which it became
+/// bundled (`Gem::BUNDLED_GEMS::SINCE`), or `null` for a Ruby that keeps no
+/// such list, as one before 3.3 does (`became_bundled`).
 pub const ASCIIDOCTOR_PDF: &str = r##"
+gem_folder = File.join(RbConfig::CONFIG["rubylibprefix"], "gems", RbConfig::CONFIG["ruby_version"])
+Gem.use_paths(gem_folder, [gem_folder])
 require "json"
 
 job = JSON.parse(File.read(ENV.fetch("JOB"), encoding: "UTF-8"))
@@ -102,6 +154,56 @@ IO.singleton_class.prepend(Module.new do
   end
 end)
 
+module Missing
+  NOT_SIGN = "\u00ac".encode("windows-1252")
+
+  class << self
+    attr_accessor :characters
+
+    def note(character, font, file, instead)
+      return if characters.nil?
+      characters[[character, font, file, instead]] ||= {
+        "character" => character,
+        "font" => font,
+        "file" => file,
+        "instead" => instead,
+      }
+    end
+
+    def windows_1252?(character)
+      character.encode("windows-1252")
+      true
+    rescue EncodingError
+      false
+    end
+  end
+end
+
+Prawn::Fonts::AFM.prepend(Module.new do
+  def normalize_encoding(text)
+    encoded = super
+    if !@document.scratch? && text.encoding == Encoding::UTF_8 && !text.ascii_only?
+      marked = encoded.count(Missing::NOT_SIGN) > text.count("\u00ac")
+      text.each_char.uniq.each do |char|
+        next if Missing.windows_1252?(char)
+        instead = marked ? Missing::NOT_SIGN : super(char)
+        Missing.note(char, family.to_s, nil, instead.encode("UTF-8"))
+      end
+    end
+    encoded
+  end
+end)
+Prawn::Fonts::TTF.prepend(Module.new do
+  def encode_text(text, options = {})
+    unless @document.scratch?
+      text.chomp.each_char.uniq.each do |char|
+        Missing.note(char, family.to_s, name, nil) unless glyph_present?(char)
+      end
+    end
+    super
+  end
+end)
+
 documents = job.fetch("files").each_with_index.map do |file, index|
   logger = Asciidoctor::MemoryLogger.new
   Asciidoctor::LoggerManager.logger = logger
@@ -112,6 +214,7 @@ documents = job.fetch("files").each_with_index.map do |file, index|
   revnumber = nil
   converted = nil
   Opened.files = []
+  Missing.characters = {}
   begin
     Dir.chdir(folder) do
       doc = Asciidoctor.load_file(
@@ -138,6 +241,8 @@ documents = job.fetch("files").each_with_index.map do |file, index|
   end
   opened = Opened.files
   Opened.files = nil
+  missing = Missing.characters.values
+  Missing.characters = nil
   messages = logger.messages.map do |message|
     text = message[:message]
     location = text.is_a?(Hash) ? text[:source_location] : nil
@@ -156,9 +261,35 @@ documents = job.fetch("files").each_with_index.map do |file, index|
     "revnumber" => revnumber,
     "converted" => converted,
     "opened" => opened,
+    "missing" => missing,
   }
 end
-File.write(ENV.fetch("RESULTS"), JSON.generate({ "documents" => documents }))
+activated = Gem.loaded_specs.values.map do |spec|
+  { "name" => spec.name, "version" => spec.version.to_s, "specification" => spec.loaded_from.to_s }
+end
+in_gem_folder = Dir.glob(File.join(gem_folder, "specifications", "*.gemspec")).sort.map do |file|
+  name = version = nil
+  begin
+    stub = Gem::StubSpecification.gemspec_stub(file, gem_folder, File.join(gem_folder, "gems"))
+    name = stub.name&.to_s
+    version = stub.version&.to_s
+  rescue StandardError, ScriptError
+    name = version = nil
+  end
+  name = version = nil if name.nil? || version.nil?
+  { "specification" => file, "name" => name, "version" => version }
+end
+ruby = {
+  "version" => RUBY_VERSION,
+  "default_specifications" => Gem.default_specifications_dir,
+  "gem_folder" => gem_folder,
+  "in_gem_folder" => in_gem_folder,
+  "became_bundled" => defined?(Gem::BUNDLED_GEMS::SINCE) ? Gem::BUNDLED_GEMS::SINCE : nil,
+}
+File.write(
+  ENV.fetch("RESULTS"),
+  JSON.generate({ "documents" => documents, "activated" => activated, "ruby" => ruby }),
+)
 "##;
 
 /// The variables Ruby does not inherit: they would make it load more, or
@@ -166,7 +297,8 @@ File.write(ENV.fetch("RESULTS"), JSON.generate({ "documents" => documents }))
 /// `RUBYLIB` add options and folders to load from; `GEM_HOME`, `GEM_PATH` and
 /// `GEM_SPEC_CACHE` name further folders of gems and of their descriptions;
 /// `RUBYGEMS_GEMDEPS` names a file of gems to activate at start. Without them
-/// `RubyGems` still finds the gems bundled with Ruby, in Ruby's own folder.
+/// `RubyGems` still finds the gems bundled with Ruby, in Ruby's own folder,
+/// to which the script then limits it.
 pub const REMOVED: &[&str] = &[
     "RUBYOPT",
     "RUBYLIB",
@@ -176,10 +308,19 @@ pub const REMOVED: &[&str] = &[
     "RUBYGEMS_GEMDEPS",
 ];
 
-/// A command that starts Ruby, `ruby`, with the folders of `load_path` in
-/// front of its load path, hands it [`ASCIIDOCTOR_PDF`], and the job and the
-/// results in `folder`, without the variables of [`REMOVED`].
+/// The features Ruby starts without: `did_you_mean`, `error_highlight` and
+/// `syntax_suggest` would otherwise be activated as gems before the script
+/// runs, the newest version `RubyGems` finds, in the user's folder as well,
+/// before the script can limit it to Ruby's own gems. Without them nothing is
+/// activated before the script.
+pub const DISABLED: &str = "--disable=did_you_mean,error_highlight,syntax_suggest";
+
+/// A command that starts Ruby, `ruby`, without the features of [`DISABLED`],
+/// with the folders of `load_path` in front of its load path, hands it
+/// [`ASCIIDOCTOR_PDF`], and the job and the results in `folder`, without the
+/// variables of [`REMOVED`].
 pub fn started(command: &mut Command, load_path: &[PathBuf], folder: &Path) {
+    command.arg(DISABLED);
     for path in load_path {
         command.arg("-I").arg(path);
     }
@@ -209,6 +350,54 @@ pub fn read(text: &str) -> Result<Results, String> {
 pub struct Results {
     /// One entry for each document.
     pub documents: Vec<Converted>,
+    /// Every gem `RubyGems` activated while the documents were converted.
+    pub activated: Vec<Activated>,
+    /// What [`unpinned`] needs of the Ruby the converter ran on.
+    pub ruby: Ruby,
+}
+
+/// One gem `RubyGems` activated.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Activated {
+    /// Its name.
+    pub name: String,
+    /// Its version.
+    pub version: String,
+    /// The file of its specification, as `RubyGems` names it.
+    pub specification: String,
+}
+
+/// The Ruby the converter ran on, as far as [`unpinned`] judges by it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ruby {
+    /// Its version, `RUBY_VERSION`.
+    pub version: String,
+    /// Its folder of default specifications, as `RubyGems` reads it.
+    pub default_specifications: String,
+    /// Its own gem folder, `gems/<ruby_version>` below its `rubylibprefix`.
+    pub gem_folder: String,
+    /// Every specification in that folder.
+    pub in_gem_folder: Vec<Gem>,
+    /// The list `RubyGems` keeps of the gems that became bundled
+    /// (`Gem::BUNDLED_GEMS::SINCE`), each name with the version of Ruby in
+    /// which it became bundled, or [`None`] where it keeps none. It holds no
+    /// gem that was bundled from the start, and a newer Ruby drops the older
+    /// entries.
+    pub became_bundled: Option<BTreeMap<String, String>>,
+}
+
+/// A specification in the gem folder of a Ruby.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gem {
+    /// The file of the specification.
+    pub specification: String,
+    /// The name of its gem, or [`None`] where it cannot be read.
+    pub name: Option<String>,
+    /// The version of its gem, or [`None`] where it cannot be read.
+    pub version: Option<String>,
 }
 
 /// What Asciidoctor PDF gave for one document.
@@ -233,6 +422,9 @@ pub struct Converted {
     pub converted: Option<String>,
     /// Every file opened while it was loaded and converted, in order.
     pub opened: Vec<Opened>,
+    /// Every character the converter could not draw in the font it set it
+    /// in, once for each font, in the order it met them.
+    pub missing: Vec<Missing>,
 }
 
 impl Converted {
@@ -265,6 +457,22 @@ pub struct Opened {
     /// converter writes for itself, such as an image embedded in the document
     /// as data, which it reads again afterwards.
     pub written: bool,
+}
+
+/// One character that reached a font and was not drawn as itself.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Missing {
+    /// The character.
+    pub character: String,
+    /// The family of the font, as the theme names it.
+    pub font: String,
+    /// The file of the font, as an absolute path, or [`None`] for a font
+    /// every PDF reader carries.
+    pub file: Option<String>,
+    /// What the converter set in its place, empty where it left it out, or
+    /// [`None`] where the font draws its empty glyph.
+    pub instead: Option<String>,
 }
 
 /// The PDF of a document at this path, as a path in the site: beside its
@@ -357,6 +565,236 @@ pub fn outside<'c>(
         }
     }
     found
+}
+
+/// Every character Asciidoctor PDF did not draw for a document, each with the
+/// finding at the document, which names the character, the font it is set in
+/// and, for a font from a file, the file: a path below `root` named from the
+/// root, and one in the pinned copy `carried` from there.
+///
+/// A character counts as drawn when the PDF shows that character, and else
+/// only when it shows nothing or is a space and the converter left it out or
+/// set nothing visible in its place ([`passes`]): so the thin spaces
+/// Asciidoctor sets around a dash pass in a font every PDF reader carries,
+/// where the converter sets plain spaces, and a marker of a nested list it
+/// sets as another visible character does not. Where a font has no glyph for
+/// a character, a font every PDF reader carries draws another character in
+/// its place and a font from a file its empty glyph, and the converter says
+/// nothing of either.
+#[must_use]
+pub fn undrawn<'c>(
+    converted: &'c [Converted],
+    root: &Path,
+    carried: &Path,
+) -> Vec<(&'c str, String)> {
+    let carried = real(carried);
+    converted
+        .iter()
+        .flat_map(|document| {
+            document
+                .missing
+                .iter()
+                .filter(|missing| !passes(missing))
+                .map(|missing| (document.file.as_str(), not_drawn(missing, root, &carried)))
+        })
+        .collect()
+}
+
+/// Whether a character the converter did not draw as itself counts as drawn:
+/// one that shows nothing or is a space, such as the zero-width space, the
+/// invisible separator or the thin and the narrow space, in whose place the
+/// converter set nothing or only what shows nothing or is a space.
+#[must_use]
+pub fn passes(missing: &Missing) -> bool {
+    missing.instead.as_deref().is_some_and(|instead| {
+        !missing.character.is_empty()
+            && missing.character.chars().all(blank)
+            && instead.chars().all(blank)
+    })
+}
+
+/// Whether a character shows nothing or is a space: white space, the soft
+/// hyphen, the zero-width characters and joiners, the invisible operators and
+/// the byte order mark.
+fn blank(character: char) -> bool {
+    character.is_whitespace()
+        || matches!(
+            character,
+            '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
+        )
+}
+
+/// Whether a character does not show on its own: a control character, one
+/// that shows nothing or is a space, or a combining mark, which sits on the
+/// character before it.
+fn unseen(character: char) -> bool {
+    character.is_control()
+        || blank(character)
+        || matches!(
+            character,
+            '\u{0300}'..='\u{036F}'
+                | '\u{1AB0}'..='\u{1AFF}'
+                | '\u{1DC0}'..='\u{1DFF}'
+                | '\u{20D0}'..='\u{20FF}'
+                | '\u{FE20}'..='\u{FE2F}'
+        )
+}
+
+/// The finding at a character the converter did not draw.
+fn not_drawn(missing: &Missing, root: &Path, carried: &Path) -> String {
+    let character = named(&missing.character);
+    let font = &missing.font;
+    let Some(file) = &missing.file else {
+        let shown = if missing.instead.as_deref().is_some_and(str::is_empty) {
+            "nothing"
+        } else {
+            "another character"
+        };
+        return format!(
+            "Asciidoctor PDF cannot draw {character} in {font}, the font it is set in, so its PDF \
+             would show {shown} in its place: the fonts every PDF reader carries, Helvetica, \
+             Times-Roman and Courier, hold only the characters of Windows-1252. Set it in a font \
+             that holds it, from a font file tracked in the repository that the theme names, or, \
+             for a marker of a list, name one in the theme that the font holds."
+        );
+    };
+    let file = real(Path::new(file));
+    let file = if let Ok(below) = file.strip_prefix(root) {
+        below.display().to_string()
+    } else if let Ok(below) = file.strip_prefix(carried) {
+        format!("{} among the pinned gems", below.display())
+    } else {
+        file.display().to_string()
+    };
+    format!(
+        "Asciidoctor PDF cannot draw {character} in {font}, the font it is set in, from {file}, \
+         which has no glyph for it, so its PDF would show a box or nothing in its place. Set it \
+         in a font that holds it, from a font file tracked in the repository that the theme \
+         names, or name a fallback font that holds it in the theme (`font-fallbacks`)."
+    )
+}
+
+/// A character as a finding names it: itself and its code point, or its code
+/// point alone where it does not show on its own ([`unseen`]).
+fn named(character: &str) -> String {
+    let points: Vec<String> = character
+        .chars()
+        .map(|char| format!("U+{:04X}", u32::from(char)))
+        .collect();
+    let points = points.join(" ");
+    if character.chars().any(unseen) {
+        points
+    } else {
+        format!("{character} ({points})")
+    }
+}
+
+/// Every gem `RubyGems` activated that is not part of the Ruby the converter
+/// ran on, and every specification in that Ruby's own gem folder that cannot
+/// be read, each with the finding, which names the gem, its version and the
+/// file of its specification, or the file that cannot be read. The pinned
+/// gems are found on the load path and are never activated, and the script
+/// limits `RubyGems` to that Ruby's own gem folder beside its default gems;
+/// a Ruby without a distribution's patch installs further gems into that very
+/// folder, so every gem activated is judged.
+///
+/// A default gem is part of the runtime when its specification lies in that
+/// Ruby's folder of default specifications, which holds exactly the versions
+/// it ships and nothing installed later. A bundled gem is part of the runtime
+/// when all three hold: its specification lies in that Ruby's own gem folder;
+/// its name is on the list of gems that became bundled, from a version of
+/// Ruby no later than its own; and it is the only version of that name in
+/// that folder, since nothing there records which version the Ruby shipped.
+/// The file of a specification is taken as `RubyGems` names it, and only the
+/// folder it lies in is compared once every link in it is followed: a link
+/// to a default specification from another folder does not make its gem a
+/// default gem, since `RubyGems` loads the gem's code from beside the link.
+#[must_use]
+pub fn unpinned(results: &Results) -> Vec<String> {
+    let ruby = &results.ruby;
+    let defaults = real(Path::new(&ruby.default_specifications));
+    let own = real(&Path::new(&ruby.gem_folder).join("specifications"));
+    let mut found: Vec<String> = results
+        .activated
+        .iter()
+        .filter_map(|gem| {
+            let folder = Path::new(&gem.specification).parent().map(real);
+            if folder.as_ref() == Some(&defaults) {
+                return None;
+            }
+            let (why, advice) = if folder.as_ref() != Some(&own) {
+                (
+                    "which lies outside the folders of Ruby's own gems".to_owned(),
+                    "Build with a Ruby that has only its own gems.".to_owned(),
+                )
+            } else if !became_bundled(ruby, &gem.name) {
+                (
+                    format!(
+                        "which lies in the gem folder of Ruby {} but is not on the list of gems \
+                         that became bundled (Gem::BUNDLED_GEMS::SINCE), so the tool cannot take \
+                         it for Ruby's own",
+                        ruby.version
+                    ),
+                    "Build with a Ruby that has only its own gems, or remove the gem from the \
+                     gem folder of this Ruby."
+                        .to_owned(),
+                )
+            } else {
+                let versions: Vec<&str> = ruby
+                    .in_gem_folder
+                    .iter()
+                    .filter(|other| other.name.as_deref() == Some(gem.name.as_str()))
+                    .filter_map(|other| other.version.as_deref())
+                    .collect();
+                if versions == [gem.version.as_str()] {
+                    return None;
+                }
+                (
+                    format!(
+                        "which is one of {} versions of it in the gem folder of Ruby {} ({}), \
+                         where Ruby ships one, so the tool cannot tell which of them Ruby shipped",
+                        versions.len(),
+                        ruby.version,
+                        versions.join(", ")
+                    ),
+                    format!(
+                        "Leave only the version of {} that this Ruby shipped in its gem folder, \
+                         or build with a Ruby that has only its own gems.",
+                        gem.name
+                    ),
+                )
+            };
+            Some(format!(
+                "Asciidoctor PDF loaded the gem {} {} from {}, {why}: a PDF is built only from \
+                 the gems the register pins and from what Ruby itself carries. {advice}",
+                gem.name, gem.version, gem.specification
+            ))
+        })
+        .collect();
+    found.extend(
+        ruby.in_gem_folder
+            .iter()
+            .filter(|gem| gem.name.is_none() || gem.version.is_none())
+            .map(|gem| {
+                format!(
+                    "The specification {} in the gem folder of Ruby {} cannot be read, so the \
+                     tool cannot tell which gems that folder holds: a PDF is built only from \
+                     the gems the register pins and from what Ruby itself carries. Repair or \
+                     remove that file, or build with a Ruby that has only its own gems.",
+                    gem.specification, ruby.version
+                )
+            }),
+    );
+    found
+}
+
+/// Whether a gem of this name is on a Ruby's list of gems that became
+/// bundled, from a version of Ruby no later than its own.
+fn became_bundled(ruby: &Ruby, name: &str) -> bool {
+    ruby.became_bundled
+        .as_ref()
+        .and_then(|list| list.get(name))
+        .is_some_and(|since| crate::programs::at_least(&ruby.version, since))
 }
 
 /// A path with every link in it followed, or the path as it is where it

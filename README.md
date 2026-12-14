@@ -1535,27 +1535,69 @@ build, so that its page shows it.
   those every PDF reader carries, or font files beside it. A theme that
   cannot be loaded is a message of the converter, and a font the theme names
   that is not found, in its catalog or among the fonts the converter carries,
-  fails the build at the document. The fonts every PDF reader carries,
-  Helvetica, Times-Roman and Courier, hold the characters of Windows-1252,
-  among them the German umlauts and typographic quotes; any other character,
-  such as an arrow, a check mark or a Greek letter, is replaced in the PDF
-  without a message until #373 makes it fail the build.
+  fails the build at the document.
+- A PDF shows every character of its document, or the build fails. The fonts
+  every PDF reader carries, Helvetica, Times-Roman and Courier, hold only the
+  characters of Windows-1252: the Latin letters with the accents and umlauts
+  of Western European languages, typographic quotes and dashes, `€` and a few
+  more signs. A document with any other character, such as an arrow, a check
+  mark or a Greek letter, sets it in a font that holds it, from a font file
+  tracked in the repository that its theme names. Where a font has no glyph
+  for a character, the converter puts another character in its place in a
+  font every reader carries, mostly `¬`, and draws the empty glyph of the
+  font, a box or nothing, in a font from a file, both without a message. The
+  build reads each character that is not drawn as itself and fails at the
+  document with a finding that names the character, its code point, the font
+  it is set in and, for a font from a file, the file.
+- A character that shows nothing or is a space counts as drawn when the
+  converter leaves it out or sets only what shows nothing or is a space in
+  its place: in a font every reader carries, it leaves out the zero-width
+  space, sets a soft hyphen for the invisible separator and plain spaces for
+  the thin and the narrow space. So a dash written `--` between two spaces,
+  which Asciidoctor turns into an em dash between two thin spaces, passes in
+  Helvetica. A visible character replaced by another visible one fails,
+  wherever it comes from.
+- That holds for the markers of nested lists as well. The converter marks
+  the second and the third level of a list with `◦` and `▪`, which lie
+  outside Windows-1252, so a theme that sets its text in a font every reader
+  carries and has lists nested that deep names markers the font holds:
+
+  ```yaml
+  ulist:
+    marker:
+      circle:
+        content: "–"
+      square:
+        content: "·"
+  ```
+
+- A fallback font the theme names (`font-fallbacks`) draws a character that a
+  font from a file lacks, and the character counts as drawn; one that no font
+  holds is named at the font it is set in. The converter never turns to a
+  fallback font for a font every reader carries.
 - Every file the converter reads for a PDF has to lie below the folder of its
   document, where safe mode lets the document read, or in the pinned gems,
   with every link in its path followed. A theme, a font or an image elsewhere,
   such as in the folder above the document or behind a symbolic link that
   leads out of it, fails the build at the document. A file counts when Ruby
   opens it by its path; what Ruby loads as code does not.
-- What a Ruby carries, its standard library and the gems bundled with it such
-  as `bigdecimal` and `logger`, is part of the runtime, as with Node.js; only
-  the gems the tool fetches are pinned. A gem installed on the computer can
-  still be loaded in two ways: for a `require` that neither the pinned gems
-  nor that Ruby answer (`prawn-gmagick`, which then reads the images,
-  `idn-ruby` and `text-hyphen`), and in place of a default or bundled gem of
-  that Ruby, such as `json` or `logger`, when a newer version of it is
-  installed (see [the tool](docs/tool.md#setting-up-the-programs)). The runner
-  images of GitHub install no gem beyond those of Ruby itself. That the build
-  fails when a gem was loaded from anywhere else is #368.
+- What a Ruby carries, its standard library, its default gems and the gems
+  bundled with it such as `bigdecimal` and `logger`, is part of the runtime,
+  as with Node.js; only the gems the tool fetches are pinned. Before anything
+  is loaded, RubyGems is limited to that Ruby's own gem folder beside its
+  default gems, so a gem in the user's folder or in the folder a distribution
+  gives to `gem install` is not found: on a computer with gems installed for
+  other work, such as a runner image with a tool written in Ruby, the build
+  runs on Ruby's own gems. A Ruby built with ruby-build or from source
+  installs further gems into its own gem folder, so the build then fails,
+  naming the gem, its version and the file of its specification, when
+  RubyGems loaded one that is not that Ruby's own: a default gem counts in the
+  version the Ruby ships, and a bundled gem only as the one version in that
+  folder of a gem on the list of gems that became bundled. A version installed
+  in place of the shipped one, with the shipped one removed, cannot be told
+  from it and passes (see [the tool](docs/tool.md#setting-up-the-programs)).
+  A library Ruby finds in the folders of the site or of the vendor, without
+  RubyGems, is not judged yet (#379).
 - Every message Asciidoctor PDF logs fails the build, whatever its level, as
   for the page, and so does a document it cannot convert.
 - In a unit that selects the version writer `asciidoc`, every PDF is held to

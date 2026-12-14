@@ -341,15 +341,19 @@ yet, it says so.
   build's does: a pull request can fail for an advisory published since its
   last run, without a change of its own. Whether and how to pin it is open. No
   issue exists yet.
-- **A gem installed on the computer** (rule 4). The PDFs of the build
-  `asciidoctor` load the gems the register pins and what Ruby carries, but a
-  gem installed on the computer can still be loaded, for a few optional
-  requires of the pinned gems, among them `prawn-gmagick`, which then reads
-  the images, and in place of a default or bundled gem of Ruby, such as
-  `json` or `logger`, when a newer version of it is installed (see
-  [the tool](tool.md#setting-up-the-programs)): #368 makes the build fail when
-  a gem was loaded from a folder that holds neither the pinned gems nor the
-  gems that came with Ruby.
+- **A library of the computer outside RubyGems** (rule 4). The PDFs of the
+  build `asciidoctor` limit RubyGems to the Ruby's own gems and fail when it
+  loaded a gem that is neither pinned nor part of the Ruby (see
+  [the tool](tool.md#setting-up-the-programs)), but Ruby also finds a library
+  in the folders of the site and of the vendor on its load path, without
+  RubyGems, and such a library is not judged: #379.
+- **A version of a bundled gem installed in place of the shipped one**
+  (rule 4). A Ruby built with ruby-build or from source installs further gems
+  into the folder of its bundled gems, and nothing there records which
+  version it shipped. A second version there fails the PDF build of
+  `asciidoctor`, but a version that took the place of the shipped one, with
+  the shipped one removed, as `gem update` followed by `gem cleanup` leaves
+  it, cannot be told from it and passes. No issue exists yet.
 - **One list in a form an updater reads** (rule 4). The register pins programs
   with digests, but Dependabot does not read it, and `AGENTS.md` allows actions
   pinned to a major version, without a digest. The Dependabot file does not
