@@ -233,6 +233,7 @@ impl Fixture {
             repository: &repository,
             covered: &|_| Vec::new(),
             files: &[],
+            tracked: &[],
             root: &root,
             search_path: &search_path,
             temp,
@@ -242,6 +243,7 @@ impl Fixture {
             machine: &Machine::current(),
             component: Some("app"),
             version: None,
+            writers: &[],
         };
         let mut out = Vec::new();
         let mut console = Console::new(&mut out, workflow);
@@ -307,6 +309,9 @@ fn a_build_is_named_as_the_register_names_it() {
     assert_eq!(Build::of("static"), Some(Build::Static));
     assert_eq!(Build::Static.name(), "static");
     assert!(Build::Static.takes_version());
+    assert_eq!(Build::of("typst"), Some(Build::Typst));
+    assert_eq!(Build::Typst.name(), "typst");
+    assert!(Build::Typst.takes_version());
     assert_eq!(Build::of("nonsense"), None);
 }
 
@@ -628,8 +633,8 @@ fn the_call_builds_only_what_the_plan_starts() {
         (
             vec!["nonsense", "app"],
             2,
-            "`build` carries out the builds asciidoctor, cargo-package, cargo-release, docker and \
-             static; \"nonsense\" is not one of them",
+            "`build` carries out the builds asciidoctor, cargo-package, cargo-release, docker, \
+             static and typst; \"nonsense\" is not one of them",
         ),
         (
             vec!["cargo-package", "../app"],

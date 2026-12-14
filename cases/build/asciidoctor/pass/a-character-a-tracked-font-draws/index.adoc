@@ -1,0 +1,4 @@
+:pdf-theme: gate
+:pdf-themesdir: {docdir}
+
+Turn left → at the gate.

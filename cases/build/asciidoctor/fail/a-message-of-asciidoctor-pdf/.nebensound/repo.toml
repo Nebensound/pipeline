@@ -1,0 +1,6 @@
+# One document whose page builds without a message, and whose PDF names a
+# theme that does not exist: Asciidoctor PDF logs that it cannot load it and
+# falls back to its default theme, and every message fails the build.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

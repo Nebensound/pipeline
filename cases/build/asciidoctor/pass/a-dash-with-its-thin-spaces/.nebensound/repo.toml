@@ -1,0 +1,8 @@
+# One document with a dash written as two hyphens between spaces, which
+# Asciidoctor turns into an em dash between two thin spaces, whose theme sets
+# the text in Helvetica, one of the fonts every PDF reader carries. The thin
+# space lies outside Windows-1252, and the converter sets a plain space in its
+# place, so it counts as drawn and the build passes.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc", "yaml"], build = "asciidoctor" }

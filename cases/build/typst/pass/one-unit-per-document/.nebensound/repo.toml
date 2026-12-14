@@ -1,0 +1,10 @@
+# Two documents, each in a folder of its own below manuals: the declaration
+# gives each folder a unit of its own, so each unit builds the PDF of its one
+# document.
+[repo]
+audience = "public"
+
+[component.manuals]
+path       = "manuals"
+pipeline   = "typst-document"
+versioning = "child-folders"

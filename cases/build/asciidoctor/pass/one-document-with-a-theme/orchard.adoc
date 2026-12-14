@@ -1,0 +1,9 @@
+= Orchard
+:pdf-theme: orchard
+:pdf-themesdir: {docdir}
+
+The apples ripen in September, the pears a little later.
+
+== Pruning
+
+Cut back the water shoots in late winter.

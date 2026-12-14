@@ -1,0 +1,3 @@
+= Setup
+
+Unpack the box.

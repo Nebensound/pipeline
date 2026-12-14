@@ -1,8 +1,9 @@
 //! The build `asciidoctor` of one unit: a page of HTML for every `AsciiDoc`
 //! document of the unit that no other document of the unit includes, built
-//! with Asciidoctor.js, the program the register pins, into a site of pages
-//! that each stand alone, packed into one tar file and named for the action
-//! that hands that file on as an artifact of the run.
+//! with Asciidoctor.js, the program the register pins, and beside it a PDF of
+//! the same document, built with Asciidoctor PDF, into a site of pages that
+//! each stand alone and their PDFs, packed into one tar file and named for the
+//! action that hands that file on as an artifact of the run.
 //!
 //! The steps run in this order, each in a group of the log, and the first that
 //! fails ends the build:
@@ -32,15 +33,52 @@
 //!    message Asciidoctor logs for a document built, whatever its level, at
 //!    the file and line it names, or else at the document: among them a
 //!    stylesheet or an image that is not found, or that lies where the
-//!    document may not read. Then a page loads nothing by an address: a
-//!    document that asks for icons from a font or for formulas, which a page
-//!    can only load from the network, fails, and so does a page that would
-//!    load anything by itself by an address
-//!    ([`loads`](crate::run::html::page::loads)), each at its document;
-//!    `webfonts` is unset like `linkcss`, so the default
-//!    stylesheet loads no web fonts. The pages go where [`pages`] puts them.
-//! 3. **The site packed**: the pages, packed by the tool into one plain tar
-//!    file, [`TAR`], in the build's folder ([`pack`]), and its SHA-256 named.
+//!    document may not read. For a unit that selects the version writer
+//!    `asciidoc`, a document built to which Asciidoctor gives a header with a
+//!    title fails as well, at the document, where its attribute `revnumber`
+//!    is not the unit's version of the run after loading, which the header of
+//!    its page shows, or after converting, which the footer shows
+//!    ([`unversioned`]): the script names whether there is such a header and
+//!    both values, and the tool compares. So neither a header the writer reads
+//!    differently from Asciidoctor nor a body that sets the version again
+//!    passes in silence. The build expects the versions written: in a job the
+//!    writers run before it, and outside one `write-versions` does that. A
+//!    unit that does not select the writer is not held to a version. Then a
+//!    page loads nothing by an address: a document that asks for icons from a
+//!    font or for formulas, which a page can only load from the network,
+//!    fails, and so does a page that would load anything by itself by an
+//!    address ([`loads`](crate::run::html::page::loads)), each at its
+//!    document; `webfonts` is unset like `linkcss`, so the default stylesheet
+//!    loads no web fonts. The pages go where [`pages`] puts them.
+//! 3. **The PDFs built**: Asciidoctor PDF, the pinned gems with the Ruby they
+//!    run on, converts every document built into a PDF through its own script
+//!    ([`ASCIIDOCTOR_PDF`](super::asciidoctor_pdf::ASCIIDOCTOR_PDF)), under
+//!    the limits of the page: the safe mode `safe` with the document's own
+//!    folder as the base, no extension, `allow-uri-read` unset. The theme a
+//!    document names, its fonts and its images are the document's own. A
+//!    document the converter cannot convert fails the build, and so does every
+//!    message it logs, whatever its level, among them a theme it cannot load;
+//!    a font the theme names that is not found is one it cannot convert. For
+//!    a unit that selects the version writer `asciidoc`, a document is held
+//!    to the version of the run as for its page, at the two moments its PDF
+//!    can show it ([`Product::Pdf`]): after loading, when a title page is
+//!    drawn, and after converting, when the running content of every page
+//!    is. Every file the converter reads for a document has to lie below the
+//!    document's folder or in the pinned copy
+//!    ([`outside`](super::asciidoctor_pdf::outside)). A character the
+//!    converter does not draw as itself in the font it sets it in, which it
+//!    would replace without a message, fails the build at the document,
+//!    unless it shows nothing or is a space and nothing visible takes its
+//!    place ([`undrawn`](super::asciidoctor_pdf::undrawn)). Every gem
+//!    `RubyGems` activated has to be part of the Ruby the converter ran on,
+//!    a default gem in the version it ships or the one version of a gem it
+//!    bundles, or the build fails and names the gem
+//!    ([`unpinned`](super::asciidoctor_pdf::unpinned)). Each PDF goes
+//!    beside its page, named as its document
+//!    ([`pdf`](super::asciidoctor_pdf::pdf)).
+//! 4. **The site packed**: the pages and the PDFs, packed by the tool into
+//!    one plain tar file, [`TAR`], in the build's folder ([`pack`]), and its
+//!    SHA-256 named.
 //!    No program starts for it. Everything else the build wrote lies in a
 //!    folder of the work inside it, which then goes, so the build leaves that
 //!    one file.
@@ -52,7 +90,7 @@
 //! directory once the build passed.
 //!
 //! Node.js starts in the repository root, with the search path of the run and
-//! its own folder in front, as it starts for the check.
+//! its own folder in front, as it starts for the check, and so does Ruby.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -62,9 +100,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::Context;
+use super::asciidoctor_pdf;
 use super::cargo_package::{encoded, sha256};
 use crate::path::RelativePath;
-use crate::repository::read_plain;
+use crate::repository::{Unread, left_out, read_text};
 use crate::run::asciidoc;
 use crate::run::html::page::Load;
 use crate::setup::find;
@@ -83,6 +122,10 @@ const CONVERTED: &str = "converted";
 
 /// The folder of the build's folder that holds the site until it is packed.
 pub(super) const SITE: &str = "site";
+
+/// The folder of the build's folder Asciidoctor PDF writes every PDF into, by
+/// the place of its document in its job.
+const PDFS: &str = "pdfs";
 
 /// The one file a site is handed on as: a plain tar of its pages, under the
 /// name and in the form GitHub Pages documents for a site.
@@ -140,6 +183,127 @@ pub fn pages<'d>(unit: &str, documents: &[&'d str]) -> Result<Vec<(&'d str, Stri
         }
     }
     Ok(pages)
+}
+
+/// What a document is built into, and the places of it that show its
+/// version: one drawn from the header as loading left it, and one drawn
+/// after the body is converted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Product {
+    /// A page: its header shows the version after loading, its footer after
+    /// converting.
+    Page,
+    /// A PDF, which shows the version where it shows one at all: on a title
+    /// page, which only a book or a document that sets `title-page` has,
+    /// drawn before the body, with the version after loading; and in the
+    /// running content of its pages, the header and the footer, where a theme
+    /// fills it with the version, drawn once the whole body is converted,
+    /// with the version after converting.
+    Pdf,
+}
+
+impl Product {
+    /// What it is called.
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Page => "page",
+            Self::Pdf => "PDF",
+        }
+    }
+
+    /// The places that show the version after loading and after converting.
+    fn places(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Page => ("header", "footer"),
+            Self::Pdf => ("title page", "running content"),
+        }
+    }
+
+    /// Where it would show `early`, the version after loading, and
+    /// `late`, the version after converting where that is another.
+    fn showing(self, early: &str, late: Option<&str>) -> String {
+        match (self, late) {
+            (Self::Page, None) => {
+                format!("The header and the footer of its page would show {early}")
+            }
+            (Self::Page, Some(late)) => {
+                format!("The header of its page would show {early} and its footer {late}")
+            }
+            (Self::Pdf, None) => format!(
+                "Its PDF would show {early} on a title page and in running content that a theme \
+                 fills with the version"
+            ),
+            (Self::Pdf, Some(late)) => format!(
+                "Its PDF would show {early} on a title page and {late} in running content that a \
+                 theme fills with the version"
+            ),
+        }
+    }
+}
+
+/// The documents built that would not state `version`, the unit's version of
+/// the run, in what they are built into, `product`, each with the finding at
+/// it, in the order given.
+///
+/// A document is held to the version when Asciidoctor gave it a header with
+/// a title: its attribute `revnumber` has to be that version both after
+/// loading and after converting. What shows each depends on the product: the
+/// header of a page shows the first, its footer the second; the title page of
+/// a PDF the first, the running content of its pages, drawn once the whole
+/// body is converted, the second, each where the PDF has it ([`Product`]). One with another
+/// version, an empty one or none at either point is a finding that names
+/// which place of the product would show which version, and the version of
+/// the run. A document without a header with a title is not held to a
+/// version: the writer writes none into it.
+///
+/// The build cannot tell why a version is missing, so the finding names the
+/// causes as conditions: versions not written before a call outside a job, a
+/// header the writer reads differently from Asciidoctor, or a body that sets
+/// `revnumber` again.
+#[must_use]
+pub fn unversioned<'d>(
+    built: &[&'d asciidoc::Document],
+    version: &str,
+    product: Product,
+) -> Vec<(&'d str, String)> {
+    let noun = product.noun();
+    let (early, late) = product.places();
+    let holds = |value: Option<&str>| value == Some(version);
+    built
+        .iter()
+        .filter(|document| {
+            document.titled
+                && !(holds(document.revnumber.as_deref()) && holds(document.converted.as_deref()))
+        })
+        .map(|&document| {
+            let header = shown(document.revnumber.as_deref());
+            let footer = (document.revnumber != document.converted)
+                .then(|| shown(document.converted.as_deref()));
+            let places = product.showing(&header, footer.as_deref());
+            let message = format!(
+                "{places}, and the version of this run is {version}, so its {noun} would not \
+                 state the version it was built from. Outside a job, write the versions first \
+                 (nebensound-repo write-versions). Where the {early} shows another version or \
+                 none although the version writer asciidoc wrote this document, the writer reads \
+                 this header differently from Asciidoctor: write the title on one line with no \
+                 block metadata above it, keep entries of revnumber and blank lines out of the \
+                 conditions in the header, let no include in the header set revnumber or end the \
+                 header, and leave no continued value open at its end. Where the {late} differs \
+                 from the {early}, the body sets revnumber, through an entry, a \
+                 {{set:revnumber:…}} or an include: leave revnumber to the header."
+            );
+            (document.file.as_str(), message)
+        })
+        .collect()
+}
+
+/// A value of `revnumber` as a finding names it.
+fn shown(value: Option<&str>) -> String {
+    match value {
+        None => "no version".to_owned(),
+        Some("") => "an empty version".to_owned(),
+        Some(found) => format!("the version {found}"),
+    }
 }
 
 /// The site in the folder `site`, packed as a plain tar, the same bytes for
@@ -244,18 +408,31 @@ pub(super) struct Folders {
 struct Found {
     /// The documents, as paths from the repository root, in path order.
     files: Vec<String>,
+    /// The unit's version of the run.
+    version: String,
     artifact: String,
 }
 
-/// Asciidoctor.js, the pinned copy, and how to start it.
+/// A library the register pins, Asciidoctor.js or Asciidoctor PDF, the
+/// pinned copy, and how to start it.
 struct Library {
-    /// The Node.js it runs on.
-    node: PathBuf,
-    /// The search path it gets: the run's, with the folder of Node.js in
+    /// The runtime it runs on: Node.js or Ruby.
+    runtime: PathBuf,
+    /// The search path it gets: the run's, with the folder of the runtime in
     /// front.
     search_path: std::ffi::OsString,
     /// The folder of the pinned copy.
     folder: PathBuf,
+}
+
+/// A document of the unit that the build made a page of.
+struct Built {
+    /// The document, as a path from the repository root.
+    file: String,
+    /// The document, as a path from the unit's folder.
+    document: String,
+    /// Its page, as a path in the site.
+    page: String,
 }
 
 /// Runs the build; whether it passed.
@@ -267,7 +444,10 @@ fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
     let found = log.step("Find the documents of the unit", |log| {
         documents(context, unit, log)
     })?;
-    let folders = log.step("Build the pages", |log| build(context, unit, &found, log))?;
+    let (folders, built) = log.step("Build the pages", |log| build(context, unit, &found, log))?;
+    log.step("Build the PDFs", |log| {
+        pdfs(context, unit, &found, (folders.work.path(), &built), log)
+    })?;
     let tar = log.step("Pack the site", |log| packed(unit, folders, log))?;
     match workflow::output(
         context.variables,
@@ -299,19 +479,11 @@ fn documents(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> O
     let mut readable = true;
     for file in (context.covered)(crate::run::Check::Asciidoc.name()) {
         let path = file.to_string();
-        match read_plain(context.root, &path) {
-            Ok(bytes) => match crate::run::utf8(&bytes, "AsciiDoc") {
-                Ok(_) => files.push(path),
-                Err(finding) => {
-                    log.error_on(&path, &finding.message);
-                    readable = false;
-                }
-            },
-            Err(refused) if refused.refused() => {
-                log.line(&crate::run::left_out(&path, &refused));
-            }
-            Err(error) => {
-                log.error_on(&path, &format!("cannot be read: {error}"));
+        match read_text(context.root, &path, "AsciiDoc") {
+            Ok(_) => files.push(path),
+            Err(Unread::LeftOut(refused)) => log.line(&left_out(&path, &refused)),
+            Err(Unread::Failed(message)) => {
+                log.error_on(&path, &message);
                 readable = false;
             }
         }
@@ -338,34 +510,50 @@ fn documents(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> O
         "'{shown}' holds {} AsciiDoc file(s) at {version}; its artifact is '{artifact}'.",
         files.len()
     ));
-    Some(Found { files, artifact })
+    Some(Found {
+        files,
+        version: version.to_owned(),
+        artifact,
+    })
 }
 
-/// Asciidoctor.js, the pinned copy, with the Node.js it runs on; or nothing,
-/// with why written.
-fn library(context: &Context<'_>, log: &mut Log<'_>) -> Option<Library> {
+/// The library the register names `name`, the pinned copy, with the
+/// runtime it runs on; or nothing, with why written.
+fn library(context: &Context<'_>, name: &str, log: &mut Log<'_>) -> Option<Library> {
     let register = context.register;
     let env = context.env;
     let entry = register
         .program
         .iter()
-        .find(|(name, _)| name.as_str() == asciidoc::NAME);
+        .find(|(known, _)| known.as_str() == name);
     let location = entry
         .and_then(|(name, _)| find::locate(register, name, env))
         .filter(|location| location.pinned);
     let version = entry.map_or_else(String::new, |(_, program)| format!(" {}", program.version));
     let Some(location) = location else {
         log.error(&format!(
-            "asciidoctor{version} is not pinned in the tool's folder, and the build calls the \
+            "{name}{version} is not pinned in the tool's folder, and the build calls the \
              internals of the pinned copy only; `nebensound-repo setup --pinned asciidoctor` \
              installs it"
         ));
         return None;
     };
-    let Some(node) = location.runtime else {
+    let Some(runtime) = location.runtime else {
+        let program = entry.map(|(_, program)| program);
+        let runtime = program
+            .and_then(|program| program.runtime.as_ref())
+            .and_then(|runtime| register.runtime.get(runtime));
+        let title = runtime.map_or("its runtime", |runtime| runtime.title.as_str());
+        let minimum = program
+            .and_then(|program| program.runtime_minimum.as_deref())
+            .unwrap_or_default();
+        let remedy = if runtime.is_some_and(|runtime| !runtime.download.is_empty()) {
+            "; `nebensound-repo setup --pinned --with-runtimes asciidoctor` installs it".to_owned()
+        } else {
+            format!(": {title} comes from the computer alone, {minimum} or later")
+        };
         log.error(&format!(
-            "asciidoctor{version} runs on Node.js, and there is none it can run on; \
-             `nebensound-repo setup --pinned --with-runtimes asciidoctor` installs it"
+            "{name}{version} runs on {title}, and there is none it can run on{remedy}"
         ));
         return None;
     };
@@ -374,21 +562,30 @@ fn library(context: &Context<'_>, log: &mut Log<'_>) -> Option<Library> {
         .map(|((name, program), folder)| find::program_folder(folder, name, &program.version))
         .unwrap_or_default();
     Some(Library {
-        search_path: crate::setup::install::search_path_with(&node, env),
-        node,
+        search_path: crate::setup::install::search_path_with(&runtime, env),
+        runtime,
         folder,
     })
 }
 
+/// Whether the unit selects the version writer `asciidoc`, which holds its
+/// pages and its PDFs to the version of the run.
+fn held(context: &Context<'_>) -> bool {
+    context
+        .writers
+        .iter()
+        .any(|writer| writer.as_str() == crate::writer::asciidoc::ASCIIDOC)
+}
+
 /// The pages of the documents built, in the folder [`SITE`] of the folder of
-/// the work, with the folders, which are returned; or nothing, with why
-/// written.
+/// the work, with the folders, which are returned with the documents built;
+/// or nothing, with why written.
 fn build(
     context: &Context<'_>,
     unit: &RelativePath,
     found: &Found,
     log: &mut Log<'_>,
-) -> Option<Folders> {
+) -> Option<(Folders, Vec<Built>)> {
     let (folders, results) = convert(context, found, log)?;
     let built = asciidoc::checked(&results.documents);
     let findings = asciidoc::found(&built, context.root, true);
@@ -401,11 +598,159 @@ fn build(
             &finding.message,
         ));
     }
-    if !findings.is_empty() {
+    let held = held(context);
+    let misstated = if held {
+        unversioned(&built, &found.version, Product::Page)
+    } else {
+        Vec::new()
+    };
+    for (file, message) in &misstated {
+        log.annotate(&crate::run::annotation(Some(file), None, message));
+    }
+    if !findings.is_empty() || !misstated.is_empty() {
         return None;
     }
-    place(unit, folders.work.path(), &results, &built, log)?;
-    Some(folders)
+    if held {
+        log.line(&format!(
+            "'{unit}' selects the version writer asciidoc, and every page whose document has a \
+             header with a title states {}, the version of this run, in its header and its \
+             footer.",
+            found.version
+        ));
+    }
+    let built = place(unit, folders.work.path(), &results, &built, log)?;
+    Some((folders, built))
+}
+
+/// The PDF of every document built, `built`, each beside its page in the
+/// folder [`SITE`] of the folder of the work `dir`; or nothing, with why
+/// written.
+fn pdfs(
+    context: &Context<'_>,
+    unit: &RelativePath,
+    found: &Found,
+    (dir, built): (&Path, &[Built]),
+    log: &mut Log<'_>,
+) -> Option<()> {
+    let library = library(context, asciidoctor_pdf::NAME, log)?;
+    let load_path = match crate::setup::gem::load_path(&library.folder) {
+        Ok(load_path) => load_path,
+        Err(message) => {
+            log.error(&message);
+            return None;
+        }
+    };
+    let converted = dir.join(PDFS);
+    let files: Vec<&str> = built.iter().map(|built| built.file.as_str()).collect();
+    let job = serde_json::json!({ "files": files, "pdfs": converted });
+    if let Err(error) = fs::create_dir(&converted)
+        .and_then(|()| fs::write(dir.join(asciidoctor_pdf::JOB), job.to_string()))
+    {
+        log.error(&format!("no folder can be made for the PDFs: {error}"));
+        return None;
+    }
+    let mut command = Command::new(&library.runtime);
+    command
+        .current_dir(context.root)
+        .env("PATH", &library.search_path)
+        .stdin(Stdio::null());
+    asciidoctor_pdf::started(&mut command, &load_path, dir);
+    let Some(printed) = log.capture(command, "Asciidoctor PDF") else {
+        log.error("Asciidoctor PDF failed, so no PDF is built.");
+        return None;
+    };
+    log.lines(&String::from_utf8_lossy(&printed));
+    let results = fs::read_to_string(dir.join(asciidoctor_pdf::RESULTS))
+        .map_err(|error| format!("what Asciidoctor PDF gave cannot be read: {error}"))
+        .and_then(|text| asciidoctor_pdf::read(&text));
+    let results = match results {
+        Ok(results) => results,
+        Err(message) => {
+            log.error(&message);
+            return None;
+        }
+    };
+    let held = held(context);
+    if judged(context, found, (&results, &library.folder), held, log) {
+        return None;
+    }
+    if held {
+        log.line(&format!(
+            "'{unit}' selects the version writer asciidoc, and every PDF whose document has a \
+             header with a title states {}, the version of this run, wherever its title page or \
+             its running content shows the version.",
+            found.version
+        ));
+    }
+    for (index, built) in built.iter().enumerate() {
+        let pdf = asciidoctor_pdf::pdf(&built.document, &built.page);
+        let from = converted.join(format!("{index}.pdf"));
+        if let Err(error) = fs::rename(&from, dir.join(SITE).join(&pdf)) {
+            log.error(&format!(
+                "the PDF {pdf} of '{}' cannot be written: {error}",
+                built.document
+            ));
+            return None;
+        }
+        log.line(&format!("{} -> {pdf}", built.document));
+    }
+    log.line(&format!(
+        "The site of '{unit}' holds {} PDF(s).",
+        built.len()
+    ));
+    Some(())
+}
+
+/// Whether what Asciidoctor PDF gave, `results`, with the pinned copy it ran
+/// from, `carried`, holds a finding, each written: a document it could not
+/// convert, a PDF that states another version where the unit is `held` to
+/// the version of the run, a file read outside the folder of its document, a
+/// character not drawn, a message it logged, and a gem that is not the Ruby's.
+fn judged(
+    context: &Context<'_>,
+    found: &Found,
+    (results, carried): (&asciidoctor_pdf::Results, &Path),
+    held: bool,
+    log: &mut Log<'_>,
+) -> bool {
+    let documents: Vec<asciidoc::Document> = results
+        .documents
+        .iter()
+        .map(asciidoctor_pdf::Converted::as_document)
+        .collect();
+    let documents: Vec<&asciidoc::Document> = documents.iter().collect();
+    let mut findings = asciidoctor_pdf::failed(&results.documents, context.root);
+    if held {
+        findings.extend(unversioned(&documents, &found.version, Product::Pdf));
+    }
+    findings.extend(asciidoctor_pdf::outside(
+        &results.documents,
+        context.root,
+        carried,
+    ));
+    findings.extend(asciidoctor_pdf::undrawn(
+        &results.documents,
+        context.root,
+        carried,
+    ));
+    for (file, message) in &findings {
+        log.annotate(&crate::run::annotation(Some(file), None, message));
+    }
+    let messages = asciidoc::found(&documents, context.root, true);
+    for finding in &messages {
+        let line = finding.line.map(|line| line.to_string());
+        let position = line.as_deref().map(|line| (line, None));
+        log.annotate(&crate::run::annotation(
+            Some(&finding.file),
+            position,
+            &finding.message,
+        ));
+    }
+    let gems = asciidoctor_pdf::unpinned(results);
+    for message in &gems {
+        log.annotate(&crate::run::annotation(None, None, message));
+    }
+    !findings.is_empty() || !messages.is_empty() || !gems.is_empty()
 }
 
 /// The site in the folder [`SITE`] of the folder of the work packed into
@@ -442,7 +787,7 @@ fn convert(
     found: &Found,
     log: &mut Log<'_>,
 ) -> Option<(Folders, asciidoc::Results)> {
-    let library = library(context, log)?;
+    let library = library(context, asciidoc::NAME, log)?;
     let made = tempfile::Builder::new()
         .prefix("build-asciidoctor-")
         .tempdir_in(context.temp)
@@ -468,7 +813,7 @@ fn convert(
             return None;
         }
     };
-    let mut command = Command::new(&library.node);
+    let mut command = Command::new(&library.runtime);
     command
         .current_dir(context.root)
         .env("PATH", &library.search_path)
@@ -537,14 +882,15 @@ fn loaded(built: &asciidoc::Document, page: &str, bytes: &[u8]) -> Vec<String> {
 /// The page of every document built moved from the folder [`CONVERTED`] of
 /// the folder of the work `dir` to its place in the folder [`SITE`] beside
 /// it, which [`pages`] decides; the pages of the other documents stay behind
-/// and go with the folder of the work. Or nothing, with why written.
+/// and go with the folder of the work. The documents built, each with its
+/// page, in the order given; or nothing, with why written.
 fn place(
     unit: &RelativePath,
     dir: &std::path::Path,
     results: &asciidoc::Results,
     built: &[&asciidoc::Document],
     log: &mut Log<'_>,
-) -> Option<()> {
+) -> Option<Vec<Built>> {
     let shown = unit.to_string();
     let prefix = if unit.is_root() {
         String::new()
@@ -608,5 +954,15 @@ fn place(
         "The site of '{shown}' holds {} page(s).",
         pages.len()
     ));
-    Some(())
+    Some(
+        pages
+            .into_iter()
+            .zip(built)
+            .map(|((document, page), built)| Built {
+                file: built.file.clone(),
+                document: document.to_owned(),
+                page,
+            })
+            .collect(),
+    )
 }

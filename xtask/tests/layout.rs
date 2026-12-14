@@ -36,12 +36,14 @@ fn this_repository_agrees() {
             "check toml",
             "check typst",
             "check yaml",
+            "version writer asciidoc",
             "version writer cargo",
             "build asciidoctor",
             "build cargo-package",
             "build cargo-release",
             "build docker",
             "build static",
+            "build typst",
             "publish target crates.io",
             "publish target pages",
         ]
@@ -78,6 +80,7 @@ fn case(expect: Expect) -> Case {
         dir: "a".into(),
         expect,
         forbidden: Vec::new(),
+        files: None,
     }
 }
 

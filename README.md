@@ -807,7 +807,7 @@ The check `typst` reads; it checks every `.typ` file of the unit with the
 Typst compiler 0.15.1 and typstyle 0.15.4, the formatter the common editor
 tooling for Typst builds on, the release binaries the register pins by
 SHA-256, through `nebensound-repo run typst`. Building the document and
-attaching it to a release is the build `typst`, which is not written yet.
+attaching it to a release is [the build `typst`](#the-build-typst).
 
 - Formatted the way typstyle writes it (`typstyle --check`), with its own
   defaults: typstyle reads no configuration file, so its style is the one of
@@ -1265,7 +1265,7 @@ ShellCheck, whose `.shellcheckrc` is not read, nor shfmt, which reads the
 handed every file by name; nor typstyle, which reads `.gitignore` and
 `.ignore` only when it walks a folder itself, nor Typst.
 
-## The builds and the version writer
+## The builds and the version writers
 
 A build and a version writer are entries of the register, code of the tool and
 their test cases, as a check is; neither has a step of its own. The preparing
@@ -1274,16 +1274,16 @@ run, and for a build with targets one per target. Every such job is the same
 call of the tool with its entry, `nebensound-repo job <entry>`, which works out
 the unit's version of the run from the history of its checkout, on a pull
 request for its squash merge, as Declare does, sets up the programs the
-register names for the build, writes the version with the version writer
-`cargo` where the unit selects it, and builds (see
+register names for the build, writes the version with each version writer the
+unit selects, and builds (see
 [the tool](docs/tool.md#the-entries-of-the-checks)). The call names what it
 built as the outputs `artifact` and `path` of its step, and one generic step
 after it uploads that file with `actions/upload-artifact` under that name: a
 build hands on one file, whatever it built. A build added to
 the register and the tool changes no workflow file. The builds are
 [`asciidoctor`](#asciidoctor), [`cargo-package`](#cargo-package),
-[`cargo-release`](#cargo-release), [`docker`](#docker) and
-[`static`](#static).
+[`cargo-release`](#cargo-release), [`docker`](#docker),
+[`static`](#static) and [`typst`](#the-build-typst).
 
 ### The version writer `cargo`
 
@@ -1344,23 +1344,82 @@ Only `Cargo.toml` and `Cargo.lock` files change. The Rust check writes the
 versions the same way for its package test, starting from the units of its
 workspace (`--workspace`). The job of every unit that builds in the run and
 selects the writer writes them before it builds. A version writer the tool does
-not carry out (today `asciidoc`) fails by name in `nebensound / Check files`,
-and with it `nebensound / Check`, and no build starts.
+not carry out fails by name in `nebensound / Check files`, and with it
+`nebensound / Check`, and no build starts.
+
+### The version writer `asciidoc`
+
+AsciiDoc keeps the version of a document in the attribute `revnumber`, which
+Asciidoctor shows in the header of a page. As with
+[`cargo`](#the-version-writer-cargo), no document in the tree has to carry one:
+the version is written into the checkout of the run, immediately before
+something builds with it, and never committed, as
+`nebensound-repo write-versions` writes it. Every unit of the plan with the
+writer `asciidoc` that the commit at hand touches gets the version of the
+commit, on a pull request with `-pr.<number>` behind it. Any other unit gets
+nothing.
+
+- The documents of a unit are the files below its path that the check
+  [`asciidoc`](#asciidoc) checks, as the build [`asciidoctor`](#asciidoctor)
+  takes them: a file an `[[exclude]]` takes out of the check is no document,
+  and a symbolic link is left out with a line in the log. A document below
+  two units that get a version belongs to the innermost of them alone: it gets
+  that unit's version and counts for no other.
+- Every document in which the writer reads a title gets the version: the first
+  line after blank lines, comments and attribute entries is the title,
+  `= Title` or `# Title`. A title of two lines, its text underlined, is not
+  read as one, nor is one below a line of block metadata such as `[[top]]`. A
+  document without a title gets nothing, and the log names it: it is a part
+  other documents include, or a document with no place where a version is
+  shown. Whether another document includes it is not looked at, since only
+  Asciidoctor knows that, and the writer starts no program.
+- The header is read by the rules of Asciidoctor: the title, an author line
+  and a revision line, attribute entries, comments and preprocessor
+  directives, up to the first blank line outside a comment block. The lines
+  between a condition (`ifdef::`, `ifndef::`, `ifeval::`) and its end are not
+  the writer's: an entry there is not counted, and no line is added there. A
+  header with an attribute entry of `revnumber` outside every condition gets
+  the version as the value of its last such entry, `:revnumber!:` and
+  `:!revnumber:` included. A header without one gets `:revnumber: <version>`
+  as a new line at its end; where the header ends inside a condition, above
+  that condition.
+
+The entry holds over a revision line that states another number; the revision
+line, its date and its remark stay as they are. Nothing else in the file
+changes, the line endings stay the ones the file has, and a second call changes
+nothing. A document that cannot be read, or that is not UTF-8, fails with a
+finding at that document, and a unit that holds no document of its own in
+which the writer reads a title fails by its name, since there is nothing to
+write the version to; then no document is written. The job of every unit that
+builds in the run and selects the writer writes the versions before it builds.
+
+Where a header ends and which entry holds is Asciidoctor's to say, and the text
+cannot settle it everywhere: an entry of `revnumber` inside a condition or
+after a condition that holds a blank line, an `include::` in the header, an
+entry whose continued value is still open where the header ends, and a title
+the writer does not read as one can each leave a page with another version or
+none. The build [`asciidoctor`](#asciidoctor) of a unit that selects the
+writer therefore asks Asciidoctor what it read and fails at every such
+document, so none of them passes in silence.
 
 ### `asciidoctor`
 
-The build `asciidoctor` builds the pages of one unit's AsciiDoc documents, in
-the unit's job of the Build phase, after the version writers the unit selects,
-with the unit's version of the run resolved from the history. The call sets up
+The build `asciidoctor` builds the pages of one unit's AsciiDoc documents, and
+a PDF of each beside its page, in the unit's job of the Build phase, after the
+version writers the unit selects, with the unit's version of the run resolved
+from the history. The call sets up
 the programs the register pins for the build first, Asciidoctor.js and the
-Node.js it runs on, as `nebensound-repo setup --pinned --with-runtimes
+Node.js it runs on, and Asciidoctor PDF with every gem it depends on, whose
+Ruby comes from the computer, as `nebensound-repo setup --pinned --with-runtimes
 asciidoctor` does, then runs each of the steps below in a group of the log, up
 to the first that fails, and names the artifact and its one file, the tar of
 the site, as outputs of its step, as `nebensound-repo build asciidoctor <unit>`
 does (see
 [the tool](docs/tool.md#running-a-build)). The tool refuses a unit the plan
 starts no `asciidoctor` build for. The preset `asciidoc-site` selects it, and
-the version writer `asciidoc` beside it, which the tool does not carry out yet.
+the version writer [`asciidoc`](#the-version-writer-asciidoc) beside it, which
+writes the version of the run into the header of each document before the
+build, so that its page shows it.
 
 - The documents are the files below the unit's path that the check
   [`asciidoc`](#asciidoc) checks, the ones `nebensound-repo files asciidoc`
@@ -1441,11 +1500,121 @@ the version writer `asciidoc` beside it, which the tool does not carry out yet.
 - Every message Asciidoctor logs for a document that becomes a page fails the
   build, whatever its level, at the file and line it names, or else at the
   document; so does a document it cannot load.
+- A unit that selects the version writer
+  [`asciidoc`](#the-version-writer-asciidoc) holds every page to the version
+  of the run. Every document that becomes a page and to which Asciidoctor
+  gives a header with a title has to carry that version in its attribute
+  `revnumber` twice: once the document is loaded, which is the version the
+  header of its page shows, and once it is converted, which is the version
+  the footer shows. A document that carries another version, or none, at
+  either point fails the build at the document with a finding that names
+  which place of the page would show which version, and the version of the
+  run. So a header the writer reads differently from Asciidoctor, one of those
+  the text cannot settle, fails the build instead of leaving a page with
+  another version or none, and so does a body that sets `revnumber` again,
+  through an entry, a `{set:revnumber:…}` or an include, since the footer is
+  converted after the body. The build expects the versions written: in a job
+  the writers run before it, and outside one `nebensound-repo write-versions`
+  writes them. A document without a header with a title is not held to a
+  version, since the writer writes none into it, and neither is any page of a
+  unit that does not select the writer.
+- Every document that becomes a page gets a PDF beside it, named as the
+  document with `.pdf` in place of its extension: the one document of a unit
+  becomes `index.html` and `<name>.pdf`, and of several `guide/setup.adoc`
+  becomes `guide/setup.html` and `guide/setup.pdf`. Asciidoctor PDF, the
+  converter of the Asciidoctor project, builds it on Ruby from the gems the
+  register pins, under the limits of the page: the safe mode `safe` with the
+  document's own folder as the base, no extension, `allow-uri-read` and
+  `source-highlighter` unset, and `optimize` unset and `backend` held at `pdf`
+  in the same way, so nothing is read from the network and no other program
+  starts. Each document is converted from the folder it lies in, so a relative
+  path in `pdf-theme`, `pdf-themesdir` or `pdf-fontsdir` reads from there.
+- The theme of a PDF is data of the unit: a document names its theme file
+  with `pdf-theme` and `pdf-themesdir`, as Asciidoctor PDF reads them
+  elsewhere, and the theme uses the fonts the converter carries, among them
+  those every PDF reader carries, or font files beside it. A theme that
+  cannot be loaded is a message of the converter, and a font the theme names
+  that is not found, in its catalog or among the fonts the converter carries,
+  fails the build at the document.
+- A PDF shows every character of its document, or the build fails. The fonts
+  every PDF reader carries, Helvetica, Times-Roman and Courier, hold only the
+  characters of Windows-1252: the Latin letters with the accents and umlauts
+  of Western European languages, typographic quotes and dashes, `€` and a few
+  more signs. A document with any other character, such as an arrow, a check
+  mark or a Greek letter, sets it in a font that holds it, from a font file
+  tracked in the repository that its theme names. Where a font has no glyph
+  for a character, the converter puts another character in its place in a
+  font every reader carries, mostly `¬`, and draws the empty glyph of the
+  font, a box or nothing, in a font from a file, both without a message. The
+  build reads each character that is not drawn as itself and fails at the
+  document with a finding that names the character, its code point, the font
+  it is set in and, for a font from a file, the file.
+- A character that shows nothing or is a space counts as drawn when the
+  converter leaves it out or sets only what shows nothing or is a space in
+  its place: in a font every reader carries, it leaves out the zero-width
+  space, sets a soft hyphen for the invisible separator and plain spaces for
+  the thin and the narrow space. So a dash written `--` between two spaces,
+  which Asciidoctor turns into an em dash between two thin spaces, passes in
+  Helvetica. A visible character replaced by another visible one fails,
+  wherever it comes from.
+- That holds for the markers of nested lists as well. The converter marks
+  the second and the third level of a list with `◦` and `▪`, which lie
+  outside Windows-1252, so a theme that sets its text in a font every reader
+  carries and has lists nested that deep names markers the font holds:
+
+  ```yaml
+  ulist:
+    marker:
+      circle:
+        content: "–"
+      square:
+        content: "·"
+  ```
+
+- A fallback font the theme names (`font-fallbacks`) draws a character that a
+  font from a file lacks, and the character counts as drawn; one that no font
+  holds is named at the font it is set in. The converter never turns to a
+  fallback font for a font every reader carries.
+- Every file the converter reads for a PDF has to lie below the folder of its
+  document, where safe mode lets the document read, or in the pinned gems,
+  with every link in its path followed. A theme, a font or an image elsewhere,
+  such as in the folder above the document or behind a symbolic link that
+  leads out of it, fails the build at the document. A file counts when Ruby
+  opens it by its path; what Ruby loads as code does not.
+- What a Ruby carries, its standard library, its default gems and the gems
+  bundled with it such as `bigdecimal` and `logger`, is part of the runtime,
+  as with Node.js; only the gems the tool fetches are pinned. Before anything
+  is loaded, RubyGems is limited to that Ruby's own gem folder beside its
+  default gems, so a gem in the user's folder or in the folder a distribution
+  gives to `gem install` is not found: on a computer with gems installed for
+  other work, such as a runner image with a tool written in Ruby, the build
+  runs on Ruby's own gems. A Ruby built with ruby-build or from source
+  installs further gems into its own gem folder, so the build then fails,
+  naming the gem, its version and the file of its specification, when
+  RubyGems loaded one that is not that Ruby's own: a default gem counts in the
+  version the Ruby ships, and a bundled gem only as the one version in that
+  folder of a gem on the list of gems that became bundled. A version installed
+  in place of the shipped one, with the shipped one removed, cannot be told
+  from it and passes (see [the tool](docs/tool.md#setting-up-the-programs)).
+  A library Ruby finds in the folders of the site or of the vendor, without
+  RubyGems, is not judged yet (#379).
+- Every message Asciidoctor PDF logs fails the build, whatever its level, as
+  for the page, and so does a document it cannot convert.
+- In a unit that selects the version writer `asciidoc`, every PDF is held to
+  the version of the run as its page is, at the two points a PDF can show it:
+  once the document is loaded, the version its title page shows, which the
+  converter draws before the body and only for a book or a document that sets
+  `title-page`; and once it is converted, the version the running content of
+  its pages shows, the header and the footer a theme can make show
+  `revnumber`, which the converter draws after the whole body. The default
+  theme's running content shows no version, and neither does the title of a
+  document without a title page, nor the document information of the PDF.
 - A site, the product of the build, is one plain tar file, `artifact.tar`, in
-  the form GitHub Pages documents for a site. The tool packs the pages into it
-  itself and starts no program for it. It holds the pages at their paths below
-  the root of the site, each folder before what it holds, and nothing but files
-  and folders: no link of either kind, and anything else among the pages fails
+  the form GitHub Pages documents for a site. The tool packs the pages and the
+  PDFs into it itself and starts no program for it. It holds them at their
+  paths below the root of the site, each folder before what it holds, and
+  nothing but files and folders: no link of either kind, and anything else
+  among the pages fails
   the build by its path. Every entry has the modification time 0, the owner and
   group 0 without names, and the mode `644` for a file and `755` for a folder,
   so the same pages give the same bytes. Since the tool packs the pages, a page
@@ -1657,6 +1826,70 @@ check, such as
 
 Nothing is cached, for the same reason as for a crate.
 
+### The build `typst`
+
+The build `typst` builds the PDF of one unit's Typst document, in the unit's
+job of the Build phase, with the unit's version of the run resolved from the
+history. The call sets up the program the register pins for the build first,
+the Typst compiler 0.15.1 the check [`typst`](#typst) calls, then runs each of
+the steps below in a group of the log, up to the first that fails, and names
+the artifact and its one file, the PDF, as outputs of its step, as
+`nebensound-repo build typst <unit>` does (see
+[the tool](docs/tool.md#running-a-build)). The tool refuses a unit the plan
+starts no `typst` build for. The preset `typst-document` selects it with the
+publish target `release-assets`, which attaches the PDF to the unit's release.
+
+- The Typst files of the unit are the files below the unit's path that the
+  check `typst` checks, the ones `nebensound-repo files typst` lists: a file
+  an `[[exclude]]` takes out of the check is none of them, so what is
+  published has been checked. Each is read as that check reads it: a symbolic
+  link is left out, and a file that is not UTF-8 fails the build at that file.
+  A unit without a Typst file fails.
+- Every Typst file is compiled on its own, under the limits of the check: the
+  unit's folder as the root, so that nothing outside the unit is read, except
+  what a symbolic link inside the unit reaches, which Typst follows and which
+  then ends up in the released PDF
+  ([#279](https://github.com/Nebensound/pipeline/issues/279)); the
+  fonts Typst carries and the font files Git tracks in the unit, and none of
+  the computer's; no package, behind the proxy that refuses every request, so
+  nothing is fetched from the network; fixed flags, and none of Typst's own
+  variables. Every diagnostic of Typst fails the build, a warning as an error
+  does, at the file, line and column it names.
+- The document is the one Typst file of the unit that no other one reads, by
+  `include`, `import` or `read`, as Typst names what each compilation read;
+  every other file is a part of it. A unit builds the PDF of one document: a
+  unit with two files that no other reads fails and names them. Several
+  documents need a unit each, such as a folder each with
+  `versioning = "child-folders"` (see
+  [the declaration](docs/declaration.md#versioning)). Only the files the
+  check covers are compiled, so a document an `[[exclude]]` takes out of the
+  check as a whole is not compiled, and one of its parts that nothing else
+  reads then comes out as the document, without a finding; until the build
+  fails on such an exclusion
+  ([#371](https://github.com/Nebensound/pipeline/issues/371)), exclude no
+  document of a unit that builds `typst` as a whole.
+- The same commit gives the same PDF. The date Typst writes into the document,
+  and the one `datetime.today()` gives, is the time the commit was committed,
+  never the time of the build.
+- The PDF is named after its document: the name of the document's file with
+  `.pdf` in place of `.typ`, so `handbook.typ`, or `docs/handbook.typ`, gives
+  `handbook.pdf`, and that is its name on the release. The name has to be one
+  the upload of an artifact takes as it is and GitHub keeps as the name of a
+  release asset: ASCII letters, digits, `.`, `-` and `_`, and no dot at the
+  start. A document with another name, such as one with a space, a letter
+  outside ASCII or a dot at the start, fails the build at the document: GitHub
+  would rename the asset, and the release stage fails on a name that changed,
+  after the build had passed.
+- The PDF is uploaded as an artifact of the run named
+  `document-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
+  It holds exactly that file. A second attempt of the same job replaces it.
+
+Nothing is cached, for the same reason as for a crate. The PDF carries no
+version: no version writer for Typst exists, and the version stands in the
+name of the release it is attached to. A document can do in the build what it
+can do in the check (see [`typst`](#typst)), in a job that holds a token that
+only reads and no secret.
+
 ## A repository's own checks
 
 Checks that belong to one repository alone run through its xtask, in a job of
@@ -1701,6 +1934,28 @@ with `#`, but not with `##[`) must match a whole line the tool prints, with `*`
 standing for any text, for example
 `::error file=data.json::not formatted the way Prettier writes it`. That file is
 not part of the case's repository.
+
+A passing case of a version writer holds a folder `expected-files`, which
+states what the writer must leave in the case's repository: each file below it
+stands at its path in the repository and holds the bytes the case expects
+there after the call, such as `expected-files/app/Cargo.toml` for the manifest
+of the unit `app`. Whether a file is executable counts as well, and a symbolic
+link counts as a link to its target, never followed: one below the folder
+states such a link. Every other file and link of the case's repository must
+stay as the case commits it, and nothing may appear that the folder does not
+state. So a writer that writes nothing, writes the wrong text or touches a file
+it should leave alone fails the case, and the failure names each such file and
+how it differs: gone, written though the case does not state it, or, for a
+file that is there, the first line that differs or what it is instead. A
+passing case of a version writer that states no file fails before the writer
+runs, and so does a case of a check, a build or a publish target that holds
+the folder; a failing case that holds one is no case. The folder is not part
+of the case's repository and is not even copied into it, so the writer never
+finds the files stated there; a repository that holds it after the call fails
+the case like any file the case does not state. A case fixes the version
+its units get with `minimum-version` in its declaration, as the passing cases
+of `cargo` and `asciidoc` do, so that the text it expects names a version the
+case chose, not the one its single commit happens to give.
 
 A case of either kind may hold a file `forbidden-line`, which names commands
 the tool must not start, such as a workflow command that a name or a file of
@@ -1808,8 +2063,8 @@ setup --pinned <name>`, what the call of a job does first: it installs the
 pinned version of every program the check or build calls where it is missing
 (for `cargo-package`, none), so that the cases do not depend on which checks
 and builds ran before the xtask. A runtime one of those programs needs, such as the
-Node.js of Stylelint, Prettier, markdownlint and Asciidoctor, is the one
-`nebensound-repo` finds: a pinned one in the tool's folder first, else the
+Node.js of Stylelint, Prettier, markdownlint and Asciidoctor or the Ruby of
+Asciidoctor PDF, is the one `nebensound-repo` finds: a pinned one in the tool's folder first, else the
 computer's, when it is new enough for the programs. On a developer's computer
 the setup goes without `--with-runtimes` and installs no runtime, so a missing
 or too old one is installed only by `cargo xtask setup --with-runtimes` or with
@@ -1819,14 +2074,18 @@ Node.js the runner image lacks or carries too old is installed in the version
 the register pins, into the tool's folder, where `nebensound-repo run` finds it
 and puts it in front of the `PATH` of the programs that need it. So the cases
 pass whatever Node.js the image carries; one that is new enough is used as it
-is. A setup that fails is a problem of its own, and the cases still run with
+is. Ruby has no build in the register and is never installed: the cases of the
+build `asciidoctor` need a Ruby on the computer, which the runner images
+carry. A setup that fails is a problem of its own, and the cases still run with
 the programs that are there.
 
 A passing case needs every call to succeed. A passing case of a build also
 needs every call of the build to name as its output `path` one regular file,
 which the xtask reads from the file `GITHUB_OUTPUT` it gives each call, as a
 step has one: a build hands on one file, whatever it built, and a path that
-is missing, a folder or a link fails the case by name. A failing case needs
+is missing, a folder or a link fails the case by name. A passing case of a
+version writer also needs the writer to leave the files its `expected-files`
+states, and no other change (see above). A failing case needs
 one call to fail and the tool to print every finding the case names, so a call
 that fails for another reason does not count.
 

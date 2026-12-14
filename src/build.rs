@@ -18,35 +18,42 @@
 //! hunting down the settings that come as files. The image build starts
 //! Docker and Trivy under a rule of the same kind ([`docker::steers`]). The
 //! build of a site from `AsciiDoc` documents starts Node.js with
-//! Asciidoctor.js as the check `asciidoc` starts it; the build of a site from
-//! files as they are starts no program.
+//! Asciidoctor.js as the check `asciidoc` starts it, and Ruby with
+//! Asciidoctor PDF ([`asciidoctor_pdf`]); the build of a site from files as
+//! they are starts no program; the build of a document starts the Typst
+//! compiler as the check `typst` starts it.
 //!
 //! The builds are `asciidoctor` ([`asciidoctor`](mod@asciidoctor)),
 //! `cargo-package` ([`cargo_package`]), `cargo-release` ([`cargo_release`]),
-//! `docker` ([`docker`](mod@docker)) and `static` (the module `r#static`, as
-//! `static` is a keyword of Rust).
+//! `docker` ([`docker`](mod@docker)), `static` (the module `r#static`, as
+//! `static` is a keyword of Rust) and `typst` ([`typst`](mod@typst)).
 
 pub mod asciidoctor;
+pub mod asciidoctor_pdf;
 pub mod cargo_package;
 pub mod cargo_release;
 pub mod docker;
 pub mod r#static;
+pub mod typst;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::Register;
+use crate::names::VersionWriterName;
 use crate::path::RelativePath;
 use crate::repository::Repository;
 use crate::setup::Environment;
+use crate::setup::find;
 use crate::workflow::{Log, Variables};
 
 /// One of the builds `build` carries out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Build {
-    /// A page of every `AsciiDoc` document of the unit that no other includes,
-    /// each standing alone, in a site packed into one tar file.
+    /// A page and a PDF of every `AsciiDoc` document of the unit that no
+    /// other includes, each page standing alone, in a site packed into one
+    /// tar file.
     Asciidoctor,
     /// The one Cargo package at the unit's path, packaged and tested from its
     /// own contents.
@@ -60,6 +67,9 @@ pub enum Build {
     /// The files of the unit that Git tracks, as they are, in a site packed
     /// into one tar file.
     Static,
+    /// The PDF of the unit's one Typst document, the file of the unit that no
+    /// other reads, compiled under the limits of the check `typst`.
+    Typst,
 }
 
 impl Build {
@@ -72,6 +82,7 @@ impl Build {
             "cargo-release" => Some(Self::CargoRelease),
             "docker" => Some(Self::Docker),
             "static" => Some(Self::Static),
+            "typst" => Some(Self::Typst),
             _ => None,
         }
     }
@@ -85,19 +96,20 @@ impl Build {
             Self::CargoRelease => "cargo-release",
             Self::Docker => "docker",
             Self::Static => "static",
+            Self::Typst => "typst",
         }
     }
 
     /// Whether it takes the unit's version of the run from the plan: the
     /// image build labels the image with it, the release build holds what
-    /// the binary's `--version` prints to it, and the builds of a site name
-    /// their artifact after it. A crate carries the version the writer wrote
-    /// into its manifest instead.
+    /// the binary's `--version` prints to it, and the builds of a site and of
+    /// a document name their artifacts after it. A crate carries the version
+    /// the writer wrote into its manifest instead.
     #[must_use]
     pub fn takes_version(self) -> bool {
         matches!(
             self,
-            Self::Asciidoctor | Self::Docker | Self::CargoRelease | Self::Static
+            Self::Asciidoctor | Self::Docker | Self::CargoRelease | Self::Static | Self::Typst
         )
     }
 }
@@ -149,6 +161,10 @@ pub struct Context<'a> {
     /// The files of the repository that Git tracks below the unit, in path
     /// order, as [`crate::files::below`] lists them.
     pub files: &'a [RelativePath],
+    /// Every file Git tracks, as a path from the repository root: the build
+    /// of a document hands Typst the font files among them, as the check
+    /// `typst` does.
+    pub tracked: &'a [RelativePath],
     /// The repository root, as an absolute path without links.
     pub root: &'a Path,
     /// Where the programs are looked for: the `PATH`.
@@ -170,6 +186,39 @@ pub struct Context<'a> {
     /// request the one its merge would get, with `-pr.<number>` behind it.
     /// [`None`] when the plan gives it none.
     pub version: Option<&'a str>,
+    /// The version writers the unit selects. The build `asciidoctor` holds
+    /// its pages to the version of the run when the writer `asciidoc` is
+    /// among them, and expects that version written into the documents: in a
+    /// job the writers run before the build, and outside one
+    /// `write-versions` does that. The build does not run them itself.
+    pub writers: &'a [VersionWriterName],
+}
+
+/// A program of the register that a build calls, `name` as the register names
+/// it: the pinned copy in the tool's folder first, else the one on the
+/// computer; or nothing, with why written, where `setup` is the call that
+/// installs it.
+pub(crate) fn program(
+    context: &Context<'_>,
+    name: &str,
+    setup: &str,
+    log: &mut Log<'_>,
+) -> Option<PathBuf> {
+    let entry = context
+        .register
+        .program
+        .iter()
+        .find(|(known, _)| known.as_str() == name);
+    let location = entry.and_then(|(known, _)| find::locate(context.register, known, context.env));
+    if let Some(location) = location {
+        return Some(location.executable);
+    }
+    let version = entry.map_or_else(String::new, |(_, program)| format!(" {}", program.version));
+    log.error(&format!(
+        "{name}{version} is neither pinned in the tool's folder nor on the computer; `{setup}` \
+         installs it"
+    ));
+    None
 }
 
 /// Runs the build of the unit, prints what its programs print, and returns
@@ -181,6 +230,7 @@ pub fn run(context: &Context<'_>, build: Build, unit: &RelativePath, log: &mut L
         Build::CargoRelease => cargo_release::run(context, unit, log),
         Build::Docker => docker::run(context, unit, log),
         Build::Static => r#static::run(context, unit, log),
+        Build::Typst => typst::run(context, unit, log),
     };
     u8::from(!passed)
 }

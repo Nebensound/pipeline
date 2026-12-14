@@ -36,6 +36,7 @@
 
 pub mod fetch;
 pub mod find;
+pub mod gem;
 pub mod install;
 pub mod unpack;
 
@@ -523,6 +524,12 @@ impl<'a> Setup<'a, '_> {
     }
 
     fn install_runtime(&mut self, needed: &Needed, folder: &Path) -> Result<(), String> {
+        if needed.runtime.download.is_empty() {
+            return Err(format!(
+                "{} comes from the computer alone, and the register pins no build of it",
+                needed.runtime.title
+            ));
+        }
         let download = self.build(&needed.runtime.download, false)?;
         let dir = find::runtime_folder(folder, needed.name, &needed.runtime.version);
         let staging = staging(folder, needed.name.as_str(), &needed.runtime.version);
@@ -706,12 +713,13 @@ fn installs(found: &Found, mode: Mode) -> bool {
 /// Whether this run needs the runtime of a program on it: when it installs
 /// the program through the runtime's installer, or when the program's pinned
 /// copy starts through the runtime. npm puts a script in place that calls the
-/// runtime on the `PATH`; pip puts the program into an environment of its own,
-/// which starts with that environment's Python. A program on the computer that
-/// the run leaves as it is starts the way it was installed.
+/// runtime on the `PATH`, and gems are a library the tool starts through Ruby;
+/// pip puts the program into an environment of its own, which starts with
+/// that environment's Python. A program on the computer that the run leaves
+/// as it is starts the way it was installed.
 fn needs(runtime: &Runtime, found: &Found, mode: Mode) -> bool {
     let started_through = match runtime.installer {
-        Installer::Npm => true,
+        Installer::Npm | Installer::Gem => true,
         Installer::Pip => false,
     };
     installs(found, mode) || (started_through && matches!(found, Found::Pinned(_)))

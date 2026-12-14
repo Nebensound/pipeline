@@ -1,0 +1,8 @@
+extends: default
+font:
+  catalog:
+    merge: true
+    Meadow:
+      normal: meadow-regular.ttf
+base:
+  font-family: Meadow

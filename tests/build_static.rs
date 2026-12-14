@@ -154,6 +154,7 @@ impl Fixture {
             repository: &repository,
             covered: &|_| Vec::new(),
             files: &held,
+            tracked: &[],
             root: &root,
             search_path,
             temp: &temp,
@@ -163,6 +164,7 @@ impl Fixture {
             machine: &machine,
             component: Some("brand"),
             version: call.version,
+            writers: &[],
         };
         let mut out = Vec::new();
         let mut console = Console::new(&mut out, true);
