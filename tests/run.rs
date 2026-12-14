@@ -1904,7 +1904,12 @@ fn markdownlint_needs_a_runtime_from_the_register() {
     let fixture = Fixture::new();
     let source = nebensound_repo::register::BUILTIN_REGISTER;
     let start = source.find("[program.markdownlint]").unwrap();
-    let end = source.find("[program.prettier]").unwrap();
+    // The next program after markdownlint and its downloads.
+    let end = source[start..]
+        .match_indices("[program.")
+        .map(|(at, _)| start + at)
+        .find(|at| !source[*at..].starts_with("[program.markdownlint"))
+        .unwrap();
     let native = format!(
         "{}[program.markdownlint]\nversion = \"0.41.1\"\ncommand = \"markdownlint\"\n\n\
          [program.markdownlint.download.linux-x86_64]\nurl = \"https://example.invalid/m\"\n\
