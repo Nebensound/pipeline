@@ -26,7 +26,8 @@ use std::time::Duration;
 use nebensound_repo::Register;
 use nebensound_repo::build::asciidoctor::{Product, TAR, artifact, pack, page, pages, unversioned};
 use nebensound_repo::build::asciidoctor_pdf::{
-    self, Converted, Missing, outside, passes, pdf, undrawn,
+    self, Activated, Converted, Gem, Missing, Results, Ruby, outside, passes, pdf, undrawn,
+    unpinned,
 };
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
@@ -69,6 +70,7 @@ echo "$line -e RUBYOPT=${RUBYOPT-unset}"
 echo "pdf job: $(cat "$JOB")"
 [ -f "$here/ruby-fails" ] && { echo "ruby: it failed" >&2; exit 4; }
 pdfs=$(sed -n 's/.*"pdfs":"\([^"]*\)".*/\1/p' "$JOB")
+OWN='"activated":[],"ruby":{"version":"3.3.8","default_specifications":"/ruby/specifications/default","gem_folder":"/ruby","in_gem_folder":[],"bundled":null}'
 files=$(sed -n 's/.*"files":\[\([^]]*\)\].*/\1/p' "$JOB" | tr ',' ' ')
 if [ -f "$here/pdf-results" ]; then
   sed "s#ROOT#$PWD#g" "$here/pdf-results" > "$RESULTS"
@@ -78,7 +80,7 @@ elif [ ! -f "$here/no-pdf-results" ]; then
     entry="{\"file\":$file,\"failed\":null,\"messages\":[],\"titled\":false,\"revnumber\":null,\"converted\":null,\"opened\":[],\"missing\":[]}"
     out="$out${out:+,}$entry"
   done
-  echo "{\"documents\":[$out]}" > "$RESULTS"
+  echo "{\"documents\":[$out],$OWN}" > "$RESULTS"
 fi
 if [ ! -f "$here/no-pdfs" ]; then
   index=0
@@ -86,6 +88,17 @@ if [ ! -f "$here/no-pdfs" ]; then
 fi
 exit 0
 "#;
+
+/// What Ruby gives beside the documents where it activated no gem.
+const OWN: &str = "\"activated\":[],\"ruby\":{\"version\":\"3.3.8\",\"default_specifications\":\
+                   \"/ruby/specifications/default\",\"gem_folder\":\"/ruby\",\"in_gem_folder\":[],\
+                   \"bundled\":null}";
+
+/// What Asciidoctor PDF gives for these documents, on a Ruby that activated
+/// no gem.
+fn pdf_results_of(documents: &str) -> String {
+    format!("{{\"documents\":[{documents}],{OWN}}}")
+}
 
 /// The declaration of the fixture: the repository checks its `AsciiDoc`
 /// documents and stylesheets, `site` below it builds asciidoctor, and an
@@ -194,7 +207,7 @@ impl Fixture {
 
     /// The results Ruby writes, `ROOT` standing for the repository root.
     fn pdf_results(&self, documents: &str) -> &Self {
-        self.mark("pdf-results", &format!("{{\"documents\":[{documents}]}}"))
+        self.mark("pdf-results", &pdf_results_of(documents))
     }
 
     fn root(&self) -> PathBuf {
@@ -457,10 +470,7 @@ fn pdf_of(
 
 /// What Asciidoctor PDF gave for one document that opened these files.
 fn opening(file: &str, opened: &[(&str, bool)]) -> Converted {
-    let text = format!(
-        "{{\"documents\":[{}]}}",
-        pdf_of(file, false, (None, None), opened)
-    );
+    let text = pdf_results_of(&pdf_of(file, false, (None, None), opened));
     asciidoctor_pdf::read(&text).unwrap().documents.remove(0)
 }
 
@@ -1607,7 +1617,7 @@ fn missing(file: &str, characters: &[Undrawn<'_>]) -> String {
 /// The findings at these characters Asciidoctor PDF did not draw as
 /// themselves, in one document, below the root `/repo`.
 fn undrawn_of(characters: &[Undrawn<'_>]) -> Vec<String> {
-    let text = format!("{{\"documents\":[{}]}}", missing("report.adoc", characters));
+    let text = pdf_results_of(&missing("report.adoc", characters));
     let results = asciidoctor_pdf::read(&text).unwrap();
     undrawn(
         &results.documents,
@@ -1733,8 +1743,8 @@ fn a_character_not_drawn_names_the_file_of_its_font_from_where_it_lies() {
     let tracked = path(&root.join("site/fonts/orchard.ttf"));
     let gem = path(&carried.join("gems/fonts/serif.ttf"));
     let elsewhere = path(&base.join("elsewhere/sans.ttf"));
-    let text = format!(
-        "{{\"documents\":[{},{}]}}",
+    let text = pdf_results_of(&format!(
+        "{},{}",
         missing(
             "site/report.adoc",
             &[
@@ -1752,7 +1762,7 @@ fn a_character_not_drawn_names_the_file_of_its_font_from_where_it_lies() {
                 ("\\u20dd", "Helvetica", None, Some("¬")),
             ]
         ),
-    );
+    ));
     let results = asciidoctor_pdf::read(&text).unwrap();
     let found = undrawn(&results.documents, &root, &carried);
     let named: Vec<(&str, &str)> = found
@@ -1919,11 +1929,11 @@ fn asciidoctor_pdf_needs_ruby_from_the_computer() {
 
 #[test]
 fn a_reason_asciidoctor_pdf_gives_is_written_from_the_root() {
-    let text = "{\"documents\":[{\"file\":\"report.adoc\",\"failed\":\"/repo/fonts/a.ttf not \
+    let text = "{\"file\":\"report.adoc\",\"failed\":\"/repo/fonts/a.ttf not \
                 found\",\"messages\":[],\"titled\":false,\"revnumber\":null,\"opened\":[],\
                 \"missing\":[]},{\"file\":\"index.adoc\",\"failed\":null,\"messages\":[],\"titled\":false,\
-                \"revnumber\":null,\"opened\":[],\"missing\":[]}]}";
-    let results = asciidoctor_pdf::read(text).unwrap();
+                \"revnumber\":null,\"opened\":[],\"missing\":[]}";
+    let results = asciidoctor_pdf::read(&pdf_results_of(text)).unwrap();
     assert_eq!(
         asciidoctor_pdf::failed(&results.documents, std::path::Path::new("/repo")),
         [(
@@ -1978,4 +1988,404 @@ fn ruby_starts_without_the_variables_that_would_make_it_load_more() {
         envs.get("RESULTS"),
         Some(&Some(format!("/work/{}", asciidoctor_pdf::RESULTS)))
     );
+}
+
+/// A Ruby as the script reports it: its version, its folder of default
+/// specifications, its own gem folder, the gems in that folder and its list
+/// of bundled gems, if it keeps one.
+fn ruby(
+    version: &str,
+    (defaults, gem_folder): (&str, &str),
+    in_gem_folder: &[(&str, &str)],
+    bundled: Option<&[(&str, &str)]>,
+) -> Ruby {
+    Ruby {
+        version: version.to_owned(),
+        default_specifications: defaults.to_owned(),
+        gem_folder: gem_folder.to_owned(),
+        in_gem_folder: in_gem_folder
+            .iter()
+            .map(|(name, version)| Gem {
+                name: (*name).to_owned(),
+                version: (*version).to_owned(),
+            })
+            .collect(),
+        bundled: bundled.map(|bundled| {
+            bundled
+                .iter()
+                .map(|(name, since)| ((*name).to_owned(), (*since).to_owned()))
+                .collect()
+        }),
+    }
+}
+
+/// The findings at the gems a Ruby activated, each a name, a version and the
+/// file of its specification.
+fn unpinned_of(ruby: Ruby, activated: &[(&str, &str, &str)]) -> Vec<String> {
+    let results = Results {
+        documents: Vec::new(),
+        activated: activated
+            .iter()
+            .map(|(name, version, specification)| Activated {
+                name: (*name).to_owned(),
+                version: (*version).to_owned(),
+                specification: (*specification).to_owned(),
+            })
+            .collect(),
+        ruby,
+    };
+    unpinned(&results)
+}
+
+/// The finding at a gem that is not part of the Ruby, for the reason given.
+fn not_its_own(gem: &str, specification: &str, why: &str) -> String {
+    format!(
+        "Asciidoctor PDF loaded the gem {gem} from {specification}, {why}: a PDF is built only \
+         from the gems the register pins and from what Ruby itself carries. Remove the gem from \
+         this Ruby, or build with a Ruby that has only its own gems."
+    )
+}
+
+/// The folders of Ruby 3.3 as a stand-in reports them.
+const RUBY_33: (&str, &str) = (
+    "/ruby-3.3/lib/ruby/gems/3.3.0/specifications/default",
+    "/ruby-3.3/lib/ruby/gems/3.3.0",
+);
+
+/// The list of bundled gems of Ruby 3.3, in part.
+const BUNDLED_33: &[(&str, &str)] = &[
+    ("rexml", "3.0.0"),
+    ("racc", "3.3.0"),
+    ("bigdecimal", "3.4.0"),
+];
+
+/// The list of bundled gems of Ruby 4.0, in part.
+const BUNDLED_40: &[(&str, &str)] = &[
+    ("rexml", "3.0.0"),
+    ("bigdecimal", "3.4.0"),
+    ("logger", "4.0.0"),
+];
+
+#[test]
+fn a_ruby_33_with_only_its_own_gems_passes() {
+    // Ruby 3.3 loads `json`, `logger` and `bigdecimal` as default gems.
+    let defaults = RUBY_33.0;
+    let found = unpinned_of(
+        ruby(
+            "3.3.8",
+            RUBY_33,
+            &[("rexml", "3.2.6"), ("racc", "1.7.3")],
+            Some(BUNDLED_33),
+        ),
+        &[
+            ("json", "2.7.2", &format!("{defaults}/json-2.7.2.gemspec")),
+            (
+                "logger",
+                "1.6.0",
+                &format!("{defaults}/logger-1.6.0.gemspec"),
+            ),
+            (
+                "bigdecimal",
+                "3.1.5",
+                &format!("{defaults}/bigdecimal-3.1.5.gemspec"),
+            ),
+        ],
+    );
+    assert_eq!(found, Vec::<String>::new());
+}
+
+#[test]
+fn a_ruby_from_34_on_with_only_its_own_gems_passes() {
+    // Ruby 3.4 bundles `bigdecimal` and keeps `logger` a default gem.
+    let found = unpinned_of(
+        ruby(
+            "3.4.1",
+            (
+                "/ruby-3.4/lib/ruby/gems/3.4.0/specifications/default",
+                "/ruby-3.4/lib/ruby/gems/3.4.0",
+            ),
+            &[("bigdecimal", "3.1.8"), ("rexml", "3.4.0")],
+            Some(&[("bigdecimal", "3.4.0"), ("logger", "4.0.0")]),
+        ),
+        &[
+            (
+                "json",
+                "2.9.1",
+                "/ruby-3.4/lib/ruby/gems/3.4.0/specifications/default/json-2.9.1.gemspec",
+            ),
+            (
+                "logger",
+                "1.6.4",
+                "/ruby-3.4/lib/ruby/gems/3.4.0/specifications/default/logger-1.6.4.gemspec",
+            ),
+            (
+                "bigdecimal",
+                "3.1.8",
+                "/ruby-3.4/lib/ruby/gems/3.4.0/specifications/bigdecimal-3.1.8.gemspec",
+            ),
+        ],
+    );
+    assert_eq!(found, Vec::<String>::new());
+
+    // Ruby 4.0 bundles both, and a Ruby whose gems are linked into a folder of
+    // the computer, as Homebrew links them, loads their specifications through
+    // the links: compared once they are followed, they lie in its own folder.
+    let folder = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(folder.path()).unwrap();
+    let own = base.join("cellar/ruby/4.0.9/lib/ruby/gems/4.0.0");
+    let linked = base.join("lib/ruby/gems/4.0.0/specifications");
+    fs::create_dir_all(own.join("specifications/default")).unwrap();
+    fs::create_dir_all(&linked).unwrap();
+    for gem in ["logger-1.7.0", "bigdecimal-4.0.1"] {
+        let specification = own.join(format!("specifications/{gem}.gemspec"));
+        fs::write(&specification, "").unwrap();
+        std::os::unix::fs::symlink(&specification, linked.join(format!("{gem}.gemspec"))).unwrap();
+    }
+    let path = |path: PathBuf| path.to_string_lossy().into_owned();
+    let found = unpinned_of(
+        ruby(
+            "4.0.9",
+            (
+                &path(own.join("specifications/default")),
+                &path(own.clone()),
+            ),
+            &[
+                ("bigdecimal", "4.0.1"),
+                ("logger", "1.7.0"),
+                ("rexml", "3.4.4"),
+            ],
+            Some(BUNDLED_40),
+        ),
+        &[
+            (
+                "json",
+                "2.18.0",
+                &path(own.join("specifications/default/json-2.18.0.gemspec")),
+            ),
+            (
+                "logger",
+                "1.7.0",
+                &path(linked.join("logger-1.7.0.gemspec")),
+            ),
+            (
+                "bigdecimal",
+                "4.0.1",
+                &path(linked.join("bigdecimal-4.0.1.gemspec")),
+            ),
+        ],
+    );
+    assert_eq!(found, Vec::<String>::new());
+}
+
+#[test]
+fn a_gem_installed_on_the_computer_that_the_pinned_set_would_load_fails_the_build() {
+    let found = unpinned_of(
+        ruby("3.3.8", RUBY_33, &[], Some(BUNDLED_33)),
+        &[
+            (
+                "json",
+                "2.7.2",
+                "/ruby-3.3/lib/ruby/gems/3.3.0/specifications/default/json-2.7.2.gemspec",
+            ),
+            (
+                "prawn-gmagick",
+                "0.0.9",
+                "/computer/gems/3.3.0/specifications/prawn-gmagick-0.0.9.gemspec",
+            ),
+            (
+                "text-hyphen",
+                "1.5.0",
+                "/home/.gem/ruby/3.3.0/specifications/text-hyphen-1.5.0.gemspec",
+            ),
+        ],
+    );
+    let beside = "which is installed beside Ruby, not part of it";
+    assert_eq!(
+        found,
+        [
+            not_its_own(
+                "prawn-gmagick 0.0.9",
+                "/computer/gems/3.3.0/specifications/prawn-gmagick-0.0.9.gemspec",
+                beside
+            ),
+            not_its_own(
+                "text-hyphen 1.5.0",
+                "/home/.gem/ruby/3.3.0/specifications/text-hyphen-1.5.0.gemspec",
+                beside
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_newer_version_of_a_gem_of_ruby_installed_beside_it_fails_the_build() {
+    // A newer `json` takes the place of the default gem, and a newer `logger`
+    // the place of the bundled one: their specifications lie beside Ruby.
+    let found = unpinned_of(
+        ruby(
+            "4.0.9",
+            (
+                "/ruby-4.0/lib/ruby/gems/4.0.0/specifications/default",
+                "/ruby-4.0/lib/ruby/gems/4.0.0",
+            ),
+            &[("logger", "1.7.0")],
+            Some(BUNDLED_40),
+        ),
+        &[
+            (
+                "json",
+                "2.19.0",
+                "/computer/gems/4.0.0/specifications/json-2.19.0.gemspec",
+            ),
+            (
+                "logger",
+                "1.7.1",
+                "/computer/gems/4.0.0/specifications/logger-1.7.1.gemspec",
+            ),
+        ],
+    );
+    let beside = "which is installed beside Ruby, not part of it";
+    assert_eq!(
+        found,
+        [
+            not_its_own(
+                "json 2.19.0",
+                "/computer/gems/4.0.0/specifications/json-2.19.0.gemspec",
+                beside
+            ),
+            not_its_own(
+                "logger 1.7.1",
+                "/computer/gems/4.0.0/specifications/logger-1.7.1.gemspec",
+                beside
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_ruby_that_installs_gems_into_the_folder_of_its_bundled_gems_passes_only_those_it_ships() {
+    // Such a Ruby keeps `prawn-gmagick` beside its bundled gems, and a second
+    // `bigdecimal`, newer or older, beside the one it shipped.
+    let own = "/opt/ruby/lib/ruby/gems/3.4.0";
+    let folders = ("/opt/ruby/lib/ruby/gems/3.4.0/specifications/default", own);
+    let bundled: &[(&str, &str)] = &[("bigdecimal", "3.4.0"), ("rexml", "3.0.0")];
+    let found = unpinned_of(
+        ruby(
+            "3.4.1",
+            folders,
+            &[
+                ("bigdecimal", "3.1.8"),
+                ("bigdecimal", "3.1.9"),
+                ("prawn-gmagick", "0.0.9"),
+            ],
+            Some(bundled),
+        ),
+        &[
+            (
+                "prawn-gmagick",
+                "0.0.9",
+                &format!("{own}/specifications/prawn-gmagick-0.0.9.gemspec"),
+            ),
+            (
+                "bigdecimal",
+                "3.1.9",
+                &format!("{own}/specifications/bigdecimal-3.1.9.gemspec"),
+            ),
+        ],
+    );
+    assert_eq!(
+        found,
+        [
+            not_its_own(
+                "prawn-gmagick 0.0.9",
+                &format!("{own}/specifications/prawn-gmagick-0.0.9.gemspec"),
+                "which lies in the gem folder of Ruby 3.4.1 but is not one it lists as bundled, \
+                 so it was installed there"
+            ),
+            not_its_own(
+                "bigdecimal 3.1.9",
+                &format!("{own}/specifications/bigdecimal-3.1.9.gemspec"),
+                "which is one of 2 versions of it in the gem folder of Ruby 3.4.1 (3.1.8, \
+                 3.1.9), where Ruby ships one, so a version was installed beside the one it \
+                 shipped"
+            ),
+        ]
+    );
+    // The one version of a gem it bundles is its own.
+    let found = unpinned_of(
+        ruby("3.4.1", folders, &[("bigdecimal", "3.1.8")], Some(bundled)),
+        &[(
+            "bigdecimal",
+            "3.1.8",
+            &format!("{own}/specifications/bigdecimal-3.1.8.gemspec"),
+        )],
+    );
+    assert_eq!(found, Vec::<String>::new());
+}
+
+#[test]
+fn a_gem_is_bundled_only_from_the_version_of_ruby_its_list_names() {
+    // A Ruby 3.4 lists `logger` as bundled only from 4.0, and a Ruby without
+    // a list of bundled gems, as one before 3.3, bundles none by it.
+    let own = "/ruby/lib/ruby/gems/3.4.0";
+    let folders = ("/ruby/lib/ruby/gems/3.4.0/specifications/default", own);
+    let specification = format!("{own}/specifications/logger-1.7.0.gemspec");
+    for (version, bundled) in [("3.4.1", Some(&[("logger", "4.0.0")][..])), ("3.2.3", None)] {
+        let found = unpinned_of(
+            ruby(version, folders, &[("logger", "1.7.0")], bundled),
+            &[
+                (
+                    "json",
+                    "2.9.1",
+                    "/ruby/lib/ruby/gems/3.4.0/specifications/default/json-2.9.1.gemspec",
+                ),
+                ("logger", "1.7.0", &specification),
+            ],
+        );
+        assert_eq!(
+            found,
+            [not_its_own(
+                "logger 1.7.0",
+                &specification,
+                &format!(
+                    "which lies in the gem folder of Ruby {version} but is not one it lists as \
+                     bundled, so it was installed there"
+                )
+            )]
+        );
+    }
+}
+
+#[test]
+fn a_gem_ruby_activated_that_is_not_its_own_fails_the_build() {
+    let fixture = Fixture::new();
+    fixture
+        .results(&document("site/report.adoc"))
+        .converted(&["<p>The report.</p>\n"])
+        .mark(
+            "pdf-results",
+            &format!(
+                "{{\"documents\":[{}],\"activated\":[{{\"name\":\"idn-ruby\",\"version\":\
+                 \"0.1.5\",\"specification\":\"/computer/specifications/idn-ruby-0.1.5.gemspec\"\
+                 }}],\"ruby\":{{\"version\":\"3.3.8\",\"default_specifications\":\
+                 \"/ruby/specifications/default\",\"gem_folder\":\"/ruby\",\"in_gem_folder\":[],\
+                 \"bundled\":{{}}}}}}",
+                pdf_of("site/report.adoc", false, (None, None), &[])
+            ),
+        );
+    let (code, text) = fixture.build();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        &format!(
+            "::error::{}",
+            not_its_own(
+                "idn-ruby 0.1.5",
+                "/computer/specifications/idn-ruby-0.1.5.gemspec",
+                "which is installed beside Ruby, not part of it"
+            )
+        ),
+    );
+    has(&text, "Build the PDFs: failed");
+    assert_eq!(fixture.outputs(), "");
 }

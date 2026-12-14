@@ -1587,9 +1587,15 @@ build, so that its page shows it.
   nor that Ruby answer (`prawn-gmagick`, which then reads the images,
   `idn-ruby` and `text-hyphen`), and in place of a default or bundled gem of
   that Ruby, such as `json` or `logger`, when a newer version of it is
-  installed (see [the tool](docs/tool.md#setting-up-the-programs)). The runner
-  images of GitHub install no gem beyond those of Ruby itself. That the build
-  fails when a gem was loaded from anywhere else is #368.
+  installed. The build fails, naming the gem, its version and the file of its
+  specification, when RubyGems loaded a gem that is not that Ruby's own: a
+  default gem counts in the version the Ruby ships, and a bundled gem only
+  as the one version of a gem the Ruby lists as bundled in its own gem
+  folder, so a gem installed into that folder later fails as well (see
+  [the tool](docs/tool.md#setting-up-the-programs)). The runner images of
+  GitHub install no gem beyond those of Ruby itself. A library Ruby finds in
+  the folders of the site or of the vendor, without RubyGems, is not judged
+  yet (#379).
 - Every message Asciidoctor PDF logs fails the build, whatever its level, as
   for the page, and so does a document it cannot convert.
 - In a unit that selects the version writer `asciidoc`, every PDF is held to

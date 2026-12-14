@@ -6,10 +6,11 @@
 //! judges: a document the converter cannot convert, every message it logs,
 //! a header that states another version than the run's where the unit selects
 //! the version writer `asciidoc`, every file it reads that lies where the
-//! document may not read ([`outside`]), and every character it does not draw
-//! in the font it is set in ([`undrawn`]).
+//! document may not read ([`outside`]), every character it does not draw in
+//! the font it is set in ([`undrawn`]), and every gem `RubyGems` activated
+//! that is not part of the Ruby it ran on ([`unpinned`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -89,6 +90,19 @@ pub const RESULTS: &str = "asciidoctor-pdf-results.json";
 /// character a fallback font of the theme holds is drawn in that font, and
 /// one that none holds is drawn, and named, in the font it is set in; the
 /// converter turns to no fallback font for a font every PDF reader carries.
+///
+/// Once every document is converted, it writes every gem `RubyGems` activated
+/// (`activated`), each with its name, its version and the file of its
+/// specification as `RubyGems` loaded it (`specification`): the pinned gems
+/// are found on the load path and are never among them. And it writes what
+/// [`unpinned`] needs of that Ruby (`ruby`): its version, its folder of
+/// default specifications as `RubyGems` reads it, its own gem folder, the
+/// folder `gems/<ruby_version>` below its `rubylibprefix`, where a Ruby
+/// without a distribution's patch installs further gems as well, the name and
+/// the version of every specification in that folder (`in_gem_folder`), and
+/// its list of bundled gems, each with the version of Ruby from which it is
+/// bundled (`Gem::BUNDLED_GEMS::SINCE`), or `null` for a Ruby that keeps no
+/// such list, as one before 3.3 does.
 pub const ASCIIDOCTOR_PDF: &str = r##"
 require "json"
 
@@ -240,7 +254,25 @@ documents = job.fetch("files").each_with_index.map do |file, index|
     "missing" => missing,
   }
 end
-File.write(ENV.fetch("RESULTS"), JSON.generate({ "documents" => documents }))
+activated = Gem.loaded_specs.values.map do |spec|
+  { "name" => spec.name, "version" => spec.version.to_s, "specification" => spec.loaded_from.to_s }
+end
+gem_folder = File.join(RbConfig::CONFIG["rubylibprefix"], "gems", RbConfig::CONFIG["ruby_version"])
+in_gem_folder = Dir.glob(File.join(gem_folder, "specifications", "*.gemspec")).sort.map do |file|
+  stub = Gem::StubSpecification.gemspec_stub(file, gem_folder, File.join(gem_folder, "gems"))
+  { "name" => stub.name, "version" => stub.version.to_s }
+end
+ruby = {
+  "version" => RUBY_VERSION,
+  "default_specifications" => Gem.default_specifications_dir,
+  "gem_folder" => gem_folder,
+  "in_gem_folder" => in_gem_folder,
+  "bundled" => defined?(Gem::BUNDLED_GEMS::SINCE) ? Gem::BUNDLED_GEMS::SINCE : nil,
+}
+File.write(
+  ENV.fetch("RESULTS"),
+  JSON.generate({ "documents" => documents, "activated" => activated, "ruby" => ruby }),
+)
 "##;
 
 /// The variables Ruby does not inherit: they would make it load more, or
@@ -291,6 +323,49 @@ pub fn read(text: &str) -> Result<Results, String> {
 pub struct Results {
     /// One entry for each document.
     pub documents: Vec<Converted>,
+    /// Every gem `RubyGems` activated while the documents were converted.
+    pub activated: Vec<Activated>,
+    /// What [`unpinned`] needs of the Ruby the converter ran on.
+    pub ruby: Ruby,
+}
+
+/// One gem `RubyGems` activated.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Activated {
+    /// Its name.
+    pub name: String,
+    /// Its version.
+    pub version: String,
+    /// The file of its specification, as `RubyGems` loaded it.
+    pub specification: String,
+}
+
+/// The Ruby the converter ran on, as far as [`unpinned`] judges by it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ruby {
+    /// Its version, `RUBY_VERSION`.
+    pub version: String,
+    /// Its folder of default specifications, as `RubyGems` reads it.
+    pub default_specifications: String,
+    /// Its own gem folder, `gems/<ruby_version>` below its `rubylibprefix`.
+    pub gem_folder: String,
+    /// Every gem whose specification lies in that folder.
+    pub in_gem_folder: Vec<Gem>,
+    /// Its list of bundled gems, each name with the version of Ruby from
+    /// which it is bundled, or [`None`] where it keeps none.
+    pub bundled: Option<BTreeMap<String, String>>,
+}
+
+/// A gem by its name and version.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gem {
+    /// Its name.
+    pub name: String,
+    /// Its version.
+    pub version: String,
 }
 
 /// What Asciidoctor PDF gave for one document.
@@ -580,6 +655,79 @@ fn named(character: &str) -> String {
     } else {
         format!("{character} ({points})")
     }
+}
+
+/// Every gem `RubyGems` activated that is not part of the Ruby the converter
+/// ran on, each with the finding, which names the gem, its version and the
+/// file of its specification. The pinned gems are found on the load path and
+/// are never activated, so every gem activated has to be the runtime's.
+///
+/// A default gem is when its specification lies in that Ruby's folder of
+/// default specifications, which holds exactly the versions it ships and
+/// nothing installed later. A bundled gem is when all three hold: its
+/// specification lies in that Ruby's own gem folder; that Ruby lists its name
+/// among its bundled gems from a version of Ruby no later than its own; and it
+/// is the only version of that name in that folder, since some Rubies install
+/// further gems into the folder of their bundled gems and nothing there
+/// records which version the Ruby shipped. Each folder is compared once every
+/// link in it and in the path of the specification is followed.
+#[must_use]
+pub fn unpinned(results: &Results) -> Vec<String> {
+    let ruby = &results.ruby;
+    let defaults = real(Path::new(&ruby.default_specifications));
+    let own = real(&Path::new(&ruby.gem_folder).join("specifications"));
+    results
+        .activated
+        .iter()
+        .filter_map(|gem| {
+            let specification = real(Path::new(&gem.specification));
+            let folder = specification.parent().unwrap_or(&specification);
+            if folder == defaults {
+                return None;
+            }
+            let why = if folder != own {
+                "which is installed beside Ruby, not part of it".to_owned()
+            } else if !bundled(ruby, &gem.name) {
+                format!(
+                    "which lies in the gem folder of Ruby {} but is not one it lists as bundled, \
+                     so it was installed there",
+                    ruby.version
+                )
+            } else {
+                let versions: Vec<&str> = ruby
+                    .in_gem_folder
+                    .iter()
+                    .filter(|other| other.name == gem.name)
+                    .map(|other| other.version.as_str())
+                    .collect();
+                if versions == [gem.version.as_str()] {
+                    return None;
+                }
+                format!(
+                    "which is one of {} versions of it in the gem folder of Ruby {} ({}), where \
+                     Ruby ships one, so a version was installed beside the one it shipped",
+                    versions.len(),
+                    ruby.version,
+                    versions.join(", ")
+                )
+            };
+            Some(format!(
+                "Asciidoctor PDF loaded the gem {} {} from {}, {why}: a PDF is built only from \
+                 the gems the register pins and from what Ruby itself carries. Remove the gem \
+                 from this Ruby, or build with a Ruby that has only its own gems.",
+                gem.name, gem.version, gem.specification
+            ))
+        })
+        .collect()
+}
+
+/// Whether a Ruby lists a gem of this name as bundled, from a version of Ruby
+/// no later than its own.
+fn bundled(ruby: &Ruby, name: &str) -> bool {
+    ruby.bundled
+        .as_ref()
+        .and_then(|bundled| bundled.get(name))
+        .is_some_and(|since| crate::programs::at_least(&ruby.version, since))
 }
 
 /// A path with every link in it followed, or the path as it is where it

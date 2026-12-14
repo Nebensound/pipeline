@@ -1112,7 +1112,11 @@ group of the log, up to the first that fails:
    that shows nothing or is a space, in whose place the converter set nothing
    or only what shows nothing or is a space, such as a thin space set as a
    plain space. Every other one is a finding at the document that names the
-   character with its code point, the font and its file. Each PDF then goes
+   character with its code point, the font and its file. Once every
+   document is converted, the script names every gem RubyGems activated and
+   what the tool needs to know of that Ruby, and a gem that is not part of
+   that Ruby fails the build (see
+   [setting up the programs](#setting-up-the-programs)). Each PDF then goes
    beside its page in the folder `site`, named as its document with `.pdf`
    in place of its extension: the one document of a unit gives `index.html`
    and `<name>.pdf`.
@@ -1415,7 +1419,7 @@ by digest. Ruby starts the converter without `RUBYOPT`, `RUBYLIB`, `GEM_HOME`,
 folder to load from or a folder of gems. RubyGems stays on, since the gems
 bundled with a Ruby from 3.4 on are found only through it, and it still
 searches the folders of gems that Ruby knows by itself: its own and the
-user's (`gem install --user-install`). So a gem installed on the computer can
+user's (`gem install --user-install`). So a gem installed on the computer could
 be loaded in two ways:
 
 - for a `require` that neither the pinned gems nor that Ruby answer. Of the
@@ -1432,10 +1436,40 @@ be loaded in two ways:
   newer version of it is installed: RubyGems activates the newest version it
   finds, not the one that came with Ruby.
 
-The runner images of GitHub install no gem beyond those of Ruby itself.
-Nothing fails the build yet when such a gem was loaded; #368 closes that gap:
-the build will fail when a gem was loaded from a folder that holds neither
-the pinned gems nor the gems that came with Ruby.
+So once the documents are converted, the script names every gem RubyGems
+activated, with its name, its version and the file of its specification;
+the pinned gems are found on the load path and are never among them. It
+also names what the tool needs to know of that Ruby: its version, its folder
+of default specifications, its own gem folder (`gems/<ruby_version>` below
+its `rubylibprefix`), the name and version of every specification in that
+folder, and its list of bundled gems (`Gem::BUNDLED_GEMS`), each with the
+version of Ruby from which it is bundled. The tool judges each gem, every
+folder and the file of the specification compared once every link in them
+is followed:
+
+- A default gem is part of the runtime when its specification lies in that
+  Ruby's folder of default specifications. That folder holds exactly the
+  versions the Ruby ships, and nothing installed later is written there, so
+  a newer `json` installed anywhere is not part of it.
+- A bundled gem is part of the runtime when all three hold: its
+  specification lies in that Ruby's own gem folder; that Ruby lists its name
+  among its bundled gems, from a version of Ruby no later than its own; and
+  it is the only version of that name in that folder. A Ruby without a
+  distribution's patch, as one built with ruby-build, installs further gems
+  into the very folder of its bundled gems, and nothing there records which
+  version it shipped, so a second version beside the one it shipped fails,
+  newer or older. A Ruby that keeps no list of bundled gems, as one before
+  3.3 does, has none that passes; up to 3.3 the converter and the script
+  load only default gems.
+
+Every other gem fails the build, with a finding that names the gem, its
+version and the file of its specification, and says why it is not the
+runtime's: it is installed beside Ruby, it lies in Ruby's gem folder but is
+not one Ruby lists as bundled, or it is a second version beside the one Ruby
+shipped. The runner images of GitHub install no gem beyond those of Ruby
+itself. A library that Ruby finds in the folders of the site or of the
+vendor on its load path is loaded without RubyGems and is not judged yet
+(#379).
 
 A download that fails for a reason that can pass is tried again: four attempts
 in all, with a pause of 2, 4 and 8 seconds before the second, third and fourth.
