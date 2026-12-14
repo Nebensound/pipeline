@@ -48,6 +48,7 @@ fn cases_are_found_passing_first_each_kind_by_name() {
         &folder,
         &[
             ("pass/b/file", ""),
+            ("pass/b/expected-files/file", "written\n"),
             ("pass/a/file", ""),
             ("pass/.DS_Store", ""),
             ("fail/.DS_Store", ""),
@@ -68,6 +69,11 @@ fn cases_are_found_passing_first_each_kind_by_name() {
         [("a", &Expect::Pass), ("b", &Expect::Pass), ("z", &fail)]
     );
     assert_eq!(found[0].label(), "passing case `a`");
+    assert_eq!(found[0].files, None);
+    assert_eq!(
+        found[1].files.as_deref(),
+        Some(folder.join("pass/b/expected-files").as_path())
+    );
     assert_eq!(found[2].label(), "failing case `z`");
     assert!(
         cases::discover(&scene.path().join("no folder"))
@@ -93,6 +99,18 @@ fn what_is_no_case_is_refused() {
             "only a failing case names a finding",
         ),
         (&[("tests/pass", "")], "cannot list"),
+        (
+            &[
+                ("tests/fail/a/expected-finding", "x"),
+                ("tests/fail/a/expected-files/file", "x"),
+            ],
+            "only a passing case states the files it leaves",
+        ),
+        (
+            &[("tests/pass/a/expected-files/.DS_Store", "")],
+            "holds expected-files, and it states no file",
+        ),
+        (&[("tests/pass/a/expected-files", "x")], "cannot list"),
     ] {
         let scene = Scene::new();
         write(scene.path(), files);

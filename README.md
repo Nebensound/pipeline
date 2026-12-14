@@ -1768,6 +1768,28 @@ standing for any text, for example
 `::error file=data.json::not formatted the way Prettier writes it`. That file is
 not part of the case's repository.
 
+A passing case of a version writer holds a folder `expected-files`, which
+states what the writer must leave in the case's repository: each file below it
+stands at its path in the repository and holds the bytes the case expects
+there after the call, such as `expected-files/app/Cargo.toml` for the manifest
+of the unit `app`. Whether a file is executable counts as well, and a symbolic
+link counts as a link to its target, never followed: one below the folder
+states such a link. Every other file and link of the case's repository must
+stay as the case commits it, and nothing may appear that the folder does not
+state. So a writer that writes nothing, writes the wrong text or touches a file
+it should leave alone fails the case, and the failure names each such file and
+how it differs: gone, written though the case does not state it, or, for a
+file that is there, the first line that differs or what it is instead. A
+passing case of a version writer that states no file fails before the writer
+runs, and so does a case of a check, a build or a publish target that holds
+the folder; a failing case that holds one is no case. The folder is not part
+of the case's repository and is not even copied into it, so the writer never
+finds the files stated there; a repository that holds it after the call fails
+the case like any file the case does not state. A case fixes the version
+its units get with `minimum-version` in its declaration, as the passing cases
+of `cargo` and `asciidoc` do, so that the text it expects names a version the
+case chose, not the one its single commit happens to give.
+
 A case of either kind may hold a file `forbidden-line`, which names commands
 the tool must not start, such as a workflow command that a name or a file of
 the case's repository would start: every line that is not empty and is no
@@ -1894,7 +1916,9 @@ A passing case needs every call to succeed. A passing case of a build also
 needs every call of the build to name as its output `path` one regular file,
 which the xtask reads from the file `GITHUB_OUTPUT` it gives each call, as a
 step has one: a build hands on one file, whatever it built, and a path that
-is missing, a folder or a link fails the case by name. A failing case needs
+is missing, a folder or a link fails the case by name. A passing case of a
+version writer also needs the writer to leave the files its `expected-files`
+states, and no other change (see above). A failing case needs
 one call to fail and the tool to print every finding the case names, so a call
 that fails for another reason does not count.
 

@@ -1,0 +1,6 @@
+= Garden Notes
+:revnumber: 1.4.0
+
+Notes on what grows where.
+
+include::guide/beds.adoc[]
