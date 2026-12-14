@@ -1,0 +1,5 @@
+# The C case whose test adds one to the largest int: UndefinedBehaviorSanitizer
+# reports the overflow at its place and ends the test.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

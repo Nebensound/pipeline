@@ -1,0 +1,4 @@
+# The C case with a second function no test calls.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

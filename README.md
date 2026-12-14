@@ -30,11 +30,12 @@ only by the calls named beside it:
 | The Rust toolchain that rustup provides (rustup, Cargo, rustc, rustfmt)                      | only the check for Rust and a build of Rust (and `nebensound-repo xtask`, which runs the repository's own xtask) |
 | The Python that uv provides                                                                  | only the check for Python                                                                                        |
 | Docker with its Buildx                                                                       | only the image build                                                                                             |
+| Clang (clang, clang++) and the llvm-profdata, llvm-cov and llvm-symbolizer it names          | only the check for C and C++                                                                                     |
 | Code of the repository (its tests, its build scripts, the commands of the package it builds) | only executing checks and builds                                                                                 |
 
 A reading check starts no toolchain of a language and no code of the
-repository. uv is pinned in the register; rustup and Docker come from the
-machine, on GitHub Actions from the runner image.
+repository. uv is pinned in the register; rustup, Docker and Clang come from
+the machine, on GitHub Actions from the runner image.
 
 ## Status
 
@@ -358,6 +359,124 @@ as its companion, and `setup` installs nothing else. `run` takes only the pinned
 copy, since it calls the library, and starts it on its runtime, Node.js. The
 build [`asciidoctor`](#asciidoctor) calls the same copy through the same
 script.
+
+### `cpp`
+
+The check `cpp` executes, in a job of its own per unit; it checks the C and C++
+files of the unit (`.c`, `.h`, `.cpp`, `.hpp`, `.cc`, `.hh`, `.cxx`, `.ino`)
+and builds and runs the unit's tests through `nebensound-repo run cpp`, which
+runs the steps below in this order, each in a group of the log (see
+[the tool](docs/tool.md#the-c-and-c-check)). clang-format 23.1.5, CMake 4.5.1,
+with the CTest beside it, and Ninja 1.13.2 are the programs
+[the register](docs/register.md#programs) pins, each by its version and
+digests. The compiler is Clang from the machine, `clang` and `clang++` on the
+`PATH`, on GitHub Actions from the runner image, as Docker is for the image
+build; `llvm-profdata`, `llvm-cov` and `llvm-symbolizer` are taken only from
+the folder that Clang lies in, as Clang names it when it prints its version
+(`InstalledDir`), since another version may not read what this one wrote. A
+Clang without `llvm-profdata` and `llvm-cov` there fails the check with that
+as its finding.
+
+- Formatted the way clang-format writes it: every file of the list, also one no
+  test builds. clang-format gets each file on its standard input, with its path
+  as the name it assumes, and the configuration the tool read, and it is
+  started outside the repository, so it looks for no configuration and finds
+  no `.clang-format-ignore`. A file that differs is a finding at the first
+  place it differs.
+- The tool reads `.clang-format` at the root as data, every document of it,
+  carries over the keys the pinned clang-format reads, and fails by name on
+  every other key. `BasedOnStyle: InheritParentConfig`, which takes the base
+  from a file above, fails by name as well. The only way to leave code
+  unformatted is the switch in the file with its allowance (below), so every
+  setting that leaves code as it is written fails by name at any value but the
+  one that switches it off: `DisableFormat` (`false`), `BasedOnStyle: none`
+  (another style), `OneLineFormatOffRegex` (empty text),
+  `SkipMacroDefinitionBody` (`false`) and `WhitespaceSensitiveMacros` (an
+  empty list). A macro whose body must stay as written gets the switch and
+  its allowance. Without the file,
+  clang-format's own default holds, the LLVM style. A `.clang-format` in a
+  folder below the root, `_clang-format` and `.clang-format-ignore` are not
+  read and fail phase 0 (`unread-configuration`) and the check, unless an
+  `[[exclude]]` entry takes them out. `.clang-format` is YAML, so the check
+  `yaml` formats it with Prettier, as it does `.prettierrc`.
+- A stretch switched off for clang-format (`// clang-format off`, which may go
+  on after a `:`, or `/* clang-format off */`) is an
+  [exception](docs/declaration.md#exceptions) at a place in a file: the
+  allowance `nebensound:allow(format)` and its reason, in a comment on the line
+  of the switch or the line directly above it. A switch without one, an
+  allowance without a reason and an allowance with no switch on its line or
+  the line below are findings, and phase 0 lists every stretch an allowance
+  lets stay. The tool reads the comments line by line and does not parse the
+  language, so a string or a block comment that reads like a switch needs an
+  allowance as well.
+
+  ```c
+  // nebensound:allow(format) the weights stand in rows of four
+  // clang-format off
+  ```
+
+- The tests build: the unit builds its tests in one way, CMake, with a
+  `CMakeLists.txt` at the unit's path that registers them with CTest. A unit
+  without that file fails at the unit, and the steps below do not run. The
+  tool configures into a folder outside the repository with Ninja, Clang for C
+  and C++, the build type `Debug` and these flags in `CMAKE_C_FLAGS` and
+  `CMAKE_CXX_FLAGS`: AddressSanitizer and UndefinedBehaviorSanitizer without
+  recovery, source-based coverage and the option that lays the code of a
+  system header's macro into that header (below). A build that fails is a
+  finding at each place the compiler or CMake names. The check sets no warning
+  flags; warnings and static analysis are not part of it.
+- The tests pass: CTest runs every test the unit registers, and a unit that
+  registers none fails at its `CMakeLists.txt`. A test that fails is a finding;
+  where its output holds the report of a sanitizer, the finding names it and
+  stands at the place the report names, where that is a file of the
+  repository; a leak stands at the first frame of its report in the
+  repository, with the bytes and allocations LeakSanitizer counted.
+- Every line, region and function is covered, each at 100 %, counted with
+  `llvm-cov export` from the profiles of the test run. A region counts for the
+  file it lies in, and the tool counts every measure from the regions
+  themselves, never from llvm-cov's summary of a file. The code of a macro
+  lies in the file that defines it, so the branch of `assert` a passing test
+  never takes lies in a header of the system and is not counted, while an
+  assertion macro the unit defines itself, with a branch no passing test
+  takes, is counted and fails. Counted is every file of the list: a file
+  outside the unit is not, and code of others kept in the unit, such as a test
+  framework, is taken out with an `[[exclude]]` entry and its reason. A source
+  file of the list (`.c`, `.cc`, `.cpp`, `.cxx`) the report does not name fails
+  at the file: no test builds it. A header counts only where the report names
+  it. A function counts once wherever it is compiled, such as a `static
+inline` one in a header, and is covered when any test ran it. The programs
+  measured are the ones the tests name first in their command, where CMake
+  built them: a test started through another program, such as `cmake -E env`
+  or a script, is not followed, and code built only into a shared library is
+  not measured, so it is built into the tests as a static library.
+
+A file an `[[exclude]]` entry takes out is neither formatted nor counted, and
+it does not fail for being built by no test: that is the way for a file that
+only builds for the device. `CMakeLists.txt` stands among
+[the files nobody checks](docs/register.md#excluded-everywhere), as `Makefile`
+does. A unit whose `CMakeLists.txt` drops the flags the tool set gets no
+profile, and so fails on coverage; the sanitizers cannot be proven that way,
+and the review of the change answers for them
+([principle 6](docs/principles.md#6-what-the-pipeline-protects)).
+
+Clang lays the code of a system header's macro into that header only with
+`-mllvm -system-headers-coverage`, an option of LLVM's code generation that is
+no part of Clang's documented interface. A Clang that no longer knows it
+builds no unit at all, with a finding that says so, and the check has to
+change with it; the passing case `assert`, whose test calls `assert`, shows in
+every run of the gate that the option still does what the check relies on.
+
+Every step runs even when one before it failed, so one run shows every
+finding; the tests need the build, and the coverage needs the tests
+registered. The build, the tests and the programs they start run without the
+variables of the machine that would choose the compiler, add flags or change
+how a sanitizer, the coverage or CMake and CTest act: `CC`, `CXX`, `CFLAGS`,
+`CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `LLVM_PROFILE_FILE`, the variables Clang
+reads itself (`CCC_OVERRIDE_OPTIONS`, `CPATH`, `C_INCLUDE_PATH`,
+`CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`,
+`MACOSX_DEPLOYMENT_TARGET`, `LIBRARY_PATH` and `COMPILER_PATH`) and every
+variable whose name starts with `CMAKE_`, `CTEST_`, `ASAN_`, `UBSAN_` or
+`LSAN_`.
 
 ### `css`
 
@@ -1085,8 +1204,9 @@ entry takes them out. A key the tool does not know or one that names code or
 another file, such as `customRules` or `extends`, fails the check (see
 [the configuration of a linter](docs/tool.md#the-configuration-of-a-linter)).
 A file may also switch a rule of the default off or loosen it; the rules report
-shows every difference. markdownlint, Prettier and Stylelint are under this
-rule, beside lychee, whose `lychee.toml` the tool reads key by key. The tool
+shows every difference. markdownlint, Prettier, Stylelint and clang-format
+are under this rule, beside lychee, whose `lychee.toml` the tool reads key by
+key; clang-format's `.clang-format` follows in [`cpp`](#cpp). The tool
 reads Prettier's options from Prettier's one file and `.editorconfig` at the
 root and hands them over as flags (see [the tool](docs/tool.md#prettier));
 Stylelint follows below. The other linters still find and read the

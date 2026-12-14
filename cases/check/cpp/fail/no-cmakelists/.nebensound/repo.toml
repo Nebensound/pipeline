@@ -1,0 +1,5 @@
+# The C case without its CMakeLists.txt: the unit builds its tests in no way the
+# check knows, and fails at the unit.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

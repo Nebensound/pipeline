@@ -1,0 +1,10 @@
+# The same source file that only the firmware builds, taken out with an
+# [[exclude]] entry and its reason: it is neither formatted nor counted, and it
+# does not fail for being built by no test.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }
+
+[[exclude]]
+path   = "src/device.c"
+reason = "builds only for the device, whose firmware calls it"

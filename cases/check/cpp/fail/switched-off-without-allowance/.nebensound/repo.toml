@@ -1,0 +1,5 @@
+# A stretch switched off for clang-format without an allowance: a finding at
+# the comment that switches it off.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

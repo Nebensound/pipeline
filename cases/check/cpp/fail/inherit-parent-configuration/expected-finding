@@ -1,0 +1,1 @@
+::error file=.clang-format::`BasedOnStyle: InheritParentConfig` is not handed to clang-format*

@@ -33,11 +33,11 @@ kind       = "reading"
 # A configuration file the tool reads for a linter belongs to the check for the
 # format the tool reads it in: by its extension, or else by its name. The tool
 # reads a name without an extension as YAML, which holds JSON as well, so
-# `.prettierrc` and `.stylelintrc` belong to `yaml`; it reads
+# `.prettierrc`, `.stylelintrc` and `.clang-format` belong to `yaml`; it reads
 # `.prettierrc.json5` as JSON5, which the JSON check reads by that extension.
 [check.yaml]
 extensions = [".yml", ".yaml"]
-filenames  = [".prettierrc", ".stylelintrc"]
+filenames  = [".prettierrc", ".stylelintrc", ".clang-format"]
 programs   = ["actionlint", "prettier"]
 kind       = "reading"
 
@@ -80,8 +80,17 @@ extensions = [".py", ".pyi"]
 programs   = ["coverage", "pyright", "ruff", "uv"]
 kind       = "executing"
 
+# clang-format holds the layout, with the configuration the tool reads from
+# `.clang-format` at the root. The tests are built with CMake and Ninja and run
+# with CTest, which comes with CMake, under AddressSanitizer and
+# UndefinedBehaviorSanitizer, and coverage is counted from the profiles of the
+# test run. The compiler is Clang from the computer, on GitHub Actions from the
+# runner image, as Docker is for the image build, and `llvm-profdata` and
+# `llvm-cov` are the ones of that Clang; none of them is pinned here.
 [check.cpp]
 extensions = [".c", ".h", ".cpp", ".hpp", ".cc", ".hh", ".cxx", ".ino"]
+programs   = ["clang-format", "cmake", "ninja"]
+kind       = "executing"
 
 [check.javascript]
 extensions = [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"]
@@ -732,6 +741,93 @@ url        = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.0
 digest     = "sha256:da8f270851522e23e01285f99cae30d85050a215929697619ac17b73d20212db"
 executable = "cargo-llvm-cov.exe"
 
+# The wheels of the Python Package Index, the digests it states for them: the
+# program built from LLVM's sources for each platform, which the wheel holds
+# as a file of its own; nothing of the wheel's Python is installed or run. LLVM
+# publishes clang-format only inside its whole toolchain, an archive of up to
+# 2 GB per platform. The Linux builds are the manylinux ones, linked against
+# glibc.
+#
+# `configuration` names the file a repository writes its configuration of
+# clang-format in, at the root; the tool reads it as data and hands
+# clang-format the file it wrote. `configuration-not-read` names the files
+# clang-format would read by itself as well: the configuration under its other
+# name and the list of files it leaves out. The tool reads none of them and
+# names each.
+[program.clang-format]
+version                = "23.1.5"
+command                = "clang-format"
+configuration          = [".clang-format"]
+configuration-not-read = ["_clang-format", ".clang-format-ignore"]
+
+[program.clang-format.download.linux-x86_64]
+url        = "https://files.pythonhosted.org/packages/0e/cc/06adcfb7dfaea4d2c1929202021d4afcdc26915dc75fc0c72d63855da553/clang_format-23.1.5-py2.py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+digest     = "sha256:d97ce49911ba8c89ef3f3c0735a9c7818e4780ab4812c67d1c5fcd829d16ae52"
+executable = "clang_format/data/bin/clang-format"
+
+[program.clang-format.download.linux-aarch64]
+url        = "https://files.pythonhosted.org/packages/24/6c/ecb0739fb3f1798098f4b63c0e22aa0fd5a1d639f3ae4235f8155935a1ef/clang_format-23.1.5-py2.py3-none-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl"
+digest     = "sha256:e8037e12eae19a9779e01ca6719b8d7f6a939ade8869b061912551c9748a27ad"
+executable = "clang_format/data/bin/clang-format"
+
+[program.clang-format.download.macos-x86_64]
+url        = "https://files.pythonhosted.org/packages/61/b0/a1d8cd44d504469b4e11d39bb56b7201f8680cbf611d22c8aa3b29cc57fd/clang_format-23.1.5-py2.py3-none-macosx_10_9_x86_64.whl"
+digest     = "sha256:32ec7498f9f1672dff2e65624cf317a1fd64e48a4f582d6c172d440c511bff00"
+executable = "clang_format/data/bin/clang-format"
+
+[program.clang-format.download.macos-aarch64]
+url        = "https://files.pythonhosted.org/packages/0a/a9/3a17b3eac861ae4d67dd1bed59672028ac66007da056691553ab6cfa1be5/clang_format-23.1.5-py2.py3-none-macosx_11_0_arm64.whl"
+digest     = "sha256:3fb740335d939dd02252cd5075050fc8858466b16cf9c1efa2f52da3baa816a7"
+executable = "clang_format/data/bin/clang-format"
+
+[program.clang-format.download.windows-x86_64]
+url        = "https://files.pythonhosted.org/packages/7b/67/b91fb3483ca5cdb468fa5e72d836736de5ec29154cc3f58718de6192bc12/clang_format-23.1.5-py2.py3-none-win_amd64.whl"
+digest     = "sha256:18a4a1a698dd52ed4e288c97d99e93910f8f9d0128b266f65021ecf39c85d034"
+executable = "clang_format/data/bin/clang-format.exe"
+
+[program.clang-format.download.windows-aarch64]
+url        = "https://files.pythonhosted.org/packages/1a/67/91bb628e4dc1fe02b1682da34eb4297851f43bc423788f83530fb5036d46/clang_format-23.1.5-py2.py3-none-win_arm64.whl"
+digest     = "sha256:9318d1c237b05539b18ecb779575caf92e7cc7b7ceb39250ff01557fa7a6b0b1"
+executable = "clang_format/data/bin/clang-format.exe"
+
+# cmake-4.5.1-SHA-256.txt of the release; the same digests stand on the
+# release assets. Each build is an archive that holds CMake whole, CTest
+# beside it, which the C and C++ check starts from the same folder. One
+# build for macOS serves both architectures.
+[program.cmake]
+version = "4.5.1"
+command = "cmake"
+
+[program.cmake.download.linux-x86_64]
+url        = "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz"
+digest     = "sha256:83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d"
+executable = "cmake-4.5.1-linux-x86_64/bin/cmake"
+
+[program.cmake.download.linux-aarch64]
+url        = "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-aarch64.tar.gz"
+digest     = "sha256:3bec208f11ed96c173032eeaf97937c54dd246acefee22acd7794a6b4e70d536"
+executable = "cmake-4.5.1-linux-aarch64/bin/cmake"
+
+[program.cmake.download.macos-x86_64]
+url        = "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-macos-universal.tar.gz"
+digest     = "sha256:e1fb288543e4eb2a410e385ecebc64323bda51f0205782f2b094ccd5d572ca2d"
+executable = "cmake-4.5.1-macos-universal/CMake.app/Contents/bin/cmake"
+
+[program.cmake.download.macos-aarch64]
+url        = "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-macos-universal.tar.gz"
+digest     = "sha256:e1fb288543e4eb2a410e385ecebc64323bda51f0205782f2b094ccd5d572ca2d"
+executable = "cmake-4.5.1-macos-universal/CMake.app/Contents/bin/cmake"
+
+[program.cmake.download.windows-x86_64]
+url        = "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip"
+digest     = "sha256:bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c"
+executable = "cmake-4.5.1-windows-x86_64/bin/cmake.exe"
+
+[program.cmake.download.windows-aarch64]
+url        = "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-arm64.zip"
+digest     = "sha256:6782f11382941bb85c406eb3bd32a702222d8956535ae9cec5ee77395be2cc78"
+executable = "cmake-4.5.1-windows-arm64/bin/cmake.exe"
+
 # The digest PyPI states for the wheel that runs on every Python;
 # `requires_python` is ">=3.11". The python check fetches this wheel itself,
 # holds it to the digest and lays it over the project's environment, so the
@@ -872,6 +968,44 @@ configuration-not-read = [
 [program.markdownlint.download.any]
 url    = "https://registry.npmjs.org/markdownlint/-/markdownlint-0.41.1.tgz"
 digest = "sha512:a8729e5361356ddc8d013d3bee0a361554cd5ef61c92d379207b45e97c9e0f59743c2971cd2a76b54029015d7839123c0c65f81fd6cd2991337a5669e2a9fc20"
+
+# The digests GitHub states for the release assets; the release has no file of
+# checksums. Each build is a zip archive with the program at its top. One
+# build for macOS serves both architectures. CMake starts it for the C and C++
+# check.
+[program.ninja]
+version = "1.13.2"
+command = "ninja"
+
+[program.ninja.download.linux-x86_64]
+url        = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip"
+digest     = "sha256:5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6"
+executable = "ninja"
+
+[program.ninja.download.linux-aarch64]
+url        = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux-aarch64.zip"
+digest     = "sha256:fd2cacc8050a7f12a16a2e48f9e06fca5c14fc4c2bee2babb67b58be17a607fc"
+executable = "ninja"
+
+[program.ninja.download.macos-x86_64]
+url        = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip"
+digest     = "sha256:c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b"
+executable = "ninja"
+
+[program.ninja.download.macos-aarch64]
+url        = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip"
+digest     = "sha256:c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b"
+executable = "ninja"
+
+[program.ninja.download.windows-x86_64]
+url        = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip"
+digest     = "sha256:07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65"
+executable = "ninja.exe"
+
+[program.ninja.download.windows-aarch64]
+url        = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-winarm64.zip"
+digest     = "sha256:e52f0bdef9dfb1003229dbd6508a508c4073fd017247002adc66e5e806cb0391"
+executable = "ninja.exe"
 
 # The npm registry's `dist.integrity`, in hexadecimal; `engines.node` is
 # ">=14".

@@ -1,0 +1,6 @@
+# A library in C++ with its test, formatted in the style its .clang-format
+# sets, a table in it left as written by an allowance with its reason, and its
+# test passing with every line, region and function covered.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

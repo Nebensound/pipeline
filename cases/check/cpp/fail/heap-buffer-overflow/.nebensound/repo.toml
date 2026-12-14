@@ -1,0 +1,7 @@
+# The C case with a function that reads one element past the end of what it
+# allocated: AddressSanitizer reports it and ends the test. Where the report
+# names the place depends on the symbolizer of the computer, so the finding
+# is matched by its words.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

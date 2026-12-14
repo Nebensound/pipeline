@@ -1,0 +1,8 @@
+# A library in C with its test, built with CMake and run with CTest: formatted
+# in clang-format's own style, since the case holds no .clang-format, and its
+# test passing with every line, region and function covered. The test returns
+# whether it failed instead of calling assert, whose branch to the failure no
+# passing test runs.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

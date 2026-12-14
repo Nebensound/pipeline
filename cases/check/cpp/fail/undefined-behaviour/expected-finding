@@ -1,0 +1,1 @@
+::error file=src/calc.c,line=3,col=*::the test 'calc' fails: UndefinedBehaviorSanitizer: signed integer overflow*

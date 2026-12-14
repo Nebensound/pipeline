@@ -1,8 +1,9 @@
 //! Unpacking a downloaded build into its folder.
 //!
 //! A build comes as a single file, a single file compressed with gzip, a tar
-//! archive compressed with gzip or with xz, or a zip archive; which one, its
-//! address says by its ending. Archives are unpacked whole, and the program
+//! archive compressed with gzip or with xz, or a zip archive, a wheel of the
+//! Python Package Index among them; which one, its address says by its
+//! ending. Archives are unpacked whole, and the program
 //! is the path the register names inside them.
 
 use std::fs::{self, File};
@@ -24,7 +25,7 @@ pub enum Packing {
     TarGz,
     /// A tar archive compressed with xz.
     TarXz,
-    /// A zip archive.
+    /// A zip archive, or a wheel, which is one.
     Zip,
 }
 
@@ -40,7 +41,7 @@ impl Packing {
             Self::TarXz
         } else if ends(".gz") {
             Self::Gzip
-        } else if ends(".zip") {
+        } else if ends(".zip") || ends(".whl") {
             Self::Zip
         } else {
             Self::Plain

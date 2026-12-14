@@ -2414,6 +2414,7 @@ fn a_download_is_saved_under_a_safe_name_and_packed_as_its_name_says() {
         ("x.TXZ", unpack::Packing::TarXz),
         ("x.gz", unpack::Packing::Gzip),
         ("x.zip", unpack::Packing::Zip),
+        ("x-py3-none-any.whl", unpack::Packing::Zip),
         ("x.exe", unpack::Packing::Plain),
     ] {
         assert_eq!(unpack::Packing::of(url), packing, "{url}");
