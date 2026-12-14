@@ -162,11 +162,11 @@ File.write(ENV.fetch("RESULTS"), JSON.generate({ "documents" => documents }))
 "##;
 
 /// The variables Ruby does not inherit: they would make it load more, or
-/// steer where RubyGems looks for the gems it activates. `RUBYOPT` and
+/// steer where `RubyGems` looks for the gems it activates. `RUBYOPT` and
 /// `RUBYLIB` add options and folders to load from; `GEM_HOME`, `GEM_PATH` and
 /// `GEM_SPEC_CACHE` name further folders of gems and of their descriptions;
 /// `RUBYGEMS_GEMDEPS` names a file of gems to activate at start. Without them
-/// RubyGems still finds the gems bundled with Ruby, in Ruby's own folder.
+/// `RubyGems` still finds the gems bundled with Ruby, in Ruby's own folder.
 pub const REMOVED: &[&str] = &[
     "RUBYOPT",
     "RUBYLIB",
