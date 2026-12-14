@@ -83,6 +83,32 @@ fn every_exception_that_takes_effect_stands_in_one_list_with_its_reason() {
     assert_eq!(listed(dir.path()), expected);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_stretch_clang_format_leaves_as_written_is_listed_with_its_reason() {
+    let declaration = "[repo]\naudience = \"public\"\npipeline = { check = [\"cpp\"] }\n";
+    let dir = repository(&[
+        (".nebensound/repo.toml", declaration),
+        (
+            "src/table.c",
+            "// nebensound:allow(format) rows of four\n// clang-format off\nint a;\n// clang-format on\n",
+        ),
+    ]);
+    std::fs::write(dir.path().join("src/latin.c"), b"int \xe4;\n").unwrap();
+    std::os::unix::fs::symlink("table.c", dir.path().join("src/linked.c")).unwrap();
+    support::git(dir.path(), &["add", "--all"]);
+    let expected: Vec<String> = if cfg!(feature = "program") {
+        vec![
+            "src/table.c:1: nebensound:allow(format) for a stretch clang-format leaves as \
+             written: rows of four"
+                .to_owned(),
+        ]
+    } else {
+        vec!["none".to_owned()]
+    };
+    assert_eq!(listed(dir.path()), expected);
+}
+
 #[test]
 fn the_file_of_exceptions_counts_only_where_the_rust_check_reads_it() {
     let advisory = "[[advisory]]\nid = \"RUSTSEC-2021-0003\"\nreason = \"never called\"\n";

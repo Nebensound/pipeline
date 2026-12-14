@@ -1,12 +1,13 @@
 //! `nebensound-repo run`: one check over the files it covers in one unit, the
 //! way its building block runs it.
 //!
-//! The Rust and the Python check are the ones that run code of the
-//! repository: the Rust check builds and tests a Cargo workspace with the Rust
-//! toolchain, which rustup provides ([`rust`](mod@rust)), and the Python check
-//! installs and tests a uv project with the interpreter uv provides
-//! ([`python`](mod@python)). Each goes its own way. What follows holds for the
-//! others.
+//! The Rust, the Python and the C and C++ check are the ones that run code of
+//! the repository: the Rust check builds and tests a Cargo workspace with the
+//! Rust toolchain, which rustup provides ([`rust`](mod@rust)), the Python
+//! check installs and tests a uv project with the interpreter uv provides
+//! ([`python`](mod@python)), and the C and C++ check builds and tests a
+//! `CMake` project with Clang from the computer ([`cpp`]). Each goes its own
+//! way. What follows holds for the others.
 //!
 //! The files are those `files` names for the check and the unit. A reading
 //! check reads a file of the repository only through
@@ -56,6 +57,7 @@
 //! not written.
 
 pub mod asciidoc;
+pub mod cpp;
 pub mod css;
 pub mod dockerfile;
 pub mod dotenv;
@@ -113,6 +115,8 @@ pub const OUTSIDE: &str = "Not running in GitHub Actions, so the result can diff
 pub enum Check {
     /// `.adoc` and `.asciidoc` files.
     Asciidoc,
+    /// C and C++ files, the `CMake` project at the unit's path.
+    Cpp,
     /// `.css` and `.scss` files.
     Css,
     /// `Dockerfile`, `Containerfile` and `.dockerfile` files.
@@ -145,6 +149,7 @@ impl Check {
     pub fn of(name: &str) -> Option<Self> {
         match name {
             "asciidoc" => Some(Self::Asciidoc),
+            "cpp" => Some(Self::Cpp),
             "css" => Some(Self::Css),
             "dockerfile" => Some(Self::Dockerfile),
             "dotenv" => Some(Self::Dotenv),
@@ -166,6 +171,7 @@ impl Check {
     pub fn name(self) -> &'static str {
         match self {
             Self::Asciidoc => "asciidoc",
+            Self::Cpp => "cpp",
             Self::Css => "css",
             Self::Dockerfile => "dockerfile",
             Self::Dotenv => "dotenv",
@@ -185,6 +191,7 @@ impl Check {
     fn noun(self) -> &'static str {
         match self {
             Self::Asciidoc => "AsciiDoc document",
+            Self::Cpp => "C or C++ file",
             Self::Css => "stylesheet",
             Self::Dockerfile => "Dockerfile",
             Self::Dotenv => "environment file example",
@@ -298,6 +305,7 @@ pub fn run(
     };
     let passed = match check {
         Check::Asciidoc => asciidoc::run(&mut session),
+        Check::Cpp => cpp::run(&mut session),
         Check::Css => css::run(&mut session),
         Check::Dockerfile => dockerfile::run(&mut session),
         Check::Dotenv => dotenv::run(&mut session),

@@ -80,8 +80,17 @@ extensions = [".py", ".pyi"]
 programs   = ["coverage", "pyright", "ruff", "uv"]
 kind       = "executing"
 
+# clang-format holds the layout, with the configuration the tool reads from
+# `.clang-format` at the root. The tests are built with CMake and Ninja and run
+# with CTest, which comes with CMake, under AddressSanitizer and
+# UndefinedBehaviorSanitizer, and coverage is counted from the profiles of the
+# test run. The compiler is Clang from the computer, on GitHub Actions from the
+# runner image, as Docker is for the image build, and `llvm-profdata` and
+# `llvm-cov` are the ones of that Clang; none of them is pinned here.
 [check.cpp]
 extensions = [".c", ".h", ".cpp", ".hpp", ".cc", ".hh", ".cxx", ".ino"]
+programs   = ["clang-format", "cmake", "ninja"]
+kind       = "executing"
 
 [check.javascript]
 extensions = [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"]

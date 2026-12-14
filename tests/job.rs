@@ -511,7 +511,14 @@ fn every_check_is_placed_by_its_side() {
         entry::placed(&register, "python"),
         entry::Placed::Executing(run::Check::Python)
     );
-    assert_eq!(entry::placed(&register, "cpp"), entry::Placed::Unwritten);
+    assert_eq!(
+        entry::placed(&register, "javascript"),
+        entry::Placed::Unwritten
+    );
+    assert_eq!(
+        entry::placed(&register, "cpp"),
+        entry::Placed::Executing(run::Check::Cpp)
+    );
     assert_eq!(
         entry::placed(&register, "nonsense"),
         entry::Placed::Unwritten
@@ -527,14 +534,17 @@ pipeline = "none"
 
 [component.fw]
 path     = "fw"
-pipeline = { check = ["cpp"], version = ["cargo", "asciidoc"], build = "platformio", publish = ["release-assets", "ghcr"] }
+pipeline = { check = ["javascript"], version = ["cargo", "asciidoc"], build = "platformio", publish = ["release-assets", "ghcr"] }
 "#;
-    let analysis = support::analysis(source, &[".nebensound/repo.toml", "fw/main.c"]);
+    let analysis = support::analysis(source, &[".nebensound/repo.toml", "fw/main.js"]);
     let plan = plan::plan(&analysis, &support::central());
     let found = entry::unwritten(&plan, &analysis.units, &Register::builtin().unwrap());
     assert_eq!(
         found.checks,
-        ["The check 'cpp' is not written yet, so the component fw is not checked for it."]
+        [
+            "The check 'javascript' is not written yet, so the component fw is not checked for \
+          it."
+        ]
     );
     assert_eq!(
         found.others,
@@ -690,10 +700,10 @@ fn unformatted() -> TempDir {
         (
             ".nebensound/repo.toml",
             "[repo]\naudience = \"public\"\npipeline = \"none\"\n\n[component.fw]\npath = \
-             \"fw\"\npipeline = { check = [\"cpp\"], build = \"platformio\" }\n",
+             \"fw\"\npipeline = { check = [\"javascript\"], build = \"platformio\" }\n",
         ),
         ("unformatted.json", "{}\n"),
-        ("fw/main.c", "int main(void) { return 0; }\n"),
+        ("fw/main.js", "export {};\n"),
     ])
 }
 
@@ -724,7 +734,7 @@ fn the_reading_entry_runs_every_reading_check_and_writes_a_table() {
     );
     assert!(
         text.contains(
-            "::error::The check 'cpp' is not written yet, so the component fw is not checked \
+            "::error::The check 'javascript' is not written yet, so the component fw is not checked \
              for it."
         ),
         "{text}"
@@ -740,8 +750,8 @@ fn the_reading_entry_runs_every_reading_check_and_writes_a_table() {
     assert!(text.contains("[warn] unformatted.json"), "{text}");
     let table = "| Check | repository | component fw |\n\
                  | --- | --- | --- |\n\
-                 | cpp |  | not written yet |\n\
                  | dotenv | passed |  |\n\
+                 | javascript |  | not written yet |\n\
                  | json | failed |  |\n\
                  | markdown | passed |  |\n\
                  | toml | passed |  |\n\
