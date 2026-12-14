@@ -88,6 +88,7 @@ fn run(
         dir,
         expect,
         forbidden: Vec::new(),
+        files: None,
     };
     let env = xtask::process::environment(std::env::vars_os().collect());
     let root = scene.path().join("root");
