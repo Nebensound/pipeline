@@ -856,6 +856,8 @@ fn a_build_names_the_programs_it_calls() {
     // The pages are built with the Asciidoctor.js the check asciidoc calls,
     // and the PDFs with Asciidoctor PDF.
     assert_eq!(calls("asciidoctor"), ["asciidoctor", "asciidoctor-pdf"]);
+    // The document is compiled with the Typst compiler the check typst calls.
+    assert_eq!(calls("typst"), ["typst"]);
     assert!(calls("cargo-package").is_empty());
 }
 

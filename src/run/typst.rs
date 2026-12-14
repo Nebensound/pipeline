@@ -27,6 +27,7 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
@@ -39,6 +40,7 @@ use std::time::Duration;
 use regex::Regex;
 
 use super::{Entry, Session, Tool, ended, left_out, name_of, without_variables};
+use crate::path::RelativePath;
 use crate::repository::read_plain;
 
 /// The flags of typstyle: report every file that is not formatted, and write
@@ -80,6 +82,20 @@ const DOCUMENT: &str = "document.pdf";
 /// line, with their file, line and column.
 #[must_use]
 pub fn arguments(unit: &str, folder: &Path, file: &str) -> Vec<OsString> {
+    compiling(unit, folder, file, &[], &folder.join(DOCUMENT))
+}
+
+/// The arguments of one compilation of `file` as [`arguments`] gives them,
+/// with `flags` before the file and the PDF written to `output`: the build
+/// `typst` adds its own flags this way and keeps every limit of the check.
+#[must_use]
+pub fn compiling(
+    unit: &str,
+    folder: &Path,
+    file: &str,
+    flags: &[OsString],
+    output: &Path,
+) -> Vec<OsString> {
     let mut arguments: Vec<OsString> = ["--color", "never", "compile", "--root", unit]
         .into_iter()
         .map(OsString::from)
@@ -93,6 +109,7 @@ pub fn arguments(unit: &str, folder: &Path, file: &str) -> Vec<OsString> {
         arguments.push(flag.into());
         arguments.push(folder.join(name).into_os_string());
     }
+    arguments.extend(flags.iter().cloned());
     for argument in [
         "--diagnostic-format",
         "short",
@@ -103,8 +120,43 @@ pub fn arguments(unit: &str, folder: &Path, file: &str) -> Vec<OsString> {
     ] {
         arguments.push(argument.into());
     }
-    arguments.push(folder.join(DOCUMENT).into_os_string());
+    arguments.push(output.as_os_str().to_owned());
     arguments
+}
+
+/// What Typst is handed in the folder of what the programs are handed, each
+/// entry a path in that folder with the content of a file, or [`None`] for a
+/// folder: the folders it searches for fonts and packages, and a copy of every
+/// font file Git tracks in the unit `unit`, each under a name of its own. The
+/// files are read below `root`, the repository root, from `tracked`, every
+/// file Git tracks. A font file the tool does not read, such as one behind a
+/// link, is left out; the second part holds the line for the log about each.
+#[must_use]
+pub fn handed(
+    root: &Path,
+    unit: &RelativePath,
+    tracked: &[RelativePath],
+) -> (Vec<Entry>, Vec<String>) {
+    let mut entries: Vec<Entry> = [FONT_FOLDER, PACKAGE_FOLDER, CACHE_FOLDER]
+        .into_iter()
+        .map(|folder| (folder.to_owned(), None))
+        .collect();
+    let mut lines = Vec::new();
+    let fonts = tracked
+        .iter()
+        .filter(|path| unit.contains(path))
+        .map(ToString::to_string)
+        .filter(|path| is_font(path));
+    for (index, path) in fonts.enumerate() {
+        match read_plain(root, &path) {
+            Ok(bytes) => entries.push((
+                format!("{FONT_FOLDER}/{index}-{}", name_of(&path)),
+                Some(bytes),
+            )),
+            Err(refused) => lines.push(left_out(&path, &refused)),
+        }
+    }
+    (entries, lines)
 }
 
 /// Takes the variables of the computer out of what Typst would read and points
@@ -180,9 +232,9 @@ pub fn diagnostic(line: &str) -> Option<Diagnostic<'_>> {
 }
 
 /// The message of the finding on a diagnostic: what Typst said, with what the
-/// check adds to it.
+/// tool adds to it, for `by`, the check or the build that compiles.
 #[must_use]
-pub fn finding(diagnostic: &Diagnostic<'_>) -> String {
+pub fn finding(diagnostic: &Diagnostic<'_>, by: &str) -> String {
     let mut message = diagnostic.message.to_owned();
     if diagnostic.message.starts_with("unknown font family") {
         message.push_str(
@@ -191,15 +243,19 @@ pub fn finding(diagnostic: &Diagnostic<'_>) -> String {
         );
     }
     if diagnostic.warning {
-        message.push_str(" (a warning of Typst, which fails the check as an error does)");
+        let _ = write!(
+            message,
+            " (a warning of Typst, which fails the {by} as an error does)"
+        );
     }
     message
 }
 
 /// The finding on a document for which Typst asked the network for something,
-/// with each request the proxy refused.
+/// with each request the proxy refused, for `by`, the check or the build that
+/// compiles.
 #[must_use]
-pub fn network(asked: &[String]) -> String {
+pub fn network(asked: &[String], by: &str) -> String {
     let addresses: Vec<&str> = asked
         .iter()
         .map(|request| {
@@ -210,7 +266,7 @@ pub fn network(asked: &[String]) -> String {
         })
         .collect();
     format!(
-        "imports a package, which Typst would fetch from the network, and the check fetches \
+        "imports a package, which Typst would fetch from the network, and the {by} fetches \
          nothing: Typst asked to reach {}, and the request was refused before it left the \
          computer",
         addresses.join(", ")
@@ -234,6 +290,108 @@ pub fn counted(count: usize, noun: &str) -> String {
     match count {
         0 => format!("no {noun}"),
         count => format!("{count} {noun}(s)"),
+    }
+}
+
+/// A finding of one compilation, as it is reported.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Reported {
+    /// The file it is at: the one Typst names, as a path from where it runs,
+    /// or else the file compiled.
+    pub file: String,
+    /// The line, and the column from 1, where Typst names a place.
+    pub place: Option<(String, String)>,
+    /// What it says.
+    pub message: String,
+}
+
+impl Reported {
+    /// Where it is, as an annotation names a place: the line, and the
+    /// column.
+    #[must_use]
+    pub fn position(&self) -> Option<(&str, Option<&str>)> {
+        self.place
+            .as_ref()
+            .map(|(line, column)| (line.as_str(), Some(column.as_str())))
+    }
+}
+
+/// One compilation, judged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judged {
+    /// Whether Typst reported nothing, asked the network for nothing and
+    /// ended as it should.
+    pub passed: bool,
+    /// The findings on it that were not reported before, in the order Typst
+    /// gave them: its diagnostics, then the requests the proxy refused, then
+    /// an end that does not fit what it printed.
+    pub findings: Vec<Reported>,
+}
+
+/// Judges one compilation of `file` for `by`, the check or the build that
+/// compiles: what Typst printed and how it ended (`output`), and the requests
+/// the proxy refused (`asked`). Every diagnostic fails it, a warning as an
+/// error does. A finding `seen` holds already is not reported again, so that a
+/// diagnostic in a part that several documents include is reported once;
+/// every other one goes into `seen`.
+#[must_use]
+pub fn judge(
+    file: &str,
+    output: &Output,
+    asked: &[String],
+    seen: &mut BTreeSet<Reported>,
+    by: &str,
+) -> Judged {
+    let out = String::from_utf8_lossy(&output.stdout);
+    let err = String::from_utf8_lossy(&output.stderr);
+    let mut all = Vec::new();
+    let mut errors = 0_usize;
+    for line in err.lines().chain(out.lines()) {
+        let Some(diagnostic) = diagnostic(line) else {
+            continue;
+        };
+        errors += usize::from(!diagnostic.warning);
+        let (at, place) = diagnostic.place.map_or((file, None), |(at, line, column)| {
+            (at, Some((line.to_owned(), column.to_string())))
+        });
+        all.push(Reported {
+            file: at.to_owned(),
+            place,
+            message: finding(&diagnostic, by),
+        });
+    }
+    let found = !all.is_empty();
+    if !asked.is_empty() {
+        all.push(Reported {
+            file: file.to_owned(),
+            place: None,
+            message: network(asked, by),
+        });
+    }
+    // Typst ends with 0 when it compiled the document, warnings or not, and
+    // with 1 after an error. Any other end, or one that does not fit what it
+    // printed, means that it did not compile the document as it says.
+    let fits = matches!(
+        (output.status.code(), errors),
+        (Some(0), 0) | (Some(1), 1..)
+    );
+    if !fits {
+        all.push(Reported {
+            file: file.to_owned(),
+            place: None,
+            message: unfit(
+                "Typst",
+                &ended(output.status),
+                &format!("printed {}", counted(errors, "error")),
+            ),
+        });
+    }
+    Judged {
+        passed: fits && !found && asked.is_empty(),
+        findings: all
+            .into_iter()
+            .filter(|reported| seen.insert(reported.clone()))
+            .collect(),
     }
 }
 
@@ -495,86 +653,34 @@ fn compiled(session: &mut Session<'_, '_, '_>, typst: &Tool, files: &[&str]) -> 
     passed
 }
 
-/// The folder of what Typst is handed: the folders it searches for fonts and
-/// packages, and a copy of every font file Git tracks in the unit, each under
-/// a name of its own. A font file the tool does not read, such as one behind a
-/// link, is left out with a line in the log.
+/// The folder of what Typst is handed ([`handed`]), with a line in the log
+/// for every font file that is left out.
 fn fonts(session: &mut Session<'_, '_, '_>) -> Vec<Entry> {
     let context = session.context;
-    let unit = session.unit.clone();
-    let mut entries: Vec<Entry> = [FONT_FOLDER, PACKAGE_FOLDER, CACHE_FOLDER]
-        .into_iter()
-        .map(|folder| (folder.to_owned(), None))
-        .collect();
-    let fonts = context
-        .packages
-        .tracked
-        .iter()
-        .filter(|path| unit.contains(path))
-        .map(ToString::to_string)
-        .filter(|path| is_font(path));
-    for (index, path) in fonts.enumerate() {
-        match read_plain(context.root, &path) {
-            Ok(bytes) => entries.push((
-                format!("{FONT_FOLDER}/{index}-{}", name_of(&path)),
-                Some(bytes),
-            )),
-            Err(refused) => session.log.line(&left_out(&path, &refused)),
-        }
+    let (entries, left) = handed(context.root, &session.unit, context.packages.tracked);
+    for line in &left {
+        session.log.line(line);
     }
     entries
 }
 
-/// The findings of one compilation of `file`: whether Typst reported nothing,
-/// asked the network for nothing and ended as it should.
+/// The findings of one compilation of `file` ([`judge`]), written as such:
+/// whether Typst reported nothing, asked the network for nothing and ended as
+/// it should.
 fn judged(
     session: &mut Session<'_, '_, '_>,
     file: &str,
     output: &Output,
     asked: &[String],
-    seen: &mut BTreeSet<String>,
+    seen: &mut BTreeSet<Reported>,
 ) -> bool {
-    let out = String::from_utf8_lossy(&output.stdout);
-    let err = String::from_utf8_lossy(&output.stderr);
-    session.log.lines(&out);
-    session.log.lines(&err);
-    let mut found = false;
-    let mut errors = 0_usize;
-    for line in err.lines().chain(out.lines()) {
-        let Some(diagnostic) = diagnostic(line) else {
-            continue;
-        };
-        found = true;
-        errors += usize::from(!diagnostic.warning);
-        let message = finding(&diagnostic);
-        let (at, line, column) = diagnostic.place.unwrap_or((file, "", 0));
-        if !seen.insert(format!("{at}:{line}:{column}:{message}")) {
-            continue;
-        }
-        let column = column.to_string();
-        let position = (!line.is_empty()).then_some((line, Some(column.as_str())));
-        session.log.error(Some(at), position, &message);
+    session.log.lines(&String::from_utf8_lossy(&output.stdout));
+    session.log.lines(&String::from_utf8_lossy(&output.stderr));
+    let judged = judge(file, output, asked, seen, "check");
+    for reported in &judged.findings {
+        session
+            .log
+            .error(Some(&reported.file), reported.position(), &reported.message);
     }
-    if !asked.is_empty() {
-        session.log.error(Some(file), None, &network(asked));
-    }
-    // Typst ends with 0 when it compiled the document, warnings or not, and
-    // with 1 after an error. Any other end, or one that does not fit what it
-    // printed, means that it did not compile the document as it says.
-    let fits = matches!(
-        (output.status.code(), errors),
-        (Some(0), 0) | (Some(1), 1..)
-    );
-    if !fits {
-        session.log.error(
-            Some(file),
-            None,
-            &unfit(
-                "Typst",
-                &ended(output.status),
-                &format!("printed {}", counted(errors, "error")),
-            ),
-        );
-    }
-    fits && !found && asked.is_empty()
+    judged.passed
 }

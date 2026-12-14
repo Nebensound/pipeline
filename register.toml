@@ -213,8 +213,12 @@ produces = "firmware"
 produces = "site"
 programs = ["asciidoctor", "asciidoctor-pdf"]
 
+# The PDF of the unit's one Typst document, the Typst file of the unit that no
+# other one reads, compiled with the Typst compiler the check `typst` calls,
+# under the same limits, and dated by the commit rather than the clock.
 [build.typst]
 produces = "document"
+programs = ["typst"]
 
 # A target is a registry when the packages published there require each other
 # by version (`dependencies-by-version`): the registry resolves a requirement

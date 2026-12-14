@@ -601,7 +601,7 @@ fn ended(status: ExitStatus) -> String {
 
 /// What goes into the folder of what the programs are handed: a file with
 /// its content, or a folder.
-type Entry = (String, Option<Vec<u8>>);
+pub type Entry = (String, Option<Vec<u8>>);
 
 /// A program found for this run, and how to start it.
 struct Tool {

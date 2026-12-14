@@ -1,0 +1,6 @@
+# A document that imports a package Typst would fetch from the network. The
+# build compiles behind the same proxy as the check, so the request is refused
+# before it leaves the computer, and no PDF is built.
+[repo]
+audience = "public"
+pipeline = "typst-document"
