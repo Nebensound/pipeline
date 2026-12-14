@@ -33,6 +33,7 @@ fn every_check_with_a_building_block_names_the_programs_it_calls() {
     let register = builtin();
     for (name, programs) in [
         ("asciidoc", &["asciidoctor"][..]),
+        ("cpp", &["clang-format", "cmake", "ninja"]),
         ("css", &["prettier", "stylelint"]),
         ("dockerfile", &["dockerfmt", "hadolint"]),
         ("html", &["lychee", "prettier"]),
@@ -73,11 +74,14 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
         ("asciidoctor", "4.4.0", Some(("node", "20.0.0"))),
         ("cargo-deny", "0.22.2", None),
         ("cargo-llvm-cov", "0.9.0", None),
+        ("clang-format", "23.1.5", None),
+        ("cmake", "4.5.1", None),
         ("coverage", "7.17.4", Some(("python", "3.11.0"))),
         ("dockerfmt", "1.0.0", None),
         ("hadolint", "2.15.1", None),
         ("lychee", "0.24.2", None),
         ("markdownlint", "0.41.1", Some(("node", "22.0.0"))),
+        ("ninja", "1.13.2", None),
         ("prettier", "3.9.6", Some(("node", "14.0.0"))),
         ("pyright", "1.1.414", Some(("node", "14.0.0"))),
         ("ruff", "0.17.6", None),
@@ -112,7 +116,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
             assert!(download.url.contains(version), "{name} {platform}");
         }
     }
-    assert_eq!(register.program.len(), 20);
+    assert_eq!(register.program.len(), 23);
 
     // Stylelint brings the configurations the pipeline's default extends and
     // the syntax it reads SCSS with, and Asciidoctor its library; no other
