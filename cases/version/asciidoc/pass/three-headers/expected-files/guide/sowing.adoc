@@ -1,0 +1,6 @@
+= Sowing
+Jane Gardener
+v0.9, 2024-03-01: The first season
+:revnumber: 1.4.0
+
+Sow in spring.

@@ -22,10 +22,12 @@
 //! from the history of the case, as the jobs do; none is handed the plan. A
 //! passing case passes when every call succeeds, and for a build when every
 //! call also names as its output `path` one regular file ([`product`]): a
-//! build hands on one file, whatever it built. A failing case passes when
-//! one fails and every line of its [`FINDING`] file matches a line the tool
-//! printed. Either kind fails when a line the tool printed starts a command
-//! its [`FORBIDDEN`] file names.
+//! build hands on one file, whatever it built. A passing case of a version
+//! writer passes only when the writer also left the files its
+//! [`EXPECTED_FILES`] folder states, and changed no other ([`left`]). A
+//! failing case passes when one fails and every line of its [`FINDING`] file
+//! matches a line the tool printed. Either kind fails when a line the tool
+//! printed starts a command its [`FORBIDDEN`] file names.
 //!
 //! The lines are read the way the runner of GitHub Actions reads them
 //! ([`read`]): a line inside a stretch in which the tool stopped the
@@ -134,6 +136,17 @@ pub const FINDING: &str = "expected-finding";
 /// newer form, `##[warning]x*` for the older one.
 pub const FORBIDDEN: &str = "forbidden-line";
 
+/// The folder in a passing case of a version writer that states the files the
+/// writer must leave in the case's repository: each file below it stands at
+/// the path, and holds the bytes, the case expects after the call. Every
+/// other file of the case's repository must stay as the case commits it
+/// ([`left`]). It is not part of the case's repository.
+pub const EXPECTED_FILES: &str = "expected-files";
+
+/// The files and folders at the top of a case that are not part of its
+/// repository.
+const NOT_THE_REPOSITORY: &[&str] = &[FINDING, FORBIDDEN, EXPECTED_FILES, crate::double::DOUBLE];
+
 /// Where the test cases lie, from the repository root: one folder per
 /// category of the register, and in it one per entry.
 pub const CASES: &str = "cases";
@@ -164,6 +177,9 @@ pub struct Case {
     /// The patterns of the commands the tool must not start (see
     /// [`FORBIDDEN`]); empty when it names none.
     pub forbidden: Vec<String>,
+    /// Its folder of the files it states (see [`EXPECTED_FILES`]); none when
+    /// it states none.
+    pub files: Option<PathBuf>,
 }
 
 impl Case {
@@ -185,8 +201,9 @@ impl Case {
 /// # Errors
 ///
 /// When an entry under `pass/` or `fail/` is no case: not a directory, a
-/// failing case without its findings, a passing case with some, or a case
-/// whose [`FORBIDDEN`] file names no command.
+/// failing case without its findings, a passing case with some, a case
+/// whose [`FORBIDDEN`] file names no command, a failing case that states
+/// files, or one whose [`EXPECTED_FILES`] is no folder that holds a file.
 pub fn discover(folder: &Path) -> Result<Vec<Case>, Error> {
     let mut cases = Vec::new();
     for (kind, failing) in [("pass", false), ("fail", true)] {
@@ -259,12 +276,149 @@ fn case(dir: PathBuf, failing: bool) -> Result<Case, Error> {
         }
         Err(_) => Vec::new(),
     };
+    let stated = dir.join(EXPECTED_FILES);
+    let files = if fs::symlink_metadata(&stated).is_ok() {
+        if failing {
+            return Err(Error::new(format!(
+                "the failing case {} holds {EXPECTED_FILES}; only a passing case states the files \
+                 it leaves",
+                dir.display()
+            )));
+        }
+        if tree(&stated, &[])?.is_empty() {
+            return Err(Error::new(format!(
+                "the case {} holds {EXPECTED_FILES}, and it states no file",
+                dir.display()
+            )));
+        }
+        Some(stated)
+    } else {
+        None
+    };
     Ok(Case {
         name,
         dir,
         expect,
         forbidden,
+        files,
     })
+}
+
+/// Every file below the folder `root`, by its path from there with `/`
+/// between the parts, with its bytes. What `skip` names at the top is passed
+/// over, and so is what [`LEFT_BEHIND`] names anywhere. A symbolic link
+/// counts as the file it points to.
+///
+/// # Errors
+///
+/// When a folder cannot be listed or a file cannot be read, a link that
+/// points nowhere or to a folder among them.
+fn tree(root: &Path, skip: &[&str]) -> Result<BTreeMap<String, Vec<u8>>, Error> {
+    let mut files = BTreeMap::new();
+    let mut folders = vec![(root.to_path_buf(), String::new())];
+    while let Some((folder, prefix)) = folders.pop() {
+        let entries = fs::read_dir(&folder)
+            .map_err(|error| Error::new(format!("cannot list {}: {error}", folder.display())))?;
+        for entry in entries.map_while(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if (prefix.is_empty() && skip.contains(&name.as_str()))
+                || LEFT_BEHIND.contains(&name.as_str())
+            {
+                continue;
+            }
+            let path = format!("{prefix}{name}");
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push((entry.path(), format!("{path}/")));
+                continue;
+            }
+            let bytes = fs::read(entry.path()).map_err(|error| {
+                Error::new(format!("cannot read {}: {error}", entry.path().display()))
+            })?;
+            files.insert(path, bytes);
+        }
+    }
+    Ok(files)
+}
+
+/// Whether what a version writer left in the case's repository `workspace` is
+/// what the case in the folder `case` states: every file its
+/// [`EXPECTED_FILES`] folder `stated` holds, with those bytes, every other
+/// file the case commits as the case holds it, and no other file. Nothing
+/// when it is, else every file that differs, with how.
+///
+/// # Errors
+///
+/// When a file of the case or of the repository cannot be read.
+pub fn left(case: &Path, stated: &Path, workspace: &Path) -> Result<Option<String>, Error> {
+    let mut expected: BTreeMap<String, (Vec<u8>, bool)> = tree(case, NOT_THE_REPOSITORY)?
+        .into_iter()
+        .map(|(path, bytes)| (path, (bytes, false)))
+        .collect();
+    for (path, bytes) in tree(stated, &[])? {
+        expected.insert(path, (bytes, true));
+    }
+    let mut skip = vec![".git"];
+    skip.extend_from_slice(NOT_THE_REPOSITORY);
+    let mut found = tree(workspace, &skip)?;
+    let mut problems = Vec::new();
+    for (path, (bytes, is_stated)) in &expected {
+        let unstated = if *is_stated {
+            ""
+        } else {
+            ", and the case states no change to it"
+        };
+        match found.remove(path) {
+            None => problems.push(format!("`{path}` is gone{unstated}")),
+            Some(there) if there == *bytes => {}
+            Some(there) => problems.push(format!(
+                "`{path}` is not as the case states it{unstated}: {}",
+                difference(bytes, &there)
+            )),
+        }
+    }
+    problems.extend(
+        found
+            .keys()
+            .map(|path| format!("`{path}` was written, and the case states no such file")),
+    );
+    Ok((!problems.is_empty()).then(|| {
+        format!(
+            "what it leaves differs from what the case states in {EXPECTED_FILES}: {}",
+            problems.join("; ")
+        )
+    }))
+}
+
+/// Where the bytes `there` first part from the bytes `stated`, by line: a line
+/// ends after its line feed, and each is shown as Rust writes a string, so
+/// that a carriage return or a missing line feed shows.
+#[must_use]
+pub fn difference(stated: &[u8], there: &[u8]) -> String {
+    let stated = String::from_utf8_lossy(stated);
+    let there = String::from_utf8_lossy(there);
+    let mut stated = stated.split_inclusive('\n');
+    let mut there = there.split_inclusive('\n');
+    let mut number = 0;
+    loop {
+        number += 1;
+        match (stated.next(), there.next()) {
+            (Some(expected), Some(line)) if expected == line => {}
+            (Some(expected), Some(line)) => {
+                return format!("line {number} reads {line:?}, where the case states {expected:?}");
+            }
+            (Some(expected), None) => {
+                return format!(
+                    "it ends before line {number}, which the case states as {expected:?}"
+                );
+            }
+            (None, Some(line)) => {
+                return format!("line {number} reads {line:?}, past the end the case states");
+            }
+            (None, None) => {
+                return "the two differ only in bytes that are no UTF-8".to_owned();
+            }
+        }
+    }
 }
 
 /// The patterns of a [`FINDING`] or [`FORBIDDEN`] file: every line that is not
@@ -730,6 +884,9 @@ fn through_the_tool(
     case: &Case,
     out: &mut dyn Write,
 ) -> Result<Option<String>, Error> {
+    if let Some(problem) = statement(owner, case) {
+        return Ok(Some(problem));
+    }
     let (temp, workspace) = fresh(bench.scratch, bench.git, case)?;
     let runner = temp.path().join("runner");
     let phase0 = [
@@ -786,12 +943,38 @@ fn through_the_tool(
         outputs.push((call.last().cloned().unwrap_or_default(), output));
     }
     let verdict = judge(&case.expect, &case.forbidden, success, &log);
-    if verdict.is_some() || case.expect != Expect::Pass || !matches!(owner, Owner::Build(_)) {
+    if verdict.is_some() || case.expect != Expect::Pass {
         return Ok(verdict);
+    }
+    if let Some(stated) = &case.files {
+        return left(&case.dir, stated, &workspace);
+    }
+    if !matches!(owner, Owner::Build(_)) {
+        return Ok(None);
     }
     Ok(outputs
         .iter()
         .find_map(|(unit, output)| product(unit, output)))
+}
+
+/// Why a case states what it is not to state, or does not state what it has
+/// to; nothing when it holds. A passing case of a version writer states the
+/// files the writer leaves ([`EXPECTED_FILES`]), and no other case states
+/// files.
+fn statement(owner: &Owner, case: &Case) -> Option<String> {
+    let writes = matches!(owner, Owner::Version(_)) && case.expect == Expect::Pass;
+    match (writes, &case.files) {
+        (true, None) => Some(format!(
+            "the passing case states no file the writer leaves, so a writer that writes nothing \
+             or the wrong thing would pass it; a passing case of a version writer states them \
+             in {EXPECTED_FILES}"
+        )),
+        (false, Some(_)) => Some(format!(
+            "the case holds {EXPECTED_FILES}, and only a passing case of a version writer states \
+             the files it leaves"
+        )),
+        _ => None,
+    }
 }
 
 /// Why what the build of the unit `unit` names as its output `path`, in the
@@ -926,8 +1109,8 @@ pub(crate) fn tool_with(
 }
 
 /// A directory of its own for a case, in `scratch`, and in it the case as a
-/// fresh Git repository, with everything but its [`FINDING`] and
-/// [`FORBIDDEN`] committed, and the directory the tool takes for
+/// fresh Git repository, with everything but its [`FINDING`], [`FORBIDDEN`]
+/// and [`EXPECTED_FILES`] committed, and the directory the tool takes for
 /// `RUNNER_TEMP`. The directory goes when what is returned is dropped.
 fn fresh(scratch: &Path, git: &OsString, case: &Case) -> Result<(TempDir, PathBuf), Error> {
     let temp = tempfile::tempdir_in(scratch).map_err(|error| {
@@ -943,7 +1126,9 @@ fn fresh(scratch: &Path, git: &OsString, case: &Case) -> Result<(TempDir, PathBu
 
 /// Copies a case into a fresh Git repository, with everything but its
 /// [`FINDING`], [`FORBIDDEN`] and [`crate::double::DOUBLE`] committed, and
-/// makes the directory the tool takes for `RUNNER_TEMP`.
+/// makes the directory the tool takes for `RUNNER_TEMP`. Its
+/// [`EXPECTED_FILES`] is not even copied: the writer would find the files
+/// stated there in the repository.
 fn prepare(git: &OsString, case: &Path, workspace: &Path, runner: &Path) -> Result<(), Error> {
     let os = |text: &str| OsString::from(text);
     let git = |args: &[&str]| {
@@ -956,6 +1141,10 @@ fn prepare(git: &OsString, case: &Path, workspace: &Path, runner: &Path) -> Resu
         (
             os("cp"),
             vec![os("-R"), case.join(".").into(), workspace.into()],
+        ),
+        (
+            os("rm"),
+            vec![os("-rf"), workspace.join(EXPECTED_FILES).into()],
         ),
         git(&["-c", "init.defaultBranch=main", "init", "--quiet"]),
         git(&[
