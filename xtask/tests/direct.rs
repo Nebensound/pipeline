@@ -96,13 +96,18 @@ case "$1" in
   write-versions)
     [ -z "$2" ] || { echo "handed: $*"; exit 2; }
     echo "write-versions"
+    [ -e expected-files ] && { echo "sees the statements"; exit 1; }
     [ -f write-fails ] && { echo "cannot write"; exit 1; }
     [ -f writes-nothing ] || printf '1.0.0\n' > version
     [ -f writes-more ] && printf 'x\n' > more
     [ -f writes-deep ] && mkdir -p deep && printf 'y\n' > deep/file
     [ -f touches ] && printf 'x\n' >> touches
     [ -f removes ] && rm -f removes
-    [ -f dangles ] && ln -s nowhere dangling
+    [ -f unreadable ] && printf 'x\n' > secret && chmod 000 secret
+    [ -f chmods ] && chmod +x mode
+    [ -f copies-link ] && rm -f link && cp target link
+    [ -f makes-link ] && ln -s version made
+    [ -f leaks ] && mkdir -p expected-files && printf 'x\n' > expected-files/version
     exit 0 ;;
   build)
     shift
@@ -644,16 +649,32 @@ impl Owners {
         owner: &Owner,
         expect: Expect,
     ) -> (Result<Option<String>, xtask::Error>, String) {
-        let count = self.count.get() + 1;
-        self.count.set(count);
-        let dir = self.scene.path().join(format!("case-{count}"));
+        let dir = self.fresh();
         let files: Vec<(&str, &str)> = markers.iter().map(|marker| (*marker, "")).collect();
         write(&dir, &files);
-        let files = (!stated.is_empty()).then(|| {
-            let folder = dir.join(cases::EXPECTED_FILES);
-            write(&folder, stated);
-            folder
-        });
+        if !stated.is_empty() {
+            write(&dir.join(cases::EXPECTED_FILES), stated);
+        }
+        self.run_in(dir, owner, expect)
+    }
+
+    /// A folder for a case, one no other case of this repository has.
+    fn fresh(&self) -> PathBuf {
+        let count = self.count.get() + 1;
+        self.count.set(count);
+        self.scene.path().join(format!("case-{count}"))
+    }
+
+    /// Runs `owner` against the case in the folder `dir`, which states what
+    /// its `expected-files` holds, when it holds that folder.
+    fn run_in(
+        &self,
+        dir: PathBuf,
+        owner: &Owner,
+        expect: Expect,
+    ) -> (Result<Option<String>, xtask::Error>, String) {
+        let folder = dir.join(cases::EXPECTED_FILES);
+        let files = folder.exists().then_some(folder);
         let tool = self.scene.path().join("tool");
         executable(&tool, NEBENSOUND_REPO);
         let case = Case {
@@ -936,7 +957,7 @@ fn a_passing_case_of_a_version_writer_holds_to_the_files_it_states() {
         let (verdict, out) = owners.run_stating(markers, stated, &cargo, pass());
         verdict.unwrap().unwrap_or_else(|| panic!("{out}"))
     };
-    let lead = "what it leaves differs from what the case states in expected-files: ";
+    let lead = "what the writer leaves differs from what the case states in expected-files: ";
 
     // The writer leaves the file the case states, beside a committed one it
     // changes into what the case states, deep below the root too; a file
@@ -1002,16 +1023,38 @@ fn a_passing_case_of_a_version_writer_holds_to_the_files_it_states() {
 
     // A file the writer leaves that cannot be read stops the case.
     let (verdict, out) = owners.run_stating(
-        &["versioned", "dangles"],
+        &["versioned", "unreadable"],
         &[("version", "1.0.0\n")],
         &cargo,
         pass(),
     );
     let error = verdict.unwrap_err().to_string();
     assert!(
-        error.starts_with("cannot read ") && error.contains("dangling"),
+        error.starts_with("cannot read ") && error.contains("secret"),
         "{error}\n{out}"
     );
+
+    // The mode counts as well as the bytes: a writer that makes a committed
+    // file executable fails the case.
+    assert_eq!(
+        problem(&["versioned", "mode", "chmods"], &[("version", "1.0.0\n")]),
+        format!(
+            "{lead}`mode` is not as the case states it, and the case states no change to \
+             it: it is an executable file, where the case states a file"
+        )
+    );
+
+    // The statements never reach the writer: one that sees them fails the
+    // case, and so does a repository that holds the folder afterwards, which
+    // the writer could have read.
+    assert_eq!(
+        problem(&["versioned", "leaks"], &[("version", "1.0.0\n")]),
+        format!("{lead}`expected-files/version` was written, and the case states no such file")
+    );
+    let (verdict, out) =
+        owners.run_stating(&["versioned"], &[("version", "1.0.0\n")], &cargo, pass());
+    assert_eq!(verdict.unwrap(), None, "{out}");
+    assert!(!out.contains("sees the statements"), "{out}");
 
     // A failing case is judged by its findings alone.
     let (verdict, out) = owners.run(
@@ -1060,6 +1103,75 @@ fn only_a_passing_case_of_a_version_writer_states_files_and_it_has_to() {
             "{out}"
         );
     }
+}
+
+#[test]
+fn a_symbolic_link_counts_as_a_link_and_is_never_followed() {
+    use std::os::unix::fs::symlink;
+    let owners = Owners::new();
+    let cargo = writer("cargo");
+    let lead = "what the writer leaves differs from what the case states in expected-files: ";
+    // A case that commits a link to a file and one to a folder.
+    let case = |markers: &[&str], stated: &[(&str, &str)]| {
+        let dir = owners.fresh();
+        let mut files: Vec<(&str, &str)> = vec![
+            ("versioned", ""),
+            ("target", "t\n"),
+            ("folder/inside", "i\n"),
+        ];
+        files.extend(markers.iter().map(|marker| (*marker, "")));
+        write(&dir, &files);
+        symlink("target", dir.join("link")).unwrap();
+        symlink("folder", dir.join("to-a-folder")).unwrap();
+        let folder = dir.join(cases::EXPECTED_FILES);
+        write(&folder, &[("version", "1.0.0\n")]);
+        for (path, target) in stated {
+            symlink(target, folder.join(path)).unwrap();
+        }
+        dir
+    };
+
+    // The links stay as they are committed, the one to a folder included.
+    let (verdict, out) = owners.run_in(case(&[], &[]), &cargo, Expect::Pass);
+    assert_eq!(verdict.unwrap(), None, "{out}");
+
+    // A writer that puts a copy of its target where a link was fails the case.
+    let (verdict, out) = owners.run_in(case(&["copies-link"], &[]), &cargo, Expect::Pass);
+    assert_eq!(
+        verdict.unwrap().as_deref(),
+        Some(
+            format!(
+                "{lead}`link` is not as the case states it, and the case states no change to it: \
+                 it is a file, where the case states a link to `target`"
+            )
+            .as_str()
+        ),
+        "{out}"
+    );
+
+    // A link the case states is held to its target.
+    let (verdict, out) = owners.run_in(
+        case(&["makes-link"], &[("made", "version")]),
+        &cargo,
+        Expect::Pass,
+    );
+    assert_eq!(verdict.unwrap(), None, "{out}");
+    let (verdict, out) = owners.run_in(
+        case(&["makes-link"], &[("made", "other")]),
+        &cargo,
+        Expect::Pass,
+    );
+    assert_eq!(
+        verdict.unwrap().as_deref(),
+        Some(
+            format!(
+                "{lead}`made` is not as the case states it: it is a link to `version`, where the \
+                 case states a link to `other`"
+            )
+            .as_str()
+        ),
+        "{out}"
+    );
 }
 
 #[test]

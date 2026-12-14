@@ -138,9 +138,10 @@ pub const FORBIDDEN: &str = "forbidden-line";
 
 /// The folder in a passing case of a version writer that states the files the
 /// writer must leave in the case's repository: each file below it stands at
-/// the path, and holds the bytes, the case expects after the call. Every
-/// other file of the case's repository must stay as the case commits it
-/// ([`left`]). It is not part of the case's repository.
+/// the path, and holds the bytes and the executable bit, the case expects
+/// after the call, and each symbolic link below it states a link with that
+/// target. Every other file and link of the case's repository must stay as
+/// the case commits it ([`left`]). It is not part of the case's repository.
 pub const EXPECTED_FILES: &str = "expected-files";
 
 /// The files and folders at the top of a case that are not part of its
@@ -304,22 +305,105 @@ fn case(dir: PathBuf, failing: bool) -> Result<Case, Error> {
     })
 }
 
-/// Every file below the folder `root`, by its path from there with `/`
-/// between the parts, with its bytes. What `skip` names at the top is passed
-/// over, and so is what [`LEFT_BEHIND`] names anywhere. A symbolic link
-/// counts as the file it points to.
+/// What a path below a case's repository is, as Git records it: a file with
+/// its bytes and whether it is executable, or a symbolic link with the path it
+/// points to, which is never followed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Kept {
+    /// A file.
+    File {
+        /// What it holds.
+        bytes: Vec<u8>,
+        /// Whether its owner may run it, the one bit of its mode Git keeps.
+        executable: bool,
+    },
+    /// A symbolic link, by what it points to.
+    Link(PathBuf),
+}
+
+impl Kept {
+    /// How it is named in a message.
+    fn describe(&self) -> String {
+        match self {
+            Self::File {
+                executable: true, ..
+            } => "an executable file".to_owned(),
+            Self::File { .. } => "a file".to_owned(),
+            Self::Link(target) => format!("a link to `{}`", target.display()),
+        }
+    }
+
+    /// How `there` differs from `self`, which the case states: for two files
+    /// of other bytes the first line that differs, else what each is.
+    fn against(&self, there: &Self) -> String {
+        match (self, there) {
+            (Self::File { bytes: stated, .. }, Self::File { bytes: found, .. })
+                if stated != found =>
+            {
+                difference(stated, found)
+            }
+            _ => format!(
+                "it is {}, where the case states {}",
+                there.describe(),
+                self.describe()
+            ),
+        }
+    }
+}
+
+/// What the path `path` is; none for a folder.
 ///
 /// # Errors
 ///
-/// When a folder cannot be listed or a file cannot be read, a link that
-/// points nowhere or to a folder among them.
-fn tree(root: &Path, skip: &[&str]) -> Result<BTreeMap<String, Vec<u8>>, Error> {
+/// When it cannot be read.
+fn kept(path: &Path) -> Result<Option<Kept>, Error> {
+    fs::symlink_metadata(path)
+        .and_then(|metadata| {
+            if metadata.file_type().is_symlink() {
+                fs::read_link(path).map(|target| Some(Kept::Link(target)))
+            } else if metadata.is_dir() {
+                Ok(None)
+            } else {
+                fs::read(path).map(|bytes| {
+                    Some(Kept::File {
+                        bytes,
+                        executable: executable(&metadata),
+                    })
+                })
+            }
+        })
+        .map_err(|error| Error::new(format!("cannot read {}: {error}", path.display())))
+}
+
+/// Whether the owner of a file may run it, the bit Git keeps of its mode.
+#[cfg(unix)]
+fn executable(metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    metadata.permissions().mode() & 0o100 != 0
+}
+
+/// Windows keeps no such bit.
+#[cfg(not(unix))]
+fn executable(_: &fs::Metadata) -> bool {
+    false
+}
+
+/// Every file and symbolic link below the folder `root`, by its path from
+/// there with `/` between the parts, with what it is ([`Kept`]). What `skip`
+/// names at the top is passed over, and so is what [`LEFT_BEHIND`] names
+/// anywhere. A link is not followed, also where it points to a folder.
+///
+/// # Errors
+///
+/// When a folder cannot be listed or an entry cannot be read.
+fn tree(root: &Path, skip: &[&str]) -> Result<BTreeMap<String, Kept>, Error> {
     let mut files = BTreeMap::new();
     let mut folders = vec![(root.to_path_buf(), String::new())];
     while let Some((folder, prefix)) = folders.pop() {
         let entries = fs::read_dir(&folder)
+            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
             .map_err(|error| Error::new(format!("cannot list {}: {error}", folder.display())))?;
-        for entry in entries.map_while(Result::ok) {
+        for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
             if (prefix.is_empty() && skip.contains(&name.as_str()))
                 || LEFT_BEHIND.contains(&name.as_str())
@@ -327,41 +411,43 @@ fn tree(root: &Path, skip: &[&str]) -> Result<BTreeMap<String, Vec<u8>>, Error> 
                 continue;
             }
             let path = format!("{prefix}{name}");
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                folders.push((entry.path(), format!("{path}/")));
-                continue;
+            match kept(&entry.path())? {
+                Some(kept) => {
+                    files.insert(path, kept);
+                }
+                None => folders.push((entry.path(), format!("{path}/"))),
             }
-            let bytes = fs::read(entry.path()).map_err(|error| {
-                Error::new(format!("cannot read {}: {error}", entry.path().display()))
-            })?;
-            files.insert(path, bytes);
         }
     }
     Ok(files)
 }
 
 /// Whether what a version writer left in the case's repository `workspace` is
-/// what the case in the folder `case` states: every file its
-/// [`EXPECTED_FILES`] folder `stated` holds, with those bytes, every other
-/// file the case commits as the case holds it, and no other file. Nothing
-/// when it is, else every file that differs, with how.
+/// what the case in the folder `case` states: every file and link its
+/// [`EXPECTED_FILES`] folder `stated` holds, with those bytes, that mode or
+/// that target, every other one the case commits as the case holds it, and
+/// nothing else. Nothing when it is, else everything that differs, with how.
+///
+/// The folder `stated` is no part of the repository, so the repository
+/// holding it is a difference like any other: the writer could have read it.
 ///
 /// # Errors
 ///
 /// When a file of the case or of the repository cannot be read.
 pub fn left(case: &Path, stated: &Path, workspace: &Path) -> Result<Option<String>, Error> {
-    let mut expected: BTreeMap<String, (Vec<u8>, bool)> = tree(case, NOT_THE_REPOSITORY)?
+    let mut expected: BTreeMap<String, (Kept, bool)> = tree(case, NOT_THE_REPOSITORY)?
         .into_iter()
-        .map(|(path, bytes)| (path, (bytes, false)))
+        .map(|(path, kept)| (path, (kept, false)))
         .collect();
-    for (path, bytes) in tree(stated, &[])? {
-        expected.insert(path, (bytes, true));
+    for (path, kept) in tree(stated, &[])? {
+        expected.insert(path, (kept, true));
     }
-    let mut skip = vec![".git"];
-    skip.extend_from_slice(NOT_THE_REPOSITORY);
-    let mut found = tree(workspace, &skip)?;
+    let mut found = tree(
+        workspace,
+        &[".git", FINDING, FORBIDDEN, crate::double::DOUBLE],
+    )?;
     let mut problems = Vec::new();
-    for (path, (bytes, is_stated)) in &expected {
+    for (path, (kept, is_stated)) in &expected {
         let unstated = if *is_stated {
             ""
         } else {
@@ -369,10 +455,10 @@ pub fn left(case: &Path, stated: &Path, workspace: &Path) -> Result<Option<Strin
         };
         match found.remove(path) {
             None => problems.push(format!("`{path}` is gone{unstated}")),
-            Some(there) if there == *bytes => {}
+            Some(there) if there == *kept => {}
             Some(there) => problems.push(format!(
                 "`{path}` is not as the case states it{unstated}: {}",
-                difference(bytes, &there)
+                kept.against(&there)
             )),
         }
     }
@@ -383,7 +469,7 @@ pub fn left(case: &Path, stated: &Path, workspace: &Path) -> Result<Option<Strin
     );
     Ok((!problems.is_empty()).then(|| {
         format!(
-            "what it leaves differs from what the case states in {EXPECTED_FILES}: {}",
+            "what the writer leaves differs from what the case states in {EXPECTED_FILES}: {}",
             problems.join("; ")
         )
     }))
