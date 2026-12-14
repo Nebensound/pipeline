@@ -1739,10 +1739,9 @@ fn build_unit(
         UnitName::Repository => None,
         UnitName::Component(name) => Some(name.to_string()),
     };
-    let version = orders
-        .iter()
-        .find(|order| order.path == *unit)
-        .and_then(|order| order.version.clone());
+    let order = orders.iter().find(|order| order.path == *unit);
+    let version = order.and_then(|order| order.version.clone());
+    let writers = order.map_or(&[][..], |order| order.writers.as_slice());
     let temp = workflow::given(context.variables, "RUNNER_TEMP")
         .map_or_else(std::env::temp_dir, PathBuf::from);
     // What a check covers below the unit, as `files` lists it.
@@ -1764,6 +1763,7 @@ fn build_unit(
         machine: &build::Machine::current(),
         component: component.as_deref(),
         version: version.as_deref(),
+        writers,
     };
     build::run(&settings, which, unit, out)
 }

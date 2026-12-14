@@ -386,10 +386,12 @@ title, as `:revnumber: <version>`: the last attribute entry of `revnumber` in
 the header outside every condition becomes that line, or it is added at the end
 of the header, above a condition the header ends in (see
 [the README](../README.md#the-version-writer-asciidoc), which also names what
-the text cannot settle). `--workspace` does not narrow it. A document that
-cannot be read or is not UTF-8, and a unit that gets a version and holds no
-document of its own in which the writer reads a title, each end the call with
-exit code `1` and a line that names it, and then no document is written.
+the text cannot settle; `build asciidoctor` fails on a page where Asciidoctor
+reads another version, see [Running a build](#running-a-build)). `--workspace`
+does not narrow it. A document that cannot be read or is not UTF-8, and a unit
+that gets a version and holds no document of its own in which the writer reads
+a title, each end the call with exit code `1` and a line that names it, and
+then no document is written.
 
 ```text
 component app: the package app at crates/app gets 1.4.1 (workspace root: .).
@@ -972,7 +974,11 @@ unit that no other document of the unit includes, with Asciidoctor.js, the
 pinned copy in the tool's folder, on the Node.js found for it as `run` finds it
 for the check `asciidoc`. Its version is the unit's version of the run,
 resolved from the history as `plan` resolves it, for the pull request the
-variables of the run name, or taken from `--plan <file>`. Its steps, each in a
+variables of the run name, or taken from `--plan <file>`. For a unit that
+selects the version writer `asciidoc`, it expects that version already
+written into the documents and holds every page to it (step 2): the job of
+the entry runs the writers before the build, while `build` writes no version
+itself, so outside a job `write-versions` comes first. Its steps, each in a
 group of the log, up to the first that fails:
 
 1. The documents of the unit: every file below the unit's path that the check
@@ -995,11 +1001,20 @@ group of the log, up to the first that fails:
    whole, and of documents that include each other the first. A document
    Asciidoctor cannot load, and every message it logs for such a document,
    whatever its level, is a finding at the file and line the message names, or
-   else at the document. Each page has its place in the folder `site` of the
-   build: `index.html` for the one document of a unit that builds one, else the
-   document's path from the unit's folder with `.html` in place of its
-   extension, where one of them has to be `index.adoc` at the unit's root. Two
-   documents that would become the same page fail the build.
+   else at the document. For each such document the script also names whether
+   Asciidoctor gave it a header with a title and the value of its attribute
+   `revnumber` twice: once it was loaded, before it is converted, which is the
+   version the header of its page shows, and once it was converted, which is
+   the version the footer shows, after anything the body sets. When the unit
+   selects the version writer `asciidoc`, the tool compares both values with
+   the unit's version of the run: a document with such a header where either
+   is another version, or none, is a finding at the document that names which
+   place of the page would show which version, and the version of the run.
+   Each page has its place in the folder `site` of the build: `index.html` for
+   the one document of a unit that builds one, else the document's path from
+   the unit's folder with `.html` in place of its extension, where one of them
+   has to be `index.adoc` at the unit's root. Two documents that would become
+   the same page fail the build.
 
    Before any page is placed, the pages are judged. The script names what a document
    asks for that a page can only load from the network, icons from a font

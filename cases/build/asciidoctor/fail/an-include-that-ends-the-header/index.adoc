@@ -1,0 +1,4 @@
+= Harvest
+include::lead.adoc[]
+
+Harvest in autumn.

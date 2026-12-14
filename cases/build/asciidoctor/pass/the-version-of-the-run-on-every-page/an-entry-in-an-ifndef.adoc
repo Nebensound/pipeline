@@ -6,7 +6,3 @@ ifndef::env-github[]
 endif::[]
 
 Prune in winter.
-
-ifeval::["{revnumber}" != "2.0.0"]
-include::the-page-shows-another-version.adoc[]
-endif::[]

@@ -45,7 +45,16 @@ pub(crate) const RESULTS: &str = "asciidoctor-results.json";
 /// `webfonts` unset, which leaves out the web fonts the default stylesheet
 /// would load from the network. For each file it also writes what the
 /// document asks for that a page can only load from the network (`asks`):
-/// `icons` for icons from a font (`:icons: font`), `stem` for formulas.
+/// `icons` for icons from a font (`:icons: font`), `stem` for formulas; and
+/// whether Asciidoctor gave the document a header with a title (`titled`),
+/// with the value of the attribute `revnumber` twice, `null` where it is not
+/// set: once the document was loaded and before it is converted
+/// (`revnumber`), which is what the header of the page shows, and once it was
+/// converted (`converted`), which is what the footer shows. Loading ends with
+/// the attributes as the header left them; the body is converted after the
+/// header and before the footer, so an entry of `revnumber` in the body, a
+/// `{set:revnumber:…}` or an include in the body that sets it changes the
+/// second value and not the first.
 ///
 /// It reads where the pinned packages lie (`TOOLS`), what it is handed
 /// (`JOB`) and where it writes what Asciidoctor gave (`RESULTS`) from its
@@ -73,6 +82,9 @@ for (const [index, file] of files.entries()) {
   LoggerManager.setLogger(logger);
   let doc = null;
   let failed = null;
+  let titled = false;
+  let revnumber = null;
+  let converted = null;
   try {
     doc = await loadFile(file, {
       safe: "safe",
@@ -86,7 +98,10 @@ for (const [index, file] of files.entries()) {
         ...embedded,
       },
     });
+    titled = doc.hasHeader();
+    revnumber = doc.getAttribute("revnumber") ?? null;
     const html = await doc.convert();
+    converted = doc.getAttribute("revnumber") ?? null;
     if (pages !== null) {
       fs.writeFileSync(join(pages, `${index}.html`), html);
     }
@@ -108,6 +123,9 @@ for (const [index, file] of files.entries()) {
     entry.asks = [];
     if (doc?.getAttribute("icons") === "font") entry.asks.push("icons");
     if (doc?.hasAttribute("stem")) entry.asks.push("stem");
+    entry.titled = titled;
+    entry.revnumber = revnumber;
+    entry.converted = converted;
   }
   documents.push(entry);
 }
@@ -226,6 +244,20 @@ pub struct Document {
     /// Nothing for the check.
     #[serde(default)]
     pub asks: Vec<String>,
+    /// For a page, whether Asciidoctor gave the document a header with a
+    /// title once it was loaded. Nothing for the check.
+    #[serde(default)]
+    pub titled: bool,
+    /// For a page, the value of the attribute `revnumber` once the document
+    /// was loaded, as its header left it: the version the header of its page
+    /// shows. [`None`] where it is not set, and for the check.
+    #[serde(default)]
+    pub revnumber: Option<String>,
+    /// For a page, the value of the attribute `revnumber` once the document
+    /// was converted, after its body: the version the footer of its page
+    /// shows. [`None`] where it is not set, and for the check.
+    #[serde(default)]
+    pub converted: Option<String>,
 }
 
 /// One file a document included.
