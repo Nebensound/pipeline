@@ -1780,11 +1780,17 @@ starts no `typst` build for. The preset `typst-document` selects it with the
 publish target `release-assets`, which attaches the PDF to the unit's release.
 
 - The Typst files of the unit are the files below the unit's path that the
-  check `typst` checks, the ones `nebensound-repo files typst` lists: a file
-  an `[[exclude]]` takes out of the check is none of them, so what is
-  published has been checked. Each is read as that check reads it: a symbolic
-  link is left out, and a file that is not UTF-8 fails the build at that file.
-  A unit without a Typst file fails.
+  check `typst` checks, the ones `nebensound-repo files typst` lists, so what
+  is published has been checked. A Typst file of the unit that an
+  `[[exclude]]` takes out of the check as a whole fails the build at that
+  file: the build needs every Typst file of the unit to tell which one is the
+  document, and without the document's own file one of its parts would come
+  out as the document. The way out is to remove the entry, or, for a file
+  that is not part of the document, such as a stray draft, to move it out of
+  the unit. An allowance, which excepts a place inside a file, leaves the
+  file to the check and so to the build. Each file is read as that check reads
+  it: a symbolic link is left out, and a file that is not UTF-8 fails the build
+  at that file. A unit without a Typst file fails.
 - Every Typst file is compiled on its own, under the limits of the check: the
   unit's folder as the root, so that nothing outside the unit is read, except
   what a symbolic link inside the unit reaches, which Typst follows and which
@@ -1801,13 +1807,7 @@ publish target `release-assets`, which attaches the PDF to the unit's release.
   unit with two files that no other reads fails and names them. Several
   documents need a unit each, such as a folder each with
   `versioning = "child-folders"` (see
-  [the declaration](docs/declaration.md#versioning)). Only the files the
-  check covers are compiled, so a document an `[[exclude]]` takes out of the
-  check as a whole is not compiled, and one of its parts that nothing else
-  reads then comes out as the document, without a finding; until the build
-  fails on such an exclusion
-  ([#371](https://github.com/Nebensound/pipeline/issues/371)), exclude no
-  document of a unit that builds `typst` as a whole.
+  [the declaration](docs/declaration.md#versioning)).
 - The same commit gives the same PDF. The date Typst writes into the document,
   and the one `datetime.today()` gives, is the time the commit was committed,
   never the time of the build.
