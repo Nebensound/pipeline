@@ -388,10 +388,10 @@ of the header, above a condition the header ends in (see
 [the README](../README.md#the-version-writer-asciidoc), which also names what
 the text cannot settle; `build asciidoctor` fails on a page where Asciidoctor
 reads another version, see [Running a build](#running-a-build)). `--workspace`
-does not narrow it. A document that
-cannot be read or is not UTF-8, and a unit that gets a version and holds no
-document of its own in which the writer reads a title, each end the call with
-exit code `1` and a line that names it, and then no document is written.
+does not narrow it. A document that cannot be read or is not UTF-8, and a unit
+that gets a version and holds no document of its own in which the writer reads
+a title, each end the call with exit code `1` and a line that names it, and
+then no document is written.
 
 ```text
 component app: the package app at crates/app gets 1.4.1 (workspace root: .).
@@ -976,7 +976,11 @@ for the check `asciidoc`, and a PDF of each such document beside its page,
 with Asciidoctor PDF, the pinned gems in the tool's folder, on the computer's
 Ruby. Its version is the unit's version of the run,
 resolved from the history as `plan` resolves it, for the pull request the
-variables of the run name, or taken from `--plan <file>`. Its steps, each in a
+variables of the run name, or taken from `--plan <file>`. For a unit that
+selects the version writer `asciidoc`, it expects that version already
+written into the documents and holds every page to it (step 2): the job of
+the entry runs the writers before the build, while `build` writes no version
+itself, so outside a job `write-versions` comes first. Its steps, each in a
 group of the log, up to the first that fails:
 
 1. The documents of the unit: every file below the unit's path that the check
@@ -1001,16 +1005,18 @@ group of the log, up to the first that fails:
    whatever its level, is a finding at the file and line the message names, or
    else at the document. For each such document the script also names whether
    Asciidoctor gave it a header with a title and the value of its attribute
-   `revnumber` once it was loaded, before it is converted, which is the version
-   the header of its page states. When the unit selects the version writer
-   `asciidoc`, the tool compares that value with the unit's version of the
-   run: a document with such a header whose value is another version, or none,
-   is a finding at the document that names both. Each page has its place in
-   the folder `site` of the build: `index.html` for the one document of a unit
-   that builds one, else the document's path from the unit's folder with
-   `.html` in place of its extension, where one of them has to be `index.adoc`
-   at the unit's root. Two documents that would become the same page fail the
-   build.
+   `revnumber` twice: once it was loaded, before it is converted, which is the
+   version the header of its page shows, and once it was converted, which is
+   the version the footer shows, after anything the body sets. When the unit
+   selects the version writer `asciidoc`, the tool compares both values with
+   the unit's version of the run: a document with such a header where either
+   is another version, or none, is a finding at the document that names which
+   place of the page would show which version, and the version of the run.
+   Each page has its place in the folder `site` of the build: `index.html` for
+   the one document of a unit that builds one, else the document's path from
+   the unit's folder with `.html` in place of its extension, where one of them
+   has to be `index.adoc` at the unit's root. Two documents that would become
+   the same page fail the build.
 
    Before any page is placed, the pages are judged. The script names what a document
    asks for that a page can only load from the network, icons from a font
@@ -1074,7 +1080,12 @@ group of the log, up to the first that fails:
    and so is every message the converter logs for it, whatever its level, at
    the file and line the message names, or else at the document. When the
    unit selects the version writer `asciidoc`, each PDF is held to the version
-   of the run as its page is. The script also names every file Ruby opened by
+   of the run as its page is, at the two points a PDF can show it: the value
+   once the document is loaded, which its title page shows, drawn before the
+   body for a book or a document that sets `title-page`, and the value once it
+   is converted, which the running content of its pages shows, the header and
+   the footer a theme can make show `revnumber`, drawn after the whole body.
+   The finding names the title page and the running content. The script also names every file Ruby opened by
    its path while the document was loaded and converted, and whether it was
    opened to be written; every file it read that lies neither below the
    folder of the document nor in the pinned gems, each compared once every
@@ -1374,6 +1385,23 @@ the tool compiles nothing. Ruby itself has no build in the register: it comes
 from the computer alone, on GitHub Actions from the runner image, and a
 computer without it, or with one older than a program on it needs, cannot run
 that program; `setup` says so and installs none.
+
+What a Ruby carries is part of the runtime, as with Node.js: its standard
+library and the gems bundled with it, such as `bigdecimal`, `logger` and
+`json`, which come compiled with every Ruby and which Asciidoctor PDF and its
+gems load. Only what the tool fetches, the gems the register names, is pinned
+by digest. RubyGems stays on when Ruby starts the converter, since the gems
+bundled with a Ruby from 3.4 on are found only through it, so a `require` that
+neither the pinned gems nor that Ruby can answer goes to the gems installed on
+the computer. Of the pinned gems' requires, three can reach such a gem: a
+`prawn-gmagick` installed on the computer is loaded when the converter starts
+and then reads the images, an `idn-ruby` is loaded with `addressable`, and a
+`text-hyphen` is loaded when a document or its theme asks for hyphenation
+(`hyphens`); without it, that is a message of the converter and fails the
+build. The others are kept off by what the tool holds: the source
+highlighters by `source-highlighter`, `rghost` by `optimize` and
+`open-uri-cached` by `allow-uri-read`. The runner images of GitHub install no
+gem beyond those of Ruby itself.
 
 A download that fails for a reason that can pass is tried again: four attempts
 in all, with a pause of 2, 4 and 8 seconds before the second, third and fourth.

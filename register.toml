@@ -494,7 +494,7 @@ digest  = "sha512:f634ab0aa140048d6bbe937f85c34425a3f19e476d026aeab181f13c7ee984
 # public_suffix). A library, with no command: the build `asciidoctor` calls it
 # through Ruby from the pinned copy alone. No gem names a native extension;
 # what the gems take from Ruby itself, such as bigdecimal, logger and json,
-# comes with every Ruby.
+# comes compiled with every Ruby and is part of the runtime, not pinned here.
 [program.asciidoctor-pdf]
 version         = "2.3.28"
 runtime         = "ruby"

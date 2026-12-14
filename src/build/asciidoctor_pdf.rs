@@ -35,7 +35,8 @@ pub(crate) const RESULTS: &str = "asciidoctor-pdf-results.json";
 /// its load path. Each document is loaded from the folder it lies in, so that
 /// a path the document names for its theme or its fonts (`pdf-theme`,
 /// `pdf-themesdir`, `pdf-fontsdir`) reads from there, in the safe mode `safe`
-/// with that folder as the base directory, as the page is. No extension is
+/// with that folder as the base directory, as the page is, and standalone,
+/// so that it gets its title, and its title page where it asks for one. No extension is
 /// registered and no option names a template, a converter or a file. Four
 /// attributes are set in a way no line of the document can change:
 /// `allow-uri-read` stays unset, so nothing is read from the network;
@@ -49,8 +50,11 @@ pub(crate) const RESULTS: &str = "asciidoctor-pdf-results.json";
 /// gave (`RESULTS`) from its environment, and writes for each document why it
 /// could not be converted where it could not, every message logged while it
 /// was loaded and converted, whether Asciidoctor gave it a header with a title
-/// (`titled`) and the value of the attribute `revnumber` there once it was
-/// loaded (`revnumber`, `null` where it is not set), and every file opened
+/// (`titled`), the value of the attribute `revnumber` twice, `null` where it
+/// is not set: once it was loaded (`revnumber`), which is what the title page
+/// shows, drawn before the body, and once it was converted (`converted`),
+/// which is what the running content of its pages shows, drawn after the
+/// body; and every file opened
 /// while it was loaded and converted (`opened`), in order, each with whether
 /// it was opened to be written (`written`). A file is counted when Ruby opens
 /// it by its path: `File.new` and `File.open`, and what goes through them,
@@ -106,6 +110,7 @@ documents = job.fetch("files").each_with_index.map do |file, index|
   failed = nil
   titled = false
   revnumber = nil
+  converted = nil
   Opened.files = []
   begin
     Dir.chdir(folder) do
@@ -113,6 +118,7 @@ documents = job.fetch("files").each_with_index.map do |file, index|
         path,
         safe: :safe,
         base_dir: folder,
+        standalone: true,
         sourcemap: true,
         attributes: {
           "allow-uri-read" => nil,
@@ -123,7 +129,9 @@ documents = job.fetch("files").each_with_index.map do |file, index|
       )
       titled = doc.header?
       revnumber = doc.attr("revnumber")
-      doc.write(doc.convert, File.join(job.fetch("pdfs"), "#{index}.pdf"))
+      pdf = doc.convert
+      converted = doc.attr("revnumber")
+      doc.write(pdf, File.join(job.fetch("pdfs"), "#{index}.pdf"))
     end
   rescue StandardError, ScriptError => error
     failed = error.message
@@ -146,6 +154,7 @@ documents = job.fetch("files").each_with_index.map do |file, index|
     "messages" => messages,
     "titled" => titled,
     "revnumber" => revnumber,
+    "converted" => converted,
     "opened" => opened,
   }
 end
@@ -200,9 +209,13 @@ pub struct Converted {
     /// Whether Asciidoctor gave it a header with a title once it was loaded.
     pub titled: bool,
     /// The value of the attribute `revnumber` once it was loaded, as its
-    /// header left it: the version its PDF states. [`None`] where it is not
-    /// set.
+    /// header left it: the version the title page of its PDF shows. [`None`]
+    /// where it is not set.
     pub revnumber: Option<String>,
+    /// The value of the attribute `revnumber` once it was converted, after
+    /// its body: the version the running content of its PDF shows. [`None`]
+    /// where it is not set.
+    pub converted: Option<String>,
     /// Every file opened while it was loaded and converted, in order.
     pub opened: Vec<Opened>,
 }
@@ -222,6 +235,7 @@ impl Converted {
             asks: Vec::new(),
             titled: self.titled,
             revnumber: self.revnumber.clone(),
+            converted: self.converted.clone(),
         }
     }
 }

@@ -24,7 +24,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use nebensound_repo::Register;
-use nebensound_repo::build::asciidoctor::{TAR, artifact, pack, page, pages, unversioned};
+use nebensound_repo::build::asciidoctor::{
+    PAGE, PDF, TAR, artifact, pack, page, pages, unversioned,
+};
 use nebensound_repo::build::asciidoctor_pdf::{self, Converted, outside, pdf};
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
@@ -73,7 +75,7 @@ if [ -f "$here/pdf-results" ]; then
 elif [ ! -f "$here/no-pdf-results" ]; then
   out=""
   for file in $files; do
-    entry="{\"file\":$file,\"failed\":null,\"messages\":[],\"titled\":false,\"revnumber\":null,\"opened\":[]}"
+    entry="{\"file\":$file,\"failed\":null,\"messages\":[],\"titled\":false,\"revnumber\":null,\"converted\":null,\"opened\":[]}"
     out="$out${out:+,}$entry"
   done
   echo "{\"documents\":[$out]}" > "$RESULTS"
@@ -395,20 +397,27 @@ fn document(file: &str) -> String {
     format!("{{\"file\":\"{file}\",\"includes\":[],\"failed\":null,\"messages\":[]}}")
 }
 
+/// A value of `revnumber` as JSON: `null` where it is not set.
+fn json(value: Option<&str>) -> String {
+    value.map_or_else(|| "null".to_owned(), |value| format!("\"{value}\""))
+}
+
 /// One document of the results, without an include or a message, to which
-/// Asciidoctor gave a header with a title and the attribute `revnumber`
-/// there, `null` where it is not set.
-fn titled(file: &str, revnumber: Option<&str>) -> String {
-    let revnumber = revnumber.map_or_else(|| "null".to_owned(), |value| format!("\"{value}\""));
+/// Asciidoctor gave a header with a title, with the attribute `revnumber`
+/// after loading and after converting.
+fn titled(file: &str, revnumber: Option<&str>, converted: Option<&str>) -> String {
     format!(
         "{{\"file\":\"{file}\",\"includes\":[],\"failed\":null,\"messages\":[],\"asks\":[],\
-         \"titled\":true,\"revnumber\":{revnumber}}}"
+         \"titled\":true,\"revnumber\":{},\"converted\":{}}}",
+        json(revnumber),
+        json(converted)
     )
 }
 
-/// What Asciidoctor gave for one document of a page, held only to its header:
-/// whether it has one with a title, and the attribute `revnumber` there.
-fn header(file: &str, titled: bool, revnumber: Option<&str>) -> Document {
+/// What Asciidoctor gave for one document of a page, held only to its
+/// version: whether it has a header with a title, and the attribute
+/// `revnumber` after loading and after converting.
+fn header(file: &str, titled: bool, revnumber: Option<&str>, converted: Option<&str>) -> Document {
     Document {
         file: file.to_owned(),
         includes: Vec::new(),
@@ -417,21 +426,31 @@ fn header(file: &str, titled: bool, revnumber: Option<&str>) -> Document {
         asks: Vec::new(),
         titled,
         revnumber: revnumber.map(str::to_owned),
+        converted: converted.map(str::to_owned),
     }
 }
 
 /// One document of the results of Asciidoctor PDF, without a message: whether
-/// Asciidoctor gave it a header with a title, the attribute `revnumber`
-/// there, and the files it opened, each with whether it was written.
-fn converted(file: &str, titled: bool, revnumber: Option<&str>, opened: &[(&str, bool)]) -> String {
-    let revnumber = revnumber.map_or_else(|| "null".to_owned(), |value| format!("\"{value}\""));
+/// Asciidoctor gave it a header with a title, the attribute `revnumber` once
+/// it was loaded and once it was converted, and the files it opened, each
+/// with whether it was written.
+fn pdf_of(
+    file: &str,
+    titled: bool,
+    (revnumber, after): (Option<&str>, Option<&str>),
+    opened: &[(&str, bool)],
+) -> String {
+    let value = |value: Option<&str>| {
+        value.map_or_else(|| "null".to_owned(), |value| format!("\"{value}\""))
+    };
+    let (revnumber, after) = (value(revnumber), value(after));
     let opened: Vec<String> = opened
         .iter()
         .map(|(path, written)| format!("{{\"path\":\"{path}\",\"written\":{written}}}"))
         .collect();
     format!(
         "{{\"file\":\"{file}\",\"failed\":null,\"messages\":[],\"titled\":{titled},\
-         \"revnumber\":{revnumber},\"opened\":[{}]}}",
+         \"revnumber\":{revnumber},\"converted\":{after},\"opened\":[{}]}}",
         opened.join(",")
     )
 }
@@ -440,7 +459,7 @@ fn converted(file: &str, titled: bool, revnumber: Option<&str>, opened: &[(&str,
 fn opening(file: &str, opened: &[(&str, bool)]) -> Converted {
     let text = format!(
         "{{\"documents\":[{}]}}",
-        converted(file, false, None, opened)
+        pdf_of(file, false, (None, None), opened)
     );
     asciidoctor_pdf::read(&text).unwrap().documents.remove(0)
 }
@@ -1180,54 +1199,87 @@ fn the_call_hands_the_build_the_documents_the_check_covers() {
 }
 
 #[test]
-fn a_document_with_a_header_is_held_to_the_version_its_page_would_state() {
+fn a_document_with_a_header_is_held_to_the_version_in_the_header_and_the_footer_of_its_page() {
     let documents = [
-        header("another.adoc", true, Some("0.1")),
-        header("none.adoc", true, None),
-        header("empty.adoc", true, Some("")),
-        header("held.adoc", true, Some("2.0.0")),
-        // Without a header with a title, a page shows no version, whatever
-        // the attribute holds.
-        header("part.adoc", false, Some("0.1")),
-        header("untitled.adoc", false, None),
+        header("another.adoc", true, Some("0.1"), Some("0.1")),
+        header("none.adoc", true, None, None),
+        header("empty.adoc", true, Some(""), Some("")),
+        // The body sets the version again, so the footer differs.
+        header("body.adoc", true, Some("2.0.0"), Some("7.7.7")),
+        header("unset.adoc", true, Some("2.0.0"), None),
+        header("late.adoc", true, Some("0.1"), Some("2.0.0")),
+        header("held.adoc", true, Some("2.0.0"), Some("2.0.0")),
+        // Without a header with a title, a document is not held to a
+        // version, whatever the attribute holds.
+        header("part.adoc", false, Some("0.1"), Some("0.1")),
+        header("untitled.adoc", false, None, None),
     ];
     let built: Vec<&Document> = documents.iter().collect();
-    let found = unversioned(&built, "2.0.0", "page");
+    let found = unversioned(&built, "2.0.0", PAGE);
     let files: Vec<&str> = found.iter().map(|(file, _)| *file).collect();
-    assert_eq!(files, ["another.adoc", "none.adoc", "empty.adoc"]);
+    assert_eq!(
+        files,
+        [
+            "another.adoc",
+            "none.adoc",
+            "empty.adoc",
+            "body.adoc",
+            "unset.adoc",
+            "late.adoc"
+        ]
+    );
     assert_eq!(
         found[0].1,
-        "Asciidoctor reads the version 0.1 in its header, and the version of this run is 2.0.0, \
-         so its page would not state the version it was built from: the version writer asciidoc \
-         reads this header otherwise than Asciidoctor does. Write the title on one line with no \
-         block metadata above it, keep entries of revnumber and blank lines out of the \
-         conditions in the header, and let no include in the header set revnumber or end the \
-         header, and no continued value stay open at its end."
+        "The header and the footer of its page would show the version 0.1, and the version of \
+         this run is 2.0.0, so its page would not state the version it was built from. Outside a \
+         job, write the versions first (nebensound-repo write-versions). Where the header shows \
+         another version or none although the version writer asciidoc wrote this document, the \
+         writer reads this header differently from Asciidoctor: write the title on one line with \
+         no block metadata above it, keep entries of revnumber and blank lines out of the \
+         conditions in the header, let no include in the header set revnumber or end the \
+         header, and leave no continued value open at its end. Where the footer differs from \
+         the header, the body sets revnumber, through an entry, a {set:revnumber:…} or an \
+         include: leave revnumber to the header."
     );
+    let starts = [
+        "The header and the footer of its page would show no version, and the version of this \
+         run is 2.0.0, so ",
+        "The header and the footer of its page would show an empty version, and the version of \
+         this run is 2.0.0, so ",
+        "The header of its page would show the version 2.0.0 and its footer the version 7.7.7, \
+         and the version of this run is 2.0.0, so ",
+        "The header of its page would show the version 2.0.0 and its footer no version, and the \
+         version of this run is 2.0.0, so ",
+        "The header of its page would show the version 0.1 and its footer the version 2.0.0, \
+         and the version of this run is 2.0.0, so ",
+    ];
+    for ((file, message), start) in found[1..].iter().zip(starts) {
+        assert!(message.starts_with(start), "{file}: {message}");
+    }
+    assert!(unversioned(&built[6..], "2.0.0", PDF).is_empty());
+    // A PDF names its own places: the title page, drawn before the body, and
+    // the running content, drawn after it.
+    let pdf = unversioned(&built[1..2], "2.0.0", PDF);
     assert!(
-        found[1].1.starts_with(
-            "Asciidoctor reads no version in its header, and the version of this run is 2.0.0, so \
-             its page would not state the version it was built from: "
+        pdf[0].1.starts_with(
+            "The title page and the running content of its PDF would show no version, and the \
+             version of this run is 2.0.0, so its PDF would not state the version it was built \
+             from."
         ),
         "{}",
-        found[1].1
+        pdf[0].1
     );
-    assert!(
-        found[2].1.starts_with(
-            "Asciidoctor reads an empty version in its header, and the version of this run is \
-             2.0.0, so "
-        ),
-        "{}",
-        found[2].1
-    );
-    assert!(unversioned(&built[3..], "2.0.0", "PDF").is_empty());
 }
 
 #[test]
 fn a_unit_that_selects_the_writer_asciidoc_builds_pages_that_state_the_version_of_the_run() {
     let fixture = Fixture::new();
     fixture
-        .results(&titled("site/report.adoc", Some("1.2.3-pr.4")))
+        .results(&titled(
+            "site/report.adoc",
+            Some("1.2.3-pr.4"),
+            Some("1.2.3-pr.4"),
+        ))
         .converted(&["<p>The report.</p>\n"]);
     let mut call = Call::of("site");
     call.writers = &["asciidoc"];
@@ -1236,13 +1288,14 @@ fn a_unit_that_selects_the_writer_asciidoc_builds_pages_that_state_the_version_o
     has(
         &text,
         "'site' selects the version writer asciidoc, and every page whose document has a header \
-         with a title states 1.2.3-pr.4, the version of this run.",
+         with a title states 1.2.3-pr.4, the version of this run, in its header and its footer.",
     );
     has(&text, "report.adoc -> index.html");
     has(
         &text,
         "'site' selects the version writer asciidoc, and every PDF whose document has a header \
-         with a title states 1.2.3-pr.4, the version of this run.",
+         with a title states 1.2.3-pr.4, the version of this run, on its title page and in its \
+         running content.",
     );
     has(&text, "report.adoc -> report.pdf");
 }
@@ -1252,14 +1305,16 @@ fn a_page_that_would_state_another_version_or_none_fails_the_build_at_its_docume
     let fixture = Fixture::new();
     fixture.results(
         &[
-            titled("site/another.adoc", Some("0.1")),
-            titled("site/index.adoc", Some("1.2.3-pr.4")),
-            titled("site/none.adoc", None),
+            titled("site/another.adoc", Some("0.1"), Some("0.1")),
+            titled("site/body.adoc", Some("1.2.3-pr.4"), Some("7.7.7")),
+            titled("site/index.adoc", Some("1.2.3-pr.4"), Some("1.2.3-pr.4")),
+            titled("site/none.adoc", None, None),
             document("site/untitled.adoc"),
             // A message is a finding beside the version.
             "{\"file\":\"site/warned.adoc\",\"includes\":[],\"failed\":null,\"messages\":[\
              {\"severity\":\"WARN\",\"text\":\"section title out of sequence\",\"file\":null,\
-             \"line\":null}],\"asks\":[],\"titled\":true,\"revnumber\":\"9.9.9\"}"
+             \"line\":null}],\"asks\":[],\"titled\":true,\"revnumber\":\"9.9.9\",\
+             \"converted\":\"9.9.9\"}"
                 .to_owned(),
         ]
         .join(","),
@@ -1269,15 +1324,28 @@ fn a_page_that_would_state_another_version_or_none_fails_the_build_at_its_docume
     let (code, text) = fixture.run(&call);
     assert_eq!(code, 1, "{text}");
     for (file, found) in [
-        ("another", "the version 0.1"),
-        ("none", "no version"),
-        ("warned", "the version 9.9.9"),
+        (
+            "another",
+            "The header and the footer of its page would show the version 0.1",
+        ),
+        (
+            "body",
+            "The header of its page would show the version 1.2.3-pr.4 and its footer the version \
+             7.7.7",
+        ),
+        (
+            "none",
+            "The header and the footer of its page would show no version",
+        ),
+        (
+            "warned",
+            "The header and the footer of its page would show the version 9.9.9",
+        ),
     ] {
         assert!(
             text.contains(&format!(
-                "::error file=site/{file}.adoc::Asciidoctor reads {found} in its header, and the \
-                 version of this run is 1.2.3-pr.4, so its page would not state the version it \
-                 was built from: "
+                "::error file=site/{file}.adoc::{found}, and the version of this run is \
+                 1.2.3-pr.4, so its page would not state the version it was built from. "
             )),
             "{file}: {text}"
         );
@@ -1302,14 +1370,19 @@ fn a_page_that_would_state_another_version_or_none_fails_the_build_at_its_docume
 fn a_unit_that_does_not_select_the_writer_asciidoc_is_held_to_no_version() {
     let fixture = Fixture::new();
     fixture
-        .results(&titled("site/report.adoc", Some("9.9.9")))
+        .results(&titled("site/report.adoc", Some("9.9.9"), Some("7.7.7")))
         .converted(&["<p>The report.</p>\n"]);
     let mut call = Call::of("site");
     call.writers = &["cargo"];
-    fixture.pdf_results(&converted("site/report.adoc", true, Some("9.9.9"), &[]));
+    fixture.pdf_results(&pdf_of(
+        "site/report.adoc",
+        true,
+        (Some("9.9.9"), Some("7.7.7")),
+        &[],
+    ));
     let (code, text) = fixture.run(&call);
     assert_eq!(code, 0, "{text}");
-    assert!(!text.contains("Asciidoctor reads"), "{text}");
+    assert!(!text.contains("would show"), "{text}");
     assert!(
         !text.contains("selects the version writer asciidoc"),
         "{text}"
@@ -1381,9 +1454,18 @@ fn every_message_asciidoctor_pdf_logs_and_a_document_it_cannot_convert_fail_the_
 fn a_pdf_that_would_state_another_version_fails_the_build_at_its_document() {
     let fixture = Fixture::new();
     fixture
-        .results(&titled("site/report.adoc", Some("1.2.3-pr.4")))
+        .results(&titled(
+            "site/report.adoc",
+            Some("1.2.3-pr.4"),
+            Some("1.2.3-pr.4"),
+        ))
         .converted(&["<p>The report.</p>\n"])
-        .pdf_results(&converted("site/report.adoc", true, Some("0.1"), &[]));
+        .pdf_results(&pdf_of(
+            "site/report.adoc",
+            true,
+            (Some("1.2.3-pr.4"), Some("0.1")),
+            &[],
+        ));
     let mut call = Call::of("site");
     call.writers = &["asciidoc"];
     let (code, text) = fixture.run(&call);
@@ -1391,8 +1473,12 @@ fn a_pdf_that_would_state_another_version_fails_the_build_at_its_document() {
     has(&text, "report.adoc -> index.html");
     assert!(
         text.contains(
-            "::error file=site/report.adoc::Asciidoctor reads the version 0.1 in its header, and \
-             the version of this run is 1.2.3-pr.4, so its PDF would not state"
+            "::error file=site/report.adoc::The title page of its PDF would show the version \
+             1.2.3-pr.4 and its running content the version 0.1, and the version of this run is \
+             1.2.3-pr.4, so its PDF would not state the version it was built from. Outside a \
+             job, write the versions first (nebensound-repo write-versions). Where the title \
+             page shows another version or none although the version writer asciidoc wrote this \
+             document, the writer reads this header differently from Asciidoctor: "
         ),
         "{text}"
     );
@@ -1407,10 +1493,10 @@ fn a_file_asciidoctor_pdf_reads_outside_the_folder_of_the_document_fails_the_bui
     fixture
         .results(&document("site/report.adoc"))
         .converted(&["<p>The report.</p>\n"])
-        .pdf_results(&converted(
+        .pdf_results(&pdf_of(
             "site/report.adoc",
             false,
-            None,
+            (None, None),
             &[
                 ("ROOT/site/report.adoc", false),
                 ("ROOT/orchard-theme.yml", false),

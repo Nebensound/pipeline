@@ -3,10 +3,9 @@
 # that states 9.9.9 and one with a :revnumber: entry of 9.9.9; and, each
 # under ifdef::env-github[] (which does not hold) and ifndef::env-github[]
 # (which does), one with an entry of 0.1 inside the condition after a revision
-# line, and one whose header ends at a blank line inside the condition. One
-# more sets revnumber to 7.7.7 in its body, which changes the attribute only
-# from there on. The build holds every page to the version of the run, and
-# each states 2.0.0.
+# line, and one whose header ends at a blank line inside the condition. The
+# build holds every page to the version of the run, and each states 2.0.0 in
+# its header and its footer.
 [repo]
 audience        = "public"
 minimum-version = "2.0.0"

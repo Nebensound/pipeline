@@ -1397,9 +1397,9 @@ cannot settle it everywhere: an entry of `revnumber` inside a condition or
 after a condition that holds a blank line, an `include::` in the header, an
 entry whose continued value is still open where the header ends, and a title
 the writer does not read as one can each leave a page with another version or
-none. So the build [`asciidoctor`](#asciidoctor) of a unit that selects the
-writer asks Asciidoctor what it read, and fails at every such document, so
-that none of them passes in silence.
+none. The build [`asciidoctor`](#asciidoctor) of a unit that selects the
+writer therefore asks Asciidoctor what it read and fails at every such
+document, so none of them passes in silence.
 
 ### `asciidoctor`
 
@@ -1503,16 +1503,20 @@ build, so that its page shows it.
   [`asciidoc`](#the-version-writer-asciidoc) holds every page to the version
   of the run. Every document that becomes a page and to which Asciidoctor
   gives a header with a title has to carry that version in its attribute
-  `revnumber` as Asciidoctor reads it once the document is loaded: the version
-  the header of its page states. A document that carries another version, or
-  none, fails the build at the document with a finding that names the version
-  Asciidoctor read and the version of the run. So a header the writer reads
-  otherwise than Asciidoctor, one of those the text cannot settle, fails the
-  build instead of leaving a page with another version or none. An entry of
-  `revnumber` in the body changes the attribute only from there on and does
-  not count. A page whose document has no header with a title shows no
-  version and is not held to one, and neither is any page of a unit that does
-  not select the writer.
+  `revnumber` twice: once the document is loaded, which is the version the
+  header of its page shows, and once it is converted, which is the version
+  the footer shows. A document that carries another version, or none, at
+  either point fails the build at the document with a finding that names
+  which place of the page would show which version, and the version of the
+  run. So a header the writer reads differently from Asciidoctor, one of those
+  the text cannot settle, fails the build instead of leaving a page with
+  another version or none, and so does a body that sets `revnumber` again,
+  through an entry, a `{set:revnumber:…}` or an include, since the footer is
+  converted after the body. The build expects the versions written: in a job
+  the writers run before it, and outside one `nebensound-repo write-versions`
+  writes them. A document without a header with a title is not held to a
+  version, since the writer writes none into it, and neither is any page of a
+  unit that does not select the writer.
 - Every document that becomes a page gets a PDF beside it, named as the
   document with `.pdf` in place of its extension: the one document of a unit
   becomes `index.html` and `<name>.pdf`, and of several `guide/setup.adoc`
@@ -1537,10 +1541,24 @@ build, so that its page shows it.
   such as in the folder above the document or behind a symbolic link that
   leads out of it, fails the build at the document. A file counts when Ruby
   opens it by its path; what Ruby loads as code does not.
+- What a Ruby carries, its standard library and the gems bundled with it such
+  as `bigdecimal` and `logger`, is part of the runtime, as with Node.js; only
+  the gems the tool fetches are pinned. A gem installed on the computer can
+  still be loaded for what neither answers: `prawn-gmagick`, which then reads
+  the images, `idn-ruby` and `text-hyphen` (see
+  [the tool](docs/tool.md#setting-up-the-programs)). The runner images of
+  GitHub install none of them.
 - Every message Asciidoctor PDF logs fails the build, whatever its level, as
-  for the page, and so does a document it cannot convert. In a unit that
-  selects the version writer `asciidoc`, every PDF is held to the version of
-  the run as its page is.
+  for the page, and so does a document it cannot convert.
+- In a unit that selects the version writer `asciidoc`, every PDF is held to
+  the version of the run as its page is, at the two points a PDF can show it:
+  once the document is loaded, the version its title page shows, which the
+  converter draws before the body and only for a book or a document that sets
+  `title-page`; and once it is converted, the version the running content of
+  its pages shows, the header and the footer a theme can make show
+  `revnumber`, which the converter draws after the whole body. The default
+  theme's running content shows no version, and neither does the title of a
+  document without a title page, nor the document information of the PDF.
 - A site, the product of the build, is one plain tar file, `artifact.tar`, in
   the form GitHub Pages documents for a site. The tool packs the pages and the
   PDFs into it itself and starts no program for it. It holds them at their

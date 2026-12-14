@@ -27,6 +27,7 @@ fn document(file: &str, includes: &[&str], messages: Vec<Message>) -> Document {
         asks: Vec::new(),
         titled: false,
         revnumber: None,
+        converted: None,
     }
 }
 

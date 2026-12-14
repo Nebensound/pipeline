@@ -36,17 +36,20 @@
 //!    document may not read. For a unit that selects the version writer
 //!    `asciidoc`, a document built to which Asciidoctor gives a header with a
 //!    title fails as well, at the document, where its attribute `revnumber`
-//!    after loading, the version its page states, is not the unit's version
-//!    of the run ([`unversioned`]): the script names whether there is such a
-//!    header and the value, and the tool compares. So a header the writer
-//!    reads otherwise than Asciidoctor does not pass in silence. A unit that
-//!    does not select the writer is not held to a version. Then a page loads
-//!    nothing by an address: a document that asks for icons from a font or for
-//!    formulas, which a page can only load from the network, fails, and so
-//!    does a page that would load anything by itself by an address
-//!    ([`loads`](crate::run::html::page::loads)), each at its document;
-//!    `webfonts` is unset like `linkcss`, so the default stylesheet loads no
-//!    web fonts. The pages go where [`pages`] puts them.
+//!    is not the unit's version of the run after loading, which the header of
+//!    its page shows, or after converting, which the footer shows
+//!    ([`unversioned`]): the script names whether there is such a header and
+//!    both values, and the tool compares. So neither a header the writer reads
+//!    differently from Asciidoctor nor a body that sets the version again
+//!    passes in silence. The build expects the versions written: in a job the
+//!    writers run before it, and outside one `write-versions` does that. A
+//!    unit that does not select the writer is not held to a version. Then a
+//!    page loads nothing by an address: a document that asks for icons from a
+//!    font or for formulas, which a page can only load from the network,
+//!    fails, and so does a page that would load anything by itself by an
+//!    address ([`loads`](crate::run::html::page::loads)), each at its
+//!    document; `webfonts` is unset like `linkcss`, so the default stylesheet
+//!    loads no web fonts. The pages go where [`pages`] puts them.
 //! 3. **The PDFs built**: Asciidoctor PDF, the pinned gems with the Ruby they
 //!    run on, converts every document built into a PDF through its own script
 //!    ([`ASCIIDOCTOR_PDF`](super::asciidoctor_pdf::ASCIIDOCTOR_PDF)), under
@@ -56,9 +59,10 @@
 //!    document the converter cannot convert fails the build, and so does every
 //!    message it logs, whatever its level, among them a theme it cannot load;
 //!    a font the theme names that is not found is one it cannot convert. For
-//!    a unit that selects the version writer `asciidoc`, a document whose PDF
-//!    would state another version than the run's fails as its page does
-//!    ([`unversioned`]). Every file the converter reads for a document has to
+//!    a unit that selects the version writer `asciidoc`, a document is held
+//!    to the version of the run as for its page, at the two moments its PDF
+//!    can show it ([`PDF`]): after loading, when the title page is drawn, and
+//!    after converting, when the running content of every page is. Every file the converter reads for a document has to
 //!    lie below the document's folder or in the pinned copy
 //!    ([`outside`](super::asciidoctor_pdf::outside)). Each PDF goes beside its
 //!    page, named as its document ([`pdf`](super::asciidoctor_pdf::pdf)).
@@ -171,43 +175,102 @@ pub fn pages<'d>(unit: &str, documents: &[&'d str]) -> Result<Vec<(&'d str, Stri
     Ok(pages)
 }
 
+/// What a document is built into, and the places of it that show its
+/// version: one drawn from the header as loading left it, and one drawn
+/// after the body is converted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Product {
+    /// What it is called.
+    pub noun: &'static str,
+    /// The place that shows the version after loading.
+    pub early: &'static str,
+    /// The place that shows the version after converting.
+    pub late: &'static str,
+}
+
+/// A page: its header shows the version after loading, its footer after
+/// converting.
+pub const PAGE: Product = Product {
+    noun: "page",
+    early: "header",
+    late: "footer",
+};
+
+/// A PDF: its title page is drawn before the body and shows the version
+/// after loading; the running content of its pages, the header and the
+/// footer a theme can make show the version, is drawn once the whole body is
+/// converted and shows it after converting.
+pub const PDF: Product = Product {
+    noun: "PDF",
+    early: "title page",
+    late: "running content",
+};
+
 /// The documents built that would not state `version`, the unit's version of
-/// the run, in what they are built into, `product` (`page` or `PDF`), each
-/// with the finding at it, in the order given.
+/// the run, in what they are built into, `product`, each with the finding at
+/// it, in the order given.
 ///
 /// A document is held to the version when Asciidoctor gave it a header with
-/// a title: its attribute `revnumber` after loading, the version its page or
-/// its PDF states, has to be that version. One with another version, an empty one or
-/// none is a finding that names what Asciidoctor read and the version of the
-/// run. A document without such a header, a part or a page without a title,
-/// has no place where a version is shown and is not held to one.
+/// a title: its attribute `revnumber` has to be that version both after
+/// loading and after converting. What shows each depends on the product: the
+/// header of a page shows the first, its footer the second; the title page of
+/// a PDF the first, the running content of its pages, drawn once the whole
+/// body is converted, the second ([`PAGE`], [`PDF`]). One with another
+/// version, an empty one or none at either point is a finding that names
+/// which place of the product would show which version, and the version of
+/// the run. A document without a header with a title is not held to a
+/// version: the writer writes none into it.
+///
+/// The build cannot tell why a version is missing, so the finding names the
+/// causes as conditions: versions not written before a call outside a job, a
+/// header the writer reads differently from Asciidoctor, or a body that sets
+/// `revnumber` again.
 #[must_use]
 pub fn unversioned<'d>(
     built: &[&'d asciidoc::Document],
     version: &str,
-    product: &str,
+    product: Product,
 ) -> Vec<(&'d str, String)> {
+    let Product { noun, early, late } = product;
+    let holds = |value: Option<&str>| value == Some(version);
     built
         .iter()
-        .filter(|document| document.titled && document.revnumber.as_deref() != Some(version))
+        .filter(|document| {
+            document.titled
+                && !(holds(document.revnumber.as_deref()) && holds(document.converted.as_deref()))
+        })
         .map(|&document| {
-            let found = match document.revnumber.as_deref() {
-                None => "no version".to_owned(),
-                Some("") => "an empty version".to_owned(),
-                Some(found) => format!("the version {found}"),
+            let header = shown(document.revnumber.as_deref());
+            let places = if document.revnumber == document.converted {
+                format!("The {early} and the {late} of its {noun} would show {header}")
+            } else {
+                let footer = shown(document.converted.as_deref());
+                format!("The {early} of its {noun} would show {header} and its {late} {footer}")
             };
             let message = format!(
-                "Asciidoctor reads {found} in its header, and the version of this run is \
-                 {version}, so its {product} would not state the version it was built from: the \
-                 version writer asciidoc reads this header otherwise than Asciidoctor does. Write \
-                 the title on one line with no block metadata above it, keep entries of \
-                 revnumber and blank lines out of the conditions in the header, and let no \
-                 include in the header set revnumber or end the header, and no continued value \
-                 stay open at its end."
+                "{places}, and the version of this run is {version}, so its {noun} would not \
+                 state the version it was built from. Outside a job, write the versions first \
+                 (nebensound-repo write-versions). Where the {early} shows another version or \
+                 none although the version writer asciidoc wrote this document, the writer reads \
+                 this header differently from Asciidoctor: write the title on one line with no \
+                 block metadata above it, keep entries of revnumber and blank lines out of the \
+                 conditions in the header, let no include in the header set revnumber or end the \
+                 header, and leave no continued value open at its end. Where the {late} differs \
+                 from the {early}, the body sets revnumber, through an entry, a \
+                 {{set:revnumber:…}} or an include: leave revnumber to the header."
             );
             (document.file.as_str(), message)
         })
         .collect()
+}
+
+/// A value of `revnumber` as a finding names it.
+fn shown(value: Option<&str>) -> String {
+    match value {
+        None => "no version".to_owned(),
+        Some("") => "an empty version".to_owned(),
+        Some(found) => format!("the version {found}"),
+    }
 }
 
 /// The site in the folder `site`, packed as a plain tar, the same bytes for
@@ -502,7 +565,7 @@ fn build(
     }
     let held = held(context);
     let misstated = if held {
-        unversioned(&built, &found.version, "page")
+        unversioned(&built, &found.version, PAGE)
     } else {
         Vec::new()
     };
@@ -515,7 +578,8 @@ fn build(
     if held {
         log.line(&format!(
             "'{unit}' selects the version writer asciidoc, and every page whose document has a \
-             header with a title states {}, the version of this run.",
+             header with a title states {}, the version of this run, in its header and its \
+             footer.",
             found.version
         ));
     }
@@ -580,7 +644,7 @@ fn pdfs(
     let mut findings = asciidoctor_pdf::failed(&results.documents, context.root);
     let held = held(context);
     if held {
-        findings.extend(unversioned(&documents, &found.version, "PDF"));
+        findings.extend(unversioned(&documents, &found.version, PDF));
     }
     findings.extend(asciidoctor_pdf::outside(
         &results.documents,
@@ -606,7 +670,8 @@ fn pdfs(
     if held {
         log.line(&format!(
             "'{unit}' selects the version writer asciidoc, and every PDF whose document has a \
-             header with a title states {}, the version of this run.",
+             header with a title states {}, the version of this run, on its title page and in \
+             its running content.",
             found.version
         ));
     }

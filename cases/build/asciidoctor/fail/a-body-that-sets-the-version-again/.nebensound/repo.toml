@@ -1,0 +1,10 @@
+# The version writer asciidoc writes 2.0.0 into the header of each document,
+# and the header of each page shows it. The body of each sets revnumber again,
+# which Asciidoctor applies while it converts the body, before the footer: an
+# entry of 7.7.7 in index.adoc, {set:revnumber:7.7.7} in a paragraph of
+# set.adoc, and an include in the body of included.adoc of release.adoc, which
+# sets 7.7.7 and is a part that gets no page. So each footer would show 7.7.7.
+[repo]
+audience        = "public"
+minimum-version = "2.0.0"
+pipeline        = { version = ["asciidoc"], check = ["asciidoc"], build = "asciidoctor" }
