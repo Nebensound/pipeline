@@ -262,11 +262,12 @@ impl Fixture {
         fs::read_to_string(self.base().join("outputs")).unwrap_or_default()
     }
 
-    /// The one file the build hands on, as the outputs name it.
+    /// The one file the last build hands on, as the outputs name it.
     fn pdf(&self) -> PathBuf {
         let outputs = self.outputs();
         let path = outputs
             .lines()
+            .rev()
             .find_map(|line| line.strip_prefix("path="))
             .unwrap();
         PathBuf::from(path)
