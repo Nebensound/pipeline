@@ -163,8 +163,9 @@ impl Paths {
         };
         let mut normal = PathBuf::new();
         for part in full.components() {
+            // `components` drops a `.` inside a path already, and the path
+            // is absolute, so only `..` is left to resolve.
             match part {
-                Component::CurDir => {}
                 Component::ParentDir => {
                     if !normal.pop() {
                         return None;
