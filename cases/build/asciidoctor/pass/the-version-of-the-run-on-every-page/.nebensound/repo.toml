@@ -1,0 +1,12 @@
+# The version writer asciidoc writes the version of the run, 2.0.0, into each
+# document before the build: one with a title alone, one with a revision line
+# that states 9.9.9 and one with a :revnumber: entry of 9.9.9; and, each
+# under ifdef::env-github[] (which does not hold) and ifndef::env-github[]
+# (which does), one with an entry of 0.1 inside the condition after a revision
+# line, and one whose header ends at a blank line inside the condition. Each
+# page then shows 2.0.0. A document whose revnumber is anything else includes a file
+# that is not there, which Asciidoctor logs, and that fails the build.
+[repo]
+audience        = "public"
+minimum-version = "2.0.0"
+pipeline        = { version = ["asciidoc"], check = ["asciidoc"], build = "asciidoctor" }

@@ -224,8 +224,12 @@ fn a_bar_in_a_cell_does_not_end_it() {
     let (text, code) = call_against(&register, BUILTIN_DEFAULTS);
 
     assert_eq!(code, 0, "{text}");
+    // The cell ends after the escaped bar, padded to the width of its column.
     assert!(
-        text.contains("written through Cargo \\| not by hand |"),
+        text.lines().any(|line| line
+            .trim_end_matches('|')
+            .trim_end()
+            .ends_with("written through Cargo \\| not by hand")),
         "{text}"
     );
 }

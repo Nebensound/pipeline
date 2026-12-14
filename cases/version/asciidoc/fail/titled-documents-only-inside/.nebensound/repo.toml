@@ -1,0 +1,10 @@
+# The repository selects the writer and holds no document with a title of its
+# own: the one with a title belongs to the component guide inside it, which
+# gets a version of its own. So the repository fails by its name.
+[repo]
+audience = "public"
+pipeline = { version = ["asciidoc"], check = ["asciidoc"] }
+
+[component.guide]
+path     = "guide"
+pipeline = { version = ["asciidoc"] }

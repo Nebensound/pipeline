@@ -1,0 +1,8 @@
+= Harvest
+:revnumber: 9.9.9
+
+Harvest in autumn.
+
+ifeval::["{revnumber}" != "2.0.0"]
+include::the-page-shows-another-version.adoc[]
+endif::[]

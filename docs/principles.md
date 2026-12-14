@@ -105,7 +105,7 @@ Cargo's configuration files, which the tool does not neutralise.
 **Today.** The checks for AsciiDoc, CSS, Dockerfiles, the examples of an environment
 file, HTML, JSON, Markdown, Python, Rust, shell scripts, TOML, Typst and YAML run from the tool, each job of the checks as one call, and
 so do the builds `asciidoctor`, `cargo-package`, `cargo-release` and `docker`
-with the version writer `cargo`, each job of the builds as one call. Phase 0, the release stage
+with the version writers `cargo` and `asciidoc`, each job of the builds as one call. Phase 0, the release stage
 in `Publish` and every other step of `nebensound.yml` are one call of the tool
 each, beside the steps of GitHub's own actions that check out the repository,
 keep the Cargo cache under the key and the paths the tool computed, and upload
