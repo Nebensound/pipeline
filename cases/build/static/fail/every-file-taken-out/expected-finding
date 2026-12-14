@@ -1,0 +1,1 @@
+::error::'brand' builds static but holds no file to publish: an [[exclude]] entry takes out every file Git tracks below it.

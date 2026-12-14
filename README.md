@@ -1282,7 +1282,8 @@ after it uploads that file with `actions/upload-artifact` under that name: a
 build hands on one file, whatever it built. A build added to
 the register and the tool changes no workflow file. The builds are
 [`asciidoctor`](#asciidoctor), [`cargo-package`](#cargo-package),
-[`cargo-release`](#cargo-release) and [`docker`](#docker).
+[`cargo-release`](#cargo-release), [`docker`](#docker) and
+[`static`](#static).
 
 ### The version writer `cargo`
 
@@ -1595,6 +1596,51 @@ the end, whatever happened, and so is everything it made but the layout it
 hands on. Docker, its Buildx and Trivy start without the variables that steer
 them (see
 [the tool](docs/tool.md#starting-docker-and-trivy)).
+
+### `static`
+
+The build `static` publishes the files of one unit as they are, as a site, in
+the unit's job of the Build phase, with the unit's version of the run resolved
+from the history. It converts nothing and generates nothing: a site that is
+built from sources gets a build of its own. The tool runs each of the steps
+below in a group of the log, up to the first that fails, and names the
+artifact and its one file, the tar of the site, as outputs of its step, as
+`nebensound-repo build static <unit>` does (see
+[the tool](docs/tool.md#running-a-build)). The tool refuses a unit the plan
+starts no `static` build for. The preset `static-site` selects it with the
+publish target `pages` and no check: what the files hold is judged by the
+checks of the base set and those the unit names, and the build adds none.
+
+- The unit is the site: its path names the folder that is published, and each
+  file lies in the site at its path from there. A unit that is one file is a
+  site of that one file, under its name.
+- The files are every file below the unit's path that Git tracks, less what an
+  `[[exclude]]` entry of the declaration takes out, so a file nobody added is
+  not in the site. The list of what nobody checks takes nothing out of a site:
+  images and fonts stand on it because no check reads them, and they are what
+  such a site is for. A unit whose every file an `[[exclude]]` entry takes out
+  fails.
+- Each file is taken as it stands in the repository. A symbolic link, or a
+  file behind one, fails the build at the link, since GitHub Pages takes
+  nothing but files and folders; so does anything that is no regular file,
+  such as the folder of a submodule, and a file Git tracks that the checkout
+  does not hold.
+- The build starts no program and no code of the repository, and changes no
+  file of it. The site is one plain tar file, `artifact.tar`, packed by the
+  tool in the same form as the site of [`asciidoctor`](#asciidoctor): the files
+  at their paths below the root of the site, each folder before what it holds,
+  with the modification time 0, the owner and group 0 without names, and the
+  mode `644` for a file and `755` for a folder, whatever mode a file has in the
+  repository, so the same files give the same bytes. A file below a folder
+  whose name starts with a dot is in the tar, and a name the ustar format
+  cannot hold fails the build by its path. The build leaves that one file and
+  nothing else in its folder.
+- The tar is uploaded as an artifact of the run named
+  `site-<path>@<version>@<sha>`, the path percent-encoded as for a crate,
+  stored as it is like every other product. A second attempt of the same job
+  replaces it.
+
+Nothing is cached, for the same reason as for a crate.
 
 ## A repository's own checks
 

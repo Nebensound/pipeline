@@ -1134,7 +1134,13 @@ fn every_build_and_version_writer_the_tool_carries_out_brings_its_cases() {
         .collect();
     assert_eq!(
         builds,
-        ["asciidoctor", "cargo-package", "cargo-release", "docker"]
+        [
+            "asciidoctor",
+            "cargo-package",
+            "cargo-release",
+            "docker",
+            "static"
+        ]
     );
     let owners = builds.iter().map(|name| ("build", *name)).chain([
         ("version", nebensound_repo::writer::CARGO),

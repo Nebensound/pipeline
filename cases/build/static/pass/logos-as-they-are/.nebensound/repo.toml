@@ -1,0 +1,10 @@
+# A unit of logo files served as they are: the build packs every file Git
+# tracks below the unit into the site, the one below a hidden folder as well,
+# and the file outside the unit stays out.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[component.brand]
+path     = "brand"
+pipeline = "static-site"

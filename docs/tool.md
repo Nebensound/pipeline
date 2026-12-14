@@ -76,7 +76,7 @@ nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branc
 | `version`           | The version of every unit that carries one, as a table: current version and the version of the commit at hand. `--markdown` prints it as the preparing job `Declare` writes it. See [The versions](#the-versions).                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `files`             | The files one check covers in one unit, less what `[[exclude]]` takes out: exactly what the check checks there. One per line, or each ended by a zero byte with `-z`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `run`               | Runs one check over the files `files` names for it in one unit, with the programs `setup` finds or installs, the way a job of the checks runs it: for the checks `asciidoc`, `css`, `dockerfile`, `dotenv`, `html`, `json`, `markdown`, `python`, `rust`, `shell`, `toml`, `typst` and `yaml`. The rust check writes the versions of `--plan <file>` before its package test, or, without it, the versions resolved from the history, for the pull request the variables of a run name as `declare` reads it. Every finding names its file, and its line and column where the program gives them; in a workflow run it is an annotation. See [Running a check](#running-a-check). |
-| `build`             | Runs one build of one unit the way the job of its entry runs it, for the builds `asciidoctor`, `cargo-package`, `cargo-release` and `docker`, and names the artifact it leaves as outputs of the step. The builds `asciidoctor`, `docker` and `cargo-release` take the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `asciidoctor` names the site after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build).                                  |
+| `build`             | Runs one build of one unit the way the job of its entry runs it, for the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker` and `static`, and names the artifact it leaves as outputs of the step. The builds `asciidoctor`, `docker`, `cargo-release` and `static` take the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `asciidoctor` and `static` name the site after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build).  |
 | `excluded-packages` | The Rust packages `[[exclude]]` takes out as a whole, each with its reason, as one line of JSON: what the Rust check leaves out of every step, and what `declare` names in the summary of the run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `write-versions`    | Writes the version of every unit with the version writer `cargo` into its `Cargo.toml`, the path dependencies on it and `Cargo.lock`, in the working tree; never committed. With `--plan <file>`, takes the versions from a printed plan instead of the history; without it, resolves them from the history for the pull request the variables of a run name; with `--workspace <path>`, starts from the units of the workspace at that path.                                                                                                                                                                                                                                     |
 | `setup`             | Finds or installs the programs that the checks the plan starts call, or those of the checks and builds named, as the register pins them: by default it uses those on the computer and installs the pinned version of what is missing; `--pinned` installs every one into its own folder; `--check` changes nothing. See [Setting up the programs](#setting-up-the-programs).                                                                                                                                                                                                                                                                                                      |
@@ -444,7 +444,7 @@ unit:
    fetched.
 
    For every unit to release that publishes to `pages`, the names alone
-   decide: the artifact of its build `asciidoctor` is there, has not expired
+   decide: the artifact of its build of a site is there, has not expired
    and is of the version and the commit, and the run can ask for the OIDC
    token of the job; nothing of the site is fetched (see
    [The publish target `pages`](#the-publish-target-pages)).
@@ -691,11 +691,11 @@ fails, named.
 
 ### The publish target `pages`
 
-A unit that publishes to `pages` has the site its build `asciidoctor` handed
-on deployed to the repository's GitHub Pages by the tool itself, through the
-API of GitHub, with the three requests GitHub's own action
+A unit that publishes to `pages` has the site its build, `asciidoctor` or
+`static`, handed on deployed to the repository's GitHub Pages by the tool
+itself, through the API of GitHub, with the three requests GitHub's own action
 `actions/deploy-pages` makes. No action runs for it, and nothing of the site
-is fetched, read or started: the build packed the pages into one tar file,
+is fetched, read or started: the build packed the site into one tar file,
 `artifact.tar`, in the form GitHub Pages reads, and GitHub reads the artifact
 itself.
 
@@ -948,7 +948,7 @@ stays. Elsewhere nothing saves a cache, and what Cargo built is left alone.
 `build <build> <unit>` carries out one build of one unit the way the job of its
 entry runs it (see [The entries of the checks](#the-entries-of-the-checks)),
 after the version writers the unit selects: the builds `asciidoctor`,
-`cargo-package`, `cargo-release` and `docker`. The unit has to be
+`cargo-package`, `cargo-release`, `docker` and `static`. The unit has to be
 one the plan starts that build for; a repository with errors builds nothing. As
 for `run`, the gate decides, and every call of `build` outside a workflow run
 opens with the same line. A temporary folder a build makes lies in the folder
@@ -1200,6 +1200,35 @@ only as an OCI artifact is pulled, against the digests of the manifest the
 registry serves for that tag at that moment; nothing pins it, and no signature
 of it is checked. An image that holds Java archives makes Trivy fetch its Java
 database, `trivy-java-db`, the same way.
+
+`build static` publishes the files of the unit as they are, as a site, and
+starts no program and no code of the repository. Its version is the unit's
+version of the run, resolved from the history as `plan` resolves it, for the
+pull request the variables of the run name, or taken from `--plan <file>`.
+Its steps, each in a group of the log, up to the first that fails:
+
+1. The files of the unit: every file below the unit's path that Git tracks,
+   less what an `[[exclude]]` entry of the declaration takes out, in path
+   order. The defaults' list of what nobody checks takes nothing out. Each is
+   held to be a regular file reached through no symbolic link, as a file of
+   the repository is before it is read: a link, the file itself or a folder
+   on its way, is a finding at the link; anything else that is no regular
+   file, such as the folder of a submodule, is a finding at the file, and so
+   is a file the file system cannot tell anything about, such as one the
+   checkout does not hold. Each file is named in the log with its place in
+   the site: its path from the unit's folder, or its name for a unit that is
+   one file. A unit without a file fails, and so does one the plan gives no
+   version of this run. The artifact is named `site-<path>@<version>@<sha>`,
+   as for `asciidoctor`, and the commit is `HEAD`.
+2. The site packed: each file copied to its place in the folder `site` of a
+   folder of the work, inside the build's folder, where a file that cannot be
+   copied is a finding at it, and the folder packed into `artifact.tar` the
+   way `build asciidoctor` packs its pages, in the same form. Its SHA-256 is
+   printed, and the folder of the work goes.
+
+Then it names the artifact and the tar as the outputs `artifact` and `path` of
+the step, for the step that uploads it with `actions/upload-artifact`. The tar
+stays in the build's folder in the temporary directory.
 
 ## Starting the Rust toolchain
 

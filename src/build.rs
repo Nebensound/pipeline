@@ -17,17 +17,20 @@
 //! ([`crate::toolchain`]): without the variables that steer them, and without
 //! hunting down the settings that come as files. The image build starts
 //! Docker and Trivy under a rule of the same kind ([`docker::steers`]). The
-//! build of a site starts Node.js with Asciidoctor.js as the check `asciidoc`
-//! starts it.
+//! build of a site from `AsciiDoc` documents starts Node.js with
+//! Asciidoctor.js as the check `asciidoc` starts it; the build of a site from
+//! files as they are starts no program.
 //!
 //! The builds are `asciidoctor` ([`asciidoctor`](mod@asciidoctor)),
-//! `cargo-package` ([`cargo_package`]), `cargo-release` ([`cargo_release`])
-//! and `docker` ([`docker`](mod@docker)).
+//! `cargo-package` ([`cargo_package`]), `cargo-release` ([`cargo_release`]),
+//! `docker` ([`docker`](mod@docker)) and `static` (the module `r#static`, as
+//! `static` is a keyword of Rust).
 
 pub mod asciidoctor;
 pub mod cargo_package;
 pub mod cargo_release;
 pub mod docker;
+pub mod r#static;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -54,6 +57,9 @@ pub enum Build {
     /// The image of the unit's `deploy/Dockerfile`, built, started, held to a
     /// user other than root and scanned.
     Docker,
+    /// The files of the unit that Git tracks, as they are, in a site packed
+    /// into one tar file.
+    Static,
 }
 
 impl Build {
@@ -65,6 +71,7 @@ impl Build {
             "cargo-package" => Some(Self::CargoPackage),
             "cargo-release" => Some(Self::CargoRelease),
             "docker" => Some(Self::Docker),
+            "static" => Some(Self::Static),
             _ => None,
         }
     }
@@ -77,17 +84,21 @@ impl Build {
             Self::CargoPackage => "cargo-package",
             Self::CargoRelease => "cargo-release",
             Self::Docker => "docker",
+            Self::Static => "static",
         }
     }
 
     /// Whether it takes the unit's version of the run from the plan: the
     /// image build labels the image with it, the release build holds what
-    /// the binary's `--version` prints to it, and the build of a site names
-    /// its artifact after it. A crate carries the version the writer wrote
+    /// the binary's `--version` prints to it, and the builds of a site name
+    /// their artifact after it. A crate carries the version the writer wrote
     /// into its manifest instead.
     #[must_use]
     pub fn takes_version(self) -> bool {
-        matches!(self, Self::Asciidoctor | Self::Docker | Self::CargoRelease)
+        matches!(
+            self,
+            Self::Asciidoctor | Self::Docker | Self::CargoRelease | Self::Static
+        )
     }
 }
 
@@ -135,6 +146,10 @@ pub struct Context<'a> {
     /// path order, as `nebensound-repo files` lists them for the unit that
     /// runs the check.
     pub covered: &'a dyn Fn(&str) -> Vec<RelativePath>,
+    /// The files of the repository that Git tracks below the unit, less what
+    /// an `[[exclude]]` entry of the declaration takes out, in path order, as
+    /// [`crate::files::below`] lists them.
+    pub files: &'a [RelativePath],
     /// The repository root, as an absolute path without links.
     pub root: &'a Path,
     /// Where the programs are looked for: the `PATH`.
@@ -166,6 +181,7 @@ pub fn run(context: &Context<'_>, build: Build, unit: &RelativePath, log: &mut L
         Build::CargoPackage => cargo_package::run(context, unit, log),
         Build::CargoRelease => cargo_release::run(context, unit, log),
         Build::Docker => docker::run(context, unit, log),
+        Build::Static => r#static::run(context, unit, log),
     };
     u8::from(!passed)
 }

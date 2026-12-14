@@ -232,6 +232,7 @@ impl Fixture {
         let context = Context {
             repository: &repository,
             covered: &|_| Vec::new(),
+            files: &[],
             root: &root,
             search_path: &search_path,
             temp,
@@ -303,6 +304,9 @@ fn a_build_is_named_as_the_register_names_it() {
     assert_eq!(Build::of("docker"), Some(Build::Docker));
     assert_eq!(Build::Docker.name(), "docker");
     assert!(Build::Docker.takes_version());
+    assert_eq!(Build::of("static"), Some(Build::Static));
+    assert_eq!(Build::Static.name(), "static");
+    assert!(Build::Static.takes_version());
     assert_eq!(Build::of("nonsense"), None);
 }
 
@@ -624,8 +628,8 @@ fn the_call_builds_only_what_the_plan_starts() {
         (
             vec!["nonsense", "app"],
             2,
-            "`build` carries out the builds asciidoctor, cargo-package, cargo-release and docker; \
-             \"nonsense\" is not one of them",
+            "`build` carries out the builds asciidoctor, cargo-package, cargo-release, docker and \
+             static; \"nonsense\" is not one of them",
         ),
         (
             vec!["cargo-package", "../app"],

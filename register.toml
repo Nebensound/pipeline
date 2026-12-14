@@ -210,6 +210,13 @@ produces = "firmware"
 produces = "site"
 programs = ["asciidoctor"]
 
+# The files of the unit that Git tracks, as they are, less what an
+# `[[exclude]]` entry of the declaration takes out: a site that needs no
+# generator, such as logo files and fonts. The unit's path is the folder
+# published. It starts no program and no code of the repository.
+[build.static]
+produces = "site"
+
 [build.typst]
 produces = "document"
 
@@ -347,6 +354,14 @@ dependabot = []
 version    = ["asciidoc"]
 check      = ["asciidoc"]
 build      = "asciidoctor"
+publish    = ["pages"]
+dependabot = []
+
+# A folder of files served as they are. The preset names no check: what the
+# files hold is judged by the checks the base set and the unit name.
+[preset.static-site]
+check      = []
+build      = "static"
 publish    = ["pages"]
 dependabot = []
 

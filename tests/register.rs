@@ -50,6 +50,7 @@ fn the_register_this_crate_ships_is_sound() {
         "platformio-firmware",
         "esphome-firmware",
         "asciidoc-site",
+        "static-site",
         "typst-document",
     ] {
         let preset = PresetName::new(name).expect("a name");
@@ -155,6 +156,7 @@ const PRESET_TABLE: &[Row] = &[
         &["pages"],
         &[],
     ),
+    ("static-site", &[], &[], Some("static"), &["pages"], &[]),
     (
         "typst-document",
         &[],
@@ -856,6 +858,9 @@ fn a_build_names_the_programs_it_calls() {
     // The pages are built with the Asciidoctor.js the check asciidoc calls.
     assert_eq!(calls("asciidoctor"), ["asciidoctor"]);
     assert!(calls("cargo-package").is_empty());
+    // The files of a static site are packed by the tool, which starts no
+    // program for them.
+    assert!(calls("static").is_empty());
 }
 
 #[test]

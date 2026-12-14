@@ -1,0 +1,13 @@
+# A link to the logo in use, which a site cannot hold, taken out of the unit
+# by an [[exclude]] entry: the build leaves it out of the site and passes.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[component.brand]
+path     = "brand"
+pipeline = "static-site"
+
+[[exclude]]
+path   = "brand/current.svg"
+reason = "a link an editor keeps to the logo in use; the site serves the logo itself"

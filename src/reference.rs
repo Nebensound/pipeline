@@ -326,7 +326,7 @@ fn builds(register: &Register) -> String {
          definition, so it is executing, as an executing check is, and names no side.\n\
          \n\
          Whatever it produces, a build hands on one file. A `site` is one plain tar\n\
-         file of its pages, `artifact.tar`, in the form GitHub Pages documents for a\n\
+         file of its files, `artifact.tar`, in the form GitHub Pages documents for a\n\
          site: nothing but files and folders, below the root of the site, with fixed\n\
          times, owners and modes (see [Running a build](tool.md#running-a-build)).",
         &[

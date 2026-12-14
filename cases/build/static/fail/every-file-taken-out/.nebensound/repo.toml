@@ -1,0 +1,13 @@
+# An [[exclude]] entry that takes out the whole unit: the site would hold
+# nothing, so the build fails and says so.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[component.brand]
+path     = "brand"
+pipeline = "static-site"
+
+[[exclude]]
+path   = "brand"
+reason = "the brand is not to be served before the change of name"
