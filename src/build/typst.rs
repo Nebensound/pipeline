@@ -23,9 +23,9 @@
 //!    never the clock, so the same commit gives the same PDF.
 //! 2. **The files compiled**: the Typst compiler compiles every Typst file of
 //!    the unit on its own, the way the check compiles it and with its limits
-//!    ([`compiling`](crate::run::typst::compiling)): the unit's folder as the
+//!    ([`compiling`]): the unit's folder as the
 //!    root, the fonts Typst carries and copies of the font files Git tracks in
-//!    the unit ([`handed`](crate::run::typst::handed)) and none of the
+//!    the unit ([`handed`]) and none of the
 //!    computer's, an empty folder of packages and an empty cache, behind the
 //!    proxy of the tool that refuses every request ([`Offline`]), and without
 //!    any variable of the computer that Typst reads ([`isolate`]). The build
@@ -33,7 +33,7 @@
 //!    and the file in which Typst names every file the compilation read. Every
 //!    diagnostic, a warning as an error does, and every request the proxy
 //!    refused fails the build at its file, as it fails the check
-//!    ([`judge`](crate::run::typst::judge)).
+//!    ([`judge`]).
 //! 3. **The document handed on**: the document is the one Typst file of the
 //!    unit that no compilation of another file read ([`document`]); every
 //!    other file is a part of it. Its PDF, named after it ([`pdf`]), is moved
