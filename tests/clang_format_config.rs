@@ -234,3 +234,20 @@ fn a_register_without_clang_format_reads_nothing() {
     assert_eq!(handed_over, Handed::default());
     assert!(problems.is_empty());
 }
+
+#[test]
+fn a_file_whose_aliases_expand_to_too_many_values_is_not_read() {
+    let register = Register::builtin().unwrap();
+    let laughs = support::laughs(5);
+    let (handed_over, problems) = handed(&register, &[(".clang-format", &laughs)], &[]);
+    assert_eq!(handed_over, Handed::default());
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].message.starts_with(
+            "cannot be read, so nothing of it is handed to clang-format: aliases expand to more \
+             than 100000 values, which the tool does not read; write the values out instead of \
+             using aliases."
+        ),
+        "{problems:?}"
+    );
+}
