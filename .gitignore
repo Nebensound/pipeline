@@ -5,6 +5,8 @@ target/
 !/cases/target/
 **/*.rs.bk
 *.pdb
+# Coverage profiles a test run leaves beside the sources.
+*.profraw
 
 # Local secrets and editor or system files.
 .env
