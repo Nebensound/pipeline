@@ -312,9 +312,16 @@ fn programs(session: &mut Session<'_, '_, '_>) -> Option<Programs> {
     let (Some(profdata), Some(cov)) = (profdata, cov) else {
         return None;
     };
-    let ctest = cmake
-        .executable
-        .with_file_name(if windows { "ctest.exe" } else { "ctest" });
+    // CTest stands beside CMake, named as CMake is, with `ctest` in place of
+    // `cmake`: `ctest.exe` beside `cmake.exe`.
+    let ctest = cmake.executable.with_file_name(
+        cmake
+            .executable
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .replacen("cmake", "ctest", 1),
+    );
     let mut shown = true;
     for (program, what) in [
         (&clang_format.executable, "clang-format"),

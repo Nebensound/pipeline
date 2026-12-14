@@ -286,10 +286,11 @@ pub(super) fn check(
 /// What a file of the repository holds, and the file opened for clang-format
 /// to read on its standard input, once [`plain_file`] has let it through.
 fn opened(root: &Path, file: &str) -> Result<(Vec<u8>, File), NotRead> {
-    let path = plain_file(root, file)?;
-    let bytes = fs::read(&path).map_err(NotRead::Io)?;
-    let input = File::open(&path).map_err(NotRead::Io)?;
-    Ok((bytes, input))
+    plain_file(root, file).and_then(|path| {
+        fs::read(&path)
+            .and_then(|bytes| File::open(&path).map(|input| (bytes, input)))
+            .map_err(NotRead::Io)
+    })
 }
 
 /// One file: whether clang-format writes it as it is, and whether every
