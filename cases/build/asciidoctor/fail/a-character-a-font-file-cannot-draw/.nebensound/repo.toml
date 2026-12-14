@@ -1,0 +1,8 @@
+# One document with a snowman in the default theme, which sets the text in the
+# subset of Noto Serif that the converter carries, without a glyph for it. The
+# converter would draw the empty glyph of the font in its place without a
+# message, so the build fails at the document and names the snowman, the font
+# and its file.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

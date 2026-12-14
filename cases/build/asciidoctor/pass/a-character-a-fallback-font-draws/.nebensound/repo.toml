@@ -1,0 +1,8 @@
+# One document with a Japanese word in the theme of the converter that names
+# fallback fonts, default-with-font-fallbacks. Its text is set in the subset
+# of Noto Serif the converter carries, which has no glyph for the word, and
+# the fallback font M+ 1p, which it carries as well, draws it. The build
+# passes.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc"], build = "asciidoctor" }

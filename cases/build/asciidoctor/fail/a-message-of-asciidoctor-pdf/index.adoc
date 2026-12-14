@@ -1,0 +1,5 @@
+= Beehives
+:pdf-theme: hive
+:pdf-themesdir: {docdir}
+
+The bees swarm in May.

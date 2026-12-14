@@ -1,0 +1,6 @@
+# One document in a folder of its own that names a theme in the folder above
+# it: the theme lies where the document may not read, and the build fails at
+# the document.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc", "yaml"], build = "asciidoctor" }

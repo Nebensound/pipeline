@@ -1,0 +1,5 @@
+= Hedge
+:pdf-theme: hedge
+:pdf-themesdir: {docdir}
+
+The hedge is cut after the birds have nested.

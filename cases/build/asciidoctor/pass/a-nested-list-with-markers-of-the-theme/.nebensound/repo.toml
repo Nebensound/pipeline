@@ -1,0 +1,7 @@
+# One document with a list nested three levels deep and a ¬ of its own, whose
+# theme sets the text in Helvetica, one of the fonts every PDF reader carries,
+# and names markers for the second and the third level that the font holds.
+# The PDF draws every character as itself, ¬ included, and the build passes.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc", "yaml"], build = "asciidoctor" }

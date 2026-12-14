@@ -273,7 +273,7 @@ pub struct Include {
 }
 
 /// One message Asciidoctor logged.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Message {
     /// Its level, as Asciidoctor names it: `DEBUG`, `INFO`, `WARN`, `ERROR`,

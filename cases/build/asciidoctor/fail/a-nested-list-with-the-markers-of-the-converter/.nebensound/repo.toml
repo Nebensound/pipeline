@@ -1,0 +1,8 @@
+# One document with a list nested three levels deep whose theme sets the text
+# in Helvetica, one of the fonts every PDF reader carries, and names no
+# markers. The converter's markers of the second and the third level, ◦ and
+# ▪, lie outside Windows-1252, and it would draw - and · in their place
+# without a message, so the build fails at the document and names both.
+[repo]
+audience = "public"
+pipeline = { check = ["asciidoc", "yaml"], build = "asciidoctor" }

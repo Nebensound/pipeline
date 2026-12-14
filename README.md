@@ -1414,11 +1414,13 @@ document, so none of them passes in silence.
 
 ### `asciidoctor`
 
-The build `asciidoctor` builds the pages of one unit's AsciiDoc documents, in
-the unit's job of the Build phase, after the version writers the unit selects,
-with the unit's version of the run resolved from the history. The call sets up
+The build `asciidoctor` builds the pages of one unit's AsciiDoc documents, and
+a PDF of each beside its page, in the unit's job of the Build phase, after the
+version writers the unit selects, with the unit's version of the run resolved
+from the history. The call sets up
 the programs the register pins for the build first, Asciidoctor.js and the
-Node.js it runs on, as `nebensound-repo setup --pinned --with-runtimes
+Node.js it runs on, and Asciidoctor PDF with every gem it depends on, whose
+Ruby comes from the computer, as `nebensound-repo setup --pinned --with-runtimes
 asciidoctor` does, then runs each of the steps below in a group of the log, up
 to the first that fails, and names the artifact and its one file, the tar of
 the site, as outputs of its step, as `nebensound-repo build asciidoctor <unit>`
@@ -1526,11 +1528,103 @@ build, so that its page shows it.
   writes them. A document without a header with a title is not held to a
   version, since the writer writes none into it, and neither is any page of a
   unit that does not select the writer.
+- Every document that becomes a page gets a PDF beside it, named as the
+  document with `.pdf` in place of its extension: the one document of a unit
+  becomes `index.html` and `<name>.pdf`, and of several `guide/setup.adoc`
+  becomes `guide/setup.html` and `guide/setup.pdf`. Asciidoctor PDF, the
+  converter of the Asciidoctor project, builds it on Ruby from the gems the
+  register pins, under the limits of the page: the safe mode `safe` with the
+  document's own folder as the base, no extension, `allow-uri-read` and
+  `source-highlighter` unset, and `optimize` unset and `backend` held at `pdf`
+  in the same way, so nothing is read from the network and no other program
+  starts. Each document is converted from the folder it lies in, so a relative
+  path in `pdf-theme`, `pdf-themesdir` or `pdf-fontsdir` reads from there.
+- The theme of a PDF is data of the unit: a document names its theme file
+  with `pdf-theme` and `pdf-themesdir`, as Asciidoctor PDF reads them
+  elsewhere, and the theme uses the fonts the converter carries, among them
+  those every PDF reader carries, or font files beside it. A theme that
+  cannot be loaded is a message of the converter, and a font the theme names
+  that is not found, in its catalog or among the fonts the converter carries,
+  fails the build at the document.
+- A PDF shows every character of its document, or the build fails. The fonts
+  every PDF reader carries, Helvetica, Times-Roman and Courier, hold only the
+  characters of Windows-1252: the Latin letters with the accents and umlauts
+  of Western European languages, typographic quotes and dashes, `€` and a few
+  more signs. A document with any other character, such as an arrow, a check
+  mark or a Greek letter, sets it in a font that holds it, from a font file
+  tracked in the repository that its theme names. Where a font has no glyph
+  for a character, the converter puts another character in its place in a
+  font every reader carries, mostly `¬`, and draws the empty glyph of the
+  font, a box or nothing, in a font from a file, both without a message. The
+  build reads each character that is not drawn as itself and fails at the
+  document with a finding that names the character, its code point, the font
+  it is set in and, for a font from a file, the file.
+- A character that shows nothing or is a space counts as drawn when the
+  converter leaves it out or sets only what shows nothing or is a space in
+  its place: in a font every reader carries, it leaves out the zero-width
+  space, sets a soft hyphen for the invisible separator and plain spaces for
+  the thin and the narrow space. So a dash written `--` between two spaces,
+  which Asciidoctor turns into an em dash between two thin spaces, passes in
+  Helvetica. A visible character replaced by another visible one fails,
+  wherever it comes from.
+- That holds for the markers of nested lists as well. The converter marks
+  the second and the third level of a list with `◦` and `▪`, which lie
+  outside Windows-1252, so a theme that sets its text in a font every reader
+  carries and has lists nested that deep names markers the font holds:
+
+  ```yaml
+  ulist:
+    marker:
+      circle:
+        content: "–"
+      square:
+        content: "·"
+  ```
+
+- A fallback font the theme names (`font-fallbacks`) draws a character that a
+  font from a file lacks, and the character counts as drawn; one that no font
+  holds is named at the font it is set in. The converter never turns to a
+  fallback font for a font every reader carries.
+- Every file the converter reads for a PDF has to lie below the folder of its
+  document, where safe mode lets the document read, or in the pinned gems,
+  with every link in its path followed. A theme, a font or an image elsewhere,
+  such as in the folder above the document or behind a symbolic link that
+  leads out of it, fails the build at the document. A file counts when Ruby
+  opens it by its path; what Ruby loads as code does not.
+- What a Ruby carries, its standard library, its default gems and the gems
+  bundled with it such as `bigdecimal` and `logger`, is part of the runtime,
+  as with Node.js; only the gems the tool fetches are pinned. Before anything
+  is loaded, RubyGems is limited to that Ruby's own gem folder beside its
+  default gems, so a gem in the user's folder or in the folder a distribution
+  gives to `gem install` is not found: on a computer with gems installed for
+  other work, such as a runner image with a tool written in Ruby, the build
+  runs on Ruby's own gems. A Ruby built with ruby-build or from source
+  installs further gems into its own gem folder, so the build then fails,
+  naming the gem, its version and the file of its specification, when
+  RubyGems loaded one that is not that Ruby's own: a default gem counts in the
+  version the Ruby ships, and a bundled gem only as the one version in that
+  folder of a gem on the list of gems that became bundled. A version installed
+  in place of the shipped one, with the shipped one removed, cannot be told
+  from it and passes (see [the tool](docs/tool.md#setting-up-the-programs)).
+  A library Ruby finds in the folders of the site or of the vendor, without
+  RubyGems, is not judged yet (#379).
+- Every message Asciidoctor PDF logs fails the build, whatever its level, as
+  for the page, and so does a document it cannot convert.
+- In a unit that selects the version writer `asciidoc`, every PDF is held to
+  the version of the run as its page is, at the two points a PDF can show it:
+  once the document is loaded, the version its title page shows, which the
+  converter draws before the body and only for a book or a document that sets
+  `title-page`; and once it is converted, the version the running content of
+  its pages shows, the header and the footer a theme can make show
+  `revnumber`, which the converter draws after the whole body. The default
+  theme's running content shows no version, and neither does the title of a
+  document without a title page, nor the document information of the PDF.
 - A site, the product of the build, is one plain tar file, `artifact.tar`, in
-  the form GitHub Pages documents for a site. The tool packs the pages into it
-  itself and starts no program for it. It holds the pages at their paths below
-  the root of the site, each folder before what it holds, and nothing but files
-  and folders: no link of either kind, and anything else among the pages fails
+  the form GitHub Pages documents for a site. The tool packs the pages and the
+  PDFs into it itself and starts no program for it. It holds them at their
+  paths below the root of the site, each folder before what it holds, and
+  nothing but files and folders: no link of either kind, and anything else
+  among the pages fails
   the build by its path. Every entry has the modification time 0, the owner and
   group 0 without names, and the mode `644` for a file and `755` for a folder,
   so the same pages give the same bytes. Since the tool packs the pages, a page
@@ -1727,6 +1821,28 @@ standing for any text, for example
 `::error file=data.json::not formatted the way Prettier writes it`. That file is
 not part of the case's repository.
 
+A passing case of a version writer holds a folder `expected-files`, which
+states what the writer must leave in the case's repository: each file below it
+stands at its path in the repository and holds the bytes the case expects
+there after the call, such as `expected-files/app/Cargo.toml` for the manifest
+of the unit `app`. Whether a file is executable counts as well, and a symbolic
+link counts as a link to its target, never followed: one below the folder
+states such a link. Every other file and link of the case's repository must
+stay as the case commits it, and nothing may appear that the folder does not
+state. So a writer that writes nothing, writes the wrong text or touches a file
+it should leave alone fails the case, and the failure names each such file and
+how it differs: gone, written though the case does not state it, or, for a
+file that is there, the first line that differs or what it is instead. A
+passing case of a version writer that states no file fails before the writer
+runs, and so does a case of a check, a build or a publish target that holds
+the folder; a failing case that holds one is no case. The folder is not part
+of the case's repository and is not even copied into it, so the writer never
+finds the files stated there; a repository that holds it after the call fails
+the case like any file the case does not state. A case fixes the version
+its units get with `minimum-version` in its declaration, as the passing cases
+of `cargo` and `asciidoc` do, so that the text it expects names a version the
+case chose, not the one its single commit happens to give.
+
 A case of either kind may hold a file `forbidden-line`, which names commands
 the tool must not start, such as a workflow command that a name or a file of
 the case's repository would start: every line that is not empty and is no
@@ -1833,8 +1949,8 @@ setup --pinned <name>`, what the call of a job does first: it installs the
 pinned version of every program the check or build calls where it is missing
 (for `cargo-package`, none), so that the cases do not depend on which checks
 and builds ran before the xtask. A runtime one of those programs needs, such as the
-Node.js of Stylelint, Prettier, markdownlint and Asciidoctor, is the one
-`nebensound-repo` finds: a pinned one in the tool's folder first, else the
+Node.js of Stylelint, Prettier, markdownlint and Asciidoctor or the Ruby of
+Asciidoctor PDF, is the one `nebensound-repo` finds: a pinned one in the tool's folder first, else the
 computer's, when it is new enough for the programs. On a developer's computer
 the setup goes without `--with-runtimes` and installs no runtime, so a missing
 or too old one is installed only by `cargo xtask setup --with-runtimes` or with
@@ -1844,14 +1960,18 @@ Node.js the runner image lacks or carries too old is installed in the version
 the register pins, into the tool's folder, where `nebensound-repo run` finds it
 and puts it in front of the `PATH` of the programs that need it. So the cases
 pass whatever Node.js the image carries; one that is new enough is used as it
-is. A setup that fails is a problem of its own, and the cases still run with
+is. Ruby has no build in the register and is never installed: the cases of the
+build `asciidoctor` need a Ruby on the computer, which the runner images
+carry. A setup that fails is a problem of its own, and the cases still run with
 the programs that are there.
 
 A passing case needs every call to succeed. A passing case of a build also
 needs every call of the build to name as its output `path` one regular file,
 which the xtask reads from the file `GITHUB_OUTPUT` it gives each call, as a
 step has one: a build hands on one file, whatever it built, and a path that
-is missing, a folder or a link fails the case by name. A failing case needs
+is missing, a folder or a link fails the case by name. A passing case of a
+version writer also needs the writer to leave the files its `expected-files`
+states, and no other change (see above). A failing case needs
 one call to fail and the tool to print every finding the case names, so a call
 that fails for another reason does not count.
 
