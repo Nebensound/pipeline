@@ -6,10 +6,13 @@
 //! the names it works out itself (`index.json` and `blobs/sha256/<hex>`), and
 //! takes the SHA-256 of every blob on the way. No name of an entry becomes a
 //! path, and no link is followed: an entry that is neither a plain file nor a
-//! folder fails the layout, and so do two entries of one name. What is kept in
-//! memory is bounded: `index.json`, and the blobs of at most [`MANIFEST`]
-//! bytes that read as JSON, at most [`KEPT`] bytes of them in all, since the
-//! manifest is among them. Before a byte of it is believed ([`read`]):
+//! folder fails the layout, and so do two entries of one name. A name and a
+//! size are what the header of 512 bytes holds: an extension header (a GNU
+//! long name or long link, a pax header), which the build does not write,
+//! fails the layout before a byte of it is read. What is kept in memory is
+//! bounded: `index.json`, and the blobs of at most [`MANIFEST`] bytes that
+//! read as JSON, at most [`KEPT`] bytes of them in all, since the manifest is
+//! among them. Before a byte of it is believed ([`read`]):
 //!
 //! - it holds at most [`ENTRIES`] entries, each read to its end;
 //! - `index.json` is there, at most [`INDEX`] bytes, and names exactly one
@@ -49,6 +52,9 @@ pub const MANIFEST: u64 = 4 << 20;
 
 /// The most bytes of blobs that read as JSON the reading keeps in memory.
 pub const KEPT: u64 = 16 << 20;
+
+/// The most bytes of a name the reading shows.
+const SHOWN: usize = 100;
 
 /// A blob of the layout: its digest, its size and where its bytes stand in
 /// the file.
@@ -207,18 +213,45 @@ fn scan(file: &Path) -> Result<Found, String> {
     let mut found = Found::default();
     let mut kept = 0;
     let mut count = 0;
-    for entry in archive.entries().into_iter().flatten() {
+    // Raw: every header as the tar holds it, an extension header among them,
+    // which the tar crate would otherwise read whole into memory to rename the
+    // entry after it.
+    let entries = archive
+        .entries()
+        .into_iter()
+        .flat_map(|entries| entries.raw(true));
+    for entry in entries {
         let mut entry = entry.map_err(not_tar)?;
         count += 1;
         if count > ENTRIES {
             return Err(format!("it holds more than the {ENTRIES} entries it may"));
         }
+        // The name the header itself holds: 256 bytes at most.
         let raw = entry.path_bytes().into_owned();
         let name = raw.strip_prefix(b"./").unwrap_or(&raw).to_vec();
-        let shown = format!("{:?}", String::from_utf8_lossy(&name));
+        let shown = format!(
+            "{:?}",
+            String::from_utf8_lossy(&name[..name.len().min(SHOWN)])
+        );
         let kind = entry.header().entry_type();
         if kind.is_dir() {
             continue;
+        }
+        let extension = [
+            (kind.is_gnu_longname(), "a GNU long name"),
+            (kind.is_gnu_longlink(), "a GNU long link"),
+            (kind.is_pax_local_extensions(), "a pax header"),
+            (kind.is_pax_global_extensions(), "a global pax header"),
+        ]
+        .into_iter()
+        .find_map(|(is, what)| is.then_some(what));
+        if let Some(what) = extension {
+            return Err(format!(
+                "it holds {what} of {} bytes, which the build docker does not write; a layout \
+                 is read with the names and sizes its headers of 512 bytes hold, and nothing \
+                 extends them",
+                entry.size()
+            ));
         }
         if !kind.is_file() {
             return Err(format!(

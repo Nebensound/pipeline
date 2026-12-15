@@ -99,6 +99,9 @@ impl Times {
     };
 }
 
+/// The one tag that moves.
+const LATEST: &str = "latest";
+
 /// How long a token of the registry lives, in seconds, when the registry
 /// names no time: what the specification of the token gives.
 pub const TOKEN_LIFE: u64 = 60;
@@ -400,8 +403,12 @@ fn held_against(
             Some(held) => problems.push(format!(
                 "{label}: the registry holds {host}/{name}:{tag} as {held}, and the image of \
                  this run is {}. A tag of an image is written once and never moved, so nothing \
-                 is released in this run. Delete that version of the package if nobody pulled \
-                 it, and a re-run pushes this image; or raise minimum-version past it.",
+                 is released in this run. When an earlier attempt of this run pushed that image \
+                 and failed, its release can still be a draft: a re-run of the failed job \
+                 Publish alone takes that attempt's image again, while a re-run of all jobs \
+                 builds the image anew under another digest and ends here. Delete that version \
+                 of the package if nobody pulled it, and a re-run pushes this image; or raise \
+                 minimum-version past it.",
                 layout.digest
             )),
         }
@@ -409,7 +416,7 @@ fn held_against(
     let held = tags.is_empty();
     // A pre-release never moves `latest`.
     if !unit.version.is_pre() {
-        tags.push("latest".to_owned());
+        tags.push(LATEST.to_owned());
     }
     Ok(Image {
         label,
@@ -467,6 +474,29 @@ pub(super) fn push(ghcr: &Ghcr, image: &Image, report: &mut Report<'_, '_>) -> R
         })
         .map_err(|error| named(format!("its manifest cannot be written out: {error}")))?;
     for tag in &image.tags {
+        // A fixed tag is asked for once more right before it is put: the
+        // registry has no put that holds only while a tag is absent, and
+        // minutes may have passed since the stage decided.
+        if tag != LATEST {
+            match session.tagged(tag, report).map_err(named)? {
+                None => {}
+                Some(held) if held == layout.digest => {
+                    report.line(&format!(
+                        "{label}: {host}/{name}:{tag} stands on {held} already."
+                    ));
+                    continue;
+                }
+                Some(held) => {
+                    return Err(named(format!(
+                        "the registry holds {host}/{name}:{tag} as {held} since the stage \
+                         decided, and the image of this run is {}. Something else pushed it \
+                         meanwhile; a tag of an image is written once and never moved, so \
+                         nothing more is written",
+                        layout.digest
+                    )));
+                }
+            }
+        }
         session.tag(tag, layout, &folder.1, report).map_err(named)?;
         report.line(&format!(
             "{label}: tagged {host}/{name}@{} as {tag}.",
@@ -633,16 +663,13 @@ impl<'a> Session<'a> {
             },
             report,
         )?;
+        // Nothing of the answer goes into the sentence: it can carry a token
+        // that is not masked yet.
         if answer.status != 200 {
             return Err(format!(
                 "{}. The job Publish pushes with the token of the run, which can write packages \
                  only where the job asks for packages: write",
-                self.refused(
-                    "GET",
-                    "the address of its token",
-                    answer.status,
-                    &answer.answer
-                )
+                self.refused("GET", "the address of its token", answer.status, "")
             ));
         }
         let parsed: Value = serde_json::from_str(&answer.answer).unwrap_or(Value::Null);

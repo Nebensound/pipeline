@@ -518,15 +518,22 @@ fn config(
 }
 
 /// The lines of curl's configuration that send the bytes of `file` as the
-/// media type `media`: `@` makes curl read the file, byte for byte.
+/// media type `media`, byte for byte: curl's `upload-file` streams them from
+/// the file as it sends them, with the length of the file as the
+/// `Content-Length`, so that no body is held in memory whatever its size. The
+/// method stays the one the request names, and the empty `Expect` above keeps
+/// curl from waiting for a `100 Continue`. The size of a file is known, so
+/// curl sends no chunks. It appends the file's name to an address that has
+/// neither a file part nor a query; every address the stage sends a file to
+/// has one of them, an upload of a registry its digest in the query.
 fn file_body(lines: &mut Vec<String>, file: &Path, media: &str) {
     lines.push(format!(
         "header = {}",
         quoted(&format!("Content-Type: {media}"))
     ));
     lines.push(format!(
-        "data-binary = {}",
-        quoted(&format!("@{}", file.display()))
+        "upload-file = {}",
+        quoted(&file.display().to_string())
     ));
 }
 

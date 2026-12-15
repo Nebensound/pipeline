@@ -68,6 +68,11 @@ struct Request {
     host: String,
     authorization: Option<String>,
     content_type: Option<String>,
+    /// The headers that say how the body comes: `Content-Length`, `Expect`
+    /// and `Transfer-Encoding`, each where the request names it.
+    length: Option<String>,
+    expect: Option<String>,
+    encoding: Option<String>,
     body: Vec<u8>,
 }
 
@@ -311,6 +316,9 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
     let mut length = 0;
     let mut authorization = None;
     let mut content_type = None;
+    let mut announced = None;
+    let mut expect = None;
+    let mut encoding = None;
     let mut host = String::new();
     loop {
         let mut header = String::new();
@@ -323,9 +331,14 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
         }
         let (name, value) = header.split_once(": ").unwrap_or((header, ""));
         match name.to_ascii_lowercase().as_str() {
-            "content-length" => length = value.parse().expect("a length"),
+            "content-length" => {
+                length = value.parse().expect("a length");
+                announced = Some(value.to_owned());
+            }
             "authorization" => authorization = Some(value.to_owned()),
             "content-type" => content_type = Some(value.to_owned()),
+            "expect" => expect = Some(value.to_owned()),
+            "transfer-encoding" => encoding = Some(value.to_owned()),
             "host" => value.clone_into(&mut host),
             _ => {}
         }
@@ -338,6 +351,9 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
         host,
         authorization,
         content_type,
+        length: announced,
+        expect,
+        encoding,
         body,
     };
     let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -899,7 +915,10 @@ fn the_image_that_was_tested_is_pushed_between_the_draft_and_the_published_relea
                 "PUT /v2/{REPOSITORY}/blobs/uploads/3?_state=s3&digest={}",
                 second.replace(':', "%3A")
             ),
+            // Each fixed tag asked for once more right before it is put.
+            format!("HEAD {}", manifests("1.0.0")),
             format!("PUT {}", manifests("1.0.0")),
+            format!("HEAD {}", manifests(&format!("sha-{HEAD}"))),
             format!("PUT {}", manifests(&format!("sha-{HEAD}"))),
             format!("PUT {}", manifests("latest")),
             github("PATCH /github/repos/{r}/releases/1"),
@@ -1064,9 +1083,12 @@ fn a_version_tag_on_another_digest_fails_by_name_before_anything_is_written() {
             format!(
                 "the repository: the registry holds {host}/{REPOSITORY}:{tag} as {OTHER}, and \
                  the image of this run is {}. A tag of an image is written once and never moved, \
-                 so nothing is released in this run. Delete that version of the package if \
-                 nobody pulled it, and a re-run pushes this image; or raise minimum-version past \
-                 it.",
+                 so nothing is released in this run. When an earlier attempt of this run pushed \
+                 that image and failed, its release can still be a draft: a re-run of the failed \
+                 job Publish alone takes that attempt's image again, while a re-run of all jobs \
+                 builds the image anew under another digest and ends here. Delete that version \
+                 of the package if nobody pulled it, and a re-run pushes this image; or raise \
+                 minimum-version past it.",
                 image.digest
             )
         );
@@ -1398,9 +1420,9 @@ fn a_token_the_registry_refuses_or_does_not_hand_out_fails_by_name() {
     assert_eq!(
         the_error(&text),
         format!(
-            "the repository: The registry {host} refused GET the address of its token with 403: \
-             permission_denied: write_package. The job Publish pushes with the token of the run, \
-             which can write packages only where the job asks for packages: write"
+            "the repository: The registry {host} refused GET the address of its token with 403. \
+             The job Publish pushes with the token of the run, which can write packages only \
+             where the job asks for packages: write"
         )
     );
 
@@ -2305,8 +2327,7 @@ fn a_registry_that_fails_when_the_push_starts_or_a_token_is_fetched_again_fails_
     let host = double.address.strip_prefix("http://").unwrap();
     assert!(
         the_error(&text).starts_with(&format!(
-            "the repository: The registry {host} refused GET the address of its token with 500: \
-             token service down."
+            "the repository: The registry {host} refused GET the address of its token with 500."
         )),
         "{text}"
     );
@@ -2342,4 +2363,238 @@ fn a_variable_of_the_registry_with_a_control_character_is_refused() {
             format!("{name} holds a control character")
         );
     }
+}
+
+#[test]
+fn a_refusal_of_the_token_address_names_nothing_of_its_answer() {
+    // A token in an answer that is no success is never masked, so nothing of
+    // the answer reaches the log.
+    let double = Double::new();
+    double.hand_on_image(&standard());
+    double.answer(
+        "GET",
+        "/token",
+        &[Canned::Answer(Answer::json(
+            201,
+            &json!({ "token": "a-token-that-must-not-be-shown" }),
+        ))],
+    );
+    let (text, code) = stage(&double.settings());
+    assert_eq!(code, 1, "{text}");
+    assert!(!text.contains("a-token-that-must-not-be-shown"), "{text}");
+    let host = double.address.strip_prefix("http://").unwrap();
+    assert!(
+        the_error(&text).starts_with(&format!(
+            "the repository: The registry {host} refused GET the address of its token with 201. "
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_fixed_tag_is_asked_for_again_right_before_it_is_put() {
+    let image = standard();
+    let path = manifests("1.0.0");
+    let absent = Canned::Answer(error(404, "MANIFEST_UNKNOWN", "manifest unknown"));
+
+    // Pushed meanwhile as this very image: left as it stands.
+    let double = Double::new();
+    double.hand_on_image(&image);
+    double.answer(
+        "HEAD",
+        &path,
+        &[
+            absent.clone(),
+            Canned::Answer(
+                Answer::json(200, &json!({})).with("Docker-Content-Digest", &image.digest),
+            ),
+        ],
+    );
+    let (text, code) = stage(&double.settings());
+    assert_eq!(code, 0, "{text}");
+    let host = double.address.strip_prefix("http://").unwrap();
+    assert!(
+        text.contains(&format!(
+            "the repository: {host}/{REPOSITORY}:1.0.0 stands on {} already.",
+            image.digest
+        )),
+        "{text}"
+    );
+    let puts: Vec<String> = double
+        .registry()
+        .into_iter()
+        .filter(|call| call.starts_with("PUT ") && call.contains("/manifests/"))
+        .collect();
+    assert_eq!(
+        puts,
+        [
+            format!("PUT {}", manifests(&format!("sha-{HEAD}"))),
+            format!("PUT {}", manifests("latest")),
+        ]
+    );
+
+    // The second question fails: nothing is put.
+    let double = Double::new();
+    double.hand_on_image(&image);
+    double.answer("HEAD", &path, &[absent.clone(), Canned::Close]);
+    let (text, code) = stage(&double.settings());
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        the_error(&text).starts_with(&format!("the repository: curl failed on HEAD {path}")),
+        "{text}"
+    );
+    assert!(
+        !double
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("PUT ") && call.contains("/manifests/")),
+        "{:?}",
+        double.calls()
+    );
+
+    // Pushed meanwhile as another image: nothing more is written.
+    let double = Double::new();
+    double.hand_on_image(&image);
+    double.answer(
+        "HEAD",
+        &path,
+        &[
+            absent,
+            Canned::Answer(Answer::json(200, &json!({})).with("Docker-Content-Digest", OTHER)),
+        ],
+    );
+    let (text, code) = stage(&double.settings());
+    assert_eq!(code, 1, "{text}");
+    let host = double.address.strip_prefix("http://").unwrap();
+    assert_eq!(
+        the_error(&text),
+        format!(
+            "the repository: the registry holds {host}/{REPOSITORY}:1.0.0 as {OTHER} since the \
+             stage decided, and the image of this run is {}. Something else pushed it \
+             meanwhile; a tag of an image is written once and never moved, so nothing more is \
+             written",
+            image.digest
+        )
+    );
+    assert!(
+        !double.calls().iter().any(|call| (call.starts_with("PUT ")
+            && call.contains("/manifests/"))
+            || call.starts_with("PATCH ")),
+        "{:?}",
+        double.calls()
+    );
+}
+
+#[test]
+fn a_blob_and_a_manifest_go_as_the_file_holds_them_with_their_length() {
+    // A layer larger than curl's threshold for `Expect: 100-continue`.
+    let layer = vec![7_u8; 3 << 20];
+    let image = image(br#"{"os":"linux"}"#, &[&layer]);
+    let double = Double::new();
+    double.hand_on_image(&image);
+
+    let (text, code) = stage(&double.settings());
+
+    assert_eq!(code, 0, "{text}");
+    let puts: Vec<Request> = double
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "PUT" && request.path.starts_with("/v2/"))
+        .collect();
+    let digest = digest_of(&layer);
+    let blob = puts
+        .iter()
+        .find(|request| request.path.contains(&digest.replace(':', "%3A")))
+        .expect("the upload of the layer");
+    assert_eq!(blob.body, layer);
+    assert_eq!(blob.length, Some(layer.len().to_string()));
+    assert_eq!(
+        blob.content_type.as_deref(),
+        Some("application/octet-stream")
+    );
+    for request in &puts {
+        assert_eq!(request.expect, None, "{request:?}");
+        assert_eq!(request.encoding, None, "{request:?}");
+        assert_eq!(request.length, Some(request.body.len().to_string()));
+    }
+    let manifest = puts
+        .iter()
+        .find(|request| request.path == manifests("1.0.0"))
+        .unwrap();
+    assert_eq!(manifest.body, image.manifest);
+}
+
+/// A tar of one header of `kind` that names `size` bytes, without them.
+fn extension_header(kind: tar::EntryType, size: u64) -> Vec<u8> {
+    let mut header = tar::Header::new_gnu();
+    header.set_path("././@LongLink").unwrap();
+    header.set_entry_type(kind);
+    header.set_size(size);
+    header.set_mode(0o644);
+    header.set_cksum();
+    header.as_bytes().to_vec()
+}
+
+#[test]
+fn an_extension_header_is_refused_before_a_byte_of_it_is_read() {
+    // Through a pipe that delivers the header and then nothing: a reading
+    // that took in what the header names would wait for a gigabyte that
+    // never comes.
+    for (kind, what) in [
+        (tar::EntryType::GNULongName, "a GNU long name"),
+        (tar::EntryType::GNULongLink, "a GNU long link"),
+        (tar::EntryType::XHeader, "a pax header"),
+        (tar::EntryType::XGlobalHeader, "a global pax header"),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let pipe = folder.path().join("image.tar");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        let writing = pipe.clone();
+        let writer = thread::spawn(move || {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&writing)
+                .unwrap();
+            file.write_all(&extension_header(kind, 1 << 30)).unwrap();
+            // Held open, and nothing more, until the reading ended.
+            let _ = finished.recv_timeout(Duration::from_secs(30));
+        });
+        let (sent, result) = std::sync::mpsc::channel();
+        let reading = pipe.clone();
+        thread::spawn(move || {
+            let _ = sent.send(oci::read(&reading));
+        });
+        let said = result
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the reading ends without the bytes the header names");
+        let _ = done.send(());
+        writer.join().unwrap();
+        assert_eq!(
+            said.expect_err("refused"),
+            format!(
+                "it holds {what} of 1073741824 bytes, which the build docker does not write; a \
+                 layout is read with the names and sizes its headers of 512 bytes hold, and \
+                 nothing extends them"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_name_is_shown_by_its_first_hundred_bytes() {
+    let long = format!("{}/{}", "p".repeat(150), "n".repeat(99));
+    let error = refused(&[Entry::Link(&long, "x")]);
+    let shown = format!("{:?}", &long[..100]);
+    assert_eq!(
+        error,
+        format!(
+            "it holds {shown}, which is no plain file and no folder; a layout is read as data, \
+             and no link in it is followed"
+        )
+    );
 }

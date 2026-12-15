@@ -243,11 +243,22 @@ letters:
 Every image gets the tag of its version, `X.Y.Z` without the unit's prefix,
 and of the commit it was built from, `sha-<the full SHA>`; both are written
 once and never moved. A full release also moves `latest`, which a pre-release
-never does. A repository whose name a registry does not take for an image,
-such as `.github`, fails the job by name. A tag that the registry holds on
-another image stops the job by name before anything is written: delete that
-version of the package when nobody pulled it, and re-run the job, or raise
-`minimum-version` of the unit past it.
+never does. The tag `pre` for the newest pre-release of the branch `pre`
+comes with the versions of pre-branches
+([#394](https://github.com/Nebensound/pipeline/issues/394)). A repository
+whose name a registry does not take for an image, such as `.github`, fails the
+job by name. A tag that the registry holds on another image stops the job by
+name before anything is written: delete that version of the package when
+nobody pulled it, and re-run the job, or raise `minimum-version` of the unit
+past it.
+
+When `Publish` fails after it pushed an image, re-run the failed job alone:
+it takes the same artifact again and completes the release, which until then
+can be a draft while the image already carries its version tag. A re-run of
+all jobs builds the image again under another digest, and the job then stops
+at the version tag of the first image; the ways out are the same as above.
+What completes such a release is not ruled yet
+([#395](https://github.com/Nebensound/pipeline/issues/395)).
 
 The pipeline leaves the visibility of an image alone. A new package is
 private. The label `org.opencontainers.image.source`, which the build writes,

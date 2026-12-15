@@ -540,7 +540,7 @@ It talks to the API through curl, as `setup` downloads: the tool links no HTTP
 or TLS library. curl is called as `curl --disable --config -` and reads the
 whole request, the token's header among it, from its standard input, so the
 token stands on no command line a process list shows and in no log. An archive
-is uploaded the same way, curl reading the file named in its configuration, to
+is uploaded the same way, curl streaming the file named in its configuration, to
 the address GitHub gives the draft for its assets (`upload_url`). A request
 may use HTTPS only, or plain HTTP to a loopback address of the computer, read
 as a whole: `http://`, a host among `127.0.0.1`, `localhost` and `[::1]` with
@@ -819,6 +819,11 @@ generated, all in small letters. An image gets three tags:
 - the commit it was built from, `sha-<the full SHA>`;
 - `latest`, for a full release only: a pre-release never moves it.
 
+The tag `pre`, which follows the newest pre-release of the branch `pre`, is not
+written yet: the release stage runs after a push to `main` alone until
+pre-branches get versions of their own
+([#394](https://github.com/Nebensound/pipeline/issues/394)).
+
 The version and the commit are written once and never moved. `latest` never
 moves backwards: the stage releases a unit only when no newer record of it
 holds the commit, as for every publish target, so a re-run of an older run
@@ -829,7 +834,12 @@ The layout is data, and hostile input: the build that made it ran code of the
 repository. The tool reads it where it lies and unpacks nothing onto the disk:
 it reads the tar once, from its first byte to its last, looks only at the
 names it works out itself, `index.json` and `blobs/sha256/<hex>`, and takes
-the SHA-256 of every blob on the way. No name of an entry becomes a path. It
+the SHA-256 of every blob on the way. No name of an entry becomes a path. A
+name and a size are what the header of 512 bytes holds, and the tool shows at
+most the first 100 bytes of a name: an extension header, a GNU long name or
+long link or a pax header, fails the layout by name before a byte of it is
+read. Buildx writes none: its layout holds plain headers, with names of at
+most 77 bytes. It
 keeps in memory only `index.json` and the blobs of at most 4 MiB that start as
 JSON does, with `{`, 16 MiB of them in all, since the manifest is among them.
 Before anything is written, for every unit to release that publishes there:
@@ -873,12 +883,14 @@ pushed:
    registry names none). A registry that asks for no token gets none.
 2. Every blob the registry does not hold, `HEAD /v2/<name>/blobs/<digest>`, is
    copied out of the layout, from the place the tar holds it, into a file of
-   the tool's own, hashed again on the way, and uploaded: `POST /v2/<name>/blobs/uploads/` starts the upload,
-   and the blob goes whole to the address the registry names, with its digest.
-   An address on the registry's host gets the token; one on another host gets
-   no credential and has to be `https`. A digest the registry answers has to
-   be the blob's. When both fixed tags stand on the image already, the
-   registry holds every blob, and none is asked for.
+   the tool's own, hashed again on the way, and uploaded, curl streaming it
+   from that file (`upload-file`) with its length:
+   `POST /v2/<name>/blobs/uploads/` starts the upload, and the blob goes whole
+   to the address the registry names, with its digest. An address on the
+   registry's host gets the token; one on another host gets no credential and
+   has to be `https`. A digest the registry answers has to be the blob's. When
+   both fixed tags stand on the image already, the registry holds every blob,
+   and none is asked for.
 3. The manifest, byte for byte as the layout holds it and of its own media
    type, is put under each tag still to write, the version, the commit and
    then `latest`: `PUT /v2/<name>/manifests/<tag>`. The registry has to answer
@@ -886,8 +898,23 @@ pushed:
    (`Docker-Content-Digest`); another digest, or none, fails the stage by
    name: the registry would not hold the image that was tested under that tag.
 
+Right before a fixed tag is put, the tool asks for it once more, since minutes
+can pass between the decision and the push: a tag that stands on the image by
+then is left as it is, and one that stands on another image fails the stage by
+name, and nothing more is written. The registry has no put that holds only
+while a tag is absent, so this narrows the time an outside push could slip in
+to one request.
+
 A push that fails ends the stage, and no release is published; what went up
-stands, and a re-run completes it and changes nothing else. curl follows no
+stands. A re-run of the failed job `Publish` takes the same artifact again,
+completes the push and changes nothing else; a version tag can then stand on
+the image while its release is still a draft. A re-run of all jobs builds the
+image again, and the build is not reproducible, so the image has another
+digest: the stage then finds the version tag on the first image and stops by
+name. The ways out are deleting that version of the package, when nobody
+pulled it, so that a re-run pushes the new image, or raising
+`minimum-version`. What completes such a release is not ruled yet
+([#395](https://github.com/Nebensound/pipeline/issues/395)). curl follows no
 redirect, so nothing of a request goes to the address a redirect names, and a
 redirect fails the request it answers. Every request has a limit of time,
 60 seconds for a call and 600 for the upload of a blob, and an answer of the
