@@ -10,12 +10,13 @@
 //! that name, the file in a ZIP archive, which the double lists and serves.
 //! Then `nebensound-repo release` runs, the call of `Publish`, with the
 //! variables of a run whose GitHub API, storage of artifacts, OIDC provider,
-//! crates.io and index of crates.io are the double, and which waits
-//! [`PAGES_WAIT`] for a deployment to GitHub Pages. The case's [`DOUBLE`] says
-//! what they hold when the stage starts. With `token = false` the run holds
-//! no token for crates.io, with `oidc = false` it cannot ask for an OIDC
-//! token, and with `pull-request = true` the builds and the stage run with
-//! the variables of a pull request's run, [`PULL_REQUEST`].
+//! crates.io, index of crates.io and container registry are the double, and
+//! which waits [`PAGES_WAIT`] for a deployment to GitHub Pages. The case's
+//! [`DOUBLE`] says what they hold when the stage starts. With `token = false`
+//! the run holds no token for crates.io, with `oidc = false` it cannot ask
+//! for an OIDC token, with `artifact = false` nothing is built and no
+//! artifact handed on, and with `pull-request = true` the builds and the
+//! stage run with the variables of a pull request's run, [`PULL_REQUEST`].
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -130,7 +131,8 @@ pub fn run(
         .collect();
     let mut artifacts = Vec::new();
     let mut checksums = BTreeMap::new();
-    for (index, unit) in units.iter().enumerate() {
+    let built: &[Publishing] = if off("artifact") { &[] } else { &units };
+    for (index, unit) in built.iter().enumerate() {
         if let Some(failed) = programs(at.bench, at.workspace, &unit.build, out)? {
             return Ok(Some(format!(
                 "the programs of the build `{}` cannot be set up for the case: {failed}",
@@ -189,6 +191,7 @@ pub fn run(
         ("ACTIONS_ID_TOKEN_REQUEST_URL", OsStr::new(oidc)),
         ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", OsStr::new(asking)),
         ("NEBENSOUND_PAGES_WAIT", OsStr::new(PAGES_WAIT)),
+        ("NEBENSOUND_GHCR_REGISTRY", OsStr::new(&double.address)),
         ("GITHUB_STEP_SUMMARY", OsStr::new("")),
     ];
     variables.extend(event.iter().copied());

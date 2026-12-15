@@ -25,7 +25,14 @@
 //!   than the case's, a crate crates.io does not know (as Trusted Publishing
 //!   does), and a version it holds; it reads the two lengths and takes the
 //!   crate into its index with the SHA-256 of the file as `cksum`;
-//! - under `/index/`: the sparse index, one line per version.
+//! - under `/index/`: the sparse index, one line per version;
+//! - under `/v2/` and `/token`: the container registry, which asks for a
+//!   bearer token from `/token` on its own host, hands out [`REGISTRY_TOKEN`]
+//!   for the token of the run of the user `case`, and takes blobs and
+//!   manifests with it. A blob is taken whole, only under the digest of its
+//!   bytes, and a manifest only when every blob it names is there; a push of a
+//!   manifest is answered with the digest of its bytes, or with the one the
+//!   case names.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -65,6 +72,12 @@ pub const REPOSITORY: &str = "case/case";
 /// The number of the run whose artifacts the double serves.
 pub const RUN: &str = "1";
 
+/// The token the registry hands out for the token of the run.
+pub const REGISTRY_TOKEN: &str = "registry-token-of-the-case";
+
+/// The image of the case's repository in the registry.
+pub const IMAGE: &str = "case/case";
+
 /// What the case's [`DOUBLE`] says, and what the double keeps.
 #[derive(Debug, Default)]
 struct State {
@@ -93,6 +106,15 @@ struct State {
     /// its build, as GitHub names it, how often its status was read and
     /// whether it was cancelled.
     deployments: Vec<(String, usize, bool)>,
+    /// The digests of the blobs the registry holds.
+    blobs: Vec<String>,
+    /// The tags of [`IMAGE`], each with the digest it stands on.
+    tags: BTreeMap<String, String>,
+    /// How many uploads the registry started.
+    uploads: usize,
+    /// The digest every push of a manifest is answered with, instead of the
+    /// digest of its bytes.
+    answered: Option<String>,
 }
 
 /// A double, answering until it is dropped with the process.
@@ -144,6 +166,16 @@ impl Double {
             }
         });
         Ok(Self { address, state })
+    }
+
+    /// The tags of [`IMAGE`] in the registry, each with its digest.
+    #[must_use]
+    pub fn tags(&self) -> BTreeMap<String, String> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .tags
+            .clone()
     }
 
     /// Every call it answered, as `METHOD path`.
@@ -263,6 +295,12 @@ fn crc32(bytes: &[u8]) -> u32 {
 /// vers   = "0.9.0"
 /// cksum  = "<sha256>"        # or "artifact": that of the case's crate
 /// yanked = false
+///
+/// [registry]                 # the container registry
+/// answered = "sha256:<hex>"  # what a push of a manifest is answered with
+///
+/// [registry.tags]            # the tags of the image case/case it holds
+/// "1.0.0" = "sha256:<hex>"
 /// ```
 fn read(text: &str, artifacts: &BTreeMap<String, String>) -> Result<State, Error> {
     let table: toml::Table = text
@@ -305,6 +343,21 @@ fn read(text: &str, artifacts: &BTreeMap<String, String>) -> Result<State, Error
                 "custom_branch_policies": !flag("protected-branches"),
             })
         });
+    }
+    if let Some(registry) = table.get("registry").and_then(toml::Value::as_table) {
+        state.answered = registry
+            .get("answered")
+            .and_then(toml::Value::as_str)
+            .map(ToOwned::to_owned);
+        for (tag, digest) in registry
+            .get("tags")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flatten()
+        {
+            let digest = digest.as_str().unwrap_or_default().to_owned();
+            state.tags.insert(tag.clone(), digest);
+        }
     }
     for krate in table
         .get("crate")
@@ -413,19 +466,34 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
     state
         .calls
         .push(format!("{} {}", request.method, request.path));
-    let (status, answer, location) = archive(&state, &request).unwrap_or_else(|| {
-        let (status, answer) = route(&mut state, &request);
-        (status, answer.into_bytes(), String::new())
-    });
+    let (status, answer, headers) = archive(&state, &request)
+        .map(|(status, answer, location)| {
+            let headers = if location.is_empty() {
+                Vec::new()
+            } else {
+                vec![("Location", location)]
+            };
+            (status, answer, headers)
+        })
+        .or_else(|| registry(&mut state, &request))
+        .unwrap_or_else(|| {
+            let (status, answer) = route(&mut state, &request);
+            (status, answer.into_bytes(), Vec::new())
+        });
     drop(state);
-    let location = if location.is_empty() {
-        location
+    let mut head = String::new();
+    for (name, value) in headers {
+        let _ = write!(head, "{name}: {value}\r\n");
+    }
+    // A head alone has no body.
+    let answer = if request.method == "HEAD" {
+        Vec::new()
     } else {
-        format!("Location: {location}\r\n")
+        answer
     };
     let mut response = format!(
         "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-         {location}Connection: close\r\n\r\n",
+         {head}Connection: close\r\n\r\n",
         answer.len()
     )
     .into_bytes();
@@ -456,6 +524,130 @@ fn archive(state: &State, request: &Request) -> Option<(u16, Vec<u8>, String)> {
         ),
         (Some((_, archive)), false) => (200, archive.clone(), String::new()),
     })
+}
+
+/// An answer of the registry: its status, its body and its headers.
+type Answered = (u16, Vec<u8>, Vec<(&'static str, String)>);
+
+/// An error of the registry, in its form.
+fn registry_error(status: u16, code: &str) -> Answered {
+    let body = json!({ "errors": [{ "code": code, "message": code.to_lowercase() }] });
+    (status, body.to_string().into_bytes(), Vec::new())
+}
+
+/// The double's answer to a request of the registry, under `/v2/` or
+/// `/token`; [`None`] for any other request.
+fn registry(state: &mut State, request: &Request) -> Option<Answered> {
+    let (path, query) = request
+        .path
+        .split_once('?')
+        .unwrap_or((request.path.as_str(), ""));
+    if path == "/token" {
+        let basic = format!(
+            "Basic {}",
+            base64(format!("case:{GITHUB_TOKEN}").as_bytes())
+        );
+        if request.authorization != basic {
+            return Some(registry_error(401, "UNAUTHORIZED"));
+        }
+        let body = json!({ "token": REGISTRY_TOKEN, "expires_in": 300 });
+        return Some((200, body.to_string().into_bytes(), Vec::new()));
+    }
+    let rest = path.strip_prefix("/v2/")?;
+    if request.authorization != format!("Bearer {REGISTRY_TOKEN}") {
+        let challenge = format!(
+            "Bearer realm=\"{}/token\",service=\"registry.case\"",
+            state.address
+        );
+        let (status, body, _) = registry_error(401, "UNAUTHORIZED");
+        return Some((status, body, vec![("WWW-Authenticate", challenge)]));
+    }
+    let digest_of = |digest: String| vec![("Docker-Content-Digest", digest)];
+    let image = format!("{IMAGE}/");
+    let Some(rest) = rest.strip_prefix(&image) else {
+        return Some(if rest.is_empty() {
+            (200, b"{}".to_vec(), Vec::new())
+        } else {
+            registry_error(404, "NAME_UNKNOWN")
+        });
+    };
+    Some(match (request.method.as_str(), rest) {
+        ("HEAD", reference) if reference.starts_with("manifests/") => {
+            match state.tags.get(&reference["manifests/".len()..]) {
+                Some(digest) => (200, Vec::new(), digest_of(digest.clone())),
+                None => registry_error(404, "MANIFEST_UNKNOWN"),
+            }
+        }
+        ("PUT", reference) if reference.starts_with("manifests/") => {
+            let manifest: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+            let named = std::iter::once(&manifest["config"])
+                .chain(manifest["layers"].as_array().into_iter().flatten());
+            let mut missing = false;
+            for descriptor in named {
+                missing |= !state
+                    .blobs
+                    .iter()
+                    .any(|held| descriptor["digest"] == held.as_str());
+            }
+            if missing {
+                registry_error(400, "MANIFEST_BLOB_UNKNOWN")
+            } else {
+                let digest = format!("sha256:{}", sha256(&request.body));
+                state
+                    .tags
+                    .insert(reference["manifests/".len()..].to_owned(), digest.clone());
+                let answered = state.answered.clone().unwrap_or(digest);
+                (201, Vec::new(), digest_of(answered))
+            }
+        }
+        ("POST", "blobs/uploads/") => {
+            state.uploads += 1;
+            let location = format!("/v2/{image}blobs/uploads/{}", state.uploads);
+            (202, Vec::new(), vec![("Location", location)])
+        }
+        ("PUT", upload) if upload.starts_with("blobs/uploads/") => {
+            let digest = format!("sha256:{}", sha256(&request.body));
+            if query == format!("digest={}", digest.replace(':', "%3A")) {
+                state.blobs.push(digest.clone());
+                (201, Vec::new(), digest_of(digest))
+            } else {
+                registry_error(400, "DIGEST_INVALID")
+            }
+        }
+        ("HEAD", blob) if blob.starts_with("blobs/") => {
+            if state.blobs.iter().any(|held| blob.ends_with(held.as_str())) {
+                (200, Vec::new(), Vec::new())
+            } else {
+                registry_error(404, "BLOB_UNKNOWN")
+            }
+        }
+        _ => registry_error(404, "NOT_FOUND"),
+    })
+}
+
+/// Bytes in Base64, with padding, as an `Authorization: Basic` carries
+/// them.
+#[must_use]
+pub fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut encoded = String::new();
+    for chunk in bytes.chunks(3) {
+        let triple = chunk
+            .iter()
+            .enumerate()
+            .fold(0_u32, |triple, (index, byte)| {
+                triple | (u32::from(*byte) << (16 - 8 * index))
+            });
+        for place in 0..4 {
+            if place <= chunk.len() {
+                let index = (triple >> (18 - 6 * place)) & 0x3f;
+                encoded.push(char::from(ALPHABET[index as usize]));
+            } else {
+                encoded.push('=');
+            }
+        }
+    }
+    encoded
 }
 
 /// An answer of crates.io that refuses, in its form.

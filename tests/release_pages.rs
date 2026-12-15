@@ -188,6 +188,14 @@ impl Double {
                 }),
                 wait,
             },
+            ghcr: release::Ghcr {
+                registry: "http://127.0.0.1:9".to_owned(),
+                user: "acme".to_owned(),
+                token: TOKEN.to_owned(),
+                search_path: OsString::new(),
+                scratch: std::env::temp_dir(),
+                times: release::ghcr::Times::RUN,
+            },
         }
     }
 }
@@ -379,9 +387,10 @@ fn stage(settings: &Settings) -> (String, u8) {
     let mut console = Console::new(&mut out, true);
     let code = release::run(
         &[unit()],
-        &[],
-        &[],
-        &[declared()],
+        &release::Declarations {
+            sites: &[declared()],
+            ..release::Declarations::default()
+        },
         &records(),
         settings,
         &mut console,

@@ -333,9 +333,10 @@ jobs:
   # full one: every merge into main is a full release. A unit that publishes
   # to release-assets gets the archives of its build attached before its
   # release is published, one that publishes to pages has the site of its
-  # build deployed to GitHub Pages before, and one that publishes to crates.io
-  # has the crate of its build uploaded there before. What it does, and in
-  # which order, is the tool's call
+  # build deployed to GitHub Pages before, one that publishes to crates.io
+  # has the crate of its build uploaded there before, and one that publishes
+  # to ghcr has the image of its build pushed to the container registry
+  # before. What it does, and in which order, is the tool's call
   # `release`; this job only gets the tool, fetches the artifacts of the run's
   # builds and calls it.
   #
@@ -369,6 +370,11 @@ jobs:
   # deploys to its default, `github-pages`. No other job asks for either
   # permission.
   #
+  # A unit that publishes to ghcr has the image its build handed on pushed by
+  # the tool, through the HTTP API of the registry, with the token of the run:
+  # `packages: write`, which no other job asks for. No secret is used, and
+  # the pipeline leaves the visibility of the image alone.
+  #
   # Of what another job wrote, only whether that job passed, whether the run
   # publishes to crates.io and the artifacts of the builds reach it: it takes
   # no other job output, it reads the versions from
@@ -379,7 +385,8 @@ jobs:
   # job left there is not to run with a token that can write. The artifacts
   # are the products the builds tested, and they are data here: the tool
   # fetches the ones a release takes itself, holds each against the version
-  # and the commit of the run and uploads it, and nothing of them is started.
+  # and the commit of the run and uploads it, an image layer by layer, and
+  # nothing of them is started.
   # A site it does not fetch: it holds the name of its artifact against the
   # version and the commit of the run and hands the artifact's number to
   # GitHub Pages, which reads it itself.
@@ -404,6 +411,7 @@ jobs:
       contents: write
       id-token: write
       pages: write
+      packages: write
       actions: read
 
     steps:
@@ -442,7 +450,9 @@ jobs:
       # lists and fetches the artifacts of this run's builds that a release
       # takes, by the names it works out itself, with the token
       # (`actions: read`) to the API alone and without it to the storage the
-      # API redirects to.
+      # API redirects to. It pushes an image with the same token
+      # (`packages: write`), which it sends to the registry's host alone, to
+      # fetch the registry's own token for the push.
       - name: Release
         env:
           GITHUB_TOKEN: ${{ github.token }}

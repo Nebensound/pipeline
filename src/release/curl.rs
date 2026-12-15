@@ -1,6 +1,6 @@
 //! One request through curl, for every service the release stage calls:
-//! GitHub, the storage GitHub keeps the artifacts of a run in, and the
-//! registry and the index of crates.io.
+//! GitHub, the storage GitHub keeps the artifacts of a run in, the registry
+//! and the index of crates.io, and the container registry.
 //!
 //! The tool links no HTTP or TLS library: like the downloads of `setup`, every
 //! request goes through curl, which the runners of GitHub bring. A token never
@@ -27,6 +27,9 @@ pub enum Body<'a> {
     Json(&'a Value),
     /// The bytes of a file, which curl reads itself.
     File(&'a Path),
+    /// The bytes of a file, which curl reads itself, sent as the media type
+    /// given.
+    Media(&'a Path, &'a str),
 }
 
 /// Where a request goes and how: what every request of one service shares.
@@ -136,6 +139,69 @@ pub fn redirect(
     let rest = String::from_utf8_lossy(&rest);
     let (answer, address) = rest.rsplit_once('\n').unwrap_or(("", &rest));
     Ok((status, answer.to_owned(), address.to_owned()))
+}
+
+/// What an exchange with a registry got: the status, the text of the
+/// answer, and the value of each header asked for, in the order asked for,
+/// empty where the answer has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exchanged {
+    /// The status.
+    pub status: u16,
+    /// The text of the answer; for `HEAD`, the head of the answer as curl
+    /// prints it.
+    pub answer: String,
+    /// The values of the headers asked for.
+    pub headers: Vec<String>,
+}
+
+/// One request to `url`, named `path` in what it says, whose answer, head
+/// and body together, may be `limit` bytes at most: the status, the answer
+/// and the values of the headers `wanted`, which curl writes behind the
+/// answer, each on a line of its own, before the status. `HEAD` asks for the
+/// head alone, as curl's `head` does, so that curl does not wait for a body
+/// the head announces. curl follows no redirect, so nothing of the request, a
+/// token among it, goes to the address a redirect names.
+///
+/// # Errors
+///
+/// Returns a sentence when there is no curl, it cannot be run, it fails, its
+/// answer grows past `limit`, or it carries no status.
+pub fn exchange(
+    service: &Service<'_>,
+    method: &str,
+    url: &str,
+    path: &str,
+    body: &Body<'_>,
+    wanted: &[&str],
+    limit: u64,
+) -> Result<Exchanged, String> {
+    let config = config(service, method, url, body, Taken::Headers(wanted));
+    let mut printed = Vec::new();
+    let whole = run(service, &config, method, path, &mut |piece| {
+        printed.extend_from_slice(piece);
+        Ok(printed.len() as u64 <= limit)
+    })?;
+    if !whole {
+        return Err(format!(
+            "{} answered {method} {path} with more than the {limit} bytes it may answer",
+            service.name
+        ));
+    }
+    let (status, mut rest) = status_behind(service, method, path, printed)?;
+    let mut headers = Vec::with_capacity(wanted.len());
+    for _ in wanted {
+        let at = rest.iter().rposition(|byte| *byte == b'\n').unwrap_or(0);
+        let value = rest.split_off(at);
+        let value = value.strip_prefix(b"\n").unwrap_or(&value);
+        headers.push(String::from_utf8_lossy(value).trim().to_owned());
+    }
+    headers.reverse();
+    Ok(Exchanged {
+        status,
+        answer: String::from_utf8_lossy(&rest).into_owned(),
+        headers,
+    })
 }
 
 /// What a download got.
@@ -373,18 +439,27 @@ fn status_behind(
 /// What curl does with the answer of a request besides writing the status
 /// behind it.
 #[derive(Clone, Copy)]
-enum Taken {
+enum Taken<'a> {
     /// Nothing: the answer as it is, text or not.
     Answer,
     /// It writes the address a redirect names on a line before the status,
     /// and follows no redirect.
     Redirect,
+    /// It writes the value of each of these headers on a line of its own
+    /// before the status, and follows no redirect.
+    Headers(&'a [&'a str]),
 }
 
 /// The configuration curl reads from standard input for one request. The
 /// address comes last: a configuration that broke off before its end names
 /// none, and curl sends nothing.
-fn config(service: &Service<'_>, method: &str, url: &str, body: &Body<'_>, taken: Taken) -> String {
+fn config(
+    service: &Service<'_>,
+    method: &str,
+    url: &str,
+    body: &Body<'_>,
+    taken: Taken<'_>,
+) -> String {
     let mut lines = vec![
         "silent".to_owned(),
         "show-error".to_owned(),
@@ -392,9 +467,15 @@ fn config(service: &Service<'_>, method: &str, url: &str, body: &Body<'_>, taken
         // are.
         "globoff".to_owned(),
         format!("proto = {}", quoted(service.protocols)),
-        format!("request = {}", quoted(method)),
-        format!("user-agent = {}", quoted("nebensound-repo")),
     ];
+    // A head alone: with `request = HEAD`, curl would wait for the body the
+    // head announces.
+    if method == "HEAD" {
+        lines.push("head".to_owned());
+    } else {
+        lines.push(format!("request = {}", quoted(method)));
+    }
+    lines.push(format!("user-agent = {}", quoted("nebensound-repo")));
     for header in service.headers {
         lines.push(format!("header = {}", quoted(header)));
     }
@@ -404,10 +485,20 @@ fn config(service: &Service<'_>, method: &str, url: &str, body: &Body<'_>, taken
     lines.push(format!("connect-timeout = {CONNECT_TIMEOUT}"));
     lines.push(format!("max-time = {}", service.max_time));
     let write_out = match taken {
-        Taken::Redirect => "\n%{redirect_url}\n%{http_code}",
-        Taken::Answer => "\n%{http_code}",
+        Taken::Redirect => "\n%{redirect_url}\n%{http_code}".to_owned(),
+        Taken::Answer => "\n%{http_code}".to_owned(),
+        Taken::Headers(wanted) => {
+            let mut write_out = String::new();
+            for name in wanted {
+                write_out.push_str("\n%header{");
+                write_out.push_str(name);
+                write_out.push('}');
+            }
+            write_out.push_str("\n%{http_code}");
+            write_out
+        }
     };
-    lines.push(format!("write-out = {}", quoted(write_out)));
+    lines.push(format!("write-out = {}", quoted(&write_out)));
     match body {
         Body::None => {}
         Body::Json(body) => {
@@ -417,22 +508,26 @@ fn config(service: &Service<'_>, method: &str, url: &str, body: &Body<'_>, taken
             ));
             lines.push(format!("data-raw = {}", quoted(&body.to_string())));
         }
-        // `@` makes curl read the file, byte for byte.
-        Body::File(file) => {
-            lines.push(format!(
-                "header = {}",
-                quoted("Content-Type: application/octet-stream")
-            ));
-            lines.push(format!(
-                "data-binary = {}",
-                quoted(&format!("@{}", file.display()))
-            ));
-        }
+        Body::File(file) => file_body(&mut lines, file, "application/octet-stream"),
+        Body::Media(file, media) => file_body(&mut lines, file, media),
     }
     lines.push(format!("url = {}", quoted(url)));
     let mut config = lines.join("\n");
     config.push('\n');
     config
+}
+
+/// The lines of curl's configuration that send the bytes of `file` as the
+/// media type `media`: `@` makes curl read the file, byte for byte.
+fn file_body(lines: &mut Vec<String>, file: &Path, media: &str) {
+    lines.push(format!(
+        "header = {}",
+        quoted(&format!("Content-Type: {media}"))
+    ));
+    lines.push(format!(
+        "data-binary = {}",
+        quoted(&format!("@{}", file.display()))
+    ));
 }
 
 /// A value of curl's configuration, in double quotes. Inside them curl reads a

@@ -216,14 +216,14 @@ in an environment limited to `main`.
 The workflow grants its jobs `contents: read`, and
 one job asks for more:
 
-| Job                                                            | Token                                          | Runs code of the repository                                                                                                                                                                                                     |
-| -------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Declare`                                                      | read                                           | No. The tool reads the files and the history; when the event does not name the visibility, phase 0 asks for it with the read token.                                                                                             |
-| `Check files`                                                  | `contents: read`, set on the job               | No. It runs only programs of the pipeline on the repository's files, and starts no toolchain of a language.                                                                                                                     |
-| `Check <check> (<unit>)` for an executing check, `Check xtask` | `contents: read`, set on the job               | Yes: the Rust check, the Python check, the C and C++ check and `cargo xtask check --all`. The jobs of the Rust check and `Check xtask` save the Cargo cache they restored, which only the same entry restores again.            |
-| `Build repository`, `Build component`                          | `contents: read`, set on the job               | Yes: the builds compile the code, start what they built and build images, a build with targets in one job per target. They start only when every job of the checks passed.                                                      |
-| `Check`                                                        | read                                           | No. It gets the tool and gathers results.                                                                                                                                                                                       |
-| `Publish`                                                      | `contents: write`, after a push to `main` only | No. It runs the tool, fetched or built without the cache, with Git and curl, and gh, which only reads, to verify a fetched tool; it uploads the builds' archives and crates, has their sites deployed, and starts none of them. |
+| Job                                                            | Token                                          | Runs code of the repository                                                                                                                                                                                                |
+| -------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Declare`                                                      | read                                           | No. The tool reads the files and the history; when the event does not name the visibility, phase 0 asks for it with the read token.                                                                                        |
+| `Check files`                                                  | `contents: read`, set on the job               | No. It runs only programs of the pipeline on the repository's files, and starts no toolchain of a language.                                                                                                                |
+| `Check <check> (<unit>)` for an executing check, `Check xtask` | `contents: read`, set on the job               | Yes: the Rust check, the Python check, the C and C++ check and `cargo xtask check --all`. The jobs of the Rust check and `Check xtask` save the Cargo cache they restored, which only the same entry restores again.       |
+| `Build repository`, `Build component`                          | `contents: read`, set on the job               | Yes: the builds compile the code, start what they built and build images, a build with targets in one job per target. They start only when every job of the checks passed.                                                 |
+| `Check`                                                        | read                                           | No. It gets the tool and gathers results.                                                                                                                                                                                  |
+| `Publish`                                                      | `contents: write`, after a push to `main` only | No. It runs the tool, fetched or built without the cache, with Git and curl, and gh, which only reads, to verify a fetched tool; it uploads the builds' archives, crates and images, deploys their sites, and starts none. |
 
 The table holds for a caller, which pins the workflow. In this repository the
 gate calls the workflow at its own commit, so on a pull request every job runs
@@ -250,7 +250,8 @@ So on `main` today, no job that runs code of the repository holds a token that
 can write, and the one job that can write runs only after a push to `main`, when
 the change has been merged and every check has passed.
 
-That job also asks for `id-token: write`, `pages: write` and `actions: read`.
+That job also asks for `id-token: write`, `pages: write`, `packages: write`
+and `actions: read`.
 A unit that publishes to `pages` has its site deployed by the tool: it asks the
 runner for the job's OIDC token and hands it to GitHub Pages as the proof of
 where the deployment comes from, together with the number of the build's
@@ -267,7 +268,11 @@ which reads the crate as data and starts nothing of it, and no step of the job
 installs a toolchain or starts Cargo: every step may ask for the job's OIDC
 token, so in such a run the tool is the verified binary of the pipeline's
 release and nothing is built from source; where there is none, the job fails
-before anything is written. Every checkout of the
+before anything is written. A unit that publishes to `ghcr` has the layout its
+build handed on pushed by the tool with the token of the run
+(`packages: write`): the layout is read as data, never unpacked or loaded,
+every blob is held to its digest, and the token goes to the registry's host
+alone. Every checkout of the
 workflow leaves no credentials behind (`persist-credentials: false`). The caller
 grants more permissions than any job asks for, so that later parts need no
 change in every repository (see [Calling the workflow](calling.md#permissions));

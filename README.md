@@ -174,7 +174,8 @@ what today's jobs ask for. No job reads a secret (see
 only the job `Publish` asks for more than a read token, `contents: write` to
 write tags and releases after a push to `main`, `id-token: write` for the
 publish targets `crates.io` and `pages`, `pages: write` for the publish target
-`pages`, and `actions: read` to fetch the artifacts of the run's builds and to
+`pages`, `packages: write` for the publish target `ghcr`, and `actions: read`
+to fetch the artifacts of the run's builds and to
 read the environment of `crates.io`; every other job, and
 every job of a pull request, keeps a read token. Why the caller grants more is in
 [Calling the workflow](docs/calling.md#permissions).
@@ -196,13 +197,15 @@ name. `nebensound / Check` sums up Declare, the jobs of the checks and the jobs
 of the builds. After a push to `main`, `nebensound / Publish` tags and releases
 every unit with a version of the run, attaches the archives of its build to
 the release of a unit that publishes to `release-assets`, deploys the site of
-its build to GitHub Pages for a unit that publishes to `pages`, and uploads the
-crate of its build for a unit that publishes to `crates.io`, before that
-release is published (see [the phases](docs/phases.md#publish); the one-time
-setup is in [Calling the workflow](docs/calling.md#publishing-to-cratesio) for
-crates.io and in
-[Calling the workflow](docs/calling.md#publishing-to-github-pages) for GitHub
-Pages). A ruleset requires
+its build to GitHub Pages for a unit that publishes to `pages`, uploads the
+crate of its build for a unit that publishes to `crates.io`, and pushes the
+image of its build to the container registry for a unit that publishes to
+`ghcr`, before that release is published (see
+[the phases](docs/phases.md#publish); the one-time setup is in
+[Calling the workflow](docs/calling.md#publishing-to-cratesio) for crates.io
+and in [Calling the workflow](docs/calling.md#publishing-to-github-pages) for
+GitHub Pages, and the image names and their visibility in
+[Calling the workflow](docs/calling.md#publishing-to-the-container-registry)). A ruleset requires
 `nebensound / Check` alone. A check the register knows that the tool does not
 run yet, and a build, a version writer or a publish target the run asks for
 that nobody has written, fails by name in `nebensound / Check files`.
@@ -1890,8 +1893,10 @@ starts no `docker` build for.
   where Trivy fetches it by default; it is pinned nowhere.
 - The layout is uploaded as an artifact of the run named
   `container-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
-  It holds exactly the file `image.tar`. Nothing is pushed. A second attempt of
-  the same job replaces it.
+  It holds exactly the file `image.tar`, and a second attempt of the same job
+  replaces it. Nothing is pushed here: a unit that publishes to `ghcr` has
+  this layout pushed by `Publish`, unchanged (see
+  [the tool](docs/tool.md#the-publish-target-ghcr)).
 
 Nothing is cached, for the same reason as for a crate. What the build started
 (the container, its volumes, the loaded image and the builder) is removed at
@@ -2132,7 +2137,7 @@ the cases and `nebensound.yml` to each other:
   belongs to a build, a version writer or a publish target of the register.
   Which builds and version writers the tool carries out only the tool knows,
   so the tool's own tests hold that each of them has its folder, and so do
-  `crates.io` and `pages`;
+  `crates.io`, `pages` and `ghcr`;
 - nothing else stands under `cases/`, and every folder there has a passing and
   a failing case. A `.DS_Store` beside the cases is passed over: Git ignores
   it, so the gate never sees it;
@@ -2163,8 +2168,8 @@ programs of its build, hands on what each build names as its outputs `artifact` 
 as an artifact of the run under that name, the file in a ZIP archive, as
 `actions/upload-artifact` hands it on, and calls `nebensound-repo release`,
 the call of `Publish`. Its GitHub API, the storage of the artifacts, the
-OIDC provider of the run, crates.io and the index of crates.io are a double
-in the xtask,
+OIDC provider of the run, crates.io, the index of crates.io and the container
+registry are a double in the xtask,
 answering plain HTTP on the loopback address, so that no request of a case
 reaches the network and nothing is ever published. A case's `double.toml`,
 which is not part of its repository either, says what the double holds when
@@ -2174,8 +2179,14 @@ with their versions (`cksum = "artifact"` for the checksum of the file the
 case's build made), whether GitHub Pages is turned on (`[pages]`,
 `enabled = false` for off) and the statuses the reads of a deployment answer,
 one after the other and the last again and again (`statuses`, `succeed` by
-default). With `token = false` the run holds no token for crates.io, with
-`oidc = false` it cannot ask for the OIDC token of the job, and with
+default), and the tags of the image `case/case` the registry holds, each with
+its digest (`[registry.tags]`), and the digest it answers every push of a
+manifest with instead of the manifest's own (`[registry]`, `answered`). The
+registry hands out its token for the token of the run alone, takes a blob
+only under the digest of its bytes and a manifest only when it holds every
+blob the manifest names. With `token = false` the run holds no token for
+crates.io, with `oidc = false` it cannot ask for the OIDC token of the job,
+with `artifact = false` nothing is built and no artifact handed on, and with
 `pull-request = true` the builds and the stage run with the variables of the
 run of a pull request, number 1. A case waits one second for a deployment
 at most (`NEBENSOUND_PAGES_WAIT`), so that one that does not end is cancelled
@@ -2191,7 +2202,8 @@ for refuses the build by name and the cases fail. The cases of
 `docker` build, start and scan their images with the machine's Docker
 and its Buildx, as the build does in a run: they need an `x86_64` Linux machine
 with a running Docker daemon, as the gate's runner is; elsewhere the tool
-refuses the build by name and the cases fail. Before the cases of each check and
+refuses the build by name and the cases fail. So do the cases of `ghcr` that
+build an image. Before the cases of each check and
 build it sets up the programs the register names for it with `nebensound-repo
 setup --pinned <name>`, what the call of a job does first: it installs the
 pinned version of every program the check or build calls where it is missing

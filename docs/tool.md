@@ -469,6 +469,12 @@ unit:
    everything else an upload needs, still before anything is written (see
    [The publish target `crates.io`](#the-publish-target-cratesio)).
 
+   For every unit to release that publishes to `ghcr`, the same holds of the
+   artifact of its build `docker`, which holds the image's layout; then the
+   layout is read as data, and the registry is asked what it holds under the
+   image's two fixed tags, still before anything is written (see
+   [The publish target `ghcr`](#the-publish-target-ghcr)).
+
 4. The releases are read again before the first write. When a release that
    was published when the call decided is not published any more, the call
    stops with exit code `1`, named, before it writes anything: its unit took
@@ -493,7 +499,8 @@ unit:
    GitHub Pages and waited for until the deployment ends. Then the crates of
    `crates.io`, each uploaded after every crate of the run it requires, and
    then one wait for the index of crates.io to list all of them with the
-   checksums of their files.
+   checksums of their files. Then the images of `ghcr`, each pushed to the
+   container registry with its tags.
 6. Every draft published, with `prerelease: false` and the mark of the latest
    release in the same call. A published release that is not immutable gets a
    warning.
@@ -507,9 +514,11 @@ It reads from the variables of the run `GITHUB_REPOSITORY` (`owner/name`),
 hands to this one step, `GITHUB_RUN_ID`, the number of the run, whose
 artifacts it takes, `GITHUB_STEP_SUMMARY`, the file the summary goes to, and
 `CRATES_IO_TOKEN`, the token of Trusted Publishing, which the workflow hands
-only to a run that publishes to crates.io, and `ACTIONS_ID_TOKEN_REQUEST_URL`
+only to a run that publishes to crates.io, `ACTIONS_ID_TOKEN_REQUEST_URL`
 and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, where to ask for the OIDC token of the
-job, which the runner sets for a job that asks for `id-token: write`. Without one of the first four the
+job, which the runner sets for a job that asks for `id-token: write`, and
+`GITHUB_ACTOR`, the user the token of the run belongs to, which the runner
+sets for every step; without it the owner of the repository stands in. Without one of the first four the
 call is wrong (exit code `2`), and so it is with a control character in any
 of them, or with a `GITHUB_RUN_ID` that is no number of a run, digits alone.
 Phase 0 errors release nothing. The addresses of crates.io stand
@@ -519,7 +528,9 @@ for the sparse index; `NEBENSOUND_CRATES_IO_API` and
 double of them. Each accepts a loopback address of the computer with a port
 and nothing else; any other value stops the call by name (exit code `2`)
 before anything is read or written, so that no setting of a run can send the
-token to another host. `NEBENSOUND_PAGES_WAIT` shortens the wait for a
+token to another host. The container registry is `https://ghcr.io`, and
+`NEBENSOUND_GHCR_REGISTRY` names another, held to the same rule.
+`NEBENSOUND_PAGES_WAIT` shortens the wait for a
 deployment to GitHub Pages to the seconds it names, which only the test cases
 do; it may be set only where `GITHUB_API_URL` is a loopback address of the
 computer with a port, and holds a whole number, or it stops the call by name
@@ -786,6 +797,117 @@ in a repository that adopts the target shows whether GitHub accepts them:
   and not `github-pages`;
 - with the names in the tar written without a leading `./` and the folders
   without a closing `/`.
+
+### The publish target `ghcr`
+
+A unit that publishes to `ghcr` has the image its build `docker` built and
+tested pushed to the GitHub Container Registry by the tool itself, through the
+registry's HTTP API, with the token of the run. No step of the target starts
+Docker, loads the image or runs anything from it: the build handed on its OCI
+layout as `image.tar`, and the tool pushes that layout unchanged, every blob
+the manifest names and then the manifest, whose digest is the image's
+identity. The SBOM and the provenance of an image are not written yet
+([#391](https://github.com/Nebensound/pipeline/issues/391)).
+
+Each unit has an image of its own, named after the repository:
+`ghcr.io/<owner>/<repository>` for the repository and
+`ghcr.io/<owner>/<repository>/<component>` for a component, declared or
+generated, all in small letters. An image gets three tags:
+
+- the version, `X.Y.Z`, without the unit's prefix, and a pre-release as
+  `X.Y.Z-pre[-<name>].N`;
+- the commit it was built from, `sha-<the full SHA>`;
+- `latest`, for a full release only: a pre-release never moves it.
+
+The version and the commit are written once and never moved. `latest` never
+moves backwards: the stage releases a unit only when no newer record of it
+holds the commit, as for every publish target, so a re-run of an older run
+pushes nothing. The tags of an image are records the pipeline writes; no
+version is read from them.
+
+The layout is data, and hostile input: the build that made it ran code of the
+repository. The tool reads it where it lies and unpacks nothing onto the disk:
+it reads the tar once, from its first byte to its last, looks only at the
+names it works out itself, `index.json` and `blobs/sha256/<hex>`, and takes
+the SHA-256 of every blob on the way. No name of an entry becomes a path. It
+keeps in memory only `index.json` and the blobs of at most 4 MiB that start as
+JSON does, with `{`, 16 MiB of them in all, since the manifest is among them.
+Before anything is written, for every unit to release that publishes there:
+
+- a unit whose release is published already pushes nothing and asks nothing
+  of the artifacts or of the registry: a release is published only after its
+  image is pushed with its tags, so a re-run of a finished run ends green;
+- the name of its image is one a registry takes: parts of small letters and
+  digits, separated by one `.`, one or two `_` or any number of `-`. A
+  repository such as `.github` has no such name, and the stage stops by name;
+- the artifact of its build, `container-<path>@<version>@<commit>`, is there
+  and of this version and commit, as for `release-assets`, no larger than
+  4 GiB, and holds `image.tar` and nothing else;
+- the layout holds at most 10,000 entries, each a plain file or a folder and
+  each there to its last byte; a link of either kind fails, and so do two
+  entries of one name and more than 16 MiB of blobs that start as JSON. Its
+  `index.json`, at most 1 MiB, names exactly one manifest, an OCI image
+  manifest, as the build writes it. That manifest is the entry its digest
+  names, of the size the index gives, at most 4 MiB, and its SHA-256 is that
+  digest. Every blob it names, its configuration and its layers, is an entry
+  of the layout of the size the manifest gives, and its SHA-256 is the digest
+  that names it. Every digest is a SHA-256;
+- the registry holds neither of the two fixed tags on another image. A tag
+  that stands on another digest stops the stage by name: a tag is written once
+  and never moved. Deleting that version of the package, when nobody pulled
+  it, lets a re-run push the image; raising `minimum-version` past it gives
+  the unit a new version. A tag that stands on this image already is kept, as
+  after an earlier attempt.
+
+Then, after the crates of `crates.io` are uploaded and listed, every image is
+pushed:
+
+1. The registry is asked how to authenticate, `GET /v2/`. It answers with a
+   challenge that names the address of its tokens, which has to be on the
+   registry's own host: any other address fails the stage by name, and the
+   token of the run is not sent. The tool fetches a token for pushing the
+   image (`repository:<name>:pull,push`) from there, with the user and the
+   token of the run as its basic credential, and writes the workflow command
+   `::add-mask::` with it right away, before any request carries it. A token
+   is fetched again before it runs out (`expires_in`, a minute when the
+   registry names none). A registry that asks for no token gets none.
+2. Every blob the registry does not hold, `HEAD /v2/<name>/blobs/<digest>`, is
+   copied out of the layout, from the place the tar holds it, into a file of
+   the tool's own, hashed again on the way, and uploaded: `POST /v2/<name>/blobs/uploads/` starts the upload,
+   and the blob goes whole to the address the registry names, with its digest.
+   An address on the registry's host gets the token; one on another host gets
+   no credential and has to be `https`. A digest the registry answers has to
+   be the blob's. When both fixed tags stand on the image already, the
+   registry holds every blob, and none is asked for.
+3. The manifest, byte for byte as the layout holds it and of its own media
+   type, is put under each tag still to write, the version, the commit and
+   then `latest`: `PUT /v2/<name>/manifests/<tag>`. The registry has to answer
+   each with the digest of the manifest in the layout
+   (`Docker-Content-Digest`); another digest, or none, fails the stage by
+   name: the registry would not hold the image that was tested under that tag.
+
+A push that fails ends the stage, and no release is published; what went up
+stands, and a re-run completes it and changes nothing else. curl follows no
+redirect, so nothing of a request goes to the address a redirect names, and a
+redirect fails the request it answers. Every request has a limit of time,
+60 seconds for a call and 600 for the upload of a blob, and an answer of the
+registry may be 1 MiB at most, its head included; a registry that hangs, breaks
+off, or answers with more or with nonsense fails the stage by name. The tool
+reads the headers it needs through curl's `%header{}` (curl 7.84 or later).
+The summary of the run names the image with its digest and its tags.
+
+The pipeline does not set an image's visibility. A new package is private;
+the label `org.opencontainers.image.source` the build writes links it to the
+repository, whose access permissions it inherits.
+[Calling the workflow](calling.md#publishing-to-the-container-registry) says
+how to make an image public.
+
+What the cases cannot show is GitHub's side. They hold the tool to the
+registry's HTTP API, against a double. The first push in a repository that
+adopts the target shows whether `ghcr.io` answers as the API says: the
+challenge of `GET /v2/` with the address of its tokens on its own host, a
+token for the token of the run, a `HEAD` of a blob answered with `200` or
+`404`, and the address of an upload on its own host.
 
 ## The calls of a workflow run
 

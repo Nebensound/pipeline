@@ -543,7 +543,7 @@ pipeline = "none"
 
 [component.fw]
 path     = "fw"
-pipeline = { check = ["javascript"], version = ["cargo", "asciidoc", "manual"], build = "platformio", publish = ["release-assets", "ghcr"] }
+pipeline = { check = ["javascript"], version = ["cargo", "asciidoc", "manual"], build = "platformio", publish = ["release-assets", "private-registry"] }
 "#;
     // Every version writer of the register is written, so a register with
     // one more names one that is not.
@@ -576,8 +576,8 @@ pipeline = { check = ["javascript"], version = ["cargo", "asciidoc", "manual"], 
             "The build 'platformio' is not written yet, so the component fw is not built.",
             "The version writer 'manual' is not written yet, so the version of the component \
              fw is not written.",
-            "The publish target 'ghcr' is not written yet, so the component fw is not published \
-             there.",
+            "The publish target 'private-registry' is not written yet, so the component fw is not \
+             published there.",
         ]
     );
     assert!(!found.is_empty());
@@ -1267,6 +1267,7 @@ fn every_build_and_version_writer_the_tool_carries_out_brings_its_cases() {
         .chain([
             ("target", nebensound_repo::release::crates_io::TARGET),
             ("target", nebensound_repo::release::pages::TARGET),
+            ("target", nebensound_repo::release::ghcr::TARGET),
         ]);
     for (category, name) in owners {
         for kind in ["pass", "fail"] {

@@ -1,0 +1,6 @@
+# The registry answers the push of the manifest with another digest than the
+# image the build tested, so it does not hold that image under the tag.
+[repo]
+audience        = "public"
+minimum-version = "1.0.0"
+pipeline        = { check = ["dockerfile"], build = "docker", dependabot = ["docker"], publish = ["ghcr"] }

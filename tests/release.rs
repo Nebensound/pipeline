@@ -224,6 +224,14 @@ impl Double {
                 oidc: None,
                 wait: release::pages::Wait::RUN,
             },
+            ghcr: release::Ghcr {
+                registry: "http://127.0.0.1:9".to_owned(),
+                user: "acme".to_owned(),
+                token: TOKEN.to_owned(),
+                search_path: OsString::new(),
+                scratch: std::env::temp_dir(),
+                times: release::ghcr::Times::RUN,
+            },
         }
     }
 }
@@ -499,9 +507,10 @@ fn stage_in(git: &Git, settings: &Settings, workflow: bool) -> (String, u8) {
     let mut console = Console::new(&mut out, workflow);
     let code = release::run(
         &analysis.versions,
-        &declared,
-        &[],
-        &[],
+        &release::Declarations {
+            assets: &declared,
+            ..release::Declarations::default()
+        },
         &records,
         settings,
         &mut console,
@@ -3250,6 +3259,14 @@ fn the_settings_come_from_the_variables_of_a_run() {
             pages: release::Pages {
                 oidc: None,
                 wait: release::pages::Wait::RUN,
+            },
+            ghcr: release::Ghcr {
+                registry: "https://ghcr.io".to_owned(),
+                user: "acme".to_owned(),
+                token: TOKEN.to_owned(),
+                search_path: OsString::from("/usr/bin"),
+                scratch: std::env::temp_dir(),
+                times: release::ghcr::Times::RUN,
             },
         }
     );

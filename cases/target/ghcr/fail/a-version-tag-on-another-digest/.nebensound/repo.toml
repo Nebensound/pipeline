@@ -1,0 +1,6 @@
+# The registry holds the version 1.0.0 of the image already, on another
+# image: a tag is written once and never moved, so nothing is released.
+[repo]
+audience        = "public"
+minimum-version = "1.0.0"
+pipeline        = { check = ["dockerfile"], build = "docker", dependabot = ["docker"], publish = ["ghcr"] }

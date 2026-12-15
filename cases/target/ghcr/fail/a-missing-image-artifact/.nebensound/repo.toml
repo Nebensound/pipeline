@@ -1,0 +1,6 @@
+# The run handed on no image: the build docker of the repository left no
+# artifact, so there is nothing that was tested to push.
+[repo]
+audience        = "public"
+minimum-version = "1.0.0"
+pipeline        = { check = ["dockerfile"], build = "docker", dependabot = ["docker"], publish = ["ghcr"] }

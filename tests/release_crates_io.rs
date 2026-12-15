@@ -16,6 +16,7 @@ mod support;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
@@ -191,6 +192,14 @@ impl Double {
             pages: release::Pages {
                 oidc: None,
                 wait: release::pages::Wait::RUN,
+            },
+            ghcr: release::Ghcr {
+                registry: "http://127.0.0.1:9".to_owned(),
+                user: "acme".to_owned(),
+                token: TOKEN.to_owned(),
+                search_path: OsString::new(),
+                scratch: std::env::temp_dir(),
+                times: release::ghcr::Times::RUN,
             },
         }
     }
@@ -486,7 +495,11 @@ fn stage_with(units: &[UnitVersion], records: &Records, settings: &Settings) -> 
         .collect();
     let mut out = Vec::new();
     let mut console = Console::new(&mut out, true);
-    let code = release::run(units, &[], &crates, &[], records, settings, &mut console);
+    let declared = release::Declarations {
+        crates: &crates,
+        ..release::Declarations::default()
+    };
+    let code = release::run(units, &declared, records, settings, &mut console);
     let code = console.end(code);
     (String::from_utf8(out).unwrap(), code)
 }
@@ -1134,9 +1147,10 @@ fn the_crate_is_the_one_of_its_unit() {
         let mut console = Console::new(&mut out, true);
         let code = release::run(
             &[unit("lib", "1.0.0")],
-            &[],
-            &[declared],
-            &[],
+            &release::Declarations {
+                crates: &[declared],
+                ..release::Declarations::default()
+            },
             &records(&[]),
             &double.settings(handed),
             &mut console,
@@ -1924,9 +1938,11 @@ fn a_unit_of_both_targets_has_the_releases_and_the_listing_read_once() {
     let mut console = Console::new(&mut out, true);
     let code = release::run(
         &units,
-        &both,
-        &both,
-        &[],
+        &release::Declarations {
+            assets: &both,
+            crates: &both,
+            ..release::Declarations::default()
+        },
         &records(&[]),
         &settings,
         &mut console,

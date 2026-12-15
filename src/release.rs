@@ -39,14 +39,15 @@
 //! nothing from its publish targets.
 //!
 //! A unit that publishes to `pages` has the site its build handed on deployed
-//! to GitHub Pages ([`pages`]), and one that publishes to `crates.io` has its
-//! crate uploaded there ([`crates_io`]); each is held against what it needs
-//! before anything is written as well.
+//! to GitHub Pages ([`pages`]), one that publishes to `crates.io` has its
+//! crate uploaded there ([`crates_io`]), and one that publishes to `ghcr` has
+//! its image pushed to the container registry ([`ghcr`]); each is held
+//! against what it needs before anything is written as well.
 //!
 //! Then it writes, in this order: the tag and the release as a draft of every
 //! unit, then the archives attached to the drafts, while the releases still
-//! take files, the sites deployed and the crates uploaded, then every release
-//! published. An immutable release takes no
+//! take files, the sites deployed, the crates uploaded and the images pushed,
+//! then every release published. An immutable release takes no
 //! file once it is published, and GitHub honours the mark of the latest
 //! release only in the call that publishes. A re-run completes what an earlier
 //! attempt left undone and changes nothing else: a tag on the pushed commit is
@@ -63,7 +64,9 @@ pub mod assets;
 pub mod crate_file;
 pub mod crates_io;
 pub mod curl;
+pub mod ghcr;
 pub mod github;
+pub mod oci;
 pub mod pages;
 
 use std::cell::{OnceCell, RefCell};
@@ -82,6 +85,7 @@ use crate::{TagVersion, UnitName, UnitVersion};
 pub use artifacts::Artifacts;
 pub use assets::{Archive, Declared};
 pub use crates_io::Registry;
+pub use ghcr::Ghcr;
 pub use github::GitHub;
 pub use pages::Pages;
 
@@ -106,6 +110,8 @@ pub struct Settings {
     pub crates_io: Registry,
     /// What the publish target `pages` needs of the run.
     pub pages: Pages,
+    /// How to reach the container registry, for the publish target `ghcr`.
+    pub ghcr: Ghcr,
 }
 
 impl Settings {
@@ -126,14 +132,18 @@ impl Settings {
     /// which the runner sets for a job that asks for `id-token: write`, and
     /// which may be missing; and [`pages::WAIT_VARIABLE`], the seconds the
     /// stage waits for a deployment, which only a test sets, for a double of
-    /// GitHub on a loopback address.
+    /// GitHub on a loopback address. For the container registry, the token
+    /// of the run, [`ghcr::ACTOR`], the user it belongs to, which may be
+    /// missing, and the address [`ghcr::REGISTRY`], unless
+    /// [`ghcr::REGISTRY_VARIABLE`] names a double of it on a loopback address
+    /// ([`ghcr::Ghcr::read`]).
     ///
     /// # Errors
     ///
     /// Returns a sentence naming the variable that is missing, empty, holds a
     /// control character, does not name a repository as `owner/name` or a run
-    /// by its number, names an address of crates.io that is no loopback
-    /// address, or shortens the wait for a deployment to GitHub Pages on any
+    /// by its number, names an address of crates.io or of the container
+    /// registry that is no loopback address, or shortens the wait for a deployment to GitHub Pages on any
     /// API but a loopback address's, or to no whole number of seconds. It
     /// never repeats a token.
     pub fn read(
@@ -204,6 +214,8 @@ impl Settings {
             clock: crates_io::Clock::default(),
         };
         let pages = Pages::read(&optional, &api)?;
+        let owner = repository.split_once('/').map_or("", |(owner, _)| owner);
+        let ghcr = Ghcr::read(&optional, owner, &token, search_path.clone())?;
         Ok(Self {
             github: GitHub {
                 protocols: curl::protocols(&api).to_owned(),
@@ -219,6 +231,7 @@ impl Settings {
             scratch: std::env::temp_dir(),
             crates_io,
             pages,
+            ghcr,
         })
     }
 }
@@ -348,19 +361,28 @@ fn nearest(records: &Records, prefix: &str, wanted: impl Fn(TagVersion) -> bool)
         .map(|version| found_name(prefix, version))
 }
 
-/// Runs the stage: decides, writes, and appends the summary. `declared` names
-/// the units that publish to `release-assets` ([`assets::declared`]), `crates`
-/// those that publish to `crates.io` and `sites` those that publish to
-/// `pages` ([`assets::declared_for`]).
+/// The units that publish to each publish target the stage carries out.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Declarations<'a> {
+    /// The units that publish to `release-assets` ([`assets::declared`]).
+    pub assets: &'a [Declared],
+    /// The units that publish to `crates.io` ([`assets::declared_for`]).
+    pub crates: &'a [Declared],
+    /// The units that publish to `pages`.
+    pub sites: &'a [Declared],
+    /// The units that publish to `ghcr`.
+    pub images: &'a [Declared],
+}
+
+/// Runs the stage: decides, writes, and appends the summary. `declared`
+/// names the units of each publish target.
 ///
 /// Returns the exit code: 0 when the stage did what it had to, 1 when a tag
 /// stands in the way, the archives are not the ones a release needs, a call
 /// failed, or the summary could not be written.
 pub fn run(
     versions: &[UnitVersion],
-    declared: &[Declared],
-    crates: &[Declared],
-    sites: &[Declared],
+    declared: &Declarations<'_>,
     records: &Records,
     settings: &Settings,
     out: &mut Console<'_>,
@@ -371,9 +393,10 @@ pub fn run(
     };
     let artifacts = Artifacts::new(&settings.github, settings.run, &settings.scratch);
     let handed = Handed {
-        declared,
-        crates,
-        sites,
+        declared: declared.assets,
+        crates: declared.crates,
+        sites: declared.sites,
+        images: declared.images,
         artifacts: &artifacts,
         existing: Existing::new(&settings.github),
     };
@@ -410,6 +433,8 @@ struct Handed<'a> {
     crates: &'a [Declared],
     /// The units that publish to `pages`.
     sites: &'a [Declared],
+    /// The units that publish to `ghcr`.
+    images: &'a [Declared],
     /// The artifacts of the run's builds.
     artifacts: &'a Artifacts<'a>,
     /// The releases of the repository, as they stand before anything is
@@ -525,12 +550,30 @@ fn stage(
     ) else {
         return FAILED;
     };
+    let to_registry = ghcr::Given {
+        declared: handed.images,
+        artifacts: handed.artifacts,
+        existing: &handed.existing,
+        head,
+        repository: &github.repository,
+        ghcr: &settings.ghcr,
+    };
+    let found = ghcr::prepare(&releases, &to_registry, report);
+    let Some(images) = ready(
+        found,
+        "what goes to the container registry is not ready to go up",
+        report,
+    ) else {
+        return FAILED;
+    };
     let targets = Targets {
         archives: &archives,
         uploads: &uploads,
         registry: &settings.crates_io,
         sites: &sites,
         wait: settings.pages.wait,
+        images: &images,
+        ghcr: &settings.ghcr,
         relied: handed.existing.relied.take(),
     };
     match write(&releases, &targets, records, github, report) {
@@ -718,11 +761,16 @@ struct Targets<'a> {
     sites: &'a [pages::Site<'a>],
     /// How long to wait for a deployment to GitHub Pages.
     wait: pages::Wait,
+    /// The images for `ghcr`.
+    images: &'a [ghcr::Image],
+    /// How to reach the container registry.
+    ghcr: &'a Ghcr,
 }
 
 /// Writes the records of the units to release: every tag and draft, then the
-/// archives attached to the drafts, the sites deployed to GitHub Pages and the
-/// crates uploaded to crates.io, then every release published.
+/// archives attached to the drafts, the sites deployed to GitHub Pages, the
+/// crates uploaded to crates.io and the images pushed to the container
+/// registry, then every release published.
 fn write(
     releases: &[(&Planned, Option<&str>)],
     targets: &Targets<'_>,
@@ -778,29 +826,7 @@ fn write(
         drafts.push((*unit, draft));
     }
 
-    // The publish targets, while the releases are drafts that still take
-    // files: the archives of `release-assets`, then the sites of `pages`, then
-    // the crates of `crates.io` in the order they go up. The sites go before
-    // the crates: no upload starts once its time has passed since the stage
-    // began, so the wait for a deployment never stretches the job past the
-    // life of the token of crates.io. Every other target fails Check before
-    // anything is built, so no unit that reaches the stage names one.
-    for (unit, draft) in &drafts {
-        if let Some((_, found)) = targets
-            .archives
-            .iter()
-            .find(|(name, _)| **name == unit.name)
-        {
-            attach(github, unit, draft, found, report)?;
-        }
-    }
-    for site in targets.sites {
-        pages::deploy(github, targets.wait, site, head, report)?;
-    }
-    for upload in targets.uploads {
-        crates_io::upload(targets.registry, upload, report)?;
-    }
-    crates_io::listed(targets.registry, targets.uploads, report)?;
+    carry_out(&drafts, targets, github, head, report)?;
 
     if drafts.is_empty() {
         report.line("No release is left to publish.");
@@ -839,6 +865,45 @@ fn write(
         for warning in warnings {
             let _ = writeln!(report.summary, "**Warning:** {warning}");
         }
+    }
+    Ok(())
+}
+
+/// Carries out the publish targets of the units whose releases are `drafts`.
+fn carry_out(
+    drafts: &[(&Planned, github::Draft)],
+    targets: &Targets<'_>,
+    github: &GitHub,
+    head: &str,
+    report: &mut Report<'_, '_>,
+) -> Result<(), String> {
+    // The publish targets, while the releases are drafts that still take
+    // files: the archives of `release-assets`, then the sites of `pages`, then
+    // the crates of `crates.io` in the order they go up, then the images of
+    // `ghcr`. The sites go before the crates: no upload starts once its time
+    // has passed since the stage began, so the wait for a deployment never
+    // stretches the job past the life of the token of crates.io. The images
+    // go after them for the same reason: their token is the run's, which
+    // lives as long as the job. Every other target fails Check before
+    // anything is built, so no unit that reaches the stage names one.
+    for (unit, draft) in drafts {
+        if let Some((_, found)) = targets
+            .archives
+            .iter()
+            .find(|(name, _)| **name == unit.name)
+        {
+            attach(github, unit, draft, found, report)?;
+        }
+    }
+    for site in targets.sites {
+        pages::deploy(github, targets.wait, site, head, report)?;
+    }
+    for upload in targets.uploads {
+        crates_io::upload(targets.registry, upload, report)?;
+    }
+    crates_io::listed(targets.registry, targets.uploads, report)?;
+    for image in targets.images {
+        ghcr::push(targets.ghcr, image, report)?;
     }
     Ok(())
 }

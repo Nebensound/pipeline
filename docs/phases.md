@@ -293,9 +293,10 @@ push to `main`, and on no other event or branch, once Declare and
 `nebensound / Check` passed: nothing is released from a tree whose checks or
 builds failed. It is the only job that asks for `contents: write`, and the only
 one that asks for `id-token: write`, for the publish targets `crates.io` and
-`pages`, `pages: write`, for the publish target `pages`, and `actions: read`,
-for the artifacts of the run and the environment of `crates.io`. No job that
-runs code of the repository holds any of them.
+`pages`, `pages: write`, for the publish target `pages`, `packages: write`,
+for the publish target `ghcr`, and `actions: read`, for the artifacts of the
+run and the environment of `crates.io`. No job that runs code of the
+repository holds any of them.
 
 When the run publishes to crates.io, the job runs in the environment `stable`,
 and otherwise in no environment: Declare hands on whether a unit that
@@ -376,7 +377,12 @@ works in this order:
    artifact of its build is in the listing of the run, not expired, and of
    the version released and the pushed commit, by its name alone, and the run
    can ask for the OIDC token of the job; nothing of the site is fetched
-   ([the tool](tool.md#the-publish-target-pages)).
+   ([the tool](tool.md#the-publish-target-pages)). For each unit to release
+   that publishes to `ghcr` and whose release is not published already, it
+   holds the same of the layout its build `docker` handed on, reads the
+   layout as data, every blob held to its digest, and asks the registry
+   whether either fixed tag of the image, its version or its commit, stands
+   on another image ([the tool](tool.md#the-publish-target-ghcr)).
 2. **Create the tags and the drafts.** The releases are read again first; a
    release that was published when the job decided and is not any more fails
    the job by name before anything is written, since its unit took nothing
@@ -404,7 +410,11 @@ works in this order:
    after every crate of the run it requires, and the job waits a bounded time
    for the index of crates.io to list it with the checksum of the file. A
    call that fails here fails the job, and no release is published; what went
-   up to crates.io before stands, and a re-run takes up from there. Every
+   up to crates.io before stands, and a re-run takes up from there. For
+   `ghcr`, the image is pushed to the container registry: every blob the
+   registry does not hold, then the manifest under the version, the commit
+   and, for a full release, `latest`, and the registry has to answer each
+   push of the manifest with the digest of the image the build tested. Every
    other target fails `nebensound / Check` before anything is built, so no
    unit that reaches Publish names one.
 4. **Publish the releases.** Each draft is published as a full release, and
@@ -449,8 +459,9 @@ crates it is built from, as its `Cargo.lock` pins them, and the toolchain its
 which leave out the terminal interface (`ui`). The token goes to the step that
 fetches the released binary, whose gh only reads with it, and to the one step
 that calls the tool, which hands it to curl on curl's standard input, never on
-a command line. The tool sends it to the API of GitHub alone: it asks the API
-for an artifact's archive without following the redirect, and fetches the
+a command line. The tool sends it to the API of GitHub, and to the container
+registry's host alone to fetch the registry's token for a push: it asks the
+API for an artifact's archive without following the redirect, and fetches the
 `https` address the redirect names without the token. When the run publishes to crates.io, the step
 before that one runs `rust-lang/crates-io-auth-action`, pinned to a full commit
 SHA, which exchanges the job's OIDC token for a token of Trusted Publishing
@@ -579,8 +590,8 @@ The caller's job grants `contents: write`, `pull-requests: read`,
 repository's secrets, which no job reads. Only Publish asks for more than a
 read token,
 `contents: write`, `id-token: write` for crates.io and GitHub Pages,
-`pages: write` for GitHub Pages, and `actions: read` for the artifacts of the
-run and for crates.io: every other job reads the
+`pages: write` for GitHub Pages, `packages: write` for the container registry,
+and `actions: read` for the artifacts of the run and for crates.io: every other job reads the
 repository and writes nothing
 back, and so does every job of a pull request. The caller grants what the
 planned parts need, since a permission added to it later would mean a change

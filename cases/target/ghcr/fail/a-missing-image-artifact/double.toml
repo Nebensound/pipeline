@@ -1,0 +1,2 @@
+# The build is not run, and no artifact is handed on.
+artifact = false
