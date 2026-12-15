@@ -55,6 +55,7 @@ case "$1" in
     echo "token=$CRATES_IO_TOKEN repository=$GITHUB_REPOSITORY run=$GITHUB_RUN_ID"
     echo "oidc=$ACTIONS_ID_TOKEN_REQUEST_URL asking=$ACTIONS_ID_TOKEN_REQUEST_TOKEN wait=$NEBENSOUND_PAGES_WAIT"
     echo "release event=$NEBENSOUND_EVENT pr=$NEBENSOUND_PULL_REQUEST"
+    echo "registry=$NEBENSOUND_GHCR_REGISTRY"
     curl -s "$GITHUB_API_URL/repos/case/case/actions/runs/$GITHUB_RUN_ID/artifacts"; echo
     curl -sL "$GITHUB_API_URL/repos/case/case/actions/artifacts/1/zip" | grep -a -o 'the crate'
     curl -s "$NEBENSOUND_CRATES_IO_INDEX/1/a"; echo
@@ -126,6 +127,7 @@ fn the_release_stage_runs_on_the_artifact_against_the_double() {
         "/oidc asking=oidc-request-token-of-the-case wait=1\n",
         "    | build event= pr=\n",
         "    | release event= pr=\n",
+        "    | registry=http://127.0.0.1:",
         "    | {\"artifacts\":[{\"digest\":\"sha256:",
         "\"expired\":false,\"id\":1,\"name\":\"crate-a@1.0.0@x\",\"size_in_bytes\":",
         "    | the crate\n",
@@ -172,6 +174,20 @@ fn a_case_may_run_without_the_token_and_expect_a_finding() {
     assert_eq!(
         verdict.unwrap().as_deref(),
         Some("it fails on a case that is meant to pass"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_case_without_an_artifact_builds_nothing_and_runs_the_stage() {
+    let double = format!("artifact = false\n{KNOWN}");
+    let (verdict, out) = run(&[], Some(&double), Expect::Pass);
+    assert_eq!(verdict.unwrap(), None, "{out}");
+    assert!(!out.contains("setup --pinned"), "{out}");
+    assert!(!out.contains("    | build "), "{out}");
+    assert!(out.contains("    | release 1\n"), "{out}");
+    assert!(
+        out.contains("    | {\"artifacts\":[],\"total_count\":0}\n"),
         "{out}"
     );
 }

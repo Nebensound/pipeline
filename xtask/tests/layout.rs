@@ -46,6 +46,7 @@ fn this_repository_agrees() {
             "build static",
             "build typst",
             "publish target crates.io",
+            "publish target ghcr",
             "publish target pages",
         ]
     );

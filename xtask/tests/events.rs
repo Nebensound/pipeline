@@ -182,7 +182,8 @@ fn only_publish_may_write_or_deploy_and_it_runs_no_code_of_the_repository() {
         );
     }
     // Publish alone writes, and holds what a deployment to GitHub Pages
-    // needs: `pages: write` and the OIDC token of the job.
+    // needs, `pages: write` and the OIDC token of the job, and what a push to
+    // the container registry needs, `packages: write`.
     let publish = permissions("publish");
     let asked: Vec<(&str, &str)> = publish
         .iter()
@@ -194,6 +195,7 @@ fn only_publish_may_write_or_deploy_and_it_runs_no_code_of_the_repository() {
             ("contents", "write"),
             ("id-token", "write"),
             ("pages", "write"),
+            ("packages", "write"),
             ("actions", "read"),
         ]
     );

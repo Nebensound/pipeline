@@ -104,8 +104,8 @@ The caller file keeps `contents: read` for the workflow and grants its job
 `contents: write`, `pull-requests: read`, `id-token: write`,
 `packages: write`, `attestations: write`, `deployments: write`,
 `pages: write` and `actions: read`: everything the planned parts of the
-pipeline need, and more than today's jobs ask for: `packages: write` for the
-publish target `ghcr`, for example.
+pipeline need, and more than today's jobs ask for: `attestations: write` for
+the attestations of an image, for example.
 Every job of `nebensound.yml` asks only for what it needs, so a permission no
 built job needs is asked for by none. Today only the job `Publish` asks for
 more than a read token: `contents: write` to write tags and releases after a
@@ -113,8 +113,9 @@ push to `main`; `id-token: write` for the OIDC token of the job, which the
 publish target `crates.io` exchanges for a token of Trusted Publishing and
 the publish target `pages` hands to GitHub Pages as the proof of where a
 deployment comes from; `pages: write` to create a deployment of GitHub Pages;
-and `actions: read`, to fetch the artifacts of the run's builds and to read
-the environment `stable`. Every other job, and every job of a pull request,
+`packages: write` to push an image to the container registry; and
+`actions: read`, to fetch the artifacts of the run's builds and to read the
+environment `stable`. Every other job, and every job of a pull request,
 keeps a read token (see [the phases](phases.md#the-events-of-a-run)), and none
 of them runs with a permission of a deployment.
 
@@ -219,6 +220,61 @@ A repository has one site: a second unit that publishes to `pages` fails
 `nebensound / Check files` by name. The site's custom domain and its
 visibility are settings of the repository as well, and the pipeline leaves
 them alone.
+
+## Publishing to the container registry
+
+A unit that publishes to `ghcr` (the presets `rust-service` and
+`python-service`) has the image its build `docker` built and tested pushed to
+the GitHub Container Registry by the job `Publish`, after a merge to `main`.
+A pull request pushes nothing: `Publish` runs only after a push to `main`.
+The tool pushes the layout the build handed on, unchanged, with the token of
+the run, which the job asks for with `packages: write`; the caller file grants
+it already, and no secret is used. Nothing is set up beforehand: the first
+push creates the package.
+
+Each unit has an image of its own, named after the repository, all in small
+letters:
+
+| Unit           | Image                                           |
+| -------------- | ----------------------------------------------- |
+| The repository | `ghcr.io/<owner>/<repository>`                  |
+| A component    | `ghcr.io/<owner>/<repository>/<component name>` |
+
+Every image gets the tag of its version, `X.Y.Z` without the unit's prefix,
+and of the commit it was built from, `sha-<the full SHA>`; both are written
+once and never moved. A full release also moves `latest`, which a pre-release
+never does. The tag `pre` for the newest pre-release of the branch `pre`
+comes with the versions of pre-branches
+([#394](https://github.com/Nebensound/pipeline/issues/394)). A repository
+whose name a registry does not take for an image, such as `.github`, fails the
+job by name. A tag that the registry holds on another image stops the job by
+name before anything is written: delete that version of the package when
+nobody pulled it, and re-run the job, or raise `minimum-version` of the unit
+past it.
+
+When `Publish` fails after it pushed an image, re-run the failed job alone:
+it takes the same artifact again and completes the release, which until then
+can be a draft while the image already carries its version tag. A re-run of
+all jobs builds the image again under another digest, and the job then stops
+at the version tag of the first image; the ways out are the same as above.
+What completes such a release is not ruled yet
+([#395](https://github.com/Nebensound/pipeline/issues/395)).
+
+The pipeline leaves the visibility of an image alone. A new package is
+private. The label `org.opencontainers.image.source`, which the build writes,
+links it to the repository before its first push, so the package inherits the
+repository's access permissions, but not its visibility. To make an image
+public, open the package under the organization's **Packages**, go to
+**Package settings**, and choose **Change visibility** in the **Danger Zone**.
+A package that is public cannot be made private again; what visibility the
+members of an organization may choose for a new package is set under the
+organization's **Settings**, **Packages**.
+
+The image's SBOM and its provenance are not written yet
+([#391](https://github.com/Nebensound/pipeline/issues/391)). The job pushes
+no image to another registry; what reaches a staging or production system
+belongs to the deployment
+([#37](https://github.com/Nebensound/pipeline/issues/37)).
 
 ## The schema line runs ahead of the pin
 

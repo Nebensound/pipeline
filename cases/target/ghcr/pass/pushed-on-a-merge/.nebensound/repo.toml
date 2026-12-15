@@ -1,0 +1,9 @@
+# The repository is a service, published to the container registry. The
+# stage pushes the image its build tested, every blob and then the manifest,
+# under its version, its commit and latest, and the registry answers every
+# push of the manifest with the digest of the image; the release is published
+# after it.
+[repo]
+audience        = "public"
+minimum-version = "1.0.0"
+pipeline        = { check = ["dockerfile"], build = "docker", dependabot = ["docker"], publish = ["ghcr"] }

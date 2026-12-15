@@ -1564,11 +1564,19 @@ fn release_stage(
         &|path| repository.read(path).ok(),
     );
     let sites = release::assets::declared_for(analysis, central, release::pages::TARGET);
+    let images = release::ghcr::with_limit(release::assets::declared_for(
+        analysis,
+        central,
+        release::ghcr::TARGET,
+    ));
     Ok(release::run(
         &analysis.versions,
-        &declared,
-        &crates,
-        &sites,
+        &release::Declarations {
+            assets: &declared,
+            crates: &crates,
+            sites: &sites,
+            images: &images,
+        },
         &records,
         &settings,
         out,

@@ -618,6 +618,7 @@ pub fn unwritten(plan: &Plan, units: &[Unit], register: &Register) -> Unwritten 
                 release::assets::TARGET,
                 release::crates_io::TARGET,
                 release::pages::TARGET,
+                release::ghcr::TARGET,
             ]
             .contains(&name.as_str())
         }) {

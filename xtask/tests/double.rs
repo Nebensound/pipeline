@@ -9,7 +9,10 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 
 use serde_json::{Value, json};
-use xtask::double::{Double, GITHUB_TOKEN, OIDC_REQUEST, OIDC_TOKEN, PAGE, TOKEN, sha256};
+use xtask::double::{
+    Double, GITHUB_TOKEN, IMAGE, OIDC_REQUEST, OIDC_TOKEN, PAGE, REGISTRY_TOKEN, TOKEN, base64,
+    sha256,
+};
 
 /// One request to the double: the status and the body of its answer.
 fn http(double: &Double, method: &str, path: &str, token: &str, body: &[u8]) -> (u16, String) {
@@ -553,4 +556,215 @@ fn github_pages_turned_off_creates_no_deployment() {
         pages(&double, "POST", "", &deployment()),
         (404, json!({ "message": "Not Found" }))
     );
+}
+
+/// One request to the double: the status, the head and the body of its
+/// answer.
+fn exchange(
+    double: &Double,
+    method: &str,
+    path: &str,
+    authorization: &str,
+    body: &[u8],
+) -> (u16, String, String) {
+    let address = double.address.strip_prefix("http://").unwrap();
+    let mut stream = TcpStream::connect(address).unwrap();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: x\r\nAuthorization: {authorization}\r\nContent-Length: \
+         {}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(body).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let status = answer[9..12].parse().unwrap();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    (status, head.to_owned(), body.to_owned())
+}
+
+/// The token of the registry, as the stage carries it.
+fn bearer() -> String {
+    format!("Bearer {REGISTRY_TOKEN}")
+}
+
+#[test]
+fn the_registry_hands_out_its_token_for_the_token_of_the_run_alone() {
+    let double = Double::start("", &BTreeMap::new()).unwrap();
+
+    // Without its token it names where to get one, on its own host.
+    let (status, head, _) = exchange(&double, "GET", "/v2/", "", b"");
+    assert_eq!(status, 401);
+    assert!(
+        head.contains(&format!(
+            "WWW-Authenticate: Bearer realm=\"{}/token\",service=\"registry.case\"",
+            double.address
+        )),
+        "{head}"
+    );
+    assert_eq!(
+        exchange(&double, "GET", "/token?scope=x", "Basic wrong", b"").0,
+        401
+    );
+    let basic = format!(
+        "Basic {}",
+        base64(format!("case:{GITHUB_TOKEN}").as_bytes())
+    );
+    let (status, _, body) = exchange(&double, "GET", "/token?scope=x", &basic, b"");
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({ "token": REGISTRY_TOKEN, "expires_in": 300 })
+    );
+    assert_eq!(exchange(&double, "GET", "/v2/", &bearer(), b"").0, 200);
+    assert_eq!(
+        exchange(&double, "GET", "/v2/other/image/tags/list", &bearer(), b"").0,
+        404
+    );
+    assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    assert_eq!(base64(b"fooba"), "Zm9vYmE=");
+}
+
+#[test]
+fn the_registry_takes_blobs_by_their_digest_and_a_manifest_whose_blobs_it_holds() {
+    let double = Double::start("", &BTreeMap::new()).unwrap();
+    let image = format!("/v2/{IMAGE}");
+    let blob = b"a layer";
+    let digest = format!("sha256:{}", sha256(blob));
+
+    assert_eq!(
+        exchange(
+            &double,
+            "HEAD",
+            &format!("{image}/blobs/{digest}"),
+            &bearer(),
+            b""
+        )
+        .0,
+        404
+    );
+    let (status, head, _) = exchange(
+        &double,
+        "POST",
+        &format!("{image}/blobs/uploads/"),
+        &bearer(),
+        b"",
+    );
+    assert_eq!(status, 202);
+    assert!(
+        head.contains(&format!("Location: {image}/blobs/uploads/1")),
+        "{head}"
+    );
+    let upload = format!("{image}/blobs/uploads/1");
+    let query = format!("?digest={}", digest.replace(':', "%3A"));
+    assert_eq!(
+        exchange(
+            &double,
+            "PUT",
+            &format!("{upload}?digest=sha256%3A00"),
+            &bearer(),
+            blob
+        )
+        .0,
+        400
+    );
+    let (status, head, _) = exchange(&double, "PUT", &format!("{upload}{query}"), &bearer(), blob);
+    assert_eq!(status, 201);
+    assert!(
+        head.contains(&format!("Docker-Content-Digest: {digest}")),
+        "{head}"
+    );
+    let (status, _, body) = exchange(
+        &double,
+        "HEAD",
+        &format!("{image}/blobs/{digest}"),
+        &bearer(),
+        b"",
+    );
+    assert_eq!((status, body.as_str()), (200, ""));
+
+    let manifest = |layer: &str| {
+        json!({ "config": { "digest": digest }, "layers": [{ "digest": layer }] })
+            .to_string()
+            .into_bytes()
+    };
+    let tag = format!("{image}/manifests/1.0.0");
+    assert_eq!(
+        exchange(&double, "PUT", &tag, &bearer(), &manifest("sha256:00")).0,
+        400
+    );
+    assert_eq!(exchange(&double, "HEAD", &tag, &bearer(), b"").0, 404);
+    let pushed = manifest(&digest);
+    let (status, head, _) = exchange(&double, "PUT", &tag, &bearer(), &pushed);
+    assert_eq!(status, 201);
+    let own = format!("sha256:{}", sha256(&pushed));
+    assert!(
+        head.contains(&format!("Docker-Content-Digest: {own}")),
+        "{head}"
+    );
+    let (status, head, _) = exchange(&double, "HEAD", &tag, &bearer(), b"");
+    assert_eq!(status, 200);
+    assert!(
+        head.contains(&format!("Docker-Content-Digest: {own}")),
+        "{head}"
+    );
+    assert_eq!(double.tags(), BTreeMap::from([("1.0.0".to_owned(), own)]));
+    assert_eq!(exchange(&double, "DELETE", &tag, &bearer(), b"").0, 404);
+}
+
+#[test]
+fn the_registry_starts_from_the_tags_of_the_file_and_answers_its_digest() {
+    let text = "[registry]\nanswered = \"sha256:00\"\n\n[registry.tags]\n\"1.0.0\" = \"sha256:11\"\n\"2.0.0\" = 2\n";
+    let double = Double::start(text, &BTreeMap::new()).unwrap();
+    let image = format!("/v2/{IMAGE}");
+    let (status, head, _) = exchange(
+        &double,
+        "HEAD",
+        &format!("{image}/manifests/1.0.0"),
+        &bearer(),
+        b"",
+    );
+    assert_eq!(status, 200);
+    assert!(head.contains("Docker-Content-Digest: sha256:11"), "{head}");
+    let empty = json!({ "layers": [] }).to_string();
+    let (status, head, _) = exchange(
+        &double,
+        "PUT",
+        &format!("{image}/manifests/latest"),
+        &bearer(),
+        empty.as_bytes(),
+    );
+    // A manifest whose configuration the registry does not hold is refused;
+    // one whose blobs it holds is answered with the digest the case names.
+    assert_eq!(status, 400, "{head}");
+    let double = Double::start("[registry]\nanswered = \"sha256:00\"\n", &BTreeMap::new()).unwrap();
+    let blob = b"{}";
+    let digest = format!("sha256:{}", sha256(blob));
+    exchange(
+        &double,
+        "POST",
+        &format!("{image}/blobs/uploads/"),
+        &bearer(),
+        b"",
+    );
+    exchange(
+        &double,
+        "PUT",
+        &format!(
+            "{image}/blobs/uploads/1?digest={}",
+            digest.replace(':', "%3A")
+        ),
+        &bearer(),
+        blob,
+    );
+    let manifest = json!({ "config": { "digest": digest }, "layers": [] }).to_string();
+    let (status, head, _) = exchange(
+        &double,
+        "PUT",
+        &format!("{image}/manifests/latest"),
+        &bearer(),
+        manifest.as_bytes(),
+    );
+    assert_eq!(status, 201);
+    assert!(head.contains("Docker-Content-Digest: sha256:00"), "{head}");
 }
