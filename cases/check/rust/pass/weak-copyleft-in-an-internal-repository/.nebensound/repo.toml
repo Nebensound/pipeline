@@ -1,0 +1,5 @@
+# option-ext stands under MPL-2.0 alone, which the addition for "internal" allows
+# beside the base: the case needs no exception.
+[repo]
+audience = "internal"
+pipeline = "rust-workspace"

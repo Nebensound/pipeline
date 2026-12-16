@@ -11,8 +11,9 @@
 //! workspace's folder or a folder above it, up to the repository root, and
 //! every reason the repository's file of exceptions does not read. Any of them
 //! ends the step before cargo-deny starts, so that nothing reaches it past the
-//! tool. Then cargo-deny checks the sources, the licences and the advisories
-//! of the workspace with all features, its excluded members left out by their
+//! tool. Then cargo-deny checks the sources, the licences, in the layers the
+//! policy allows for the repository's audience, and the advisories of the
+//! workspace with all features, its excluded members left out by their
 //! package IDs ([`excluded`]), with the configuration the tool wrote, and each
 //! finding it reports is one of the tool's, on the workspace's `Cargo.lock`.
 //!
@@ -221,7 +222,7 @@ fn deny(
         return false;
     };
     let policy = session.context.rust_dependencies;
-    let written = configuration(policy, exceptions);
+    let written = configuration(policy, session.context.audience, exceptions);
     let Some(folder) =
         session.folder(|_| vec![("deny.toml".to_owned(), Some(written.into_bytes()))])
     else {

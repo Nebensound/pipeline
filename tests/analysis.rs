@@ -1045,7 +1045,8 @@ fn validating_against_a_register_that_lost_a_target_does_not_panic() {
          [dependabot]\ninterval = \"weekly\"\nopen-pull-requests-limit = 5\n\
          commit-prefix = \"deps\"\n[dependabot.group]\nname = \"all\"\n\
          update-types = [\"minor\"]\n\
-         [rust-dependencies]\nregistries = []\nlicenses = []\nvulnerability = \"error\"\n\
+         [rust-dependencies]\nregistries = []\nlicenses = []\ninternal-licenses = []\n\
+         vulnerability = \"error\"\n\
          yanked = \"error\"\nunmaintained = \"warning\"\nunsound = \"warning\"\n\
          [guidelines]\naddresses = []\n",
     )

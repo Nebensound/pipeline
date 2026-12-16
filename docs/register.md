@@ -305,11 +305,11 @@ pull request of its own:
 What the dependencies of every Rust workspace are held to, in the Rust check,
 by cargo-deny (see [the tool](tool.md#dependencies)). A git source and a
 dependency by path outside the repository are errors, and so is every licence
-not allowed here; the repository's own unpublished packages are not judged.
-An unmaintained or unsound package counts wherever it stands in the graph, and
-several versions of one package are no finding. Only the defaults hold the
-policy; a repository adds exceptions, each with a reason, in
-`rust-dependencies.toml` at its root.
+not allowed here for the repository's audience; the repository's own
+unpublished packages are not judged. An unmaintained or unsound package counts
+wherever it stands in the graph, and several versions of one package are no
+finding. Only the defaults hold the policy; a repository adds exceptions, each
+with a reason, in `rust-dependencies.toml` at its root.
 
 | Setting                  | Value                                          |
 | ------------------------ | ---------------------------------------------- |
@@ -319,15 +319,33 @@ policy; a repository adds exceptions, each with a reason, in
 | Advisory `unmaintained`  | `warning`                                      |
 | Advisory `unsound`       | `warning`                                      |
 
-A licence is allowed when it is permissive, asking for no more than keeping a
-notice and putting no condition on the code that uses it, and a package in the
-dependencies of a repository of the organization, whether it calls the
-pipeline yet or not, offers no other licence allowed here. A licence only ever
-offered beside one allowed here, as in `MIT OR Apache-2.0`, does not need to be
-allowed itself. Allowing a licence does not admit it with an exception clause
-the list does not name: a package whose licence carries one needs that
-combination on the list, or an exception with its reason. Each licence stands
-with its reason, which names the package that needs it:
+The licences come in layers, by the audience the repository declares (see
+[Audience](declaration.md#audience)), since what a licence asks depends on
+whether the software is passed on. A permissive licence asks only that its text
+go along, and fits every case. Weak copyleft takes effect when the software is
+passed on: in a published crate or in firmware at a customer it binds the
+organization, in a service that runs only inside the organization it mostly
+does not. So the base holds for every audience, and the addition for `internal`
+holds beside it for a repository whose software stays inside the organization;
+`public` and `customer` get the base alone. The audience is the repository's,
+and the tool does not tell which unit a package belongs to, so where a
+repository holds units for several audiences the stricter layer holds: the
+addition only where nothing in the repository is public or meant for a
+customer. Strong copyleft, source-available licences and special cases stand in
+no layer: a repository excepts a single package, with its reason, in every
+audience. The layers are no legal assessment; where a case is doubtful, a
+lawyer decides, not the list.
+
+A licence stands in the base when it is permissive, asking for no more than
+keeping a notice and putting no condition on the code that uses it, and a
+package in the dependencies of a repository of the organization, whether it
+calls the pipeline yet or not, offers no other licence allowed here. A licence
+only ever offered beside one allowed here, as in `MIT OR Apache-2.0`, does not
+need to be allowed itself. Allowing a licence does not admit it with an
+exception clause the list does not name: a package whose licence carries one
+needs that combination on the list, or an exception with its reason. Each
+licence of the base stands with its reason, which names the package that needs
+it:
 
 | Licence                          | Reason                                                                                                                                                             |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -345,6 +363,16 @@ with its reason, which names the package that needs it:
 | `Unlicense`                      | pharos, ws_stream_wasm, async_io_stream and ext-sort stand under it alone, in a repository of the organization that is not public                                  |
 | `BSL-1.0`                        | clipboard-win, error-code and lockfree-object-pool stand under it alone, in a repository of the organization that is not public                                    |
 | `CDLA-Permissive-2.0`            | webpki-root-certs (mailctl, Rentman.rs), the root certificates a TLS client ships, stands under it alone; a data licence that asks only that its text be passed on |
+
+A licence stands in the addition for `internal` when it is weak copyleft, which
+takes effect only once the software is passed on and reaches no further than
+the code under it, and a package in the dependencies of a repository of the
+organization offers no other licence allowed for `internal`. Each licence of
+the addition stands with its reason, which names the package that needs it:
+
+| Licence   | Reason                                                                                                                       |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `MPL-2.0` | serialport, symphonia, cssparser and option-ext stand under it alone, in a repository of the organization that is not public |
 
 ## Excluded everywhere
 

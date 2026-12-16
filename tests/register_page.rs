@@ -177,16 +177,24 @@ fn the_page_shows_every_licence_allowed_with_its_reason() {
     let (text, _) = call(&["nebensound-repo", "register"]);
     let rows = rows(&text);
     let central = nebensound_repo::Central::builtin().expect("what is compiled in");
-    let licenses = &central.rust_dependencies().licenses;
+    let policy = central.rust_dependencies();
 
-    assert!(!licenses.is_empty());
-    for license in licenses {
+    assert!(!policy.licenses.is_empty());
+    assert!(!policy.internal_licenses.is_empty());
+    for license in policy.licenses.iter().chain(&policy.internal_licenses) {
         let expected = [format!("`{}`", license.name), license.reason.to_string()];
         assert!(
             rows.iter().any(|row| row == &expected),
             "no row {expected:?}:\n{text}"
         );
     }
+    // The base stands before the addition for internal, each in a table of
+    // its own after the sentence that introduces it.
+    let base = text.find("Each\nlicence of the base stands").unwrap();
+    let addition = text.find("Each licence of\nthe addition stands").unwrap();
+    let mpl = text.find("| `MPL-2.0` ").unwrap();
+    let mit = text.find("| `MIT` ").unwrap();
+    assert!(base < mit && mit < addition && addition < mpl, "{text}");
 }
 
 #[test]
