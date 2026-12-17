@@ -162,11 +162,12 @@ pub enum Command {
         visibility: Option<Visibility>,
     },
     /// Write the first draft of the switch to the pipeline: the declaration,
-    /// the caller of the workflow and the Dependabot configuration, each only
+    /// the caller of the workflow, the Dependabot configuration and the
+    /// minimum files every repository holds, each only where it is missing,
     // nebensound:allow(todo) the help of init names the marker it writes
-    /// where it is missing, with a `TODO(init)` marker for every decision it
-    /// cannot take, and say what it did. Asks nothing, overwrites nothing,
-    /// stages nothing and starts no program but Git.
+    /// with a `TODO(init)` marker for every decision it cannot take, and say
+    /// what it did. Asks nothing, overwrites nothing, stages nothing and
+    /// starts no program but Git.
     Init {
         /// How GitHub shows the repository: `public` writes the audience
         /// `public`, the only one a public repository can have. Otherwise, and
@@ -640,7 +641,7 @@ fn dispatch(
     }
 }
 
-/// `init`: the three files written where they are missing, and the report of
+/// `init`: the files written where they are missing, and the report of
 /// what was done. A file that could not be written, a repository that could
 /// not be read and central data that does not read are a problem of the
 /// repository or of the tool, not of the call.

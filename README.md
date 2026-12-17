@@ -148,8 +148,9 @@ caller pinned to the full SHA of a commit keeps working as it is (see
 `nebensound-repo init` writes the first draft of a repository's switch: the
 declaration from what it recognises in the tree, this file as
 `.github/workflows/nebensound.yml`, named `nebensound` and pinned to the tag of
-the release the tool belongs to, and the Dependabot configuration. It writes
-each file only where it is missing and marks every decision it cannot take with
+the release the tool belongs to, the Dependabot configuration and the minimum
+files every repository holds, such as the README and `LICENSE`. It writes each
+file only where it is missing and marks every decision it cannot take with
 `TODO(init)`, which `check` reports until it is taken (see <!-- nebensound:allow(todo) names the marker init writes -->
 [the tool](docs/tool.md#switching-a-repository-to-the-pipeline)).
 

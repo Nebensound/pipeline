@@ -1,6 +1,6 @@
-//! `init`: the first draft of a repository's switch to the pipeline, written
-//! where it is missing, and the error `check` gives for a decision it left
-//! open.
+//! `init`: the first draft of a repository's switch to the pipeline and the
+//! minimum files, written where they are missing, and the error `check` gives
+//! for a decision it left open.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -11,10 +11,11 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use nebensound_repo::audience::Visibility;
+use nebensound_repo::conformance::{Guidelines, MINIMUM_FILES, refers};
 use nebensound_repo::history::Tag;
 use nebensound_repo::init::{
-    self, CALLER, DECLARATION, DEPENDABOT, MARKER, UNRESOLVED_PIN, caller, fill, highest, passing,
-    release,
+    self, CALLER, DECLARATION, DEPENDABOT, GUIDELINES_PLACE, LICENCE_LINK, MARKER, MARKER_PLACE,
+    NAME_PLACE, UNRESOLVED_PIN, caller, fill, highest, minimum_file, passing, release, writes,
 };
 use nebensound_repo::register::BUILTIN_DEFAULTS;
 use nebensound_repo::repository::Repository;
@@ -129,8 +130,8 @@ fn a_single_crate_gets_the_three_files_and_passes_phase_0_once_its_markers_are_r
         "{dependabot}"
     );
     for line in [
-        "Written:\n  .nebensound/repo.toml\n  .github/workflows/nebensound.yml\n  \
-         .github/dependabot.yml\n",
+        "Written complete:\n  .nebensound/repo.toml\n  .github/dependabot.yml\n\n",
+        "Written with markers:\n  .github/workflows/nebensound.yml\n\n",
         "audience public: the repository is public on GitHub",
         "minimum-version 0.3.2: above v0.3.1",
         "preset rust-binary: Cargo.toml at the root holds a package with a binary",
@@ -181,8 +182,8 @@ fn a_single_crate_gets_the_three_files_and_passes_phase_0_once_its_markers_are_r
     git.commit("ci: pin the pipeline");
     let (output, code) = call(&checked);
     assert_eq!(code, 0, "{output}");
-    // init does not write the reference to the coding guidelines into the
-    // README and AGENTS.md yet (#238), so phase 0 asks for it in both.
+    // init leaves the README and AGENTS.md the repository holds as they are,
+    // so phase 0 asks both for the reference to the coding guidelines.
     assert!(output.contains("0 errors, 2 warnings"), "{output}");
     for file in ["README.md", "AGENTS.md"] {
         assert!(
@@ -261,10 +262,21 @@ fn a_workspace_with_a_separately_published_package_leaves_its_components_open() 
         ".nebensound/repo.toml:17:3: declare the Cargo packages below that are components.",
         "Take the decision each marker names",
         "Run nebensound-repo check and fix what it finds.",
-        "Minimum files the repository does not hold:\n  README.md\n  LICENSE\n",
+        "Written complete:\n  .github/dependabot.yml\n  AGENTS.md\n  .gitignore\n  \
+         .editorconfig\n\n",
+        "Written with markers:\n  .nebensound/repo.toml\n  .github/workflows/nebensound.yml\n  \
+         README.md\n  LICENSE\n  .github/CODEOWNERS\n\n",
     ] {
         assert!(report.contains(line), "{line:?} in:\n{report}");
     }
+    assert!(!report.contains("Minimum files"), "{report}");
+    // Without an address of origin, the README is titled with the folder.
+    let folder = dir.path().canonicalize().unwrap();
+    let folder = folder.file_name().unwrap().to_str().unwrap();
+    assert!(
+        text(dir.path(), "README.md").starts_with(&format!("# {folder}\n\n")),
+        "{folder}"
+    );
     let dependabot = text(dir.path(), DEPENDABOT);
     assert!(
         dependabot.contains("package-ecosystem: cargo"),
@@ -474,7 +486,7 @@ fn an_existing_declaration_is_left_alone_and_gives_the_dependabot_file() {
 
     assert_eq!(code, 0, "{report}");
     assert!(
-        report.contains("Written:\n  .github/dependabot.yml\n"),
+        report.contains("Written complete:\n  .github/dependabot.yml\n"),
         "{report}"
     );
     assert!(
@@ -550,16 +562,24 @@ fn a_place_that_is_no_folder_is_not_written_below() {
         report.contains(".github/workflows/nebensound.yml: ") && report.contains("/.github is no"),
         "{report}"
     );
+    assert!(
+        report.contains(
+            "Minimum files the repository does not hold, since init could not write them:\n  \
+             .github/CODEOWNERS\n\n"
+        ),
+        "{report}"
+    );
+    assert!(report.contains("  .github/CODEOWNERS: "), "{report}");
+    assert!(dir.path().join("README.md").exists(), "{report}");
     assert!(!dir.path().join("elsewhere").exists());
 }
 
 #[test]
 fn a_folder_that_takes_no_file_is_reported() {
-    let dir = repository(&[("README.md", "# x\n")]);
+    let dir = repository(MINIMUM);
     let nebensound = dir.path().join(".nebensound");
     let github = dir.path().join(".github");
     fs::create_dir(&nebensound).unwrap();
-    fs::create_dir(&github).unwrap();
     for folder in [&nebensound, &github] {
         fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).expect("read-only");
     }
@@ -686,11 +706,11 @@ fn refusing(dir: &Path, word: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn a_git_that_does_not_name_the_tags_is_reported() {
+fn a_git_that_does_not_name_the_tags_or_origin_is_reported() {
     let git = history(&[MINIMUM], &["v1.0.0"]);
     let tools = tempfile::tempdir().expect("a directory");
 
-    for word in ["rev-parse", "--merged"] {
+    for word in ["rev-parse", "--merged", "config", "--others"] {
         let error = init::run(
             &Repository::at(git.path()).with_git(refusing(tools.path(), word)),
             &central(),
@@ -708,7 +728,7 @@ fn a_git_that_does_not_name_the_tags_is_reported() {
 
 #[test]
 fn a_release_binary_pins_its_own_tag() {
-    let dir = repository(&[("README.md", "# x\n")]);
+    let dir = repository(MINIMUM);
 
     let outcome = init::run(
         &Repository::at(dir.path()),
@@ -880,4 +900,309 @@ fn a_file_behind_a_link_gives_no_marker_finding() {
         .collect();
     assert_eq!(findings.len(), 1, "{output}");
     assert!(findings[0].contains(" at target.yml:1:3: "), "{output}");
+}
+
+/// The lines of `check`'s output that are findings of `init`'s markers or
+/// warnings, each up to its message.
+fn findings_and_warnings(output: &str) -> Vec<&str> {
+    output
+        .lines()
+        .filter(|line| line.starts_with("  error[") || line.starts_with("  warning["))
+        .map(|line| line.split_once(": ").map_or(line, |(head, _)| head).trim())
+        .collect()
+}
+
+#[test]
+fn an_empty_repository_gets_every_minimum_file_and_check_reports_exactly_the_markers() {
+    let git = Git::new();
+    git.run(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/Nebensound/example.git",
+    ]);
+
+    let (report, code) = init(git.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    for line in [
+        "Written complete:\n  .nebensound/repo.toml\n  .github/dependabot.yml\n  AGENTS.md\n  \
+         .gitignore\n  .editorconfig\n\n",
+        "Written with markers:\n  .github/workflows/nebensound.yml\n  README.md\n  LICENSE\n  \
+         .github/CODEOWNERS\n\n",
+        "README.md:3:1: say in a sentence or two what this repository is for.\n",
+        "LICENSE:1:1: replace this line with the full text of the repository's licence, or with \
+         a proprietary notice.\n",
+        ".github/CODEOWNERS:2:3: replace this line with \"* @user\" or \"* \
+         @organization/team\".\n",
+        "git add .nebensound/repo.toml .github/workflows/nebensound.yml .github/dependabot.yml \
+         README.md LICENSE AGENTS.md .github/CODEOWNERS .gitignore .editorconfig\n",
+    ] {
+        assert!(report.contains(line), "{line:?} in:\n{report}");
+    }
+    assert!(!report.contains("Minimum files"), "{report}");
+    let central = central();
+    for minimum in MINIMUM_FILES {
+        assert_eq!(
+            text(git.path(), minimum.written),
+            minimum_file(minimum.template, "example", "LICENSE", central.guidelines()),
+            "{}",
+            minimum.written
+        );
+    }
+    assert!(text(git.path(), "README.md").starts_with("# example\n\n"));
+
+    git.commit("ci: call the pipeline");
+    let checked = [
+        "nebensound-repo",
+        "-C",
+        git.root(),
+        "check",
+        "--default-branch",
+        "main",
+        "--visibility",
+        "public",
+    ];
+    let (output, code) = call(&checked);
+    assert_eq!(code, 1, "{output}");
+    assert_eq!(
+        findings_and_warnings(&output),
+        [
+            "error[unresolved-init-marker] at .github/CODEOWNERS:2:3",
+            "error[unresolved-init-marker] at .github/workflows/nebensound.yml:24:77",
+            "error[unresolved-init-marker] at LICENSE:1:1",
+            "error[unresolved-init-marker] at README.md:3:1",
+        ],
+        "{output}"
+    );
+
+    let answer = |file: &str, answer: &str| {
+        let written = text(git.path(), file);
+        let answered: Vec<&str> = written
+            .split('\n')
+            .map(|line| if line.contains(MARKER) { answer } else { line })
+            .collect();
+        git.write(&[(file, &answered.join("\n"))]);
+    };
+    answer(
+        "README.md",
+        "Reads the sensors of a workshop and publishes them.",
+    );
+    answer("LICENSE", "All rights reserved.");
+    answer(".github/CODEOWNERS", "* @example/maintainers");
+    git.write(&[(CALLER, &caller(Some(Version::new(0, 1, 0))))]);
+    git.commit("docs: take the decisions init left open");
+    let (output, code) = call(&checked);
+    assert_eq!(code, 0, "{output}");
+    assert!(output.contains("0 errors, 0 warnings"), "{output}");
+}
+
+#[test]
+fn only_the_minimum_files_the_repository_lacks_are_written() {
+    let dir = repository(&[
+        ("docs/README.md", support::REFERRING),
+        ("LICENSE-MIT", "MIT License\n"),
+        ("CODEOWNERS", "* @example\n"),
+    ]);
+    // Neither is tracked, and the link leads nowhere; init leaves both alone
+    // all the same.
+    fs::write(dir.path().join("AGENTS.md"), "# Rules\n").unwrap();
+    std::os::unix::fs::symlink("nowhere", dir.path().join(".editorconfig")).expect("a link");
+
+    let (report, code) = init(dir.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    assert!(
+        report.contains(
+            "Written complete:\n  .nebensound/repo.toml\n  .github/dependabot.yml\n  \
+             .gitignore\n\n"
+        ),
+        "{report}"
+    );
+    for line in [
+        "  AGENTS.md: it exists, and init never overwrites a file\n",
+        "  .editorconfig: it exists, and init never overwrites a file\n",
+    ] {
+        assert!(report.contains(line), "{line:?} in:\n{report}");
+    }
+    for absent in ["README.md", "LICENSE", ".github/CODEOWNERS"] {
+        assert!(!dir.path().join(absent).exists(), "{absent}");
+    }
+    assert_eq!(text(dir.path(), "AGENTS.md"), "# Rules\n");
+    assert!(!report.contains("Minimum files"), "{report}");
+}
+
+#[test]
+fn an_untracked_file_under_another_name_github_honours_is_left_alone() {
+    let dir = repository(&[(".nebensound/repo.toml", support::QUIET)]);
+    // None of them is tracked.
+    fs::write(dir.path().join("LICENCE.txt"), "All rights reserved.\n").unwrap();
+    fs::create_dir(dir.path().join("docs")).unwrap();
+    fs::write(dir.path().join("docs/CODEOWNERS"), "* @example\n").unwrap();
+    fs::write(dir.path().join("docs/notes.txt"), "Notes.\n").unwrap();
+
+    let (report, code) = init(dir.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    for line in [
+        "  LICENSE: LICENCE.txt counts in its place, and init writes none beside it\n",
+        "  .github/CODEOWNERS: docs/CODEOWNERS counts in its place, and init writes none beside \
+         it\n",
+    ] {
+        assert!(report.contains(line), "{line:?} in:\n{report}");
+    }
+    for absent in ["LICENSE", ".github/CODEOWNERS"] {
+        assert!(!dir.path().join(absent).exists(), "{absent}");
+    }
+    // The README links the licence that is there.
+    assert!(
+        text(dir.path(), "README.md").ends_with("See [LICENCE.txt](LICENCE.txt).\n"),
+        "{report}"
+    );
+}
+
+#[test]
+fn the_readme_links_the_first_licence_file_in_name_order() {
+    let dir = repository(&[
+        ("LICENSE-MIT", "MIT License\n"),
+        ("COPYING", "GNU General Public License\n"),
+    ]);
+
+    let (report, code) = init(dir.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    let readme = text(dir.path(), "README.md");
+    assert!(
+        readme.ends_with("\n## Licence\n\nSee [COPYING](COPYING).\n"),
+        "{readme}"
+    );
+    assert!(!dir.path().join("LICENSE").exists());
+    assert!(!report.contains("LICENSE:"), "{report}");
+}
+
+#[test]
+fn a_folder_or_a_file_git_ignores_never_counts_as_a_minimum_file() {
+    // A REUSE layout: the licences in a folder, none at the root.
+    let dir = repository(&[("LICENSES/MIT.txt", "MIT License\n")]);
+    // An editor's backup, which the .gitignore init writes ignores.
+    fs::write(dir.path().join("README.md~"), "# old\n").unwrap();
+
+    let (report, code) = init(dir.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    assert!(!report.contains("counts in its place"), "{report}");
+    assert!(dir.path().join("LICENSE").is_file(), "{report}");
+    assert!(
+        text(dir.path(), "README.md").ends_with("See [LICENSE](LICENSE).\n"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_file_a_present_gitignore_names_never_counts_as_a_minimum_file() {
+    let dir = repository(&[(".gitignore", "*.bak\n")]);
+    fs::write(dir.path().join("LICENSE.bak"), "All rights reserved.\n").unwrap();
+
+    let (report, code) = init(dir.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    assert!(dir.path().join("LICENSE").is_file(), "{report}");
+}
+
+#[test]
+fn a_tracked_licence_comes_before_an_untracked_one_in_the_readme() {
+    let dir = repository(&[("LICENSE.md", "MIT License\n")]);
+    // Before LICENSE.md in name order, and not tracked.
+    fs::write(dir.path().join("LICENSE copy.md"), "MIT License\n").unwrap();
+
+    let (report, code) = init(dir.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    assert!(
+        text(dir.path(), "README.md").ends_with("See [LICENSE.md](LICENSE.md).\n"),
+        "{report}"
+    );
+}
+
+#[test]
+fn init_writes_the_three_files_and_each_minimum_file_at_its_path() {
+    let at = |text: &str| {
+        text.split('/').fold(
+            nebensound_repo::path::RelativePath::root(),
+            |path, segment| path.join(segment),
+        )
+    };
+    for written in [DECLARATION, CALLER, DEPENDABOT] {
+        assert!(writes(&at(written)), "{written}");
+    }
+    for minimum in MINIMUM_FILES {
+        assert!(writes(&at(minimum.written)), "{}", minimum.written);
+    }
+    for other in [
+        "vendor/LICENSE",
+        "docs/CODEOWNERS",
+        "LICENSE-MIT",
+        ".github/dependabot.yaml",
+    ] {
+        assert!(!writes(&at(other)), "{other}");
+    }
+}
+
+#[test]
+fn the_templates_hold_their_placeholders_and_the_written_files_none() {
+    let central = central();
+    let address = central.guidelines().addresses.first().expect("an address");
+    let mut marked = Vec::new();
+    for minimum in MINIMUM_FILES {
+        let template = minimum.template;
+        assert!(!template.contains(MARKER), "{}", minimum.written);
+        assert!(template.ends_with('\n'), "{}", minimum.written);
+        for line in template.lines().filter(|line| line.contains(MARKER_PLACE)) {
+            // Each marker starts its line, or the comment that is its line,
+            // so that an answer can take the line's place.
+            assert!(
+                line.starts_with(&format!("{MARKER_PLACE}: "))
+                    || line.starts_with(&format!("# {MARKER_PLACE}: ")),
+                "{}: {line}",
+                minimum.written
+            );
+            marked.push(minimum.written);
+        }
+
+        let written = minimum_file(template, "example", "LICENSE", central.guidelines());
+        for place in [MARKER_PLACE, GUIDELINES_PLACE, NAME_PLACE] {
+            assert!(!written.contains(place), "{}: {place}", minimum.written);
+        }
+        if template.contains(GUIDELINES_PLACE) {
+            assert!(refers(&written, address), "{}", minimum.written);
+        }
+    }
+    assert_eq!(marked, ["README.md", "LICENSE", ".github/CODEOWNERS"]);
+    let readme = MINIMUM_FILES[0];
+    assert_eq!(readme.written, "README.md");
+    assert!(readme.template.starts_with(&format!("# {NAME_PLACE}\n\n")));
+    let referring: Vec<&str> = MINIMUM_FILES
+        .iter()
+        .filter(|minimum| minimum.template.contains(GUIDELINES_PLACE))
+        .map(|minimum| minimum.written)
+        .collect();
+    assert_eq!(referring, ["README.md", "AGENTS.md"]);
+    let linking: Vec<&str> = MINIMUM_FILES
+        .iter()
+        .filter(|minimum| minimum.template.contains(LICENCE_LINK))
+        .map(|minimum| minimum.written)
+        .collect();
+    assert_eq!(linking, ["README.md"]);
+    assert_eq!(readme.template.matches(LICENCE_LINK).count(), 1);
+}
+
+#[test]
+fn without_an_address_of_the_guidelines_a_marker_stands_in_its_place() {
+    let none = Guidelines {
+        addresses: Vec::new(),
+    };
+
+    let written = minimum_file("See <{guidelines}>.\n", "example", "LICENSE", &none);
+
+    assert_eq!(written, format!("See <{MARKER}>.\n"));
 }

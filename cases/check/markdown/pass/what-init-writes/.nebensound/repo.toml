@@ -1,0 +1,7 @@
+# The minimum files init writes into an empty repository named example, each
+# marker replaced by an answer: the README and AGENTS.md pass the Markdown check
+# with Prettier's options taken from the .editorconfig beside them. A test of
+# the tool holds these files to its templates.
+[repo]
+audience = "public"
+pipeline = "none"

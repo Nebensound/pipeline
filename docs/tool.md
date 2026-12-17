@@ -68,7 +68,7 @@ nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branc
 | Call                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `check`             | Runs phase 0 and prints all of it: the resolved configuration, the linter rules laid over the defaults, the tree, the findings (annotations in a workflow run) and the counts. Warns where the name or default branch (`--name`, `--default-branch`, else Git) or a minimum file departs from the conventions. With `--visibility`, how GitHub shows the repository, it holds the declared audience against it, as `declare` does; without it nothing is compared. The default; `declare` runs it.                                                                                                                                                                                                              |
-| `init`              | Writes the first draft of a repository's switch to the pipeline where it is missing: the declaration, the caller `.github/workflows/nebensound.yml` and the Dependabot configuration, with a `TODO(init)` marker for every decision it cannot take, and says what it did. Asks nothing and overwrites nothing. See [Switching a repository to the pipeline](#switching-a-repository-to-the-pipeline). <!-- nebensound:allow(todo) names the marker init writes -->                                                                                                                                                                                                                                              |
+| `init`              | Writes the first draft of a repository's switch to the pipeline where it is missing: the declaration, the caller `.github/workflows/nebensound.yml`, the Dependabot configuration and the minimum files every repository holds, with a `TODO(init)` marker for every decision it cannot take, and says what it did. Asks nothing and overwrites nothing. See [Switching a repository to the pipeline](#switching-a-repository-to-the-pipeline). <!-- nebensound:allow(todo) names the marker init writes -->                                                                                                                                                                                                    |
 | `tree`              | The annotated tree and nothing else.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `explain <path>`    | What holds for one path and why: for whom the repository is meant, which units contain it, the minimum version of each of them, which commit types count like `feat`, which checks are in force, how its coverage stands.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `dependabot`        | The `.github/dependabot.yml` the declaration and the organization's [Dependabot policy](register.md#dependabot-policy) give: one entry per watched ecosystem, listing the folders that hold its manifests. Reads no history, and prints nothing but a sentence when phase 0 finds an error. `check` warns where the file in the tree departs from it ([`stale-dependabot`](declaration.md#stale-dependabot)).                                                                                                                                                                                                                                                                                                   |
@@ -100,8 +100,8 @@ something went wrong is what the exit code is for.
 ## Switching a repository to the pipeline
 
 `init` writes the first draft of a repository's switch to the pipeline, the
-three files a repository needs to call it, each only where nothing stands at its
-path yet:
+three files a repository needs to call it and the minimum files every
+repository holds, each only where nothing stands at its path yet:
 
 - `.nebensound/repo.toml`, with the `#:schema` line, three lines that point
   at [the declaration](declaration.md) and the newest edition
@@ -118,15 +118,50 @@ path yet:
   it still holds markers: the folders follow from the units, their pipelines
   and the exclusions alone. A file at `.github/dependabot.yaml` counts as one in
   place. Where no declaration that reads is in place, because the one there
-  does not read or the draft could not be written, it writes none.
+  does not read or the draft could not be written, it writes none;
+- each [minimum file](declaration.md#missing-minimum-file) the repository does
+  not hold, at the path that finding names, from a template the tool carries
+  beside the caller's.
+
+The minimum files, and what `init` writes into each:
+
+| File                 | Written as                                                                                                                                                                                                                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `README.md`          | A skeleton: the repository's name as its title, a marker for what the repository is for, a section that links the organization's coding guidelines and `AGENTS.md`, and a section on the licence that links the licence file that counts, a tracked one before one Git does not track, the first in name order where several do, else `LICENSE`. |
+| `LICENSE`            | A marker alone, for the text of the licence or a proprietary notice. `init` chooses no licence.                                                                                                                                                                                                                                                  |
+| `AGENTS.md`          | Complete: the coding guidelines apply, and the file is where the rules of the repository alone go. It states none.                                                                                                                                                                                                                               |
+| `.github/CODEOWNERS` | A skeleton: a marker for the owner of every file.                                                                                                                                                                                                                                                                                                |
+| `.gitignore`         | Complete, the same text for every repository: the build output and caches of Rust, Python and C or C++, local environment files but their examples, and the files of editors and operating systems.                                                                                                                                              |
+| `.editorconfig`      | Complete, the same text for every repository, as the pipeline's formatters write: UTF-8, line feeds, a final newline, no trailing white space, two spaces, four for Rust and Python, and tabs in a `Makefile`.                                                                                                                                   |
+
+The name in the title is the one `check` takes from Git, the last part of the
+address of `origin`, else the name of the repository's folder. The link to the
+coding guidelines is the first address the defaults hold under `[guidelines]`,
+so neither file gets
+[`missing-guidelines-reference`](declaration.md#missing-guidelines-reference).
+A minimum file counts as there wherever `missing-minimum-file` counts it, under
+every name and in every folder GitHub honours: a file Git tracks, or one it
+could track, which Git lists as neither tracked nor ignored. A folder never
+counts, and neither does a file the repository's ignore files name, or the
+`.gitignore` `init` is about to write. Anything that stands at the path `init`
+would write is left alone as well; the report names both under "Left alone".
+Each marker
+stands on a line of its own, which the answer replaces. Each file passes the
+checks of the base set as it is written, and still does once each marker is
+replaced by an answer: the Markdown check's case `what-init-writes` runs the
+README and `AGENTS.md`, its markers answered, with Prettier's options taken
+from the `.editorconfig` beside them, and a test holds the case to the
+templates.
 
 It never overwrites a file, so a second run writes nothing. A file whose write
 fails halfway is removed again, so that the next run writes it whole. It asks
 nothing, whether a terminal is attached or not. Where it cannot take a decision
-from the tree or the call, it writes a `TODO(init)` marker into the file, a <!-- nebensound:allow(todo) names the marker init writes -->
-comment that says what is open, and names it in its report;
+from the tree or the call, it writes a `TODO(init)` marker into the file, <!-- nebensound:allow(todo) names the marker init writes -->
+followed by what is open, and names it in its report;
 [`check`](declaration.md#unresolved-init-marker) reports every such marker left
-in a file of the repository as an error, with its line and column. It stages, commits and
+in a file of the repository as an error, with its line and column, also in a
+file an exclusion takes out when it stands at a path `init` writes, such as
+`LICENSE`. It stages, commits and
 pushes nothing, starts no program but Git, and uses no network.
 
 What the declaration says, and where it comes from:
@@ -152,10 +187,11 @@ uses: Nebensound/pipeline/.github/workflows/nebensound.yml@TODO..init # TODO(ini
 The file stays a valid workflow, but no branch, tag or commit can be named
 `TODO..init`, so a run of it fails at once.
 
-The report names what was written, what was left alone and why, what was
-recognised and from what, every marker with its file, line and column, the
-files no check covers yet, the minimum files the repository does not hold, and
-the workflows `init` did not touch, which it deletes none of. It ends with the
+The report names what was written complete and what was written with markers,
+what was left alone and why, what was recognised and from what, every marker
+with its file, line and column, the files no check covers yet, a minimum file
+the repository does not hold because `init` could not write it, and the
+workflows `init` did not touch, which it deletes none of. It ends with the
 next steps: take the decisions the markers name, add the files, since phase 0
 reads only what Git tracks, run `check`, decide about the workflows it did not
 touch, and open the pull request. Then the steps of the organization's owner on
