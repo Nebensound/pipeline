@@ -25,7 +25,7 @@ use crate::path::RelativePath;
 const EXEMPT_NAME: &str = ".github";
 
 /// The default branch of every repository: where every version is given out.
-const DEFAULT_BRANCH: &str = "main";
+pub const DEFAULT_BRANCH: &str = "main";
 
 /// What is known about a fact of the repository that its declaration does not
 /// hold, because GitHub holds it.

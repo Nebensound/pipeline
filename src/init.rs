@@ -222,6 +222,8 @@ pub struct Outcome {
     pub report: String,
     /// Whether a file `init` meant to write could not be written.
     pub failed: bool,
+    /// How many markers the files written hold.
+    pub markers: usize,
 }
 
 /// What the report gathers while `init` runs.
@@ -274,19 +276,7 @@ pub fn run(
     if !refusals.is_empty() {
         return Err(Failure::Refused(refusals));
     }
-    let answers = match terminal {
-        Some(terminal) => {
-            let answers = ask::ask(&survey, answers, terminal);
-            // Where the input ended before the preset was chosen, `--publish`
-            // is held to the preset written, as without a terminal.
-            let refusals = survey.refusals(&answers, false);
-            if !refusals.is_empty() {
-                return Err(Failure::Refused(refusals));
-            }
-            answers
-        }
-        None => answers,
-    };
+    let answers = survey.asked(answers, terminal)?;
     Ok(survey.write(&answers, version))
 }
 
@@ -332,6 +322,42 @@ impl<'a> Survey<'a> {
         let tags = repository.tags_held_by_head()?;
         let name = name(repository)?;
         let untracked = untracked(repository)?;
+        Ok(Self::of(
+            repository, central, visibility, tree, tags, name, &untracked,
+        ))
+    }
+
+    /// A repository that does not exist yet, named `name`: what `init` will
+    /// find in it once it is created with a first commit that holds no file.
+    /// So the answers can be checked and asked before it is created.
+    #[must_use]
+    pub fn empty(
+        repository: &'a Repository,
+        central: &'a Central,
+        visibility: Option<Visibility>,
+        name: String,
+    ) -> Self {
+        Self::of(
+            repository,
+            central,
+            visibility,
+            Tree::default(),
+            Vec::new(),
+            name,
+            &[],
+        )
+    }
+
+    /// What `init` finds, from what was read of the repository.
+    fn of(
+        repository: &'a Repository,
+        central: &'a Central,
+        visibility: Option<Visibility>,
+        tree: Tree,
+        tags: Vec<Tag>,
+        name: String,
+        untracked: &[String],
+    ) -> Self {
         let root = repository.root();
         let read = repository.reader();
         let in_place = present(root, DECLARATION).then(|| read(&path(DECLARATION)));
@@ -341,14 +367,13 @@ impl<'a> Survey<'a> {
         } else {
             Vec::new()
         };
-        let licence =
-            held(&tree, &untracked, LICENCE).unwrap_or_else(|| LICENCE.written.to_owned());
+        let licence = held(&tree, untracked, LICENCE).unwrap_or_else(|| LICENCE.written.to_owned());
         let minimum = conformance::missing(tree.files())
             .into_iter()
             .map(|minimum| {
                 let place = if present(root, minimum.written) {
                     Err("it exists, and init never overwrites a file".to_owned())
-                } else if let Some(other) = held(&tree, &untracked, minimum) {
+                } else if let Some(other) = held(&tree, untracked, minimum) {
                     Err(format!(
                         "{} counts in its place, and init writes none beside it",
                         shown(&other)
@@ -359,7 +384,7 @@ impl<'a> Survey<'a> {
                 (minimum, place)
             })
             .collect();
-        Ok(Self {
+        Self {
             repository,
             central,
             visibility,
@@ -372,7 +397,32 @@ impl<'a> Survey<'a> {
             fit_notes,
             minimum,
             licence,
-        })
+        }
+    }
+
+    /// The answers, with every question asked on the terminal, if there is
+    /// one, that applies.
+    ///
+    /// # Errors
+    ///
+    /// Returns every answer that contradicts another once the questions are
+    /// asked: where the input ended before the preset was chosen, `--publish`
+    /// is held to the preset written, as without a terminal.
+    pub fn asked(
+        &self,
+        answers: Answers,
+        terminal: Option<&mut Terminal<'_>>,
+    ) -> Result<Answers, Failure> {
+        let Some(terminal) = terminal else {
+            return Ok(answers);
+        };
+        let answers = ask::ask(self, answers, terminal);
+        let refusals = self.refusals(&answers, false);
+        if refusals.is_empty() {
+            Ok(answers)
+        } else {
+            Err(Failure::Refused(refusals))
+        }
     }
 
     /// Whether `init` drafts the declaration.
@@ -687,6 +737,7 @@ impl<'a> Survey<'a> {
         Outcome {
             report: render(&report, self.visibility),
             failed: !report.failed.is_empty(),
+            markers: report.markers.len(),
         }
     }
 }
