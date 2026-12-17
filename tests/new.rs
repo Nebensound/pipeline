@@ -420,6 +420,12 @@ fn every_check_stops_before_the_first_change() {
              --scopes repo,workflow` adds it",
         ),
         (
+            "example/demo",
+            Visibility::Public,
+            &[("answer-user", "{\"login\":\"-x\\u001b[2J\"}")],
+            "GitHub answered -x\\u{1b}[2J as the login of gh's sign-in, which names no account",
+        ),
+        (
             "someone/demo",
             Visibility::Internal,
             &[],

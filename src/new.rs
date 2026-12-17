@@ -33,6 +33,7 @@ use crate::conformance::{DEFAULT_BRANCH, conforming_name, suggested_name};
 use crate::init::answers::{self, Answer, Answers, Licence};
 use crate::init::{self, Survey, Terminal};
 use crate::model::Audience;
+use crate::report::shown;
 use crate::repository::Repository;
 use crate::setup::find;
 
@@ -444,6 +445,12 @@ impl<'a> Tools<'a> {
             .map_err(|why| format!("gh is not signed in, or cannot reach GitHub: {why}"))?;
         let (headers, body) = user.split_once("\r\n\r\n").unwrap_or(("", &user));
         let login = field(body, "login")?;
+        if !answers::account(&login) {
+            return Err(format!(
+                "GitHub answered {} as the login of gh's sign-in, which names no account",
+                shown(&login)
+            ));
+        }
         for key in ["user.name", "user.email"] {
             self.git(None, &["config", "--get", key]).map_err(|_| {
                 format!(
@@ -588,8 +595,8 @@ impl<'a> Tools<'a> {
         })?;
         let page = field(&created, "html_url")?;
         let clone = field(&created, "clone_url")?;
-        say(out, &format!("Created {page}, {visibility}."));
-        progress.created = Some(page.clone());
+        say(out, &format!("Created {}, {visibility}.", shown(&page)));
+        progress.created = Some(shown(&page));
 
         progress.step = Step::FirstCommit;
         let folder = call.folder.as_path();
@@ -714,7 +721,7 @@ impl<'a> Tools<'a> {
                 &format!("body={body}"),
             ])
             .map_err(|why| format!("GitHub did not open the pull request: {why}"))?;
-        let opened = field(&pull, "html_url")?;
+        let opened = shown(&field(&pull, "html_url")?);
         say(
             out,
             &format!(
@@ -838,7 +845,13 @@ fn output(mut command: Command) -> Result<String, String> {
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
-    let said = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    // What a program says can come from GitHub; each line is shown as text.
+    let said: Vec<String> = String::from_utf8_lossy(&output.stderr)
+        .trim()
+        .lines()
+        .map(shown)
+        .collect();
+    let said = said.join("\n");
     Err(if said.is_empty() {
         output.status.to_string()
     } else {
