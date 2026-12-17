@@ -152,12 +152,29 @@ fn declaration(
 
 /// One question, asked until its answer reads; [`None`] once the input ends.
 /// An empty answer stands for `default` where there is one.
+///
+/// Only the answer's type is generic here; the asking is [`asked`], one
+/// function for every type, so that each of its ways is one piece of code.
 fn question<T>(
     terminal: &mut Terminal<'_>,
     prompt: &str,
     default: Option<&str>,
     read: impl Fn(&str) -> Result<Answer<T>, answers::Refusal>,
 ) -> Option<Answer<T>> {
+    let mut answer = None;
+    asked(terminal, prompt, default, &mut |text| {
+        read(text).map(|read| answer = Some(read))
+    });
+    answer
+}
+
+/// Asks `prompt` until `read` takes the answer or the input ends.
+fn asked(
+    terminal: &mut Terminal<'_>,
+    prompt: &str,
+    default: Option<&str>,
+    read: &mut dyn FnMut(&str) -> Result<(), answers::Refusal>,
+) {
     loop {
         let _ = terminal.output.write_all(prompt.as_bytes());
         let _ = terminal.output.flush();
@@ -165,7 +182,7 @@ fn question<T>(
         // An input that cannot be read any further ends like one that ends.
         if !matches!(terminal.input.read_until(b'\n', &mut bytes), Ok(read) if read > 0) {
             let _ = terminal.output.write_all(b"\n");
-            return None;
+            return;
         }
         let Ok(line) = String::from_utf8(bytes) else {
             let _ = writeln!(terminal.output, "the answer is not UTF-8 text");
@@ -176,7 +193,7 @@ fn question<T>(
             _ => line.as_str(),
         };
         match read(text) {
-            Ok(answer) => return Some(answer),
+            Ok(()) => return,
             Err(why) => {
                 let _ = writeln!(terminal.output, "{why}");
             }
