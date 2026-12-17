@@ -115,10 +115,15 @@ gh api repos/Nebensound/pipeline/actions/permissions/workflow
 
 The settings above protect this repository. The settings below are carried by
 every repository of the organization, because GitHub offers them per
-repository only and an organization cannot set them as a default. Nothing in
-the pipeline changes repository settings, so a repository created later does
-not get them by itself: whoever creates a repository sets them with the call
-below, and the read-back call shows any repository that was missed.
+repository only and an organization cannot set them as a default. A repository
+started with [`nebensound-repo new`](tool.md#starting-a-new-repository) gets
+them from the tool: it sets them right after the first commit, with the values
+of the call below, and reads them back. The tool holds those values in one
+place, and a test holds them to this document. A repository created any other
+way does not get them by itself, and the tool changes the settings of no
+repository that already exists: for those, setting them stays a step of the
+organization's owner, with the call below, and the read-back call shows any
+repository that was missed.
 
 - **Squash and merge commit are allowed, and both take the pull request's
   title and description** (`allow_squash_merge` and `allow_merge_commit`

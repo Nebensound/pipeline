@@ -55,10 +55,12 @@ fi
 
 /// Git: the real one, unless the case refuses the n-th call of a
 /// subcommand (`fail-git-<subcommand>-<n>`); after the n-th call it runs
-/// what `after-<subcommand>-<n>` says, with `$folder` and `$real`.
+/// what `after-<subcommand>-<n>` says, with `$folder` and `$real`. It writes
+/// down each call, with `GIT_TERMINAL_PROMPT`, in `git-log`.
 const GIT: &str = r#"#!/bin/sh
 dir="${0%/*}"
 real='REAL'
+echo "git $* (prompt $GIT_TERMINAL_PROMPT)" >> "$dir/git-log"
 skip=; sub=; folder=
 for arg in "$@"; do
   if [ -n "$skip" ]; then
@@ -325,6 +327,13 @@ fn a_marker_left_stops_before_the_pull_request() {
         report.contains("licence: proprietary, as --visibility private gives it"),
         "{report}"
     );
+    // init's report names the marker, with its file, line and column.
+    assert!(
+        report.contains(
+            "  .nebensound/repo.toml:10:3: write audience = \"internal\" or \"customer\".\n"
+        ),
+        "{report}"
+    );
     assert!(
         report.contains(
             "Stopped at: take the decisions the markers name, add the files, and run \
@@ -375,129 +384,139 @@ fn answers_that_contradict_are_refused_before_anything_is_asked() {
     assert_eq!(scene.log(), "");
 }
 
+/// A check before the first change: the address, the visibility, the files
+/// the stand-in of gh answers from, and what the report must say.
+type Check = (
+    &'static str,
+    Visibility,
+    &'static [(&'static str, &'static str)],
+    &'static str,
+);
+
+const CHECKS: &[Check] = &[
+    (
+        "example/demo",
+        Visibility::Public,
+        &[(
+            "fail-user",
+            "To get started with GitHub CLI, please run:  gh auth login",
+        )],
+        "gh is not signed in, or cannot reach GitHub: To get started with GitHub CLI",
+    ),
+    (
+        "example/demo",
+        Visibility::Public,
+        &[("answer-user", "HTTP/2.0 200 OK\r\n\r\nno JSON")],
+        "GitHub answered no JSON: ",
+    ),
+    (
+        "example/demo",
+        Visibility::Public,
+        &[("answer-user", "{}")],
+        "GitHub answered without login",
+    ),
+    (
+        "example/demo",
+        Visibility::Public,
+        &[(
+            "answer-user",
+            "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo\r\n\r\n{\"login\":\"someone\"}",
+        )],
+        "the sign-in of gh lacks the scope workflow; `gh auth refresh --scopes workflow` \
+         adds it",
+    ),
+    (
+        "example/demo",
+        Visibility::Public,
+        &[(
+            "answer-user",
+            "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: \r\n\r\n{\"login\":\"someone\"}",
+        )],
+        "the sign-in of gh lacks the scope repo and the scope workflow; `gh auth refresh \
+         --scopes repo,workflow` adds it",
+    ),
+    (
+        "example/demo",
+        Visibility::Public,
+        &[("answer-user", "{\"login\":\"-x\\u001b[2J\"}")],
+        "GitHub answered -x\\u{1b}[2J as the login of gh's sign-in, which names no account",
+    ),
+    (
+        "someone/demo",
+        Visibility::Internal,
+        &[],
+        "someone is a personal account, which holds no internal repository",
+    ),
+    (
+        "example/demo",
+        Visibility::Public,
+        &[("fail-membership", "gh: Not Found (HTTP 404)")],
+        "example is neither the account signed in to gh, someone, nor an organization it \
+         is a member of",
+    ),
+    (
+        "example/demo",
+        Visibility::Public,
+        &[("fail-membership", "gh: Server Error (HTTP 502)")],
+        "GitHub did not say whether someone is a member of example: gh: Server Error",
+    ),
+    (
+        "example/demo",
+        Visibility::Public,
+        &[("answer-membership", "{}")],
+        "GitHub answered without state",
+    ),
+    (
+        "example/demo",
+        Visibility::Public,
+        &[("answer-membership", "{\"state\":\"active\"}")],
+        "GitHub answered without role",
+    ),
+    (
+        "example/demo",
+        Visibility::Private,
+        &[
+            (
+                "answer-membership",
+                "{\"state\":\"active\",\"role\":\"member\"}",
+            ),
+            ("fail-organization", "gh: Forbidden (HTTP 403)"),
+        ],
+        "GitHub did not describe the organization example: gh: Forbidden (HTTP 403)",
+    ),
+    (
+        "example/demo",
+        Visibility::Private,
+        &[
+            (
+                "answer-membership",
+                "{\"state\":\"pending\",\"role\":\"admin\"}",
+            ),
+            (
+                "answer-organization",
+                "{\"members_can_create_private_repositories\":false}",
+            ),
+        ],
+        "someone does not administer example, and the organization does not let its \
+         members create private repositories (members_can_create_private_repositories)",
+    ),
+    (
+        "example/demo",
+        Visibility::Public,
+        &[("created", "")],
+        "example/demo exists already",
+    ),
+    (
+        "example/demo",
+        Visibility::Public,
+        &[("fail-absent", "gh: Server Error (HTTP 500)")],
+        "GitHub did not say whether example/demo exists: gh: Server Error (HTTP 500)",
+    ),
+];
+
 #[test]
 fn every_check_stops_before_the_first_change() {
-    let cases: &[(&str, Visibility, &[(&str, &str)], &str)] = &[
-        (
-            "example/demo",
-            Visibility::Public,
-            &[(
-                "fail-user",
-                "To get started with GitHub CLI, please run:  gh auth login",
-            )],
-            "gh is not signed in, or cannot reach GitHub: To get started with GitHub CLI",
-        ),
-        (
-            "example/demo",
-            Visibility::Public,
-            &[("answer-user", "HTTP/2.0 200 OK\r\n\r\nno JSON")],
-            "GitHub answered no JSON: ",
-        ),
-        (
-            "example/demo",
-            Visibility::Public,
-            &[("answer-user", "{}")],
-            "GitHub answered without login",
-        ),
-        (
-            "example/demo",
-            Visibility::Public,
-            &[(
-                "answer-user",
-                "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo\r\n\r\n{\"login\":\"someone\"}",
-            )],
-            "the sign-in of gh lacks the scope workflow; `gh auth refresh --scopes workflow` \
-             adds it",
-        ),
-        (
-            "example/demo",
-            Visibility::Public,
-            &[(
-                "answer-user",
-                "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: \r\n\r\n{\"login\":\"someone\"}",
-            )],
-            "the sign-in of gh lacks the scope repo and the scope workflow; `gh auth refresh \
-             --scopes repo,workflow` adds it",
-        ),
-        (
-            "example/demo",
-            Visibility::Public,
-            &[("answer-user", "{\"login\":\"-x\\u001b[2J\"}")],
-            "GitHub answered -x\\u{1b}[2J as the login of gh's sign-in, which names no account",
-        ),
-        (
-            "someone/demo",
-            Visibility::Internal,
-            &[],
-            "someone is a personal account, which holds no internal repository",
-        ),
-        (
-            "example/demo",
-            Visibility::Public,
-            &[("fail-membership", "gh: Not Found (HTTP 404)")],
-            "example is neither the account signed in to gh, someone, nor an organization it \
-             is a member of",
-        ),
-        (
-            "example/demo",
-            Visibility::Public,
-            &[("fail-membership", "gh: Server Error (HTTP 502)")],
-            "GitHub did not say whether someone is a member of example: gh: Server Error",
-        ),
-        (
-            "example/demo",
-            Visibility::Public,
-            &[("answer-membership", "{}")],
-            "GitHub answered without state",
-        ),
-        (
-            "example/demo",
-            Visibility::Public,
-            &[("answer-membership", "{\"state\":\"active\"}")],
-            "GitHub answered without role",
-        ),
-        (
-            "example/demo",
-            Visibility::Private,
-            &[
-                (
-                    "answer-membership",
-                    "{\"state\":\"active\",\"role\":\"member\"}",
-                ),
-                ("fail-organization", "gh: Forbidden (HTTP 403)"),
-            ],
-            "GitHub did not describe the organization example: gh: Forbidden (HTTP 403)",
-        ),
-        (
-            "example/demo",
-            Visibility::Private,
-            &[
-                (
-                    "answer-membership",
-                    "{\"state\":\"pending\",\"role\":\"admin\"}",
-                ),
-                (
-                    "answer-organization",
-                    "{\"members_can_create_private_repositories\":false}",
-                ),
-            ],
-            "someone does not administer example, and the organization does not let its \
-             members create private repositories (members_can_create_private_repositories)",
-        ),
-        (
-            "example/demo",
-            Visibility::Public,
-            &[("created", "")],
-            "example/demo exists already",
-        ),
-        (
-            "example/demo",
-            Visibility::Public,
-            &[("fail-absent", "gh: Server Error (HTTP 500)")],
-            "GitHub did not say whether example/demo exists: gh: Server Error (HTTP 500)",
-        ),
-    ];
-    for (address, visibility, files, said) in cases {
+    for (address, visibility, files, said) in CHECKS {
         let scene = Scene::new();
         for (name, text) in *files {
             scene.write(name, text);
@@ -582,6 +601,92 @@ fn the_programs_and_the_person_are_checked_first() {
 }
 
 #[test]
+fn git_reaches_github_with_gh_as_its_only_credential_helper() {
+    let scene = Scene::new();
+    let config = fs::read_to_string(scene.dir.path().join("gitconfig")).unwrap();
+
+    let (ended, report) = scene.run("example/demo", Visibility::Public, with_purpose());
+
+    assert_eq!(ended, Ended::Opened, "{report}");
+    let log = fs::read_to_string(scene.bin().join("git-log")).unwrap();
+    let helper = format!(
+        "-c credential.helper= -c credential.helper=!'{}' auth git-credential",
+        scene.bin().join("gh").display()
+    );
+    let online: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains(" clone ") || line.contains(" push "))
+        .collect();
+    assert_eq!(online.len(), 3, "{log}");
+    for line in &online {
+        assert!(line.contains(&helper), "{line}");
+    }
+    // Only the calls that reach GitHub get it, and Git asks nothing on a
+    // terminal in any call.
+    assert_eq!(log.matches("credential.helper").count(), 6, "{log}");
+    assert!(
+        log.lines().all(|line| line.ends_with("(prompt 0)")),
+        "{log}"
+    );
+    // No configuration is changed: neither the person's nor the clone's.
+    assert_eq!(
+        fs::read_to_string(scene.dir.path().join("gitconfig")).unwrap(),
+        config
+    );
+    let clone = fs::read_to_string(scene.folder().join(".git/config")).unwrap();
+    assert!(!clone.contains("credential"), "{clone}");
+}
+
+#[test]
+fn the_checks_run_in_their_order() {
+    // Every check would fail; each run names the first, and the next run
+    // starts once that one is taken away.
+    let scene = Scene::new();
+    let gh = scene.bin().join("gh");
+    fs::rename(&gh, scene.bin().join("gh-away")).unwrap();
+    scene.write("fail-user", "gh: not signed in");
+    let config = scene.dir.path().join("gitconfig");
+    let person = fs::read_to_string(&config).unwrap();
+    fs::write(&config, "").unwrap();
+    scene.write("answer-user", &USER.replace("repo, workflow", "repo"));
+    scene.write("fail-membership", "gh: Not Found (HTTP 404)");
+    scene.write("created", "");
+    fs::create_dir(scene.folder()).unwrap();
+    fs::write(scene.folder().join("notes.md"), "x\n").unwrap();
+    let steps: [(&str, &dyn Fn()); 7] = [
+        (
+            "gh, the command line of GitHub, is not on the PATH",
+            &|| {
+                fs::rename(scene.bin().join("gh-away"), &gh).unwrap();
+            },
+        ),
+        ("gh is not signed in", &|| {
+            fs::remove_file(scene.bin().join("fail-user")).unwrap();
+        }),
+        ("Git knows no user.name to commit with", &|| {
+            fs::write(&config, &person).unwrap();
+        }),
+        ("the sign-in of gh lacks the scope workflow", &|| {
+            scene.write("answer-user", USER);
+        }),
+        ("example is neither the account signed in to gh", &|| {
+            fs::remove_file(scene.bin().join("fail-membership")).unwrap();
+        }),
+        ("example/demo exists already", &|| {
+            fs::remove_file(scene.bin().join("created")).unwrap();
+        }),
+        ("exists and is not empty, and new clones into it", &|| {}),
+    ];
+    for (said, take_away) in steps {
+        let (ended, report) = scene.run("example/demo", Visibility::Public, with_purpose());
+        assert_eq!(ended, Ended::Stopped, "{said}: {report}");
+        assert!(report.contains(said), "{said:?} first in:\n{report}");
+        assert!(!scene.log().contains(" -X "), "{}", scene.log());
+        take_away();
+    }
+}
+
+#[test]
 fn an_organization_that_lets_its_members_create_admits_a_member() {
     let scene = Scene::new();
     scene.write(
@@ -620,10 +725,33 @@ fn an_organization_that_lets_its_members_create_admits_a_member() {
     );
 }
 
+/// What a test prepares in the scene before it runs `new`.
+type Setup<'a> = &'a dyn Fn(&Scene);
+
+/// Runs `new` once for each case, with the setup of the case, and holds the
+/// report to the step it stopped at and the reason.
+fn stops_at(cases: &[(Setup<'_>, &str, &str)]) {
+    for (setup, step, why) in cases {
+        let scene = Scene::new();
+        setup(&scene);
+
+        let (ended, report) = scene.run("example/demo", Visibility::Public, with_purpose());
+
+        assert_eq!(ended, Ended::Stopped, "{why}: {report}");
+        assert!(report.contains(step), "{step:?} in:\n{report}");
+        assert!(report.contains(why), "{why:?} in:\n{report}");
+        assert!(report.ends_with("Nothing was deleted.\n"), "{report}");
+        assert!(report.contains("\nOn GitHub: "), "{report}");
+        // Nothing that was created is deleted.
+        if scene.bin().join("created").exists() {
+            assert!(scene.remote().exists(), "{}", scene.remote().display());
+        }
+    }
+}
+
 #[test]
-fn a_step_that_fails_after_the_creation_says_what_stands_and_what_is_left() {
-    let remote = |scene: &Scene| scene.remote().display().to_string();
-    let cases: &[(&dyn Fn(&Scene), &str, &str)] = &[
+fn a_step_that_fails_up_to_the_branch_says_what_stands_and_what_is_left() {
+    stops_at(&[
         (
             &|scene| scene.write("answer-create", "{}"),
             "Stopped at: create example/demo",
@@ -678,12 +806,18 @@ fn a_step_that_fails_after_the_creation_says_what_stands_and_what_is_left() {
             "Stopped at: create the branch ci/central-pipeline",
             "fatal: no branch",
         ),
+    ]);
+}
+
+#[test]
+fn a_step_that_fails_on_the_branch_says_what_stands_and_what_is_left() {
+    stops_at(&[
         (
             &|scene| {
                 scene.write(
                     "after-switch-1",
                     "printf garbage > \"$folder/.git/index\"\n",
-                )
+                );
             },
             "Stopped at: run `nebensound-repo init --visibility public` there",
             "init failed: ",
@@ -729,23 +863,7 @@ fn a_step_that_fails_after_the_creation_says_what_stands_and_what_is_left() {
             "Stopped at: open its pull request against main",
             "GitHub answered without html_url",
         ),
-    ];
-    for (setup, step, why) in cases {
-        let scene = Scene::new();
-        setup(&scene);
-
-        let (ended, report) = scene.run("example/demo", Visibility::Public, with_purpose());
-
-        assert_eq!(ended, Ended::Stopped, "{why}: {report}");
-        assert!(report.contains(step), "{step:?} in:\n{report}");
-        assert!(report.contains(why), "{why:?} in:\n{report}");
-        assert!(report.ends_with("Nothing was deleted.\n"), "{report}");
-        assert!(report.contains("\nOn GitHub: "), "{report}");
-        // Nothing that was created is deleted.
-        if scene.bin().join("created").exists() {
-            assert!(scene.remote().exists(), "{}", remote(&scene));
-        }
-    }
+    ]);
 }
 
 #[test]
@@ -842,6 +960,35 @@ fn the_merge_settings_are_those_the_document_sets() {
         })
         .collect();
     assert_eq!(documented, held);
+
+    // The read-back of the document expects the same values, in the same
+    // order, and the tool compares what it reads back with them.
+    let expected = document
+        .split("# expected on every line, after the name:\n#")
+        .nth(1)
+        .and_then(|rest| rest.lines().next())
+        .expect("the document says what the read-back expects");
+    let values: Vec<String> = MERGE_SETTINGS
+        .iter()
+        .map(|(_, setting)| match setting {
+            new::Setting::Flag(flag) => flag.to_string(),
+            new::Setting::Text(text) => (*text).to_owned(),
+        })
+        .collect();
+    assert_eq!(expected.split_whitespace().collect::<Vec<_>>(), values);
+    let read: Vec<&str> = MERGE_SETTINGS.iter().map(|(name, _)| *name).collect();
+    let fields = document
+        .split("--jq '[.full_name, ")
+        .nth(1)
+        .and_then(|rest| rest.split("] | @tsv'").next())
+        .expect("the document reads the settings back");
+    assert_eq!(
+        fields
+            .split(',')
+            .map(|field| field.trim().trim_start_matches('.'))
+            .collect::<Vec<_>>(),
+        read
+    );
 }
 
 #[test]

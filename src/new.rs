@@ -599,10 +599,31 @@ impl<'a> Tools<'a> {
         progress.created = Some(shown(&page));
 
         progress.step = Step::FirstCommit;
+        self.first_commit(call, &clone, out)?;
+
+        progress.step = Step::Settings;
+        let settings = self.settings(call)?;
+        say(out, &format!("Merge settings, as read back: {settings}."));
+        progress.settings = Some(settings);
+
+        progress.step = Step::Branch;
+        self.each(&call.folder, &[&["switch", "--quiet", "--create", BRANCH]])?;
+        say(out, &format!("Created the branch {BRANCH}."));
+        self.adopt(call, answers, progress, out)
+    }
+
+    /// Clones the new repository and pushes a first commit that holds no
+    /// file to its default branch.
+    fn first_commit(
+        &self,
+        call: &Call<'_>,
+        clone: &str,
+        out: &mut dyn Write,
+    ) -> Result<(), String> {
         let folder = call.folder.as_path();
         self.online(
             None,
-            &[OsStr::new("clone"), OsStr::new(&clone), folder.as_os_str()],
+            &[OsStr::new("clone"), OsStr::new(clone), folder.as_os_str()],
         )?;
         self.each(
             folder,
@@ -636,16 +657,20 @@ impl<'a> Tools<'a> {
                 folder.display()
             ),
         );
+        Ok(())
+    }
 
-        progress.step = Step::Settings;
-        let settings = self.settings(call)?;
-        say(out, &format!("Merge settings, as read back: {settings}."));
-        progress.settings = Some(settings);
-
-        progress.step = Step::Branch;
-        self.each(folder, &[&["switch", "--quiet", "--create", BRANCH]])?;
-        say(out, &format!("Created the branch {BRANCH}."));
-
+    /// The steps on the branch: runs `init`, checks what it wrote, commits,
+    /// pushes and opens the pull request.
+    fn adopt(
+        &self,
+        call: &Call<'_>,
+        answers: &Answers,
+        progress: &mut Progress,
+        out: &mut dyn Write,
+    ) -> Result<Ended, String> {
+        let folder = call.folder.as_path();
+        let visibility = call.visibility;
         progress.step = Step::Init;
         let repository = Repository::at(folder);
         let outcome = init::run(
