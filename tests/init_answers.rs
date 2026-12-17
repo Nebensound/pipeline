@@ -54,10 +54,14 @@ const WRITTEN: &[&str] = &[
 ];
 
 /// A purpose that Markdown, Prettier and the marker search would each read
-/// as something else, were it written as it is.
-// nebensound:allow(todo) a purpose that holds a marker, which init writes escaped as text
-const PURPOSE: &str = "# Reads *sensors* of a [workshop](x.md) & <b>more</b>: `TODO: check` \
-                       nebensound:allow(todo) https://example.org me@example.org";
+/// as something else, were it written as it is. The allowance it holds is
+/// split in two here, so that this file holds none.
+const PURPOSE: &str = concat!(
+    // nebensound:allow(todo) a purpose that holds a marker, which init writes escaped as text
+    "# Reads *sensors* of a [workshop](x.md) & <b>more</b>: `TODO: check` ",
+    "nebensound:",
+    "allow(todo) https://example.org me@example.org"
+);
 
 /// A repository with these files, its `origin` named, so that the README of
 /// every copy carries the same title.
