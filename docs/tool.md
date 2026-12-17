@@ -335,12 +335,16 @@ Then, in this order:
 
 When a step fails after the repository was created, the report names the step,
 the reason, what stands on GitHub and in the clone by then, and what is left to
-do. Nothing is deleted, and a run that stopped is not resumed: what is left is
-done by hand. The report names what was created, the settings as read back,
-the branch and the pull request, and that the
+do. When the call that creates it fails, the report says that it is unknown
+whether the repository exists, since a call that timed out or met an error of
+GitHub's may have created it, and names its address on GitHub. Nothing is
+deleted, and a run that stopped is not resumed: what is left is done by hand.
+The report names what was created, the settings as read back, the branch and
+the pull request. For a repository of an organization it adds that the
 [steps of the day a repository switches](organization/README.md#the-day-a-repository-switches)
 do not apply, since the repository carries `pipeline = central` from its
-creation and has no ruleset of its own.
+creation and has no ruleset of its own; a personal account has no repository
+properties, so the report of a personal repository leaves that out.
 
 Exit code: `0` when the pull request is open; `1` when the run stopped before
 it, before or after the repository was created; `2` when the call was wrong.

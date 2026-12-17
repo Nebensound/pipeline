@@ -364,6 +364,14 @@ impl Progress {
     /// The report of a run that stopped at its step for this reason.
     fn stopped(&self, call: &Call<'_>, why: &str) -> String {
         let mut github = Vec::new();
+        if self.step == Step::Create {
+            // A call that failed may still have created it, after a timeout
+            // or an error of GitHub's; gh's text is not read to tell.
+            github.push(format!(
+                "unknown whether {} exists; https://github.com/{} shows it",
+                call.address, call.address
+            ));
+        }
         if let Some(created) = &self.created {
             github.push(format!("the repository {created}"));
         }
@@ -593,9 +601,7 @@ impl<'a> Tools<'a> {
                 &format!("visibility={visibility}"),
             ])
         }
-        .map_err(|why| {
-            format!("GitHub did not create it: {why}. Whether it exists now, GitHub shows")
-        })?;
+        .map_err(|why| format!("GitHub did not create it: {why}"))?;
         // It exists from here on, whatever the answer holds.
         progress.created = Some(call.address.to_string());
         progress.step = Step::FirstCommit;
@@ -613,7 +619,7 @@ impl<'a> Tools<'a> {
         progress.step = Step::Branch;
         self.each(&call.folder, &[&["switch", "--quiet", "--create", BRANCH]])?;
         say(out, &format!("Created the branch {BRANCH}."));
-        self.adopt(call, answers, progress, out)
+        self.adopt(call, answers, personal, progress, out)
     }
 
     /// Clones the new repository and pushes a first commit that holds no
@@ -672,6 +678,7 @@ impl<'a> Tools<'a> {
         &self,
         call: &Call<'_>,
         answers: &Answers,
+        personal: bool,
         progress: &mut Progress,
         out: &mut dyn Write,
     ) -> Result<Ended, String> {
@@ -753,14 +760,19 @@ impl<'a> Tools<'a> {
             ])
             .map_err(|why| format!("GitHub did not open the pull request: {why}"))?;
         let opened = shown(&field(&pull, "html_url")?);
-        say(
-            out,
-            &format!(
-                "Opened the pull request {opened}.\nThe steps of the day a repository switches \
-                 ({SWITCH_DOCUMENT}) do not apply: the repository carries the property \
-                 pipeline = central from its creation and has no ruleset of its own."
-            ),
-        );
+        say(out, &format!("Opened the pull request {opened}."));
+        // A personal account has no repository properties, so the sentence
+        // holds only for a repository of an organization.
+        if !personal {
+            say(
+                out,
+                &format!(
+                    "The steps of the day a repository switches ({SWITCH_DOCUMENT}) do not \
+                     apply: the repository carries the property pipeline = central from its \
+                     creation and has no ruleset of its own."
+                ),
+            );
+        }
         Ok(Ended::Opened)
     }
 

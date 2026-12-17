@@ -316,6 +316,20 @@ fn a_new_repository_gets_its_settings_and_its_pull_request() {
 }
 
 #[test]
+fn a_personal_repository_is_not_said_to_carry_a_property() {
+    let scene = Scene::new();
+
+    let (ended, report) = scene.run("someone/demo", Visibility::Public, with_purpose());
+
+    assert_eq!(ended, Ended::Opened, "{report}");
+    assert!(
+        report.ends_with("Opened the pull request https://github.com/example/demo/pull/1.\n"),
+        "{report}"
+    );
+    assert!(!report.contains("pipeline = central"), "{report}");
+}
+
+#[test]
 fn a_marker_left_stops_before_the_pull_request() {
     let scene = Scene::new();
     // The account signed in owns it: a personal repository, private, whose
@@ -710,8 +724,9 @@ fn an_organization_that_lets_its_members_create_admits_a_member() {
     assert!(
         report.contains(
             "Stopped at: create example/demo with the visibility internal. GitHub did not \
-             create it: gh: Repository creation failed. (HTTP 422). Whether it exists now, \
-             GitHub shows\nOn GitHub: nothing.\nOn this computer: nothing.\nLeft to do:\n\
+             create it: gh: Repository creation failed. (HTTP 422)\nOn GitHub: unknown \
+             whether example/demo exists; https://github.com/example/demo shows it.\nOn this \
+             computer: nothing.\nLeft to do:\n\
              - create example/demo with the visibility internal\n- clone it into"
         ),
         "{report}"
@@ -872,8 +887,10 @@ fn what_stands_grows_with_each_step() {
     let cases: [(&str, &str, &str); 4] = [
         (
             "fail-create",
-            "",
-            "On GitHub: nothing.\nOn this computer: nothing.\nLeft to do:\n- create",
+            "gh: Server Error (HTTP 502)",
+            "GitHub did not create it: gh: Server Error (HTTP 502)\nOn GitHub: unknown whether \
+             example/demo exists; https://github.com/example/demo shows it.\nOn this \
+             computer: nothing.\nLeft to do:\n- create",
         ),
         (
             "answer-create",
