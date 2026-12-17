@@ -90,6 +90,7 @@ only by the calls named beside it:
 | What                                                                                         | Who may start it                                                                                                 |
 | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Git, curl                                                                                    | every call of the tool                                                                                           |
+| gh, the command line of GitHub                                                               | only `new`                                                                                                       |
 | A program of the register                                                                    | only the check or build the register names it for                                                                |
 | The Rust toolchain that rustup provides (rustup, Cargo, rustc, rustfmt)                      | only the check for Rust and a build of Rust (and `nebensound-repo xtask`, which runs the repository's own xtask) |
 | The Python that uv provides                                                                  | only the check for Python                                                                                        |
@@ -110,7 +111,7 @@ tool writes from the policy and the exceptions of `rust-dependencies.toml`. The 
 Taplo's formatter and Pyright) still read the repository's configuration
 themselves or follow a file it names, and some of their ways load code (see
 [What does not hold yet](docs/principles.md#what-does-not-hold-yet)). uv is
-pinned in the register; rustup, Docker and Clang come from the machine, on
+pinned in the register; rustup, Docker, Clang and gh come from the machine, on
 GitHub Actions from the runner image.
 
 ## Workflows and actions
