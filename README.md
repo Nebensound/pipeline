@@ -765,7 +765,8 @@ can tell the check to look away:
   [the defaults](docs/register.md#rust-dependency-policy), with all features
   (`cargo-deny`): every package comes from crates.io, none by git and none by
   path from outside the repository; every package stands under a licence the
-  policy allows, the repository's own unpublished packages aside; no package
+  policy allows for the repository's audience, the repository's own
+  unpublished packages aside; no package
   carries a known vulnerability or is yanked, and an unmaintained or unsound
   one is a warning. A repository cannot change the policy. It adds exceptions
   only, each with a reason, in `rust-dependencies.toml` at its root: an
@@ -2252,7 +2253,9 @@ that steers a program, such as `CARGO_TERM_COLOR`, `RUSTFLAGS` or
 `NODE_OPTIONS`, would otherwise make a case print something else locally than
 in the gate. Beside them it gets `CI`, `GITHUB_ACTIONS` and `RUNNER_TEMP`, as in
 a workflow run. Phase 0 runs with the name `case`, the default branch `main` and
-the visibility `public`, so that a case gets no finding for any of them.
+the visibility that fits the audience the case declares, `private` for
+`internal` and `customer` and `public` otherwise, so that a case gets no
+finding for any of them.
 
 What a call of the tool prints stands in the log behind a `|`, so that a
 reader tells it from the xtask's own lines. In the gate the xtask is a program

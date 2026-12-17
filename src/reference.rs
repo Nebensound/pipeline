@@ -12,6 +12,7 @@
 use std::fmt::Display;
 
 use crate::programs::{Companion, Download, Platform};
+use crate::rust_dependencies::AllowedLicense;
 use crate::{Central, Publish, Register};
 
 /// What stands above the tables: what the page is and where it comes from.
@@ -488,36 +489,61 @@ fn rust_dependencies(central: &Central) -> String {
             vec![format!("Advisory {}", code(kind)), code(severity.word())]
         }),
     );
-    let licenses: Vec<Vec<String>> = policy
-        .licenses
-        .iter()
-        .map(|license| vec![code(&license.name), cell(license.reason.as_str())])
-        .collect();
+    let layer = |licenses: &[AllowedLicense]| {
+        let rows: Vec<Vec<String>> = licenses
+            .iter()
+            .map(|license| vec![code(&license.name), cell(license.reason.as_str())])
+            .collect();
+        table(&["Licence", "Reason"], &rows).join("\n")
+    };
     format!(
         "{}\n\n\
-         A licence is allowed when it is permissive, asking for no more than keeping a\n\
-         notice and putting no condition on the code that uses it, and a package in the\n\
-         dependencies of a repository of the organization, whether it calls the\n\
-         pipeline yet or not, offers no other licence allowed here. A licence only ever\n\
-         offered beside one allowed here, as in `MIT OR Apache-2.0`, does not need to be\n\
-         allowed itself. Allowing a licence does not admit it with an exception clause\n\
-         the list does not name: a package whose licence carries one needs that\n\
-         combination on the list, or an exception with its reason. Each licence stands\n\
-         with its reason, which names the package that needs it:\n\n{}",
+         The licences come in layers, by the audience the repository declares (see\n\
+         [Audience](declaration.md#audience)), since what a licence asks depends on\n\
+         whether the software is passed on. A permissive licence asks only that its text\n\
+         go along, and fits every case. Weak copyleft takes effect when the software is\n\
+         passed on: in a published crate or in firmware at a customer it binds the\n\
+         organization, in a service that runs only inside the organization it mostly\n\
+         does not. So the base holds for every audience, and the addition for `internal`\n\
+         holds beside it for a repository whose software stays inside the organization;\n\
+         `public` and `customer` get the base alone. The audience is the repository's,\n\
+         and the tool does not tell which unit a package belongs to, so where a\n\
+         repository holds units for several audiences the stricter layer holds: the\n\
+         addition only where nothing in the repository is public or meant for a\n\
+         customer. Strong copyleft, source-available licences and special cases stand in\n\
+         no layer: a repository excepts a single package, with its reason, in every\n\
+         audience. The layers are no legal assessment; where a case is doubtful, a\n\
+         lawyer decides, not the list.\n\n\
+         A licence stands in the base when it is permissive, asking for no more than\n\
+         keeping a notice and putting no condition on the code that uses it, and a\n\
+         package in the dependencies of a repository of the organization, whether it\n\
+         calls the pipeline yet or not, offers no other licence allowed here. A licence\n\
+         only ever offered beside one allowed here, as in `MIT OR Apache-2.0`, does not\n\
+         need to be allowed itself. Allowing a licence does not admit it with an\n\
+         exception clause the list does not name: a package whose licence carries one\n\
+         needs that combination on the list, or an exception with its reason. Each\n\
+         licence of the base stands with its reason, which names the package that needs\n\
+         it:\n\n{}\n\n\
+         A licence stands in the addition for `internal` when it is weak copyleft, which\n\
+         takes effect only once the software is passed on and reaches no further than\n\
+         the code under it, and a package in the dependencies of a repository of the\n\
+         organization offers no other licence allowed for `internal`. Each licence of\n\
+         the addition stands with its reason, which names the package that needs it:\n\n{}",
         section(
             "Rust dependency policy",
             "What the dependencies of every Rust workspace are held to, in the Rust check,\n\
              by cargo-deny (see [the tool](tool.md#dependencies)). A git source and a\n\
              dependency by path outside the repository are errors, and so is every licence\n\
-             not allowed here; the repository's own unpublished packages are not judged.\n\
-             An unmaintained or unsound package counts wherever it stands in the graph, and\n\
-             several versions of one package are no finding. Only the defaults hold the\n\
-             policy; a repository adds exceptions, each with a reason, in\n\
-             `rust-dependencies.toml` at its root.",
+             not allowed here for the repository's audience; the repository's own\n\
+             unpublished packages are not judged. An unmaintained or unsound package counts\n\
+             wherever it stands in the graph, and several versions of one package are no\n\
+             finding. Only the defaults hold the policy; a repository adds exceptions, each\n\
+             with a reason, in `rust-dependencies.toml` at its root.",
             &["Setting", "Value"],
             &rows,
         ),
-        table(&["Licence", "Reason"], &licenses).join("\n")
+        layer(&policy.licenses),
+        layer(&policy.internal_licenses),
     )
 }
 

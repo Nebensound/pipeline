@@ -364,7 +364,13 @@ public, but not whether a customer sees it, so the declaration says it.
 - The plan carries the value as `audience` (see
   [the tool](tool.md#the-plan)), and
   `nebensound-repo explain` shows it for every path.
-- No rule or check uses the value yet.
+- The Rust check allows the licences of the dependencies in layers by the
+  value: the addition for `internal` holds beside the base only for
+  `"internal"`, and `"customer"` gets the base alone (see
+  [the register](register.md#rust-dependency-policy)). The addition allows
+  rather than requires, so `"customer"` does not take it over from
+  `"internal"`: copyleft takes effect where software is passed on, as it is in
+  a customer's project. No other rule or check uses the value yet.
 
 ### Where a fact lives
 

@@ -2155,14 +2155,24 @@ change:
   name on that file too, since Cargo would read it all the same: a link, a file
   behind a link (a folder `.cargo` that is one, which Git tracks as the link
   alone), or a file it may not read.
-- **Licences**: a package stands under a licence the policy allows; every other
-  licence, every copyleft licence among them, fails. That holds for every
-  dependency, also one that only tests, examples or benchmarks use. The
-  repository's own unpublished packages are not judged. A licence is allowed
-  when it is permissive and a package of a repository of the organization
-  needs it, whether that repository calls the pipeline yet or not; each stands
-  in the defaults with its reason, and one without a reason fails the reading
-  of the defaults.
+- **Licences**: a package stands under a licence the policy allows for the
+  audience the repository declares; every other licence fails. That holds for
+  every dependency, also one that only tests, examples or benchmarks use. The
+  repository's own unpublished packages are not judged. The licences come in
+  layers ([the register](register.md#rust-dependency-policy) says why): the
+  base, the permissive licences, holds for every audience; the addition for
+  `internal`, weak copyleft such as `MPL-2.0`, holds beside it only for a
+  repository whose audience is `internal`; `public` and `customer` get the base
+  alone, and so does a declaration that names no audience. A licence stands in
+  a layer when a package of a repository of the organization needs it, whether
+  that repository calls the pipeline yet or not; each stands in the defaults
+  with its reason, and one without a reason fails the reading of the defaults.
+  The audience is the repository's and holds for every unit of it: the tool
+  does not tell which unit a package belongs to, so where a repository holds
+  units for several audiences the stricter layer holds, and the addition only
+  where nothing in the repository is public or meant for a customer. Strong
+  copyleft, source-available licences and special cases stand in no layer: a
+  repository excepts a single package, with its reason, below.
 - **Advisories**: a known vulnerability and a version its registry has yanked
   fail; an unmaintained or an unsound package is a warning, a direct
   dependency or not.

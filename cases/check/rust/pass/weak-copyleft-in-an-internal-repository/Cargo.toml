@@ -1,0 +1,7 @@
+[package]
+name = "fixture"
+edition = "2024"
+publish = false
+
+[dependencies]
+option-ext = "=0.2.0"
