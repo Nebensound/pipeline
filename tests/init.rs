@@ -715,6 +715,8 @@ fn a_git_that_does_not_name_the_tags_or_origin_is_reported() {
             &Repository::at(git.path()).with_git(refusing(tools.path(), word)),
             &central(),
             None,
+            init::Answers::default(),
+            None,
             "0.0.0",
         )
         .expect_err(word);
@@ -734,6 +736,8 @@ fn a_release_binary_pins_its_own_tag() {
         &Repository::at(dir.path()),
         &central(),
         Some(Visibility::Public),
+        init::Answers::default(),
+        None,
         "0.0.84",
     )
     .expect("the repository reads");
@@ -945,7 +949,13 @@ fn an_empty_repository_gets_every_minimum_file_and_check_reports_exactly_the_mar
     for minimum in MINIMUM_FILES {
         assert_eq!(
             text(git.path(), minimum.written),
-            minimum_file(minimum.template, "example", "LICENSE", central.guidelines()),
+            minimum_file(
+                minimum.template,
+                "example",
+                "LICENSE",
+                central.guidelines(),
+                None
+            ),
             "{}",
             minimum.written
         );
@@ -1169,7 +1179,7 @@ fn the_templates_hold_their_placeholders_and_the_written_files_none() {
             marked.push(minimum.written);
         }
 
-        let written = minimum_file(template, "example", "LICENSE", central.guidelines());
+        let written = minimum_file(template, "example", "LICENSE", central.guidelines(), None);
         for place in [MARKER_PLACE, GUIDELINES_PLACE, NAME_PLACE] {
             assert!(!written.contains(place), "{}: {place}", minimum.written);
         }
@@ -1202,7 +1212,7 @@ fn without_an_address_of_the_guidelines_a_marker_stands_in_its_place() {
         addresses: Vec::new(),
     };
 
-    let written = minimum_file("See <{guidelines}>.\n", "example", "LICENSE", &none);
+    let written = minimum_file("See <{guidelines}>.\n", "example", "LICENSE", &none, None);
 
     assert_eq!(written, format!("See <{MARKER}>.\n"));
 }

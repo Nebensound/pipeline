@@ -1,9 +1,10 @@
-//! The interface at a real terminal.
+//! The interface and the questions of `init` at a real terminal.
 //!
-//! Everything else about it is a value and is checked without one. What is left
-//! — raw mode, the alternate screen, a blocking read — can only be checked by
-//! putting a terminal in front of it. So it gets a pseudo terminal here, the
-//! same way a person has one.
+//! Everything else about them is a value and is checked without one. What is
+//! left — raw mode, the alternate screen, a blocking read, whether standard
+//! input and output are a terminal — can only be checked by putting a terminal
+//! in front of it. So it gets a pseudo terminal here, the same way a person has
+//! one.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -76,6 +77,68 @@ fn the_interface_draws_and_quits_on_q() {
     // notes.xyz is a gap, and the interface changes nothing about that: it
     // shows the same result `check` reports.
     assert_eq!(status.exit_code(), 1, "{status:?}");
+}
+
+#[test]
+fn init_asks_on_a_terminal_and_takes_the_default() {
+    let dir = repository(&[]);
+
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 24,
+            cols: 110,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("a pseudo terminal");
+
+    let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_nebensound-repo"));
+    for arg in [
+        "init",
+        "--visibility",
+        "public",
+        "--purpose",
+        "A tool.",
+        "--owner",
+        "@example",
+    ] {
+        command.arg(arg);
+    }
+    command.cwd(dir.path());
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+
+    let mut child = pair.slave.spawn_command(command).expect("the tool starts");
+    drop(pair.slave);
+
+    let mut reader = pair.master.try_clone_reader().expect("read along");
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut buffer = [0_u8; 4096];
+        while let Ok(read) = reader.read(&mut buffer) {
+            if read == 0 || sender.send(buffer[..read].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+
+    // The one answer the call does not give, with the default the audience
+    // public gives it.
+    let question = "Which licence does LICENSE hold? (eupl-1.2, proprietary, open) [eupl-1.2]: ";
+    let screen = wait_for(&receiver, question);
+    assert!(screen.contains(question), "{screen}");
+
+    let mut writer = pair.master.take_writer().expect("write into it");
+    writer.write_all(b"\r").expect("typed");
+    writer.flush().expect("sent");
+
+    let status = child.wait().expect("the tool ends");
+    assert_eq!(status.exit_code(), 0, "{status:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("LICENSE")).expect("LICENSE"),
+        include_str!("../LICENSE")
+    );
 }
 
 /// Reads along until the text shows up or the patience runs out.

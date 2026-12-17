@@ -41,6 +41,7 @@ publish = false
 # read files outside the package (docs/, the test cases), so they are
 # tests of the source.
 include = [
+  "/LICENSE",
   "/defaults.toml",
   "/register.toml",
   "/rules/",
