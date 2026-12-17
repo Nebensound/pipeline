@@ -45,7 +45,8 @@ impl<T> Answer<T> {
 
 impl Answer<Vec<Owner>> {
     /// The owners of `--owner` given several times, as one answer: the owners
-    /// of all, open where each was given empty, and not given where none was.
+    /// of all, each [once], open where each was given empty, and not given
+    /// where none was.
     #[must_use]
     pub fn joined(parts: Vec<Self>) -> Self {
         parts
@@ -53,7 +54,7 @@ impl Answer<Vec<Owner>> {
             .fold(Self::Unasked, |joined, part| match (joined, part) {
                 (Self::Is(mut owners), Self::Is(more)) => {
                     owners.extend(more);
-                    Self::Is(owners)
+                    Self::Is(once(owners))
                 }
                 (Self::Is(owners), _) | (_, Self::Is(owners)) => Self::Is(owners),
                 (Self::Open, _) | (_, Self::Open) => Self::Open,
@@ -113,23 +114,59 @@ impl fmt::Display for Licence {
 pub struct Purpose(String);
 
 impl Purpose {
-    /// The line as Markdown that reads as exactly this text: every ASCII
-    /// punctuation character escaped with a backslash. Markdown takes such a
-    /// character for itself alone, so the line can start no heading, list or
-    /// quote, hold no link, emphasis, code or HTML, and form no bare address.
-    /// Neither can it form the marker of an open task or an allowance for
-    /// one, which need a `(` or a `:` behind the word. Prettier keeps every
-    /// escape as it stands.
+    /// The line as Markdown that reads as exactly this text.
+    ///
+    /// Every ASCII punctuation character is escaped with a backslash, as
+    /// Markdown takes an escaped character for itself alone, but punctuation
+    /// of a sentence stays: `,` `;` `'` and `-` directly behind a letter; a
+    /// run of `.` `?` `!` and `)` directly behind a letter, with white space
+    /// or the end of the line behind the run, unless the letters before it
+    /// are `www`, the start of an address GitHub links; and `(` behind white
+    /// space with a letter after it. Neither can start or close anything in
+    /// Markdown where it stands, so the line still starts no heading, list or
+    /// quote, holds no link, emphasis, code or HTML, and forms no bare
+    /// address. Nor can it form the marker of an open task or an allowance
+    /// for one, which need a `(` behind the word or a `:`. Prettier keeps the
+    /// line as it is written.
     #[must_use]
     pub fn markdown(&self) -> String {
+        let characters: Vec<char> = self.0.chars().collect();
         let mut text = String::with_capacity(self.0.len());
-        for character in self.0.chars() {
-            if character.is_ascii_punctuation() {
+        for (index, &character) in characters.iter().enumerate() {
+            if character.is_ascii_punctuation() && !of_a_sentence(&characters, index) {
                 text.push('\\');
             }
             text.push(character);
         }
         text
+    }
+}
+
+/// Whether the punctuation at `index` is that of a sentence, which
+/// [`Purpose::markdown`] leaves as it is.
+fn of_a_sentence(characters: &[char], index: usize) -> bool {
+    let at = |index: Option<usize>| index.and_then(|index| characters.get(index)).copied();
+    let letter = |index: Option<usize>| at(index).is_some_and(char::is_alphabetic);
+    let before = index.checked_sub(1);
+    match characters[index] {
+        ',' | ';' | '\'' | '-' => letter(before),
+        '(' => at(before).is_some_and(char::is_whitespace) && letter(index.checked_add(1)),
+        '.' | '?' | '!' | ')' => {
+            let closing = |character: &char| matches!(character, '.' | '?' | '!' | ')');
+            let first = characters[..index]
+                .iter()
+                .rposition(|character| !closing(character))
+                .map_or(0, |last| last + 1);
+            let end = characters[index..]
+                .iter()
+                .position(|character| !closing(character))
+                .map_or(characters.len(), |next| index + next);
+            let address = first >= 3 && characters[first - 3..first] == ['w', 'w', 'w'];
+            letter(first.checked_sub(1))
+                && !address
+                && at(Some(end)).is_none_or(char::is_whitespace)
+        }
+        _ => false,
     }
 }
 
@@ -140,13 +177,38 @@ impl fmt::Display for Purpose {
 }
 
 /// Who owns the repository's files: `@user` or `@organization/team`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Two owners are the same where they differ only in the case of ASCII
+/// letters, as GitHub does not tell its accounts and teams apart by case.
+#[derive(Debug, Clone)]
 pub struct Owner(String);
+
+impl PartialEq for Owner {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(&other.0)
+    }
+}
+
+impl Eq for Owner {}
 
 impl fmt::Display for Owner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// An answer that names the same owner or the same folder more than once
+/// names it once, where it named it first: the rule each list of answers is
+/// built by, from an argument and a question alike.
+#[must_use]
+pub fn once<T: PartialEq>(items: Vec<T>) -> Vec<T> {
+    let mut kept: Vec<T> = Vec::with_capacity(items.len());
+    for item in items {
+        if !kept.contains(&item) {
+            kept.push(item);
+        }
+    }
+    kept
 }
 
 /// A package `init` declares as a component, named after its folder.
@@ -237,7 +299,7 @@ pub fn owners(text: &str) -> Result<Answer<Vec<Owner>>, Refusal> {
     if owners.is_empty() {
         Ok(Answer::Open)
     } else {
-        Ok(Answer::Is(owners))
+        Ok(Answer::Is(once(owners)))
     }
 }
 
@@ -335,7 +397,7 @@ pub fn components(text: &str) -> Result<Answer<Vec<Component>>, Refusal> {
             .split_whitespace()
             .map(component)
             .collect::<Result<Vec<Component>, Refusal>>()
-            .map(Answer::Is),
+            .map(|components| Answer::Is(once(components))),
     }
 }
 

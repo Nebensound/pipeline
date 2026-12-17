@@ -448,7 +448,7 @@ impl AnswerArgs {
             } else if self.components.is_empty() {
                 init::Answer::Unasked
             } else {
-                init::Answer::Is(self.components.clone())
+                init::Answer::Is(init::answers::once(self.components.clone()))
             },
         }
     }

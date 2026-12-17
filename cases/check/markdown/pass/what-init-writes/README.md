@@ -1,6 +1,6 @@
 # example
 
-\# Reads \*sensors\* of a \[workshop\]\(x\.md\) \& \<b\>more\<\/b\>\: TODO\: check\, https\:\/\/example\.org or me\@example\.org\.
+\# Reads \*sensors\* of a \[workshop\]\(x\.md) \& \<b\>more\<\/b\>\: TODO\: check, https\:\/\/example\.org or me\@example\.org.
 
 ## Contributing
 

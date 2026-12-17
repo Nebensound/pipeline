@@ -270,12 +270,21 @@ pub fn run(
     version: &str,
 ) -> Result<Outcome, Failure> {
     let survey = Survey::read(repository, central, visibility)?;
-    let refusals = survey.refusals(&answers);
+    let refusals = survey.refusals(&answers, terminal.is_some());
     if !refusals.is_empty() {
         return Err(Failure::Refused(refusals));
     }
     let answers = match terminal {
-        Some(terminal) => ask::ask(&survey, answers, terminal),
+        Some(terminal) => {
+            let answers = ask::ask(&survey, answers, terminal);
+            // Where the input ended before the preset was chosen, `--publish`
+            // is held to the preset written, as without a terminal.
+            let refusals = survey.refusals(&answers, false);
+            if !refusals.is_empty() {
+                return Err(Failure::Refused(refusals));
+            }
+            answers
+        }
         None => answers,
     };
     Ok(survey.write(&answers, version))
@@ -392,9 +401,11 @@ impl<'a> Survey<'a> {
 
     /// Every answer given that contradicts the repository or another answer,
     /// each as the argument that gives it names it. Nothing is written while
-    /// there is one.
+    /// there is one. `asking` says whether the questions are still to be
+    /// asked: then `--publish` is refused only where no preset left to choose
+    /// publishes, and the preset question holds its answer to it.
     #[must_use]
-    pub fn refusals(&self, answers: &Answers) -> Vec<String> {
+    pub fn refusals(&self, answers: &Answers, asking: bool) -> Vec<String> {
         let files = [
             ("--audience", answers.audience.answered(), DECLARATION),
             ("--preset", answers.preset.answered(), DECLARATION),
@@ -427,7 +438,7 @@ impl<'a> Survey<'a> {
                 .publish
                 .given()
                 .filter(|publish| **publish)
-                .map(|_| self.check_publish(&answers.preset)),
+                .map(|_| self.check_publish(&answers.preset, asking)),
             answers
                 .components
                 .given()
@@ -520,20 +531,31 @@ impl<'a> Survey<'a> {
         targets(fit.preset).map(|targets| (fit.name, targets))
     }
 
-    /// Whether the preset written publishes, so that publishing means
-    /// something.
-    fn check_publish(&self, preset: &Answer<PresetName>) -> Result<(), String> {
-        match self.written_fit(preset) {
-            None => Err(
+    /// Whether a preset that can still be written publishes, so that
+    /// publishing means something: where the preset question is still to be
+    /// asked (`asking`), any preset that fits can be; otherwise the one
+    /// written.
+    fn check_publish(&self, preset: &Answer<PresetName>, asking: bool) -> Result<(), String> {
+        let open = asking && !preset.answered() && self.fits.len() > 1;
+        let candidates: Vec<&Fit<'_>> = if open {
+            self.fits.iter().collect()
+        } else {
+            self.written_fit(preset).into_iter().collect()
+        };
+        if candidates.is_empty() {
+            return Err(
                 "--publish: no preset that fits is written, so nothing is there to publish"
                     .to_owned(),
-            ),
-            Some(fit) if targets(fit.preset).is_none() => Err(format!(
-                "--publish: the preset {} publishes nowhere",
-                fit.name
-            )),
-            Some(_) => Ok(()),
+            );
         }
+        if candidates.iter().any(|fit| targets(fit.preset).is_some()) {
+            return Ok(());
+        }
+        let nowhere: Vec<String> = candidates
+            .iter()
+            .map(|fit| format!("the preset {} publishes nowhere", fit.name))
+            .collect();
+        Err(format!("--publish: {}", nowhere.join("; ")))
     }
 
     /// The components, read and checked.

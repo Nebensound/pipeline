@@ -53,15 +53,20 @@ const WRITTEN: &[&str] = &[
     ".editorconfig",
 ];
 
-/// A purpose that Markdown, Prettier and the marker search would each read
-/// as something else, were it written as it is. The allowance it holds is
-/// split in two here, so that this file holds none.
+/// A purpose that Markdown, Prettier, GitHub and the marker search would
+/// each read as something else, were it written as it is. The allowance it
+/// holds is split in two here, so that this file holds none.
 const PURPOSE: &str = concat!(
     // nebensound:allow(todo) a purpose that holds a marker, which init writes escaped as text
     "# Reads *sensors* of a [workshop](x.md) & <b>more</b>: `TODO: check` ",
     "nebensound:",
-    "allow(todo) https://example.org me@example.org"
+    "allow(todo) https://example.org me@example.org (www. now)"
 );
+
+/// A purpose with nothing in it but the punctuation of a sentence.
+const SENTENCE: &str = "Reads the sensors of a well-known workshop, and sends what they \
+                        measure (once a minute) to the archive; it doesn't keep it. Why? \
+                        Nobody asked (yet.) Fine!";
 
 /// A repository with these files, its `origin` named, so that the README of
 /// every copy carries the same title.
@@ -209,6 +214,126 @@ fn the_same_answers_as_arguments_and_on_a_terminal_write_the_same_files() {
         assert!(declaration.contains(line), "{line:?} in:\n{declaration}");
     }
     assert!(!declaration.contains(MARKER), "{declaration}");
+}
+
+#[test]
+fn a_folder_or_an_owner_named_twice_is_written_once() {
+    let arguments = named(TWO_PRESETS);
+    let terminal = named(TWO_PRESETS);
+
+    let (report, code) = init(
+        arguments.path(),
+        &[
+            "--audience",
+            "customer",
+            "--preset",
+            "rust-service",
+            "--component",
+            "crates/cli",
+            "--component",
+            "crates/cli/",
+            "--owner",
+            "@Example/Maintainers @someone",
+            "--owner",
+            "@example/maintainers",
+        ],
+    );
+    assert_eq!(code, 0, "{report}");
+    let (outcome, _) = asked(
+        terminal.path(),
+        None,
+        Answers::default(),
+        "customer\nrust-service\nno\ncrates/cli crates/cli/\n\n\
+         @Example/Maintainers @someone @example/maintainers\n\n",
+    );
+    outcome.expect("init runs");
+
+    for dir in [&arguments, &terminal] {
+        let declaration = fs::read_to_string(dir.path().join(DECLARATION)).unwrap();
+        assert_eq!(
+            declaration.matches("\n[component.cli]\n").count(),
+            1,
+            "{declaration}"
+        );
+        assert!(
+            toml::from_str::<toml::Table>(&declaration).is_ok(),
+            "{declaration}"
+        );
+        let owners = fs::read_to_string(dir.path().join(".github/CODEOWNERS")).unwrap();
+        assert!(
+            owners.contains("\n* @Example/Maintainers @someone\n"),
+            "{owners}"
+        );
+    }
+}
+
+#[test]
+fn publishing_is_held_to_the_preset_chosen_on_a_terminal() {
+    let fits = &[
+        ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        ("Cargo.lock", "version = 4\n"),
+        ("uv.lock", "version = 1\n"),
+        ("deploy/Dockerfile", "FROM scratch\n"),
+    ];
+    let publishing = Answers {
+        publish: Answer::Is(true),
+        ..Answers::default()
+    };
+
+    // Without a terminal the first preset is written, which publishes
+    // nowhere.
+    let dir = named(fits);
+    let (report, code) = init(dir.path(), &["--visibility", "public", "--publish"]);
+    assert_eq!(code, 2, "{report}");
+    assert!(
+        report.contains("--publish: the preset rust-workspace publishes nowhere"),
+        "{report}"
+    );
+
+    // On a terminal the preset is still open: one that cannot publish is
+    // asked again.
+    let dir = named(fits);
+    let (outcome, shown) = asked(
+        dir.path(),
+        Some(Visibility::Public),
+        publishing.clone(),
+        "rust-workspace\n\npython-service\n",
+    );
+    outcome.expect("init runs");
+    assert_eq!(
+        shown
+            .matches("--publish: the preset rust-workspace publishes nowhere\n")
+            .count(),
+        2,
+        "{shown}"
+    );
+    let declaration = fs::read_to_string(dir.path().join(DECLARATION)).unwrap();
+    assert!(
+        declaration.contains("It publishes to ghcr.\npipeline = \"python-service\"\n"),
+        "{declaration}"
+    );
+
+    // Where the input ends before a preset is chosen, the first is written,
+    // and the call is refused as without a terminal.
+    let dir = named(fits);
+    let (outcome, _) = asked(dir.path(), Some(Visibility::Public), publishing.clone(), "");
+    assert_eq!(
+        outcome,
+        Err("--publish: the preset rust-workspace publishes nowhere".to_owned())
+    );
+    assert!(!dir.path().join(DECLARATION).exists());
+
+    // Where no preset that fits publishes, the terminal changes nothing.
+    let dir = named(&[
+        ("Cargo.toml", "[workspace]\n"),
+        ("Cargo.lock", "version = 4\n"),
+    ]);
+    let (outcome, shown) = asked(dir.path(), Some(Visibility::Public), publishing, "");
+    assert_eq!(shown, "");
+    assert_eq!(
+        outcome,
+        Err("--publish: the preset rust-workspace publishes nowhere".to_owned())
+    );
 }
 
 #[test]
@@ -502,9 +627,9 @@ fn a_purpose_that_reads_as_markdown_is_written_as_text() {
     let readme = fs::read_to_string(dir.path().join("README.md")).unwrap();
     assert!(
         readme.contains(
-            "\n\n\\# Reads \\*sensors\\* of a \\[workshop\\]\\(x\\.md\\) \\& \\<b\\>more\\<\\/b\\>\\: \
-             \\`TODO\\: check\\` nebensound\\:allow\\(todo\\) https\\:\\/\\/example\\.org \
-             me\\@example\\.org\n\n"
+            "\n\n\\# Reads \\*sensors\\* of a \\[workshop\\]\\(x\\.md) \\& \\<b\\>more\\<\\/b\\>\\: \
+             \\`TODO\\: check\\` nebensound\\:allow\\(todo) https\\:\\/\\/example\\.org \
+             me\\@example\\.org (www\\. now)\n\n"
         ),
         "{readme}"
     );
@@ -524,6 +649,20 @@ fn a_purpose_that_reads_as_markdown_is_written_as_text() {
         "{checked}"
     );
     assert!(!checked.contains("at README.md"), "{checked}");
+}
+
+#[test]
+fn the_punctuation_of_a_sentence_stays_as_it_is() {
+    let dir = named(&[]);
+
+    let (report, code) = init(
+        dir.path(),
+        &["--visibility", "public", "--purpose", SENTENCE],
+    );
+
+    assert_eq!(code, 0, "{report}");
+    let readme = fs::read_to_string(dir.path().join("README.md")).unwrap();
+    assert!(readme.contains(&format!("\n\n{SENTENCE}\n\n")), "{readme}");
 }
 
 #[test]
@@ -953,6 +1092,29 @@ fn each_answer_reads_as_its_parser_says() {
     };
     assert_eq!(purpose.markdown(), "a\\.b");
     assert_eq!(purpose.to_string(), "a.b");
+    for (text, markdown) in [
+        ("End.", "End."),
+        ("End?!", "End?!"),
+        ("x.) y", "x.) y"),
+        ("x.)y", "x\\.\\)y"),
+        ("1. x", "1\\. x"),
+        (". x", "\\. x"),
+        ("www. x", "www\\. x"),
+        ("Awww.", "Awww\\."),
+        ("x (y", "x (y"),
+        ("(y", "\\(y"),
+        ("x ( y", "x \\( y"),
+        ("x(y", "x\\(y"),
+        ("a-b, c; d's", "a-b, c; d's"),
+        ("-a ,b", "\\-a \\,b"),
+        ("Grüße.", "Grüße."),
+    ] {
+        let Ok(Answer::Is(purpose)) = answers::purpose(text) else {
+            panic!("a purpose");
+        };
+        assert_eq!(purpose.markdown(), markdown, "{text}");
+    }
+    assert_eq!(answers::once(vec![1, 2, 1, 3, 2]), vec![1, 2, 3]);
     let Ok(Component { path, name }) = answers::component("crates/x/") else {
         panic!("a component");
     };

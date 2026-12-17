@@ -203,11 +203,22 @@ terminal by asking. Each argument goes into one file:
 | `--owner <@user or @organization/team>`, repeatable    | Who owns `*`.                                               | `.github/CODEOWNERS`    |
 | `--license <eupl-1.2\|proprietary\|open>`              | The licence; `open` leaves the marker.                      | `LICENSE`               |
 
-An answer given empty leaves its marker, as `--license open` does. The
-purpose is written as text: every ASCII punctuation character in it is
-escaped with a backslash, so that Markdown reads none of it as a heading, a
-list, a link, emphasis, code, HTML or a bare address, Prettier leaves the line
+An answer given empty leaves its marker, as `--license open` does. A folder
+or an owner named twice, by arguments or in one answer, is written once:
+`crates/a/` names the folder `crates/a` does, and owners that differ only in
+the case of ASCII letters are one, as on GitHub. The first spelling is
+written.
+
+The purpose is written as text: every ASCII punctuation character in it is
+escaped with a backslash, but punctuation of a sentence stays. That is `,`
+`;` `'` and `-` directly behind a letter; a run of `.` `?` `!` and `)`
+directly behind a letter, with white space or the end of the line behind it,
+unless the letters before it are `www`; and `(` behind white space with a
+letter after it. Markdown therefore reads none of the line as a heading, a
+list, a link, emphasis, code, HTML or a web address, Prettier leaves the line
 as it stands, and no marker of an open task and no allowance can form in it.
+An e-mail address is the exception: GitHub links one whatever in it is
+escaped.
 
 An answer that contradicts the repository or another answer is a wrong call,
 exit code `2`, and `init` names every such answer and writes nothing: an
@@ -217,7 +228,9 @@ component can have, or that shares its name with another, a purpose of more
 than one line or with another control character, an owner that is neither
 `@user` nor `@organization/team`, `--publish` without a preset written that
 publishes, and an answer whose file `init` does not write, since a file in
-place is never changed.
+place is never changed. Where the preset is still to be asked on a terminal,
+`--publish` is refused only where no preset that fits publishes, and the
+question takes only a preset that does.
 
 On a terminal, where standard input and standard output both are one, `init`
 asks for each answer the call does not give, and only where its file is

@@ -56,7 +56,13 @@ fn each(survey: &Survey<'_>, answers: &mut Answers, terminal: &mut Terminal<'_>)
                     names.join(", ")
                 ),
                 None,
-                |text| survey.preset_answer(text),
+                |text| {
+                    let answer = survey.preset_answer(text)?;
+                    if answers.publish.given() == Some(&true) {
+                        survey.check_publish(&answer, false)?;
+                    }
+                    Ok(answer)
+                },
             )?;
         }
         if !answers.publish.answered()
