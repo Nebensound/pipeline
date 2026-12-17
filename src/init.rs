@@ -27,7 +27,7 @@ use crate::EDITION;
 use crate::annotate::Coverage;
 use crate::audience::Visibility;
 use crate::central::Central;
-use crate::conformance::{self, Guidelines, name_from_address};
+use crate::conformance::{self, Guidelines, LICENCE, Minimum, name_from_address};
 use crate::dependabot;
 use crate::history::Tag;
 use crate::ignored::Read;
@@ -78,6 +78,12 @@ pub const GUIDELINES_PLACE: &str = "{guidelines}";
 /// What stands in the README's template where the repository's name goes.
 pub const NAME_PLACE: &str = "{name}";
 
+/// The link to the licence as the README's template writes it, to
+/// `LICENSE`. It is a link that leads somewhere in the template's own
+/// folder, so that the template passes the link check as it is, and `init`
+/// points it at the licence file the repository holds.
+pub const LICENCE_LINK: &str = "[LICENSE](LICENSE)";
+
 /// The pin of a tool that belongs to no release: a reference no branch, tag or
 /// commit can have, since a reference holds no `..`, so that a forgotten
 /// marker fails the run at once as well as `check`.
@@ -123,16 +129,34 @@ pub fn caller(release: Option<Version>) -> String {
     TEMPLATE.replace(PIN, &pin)
 }
 
+/// Whether `init` writes a file at this path: the declaration, the caller,
+/// the Dependabot configuration or a minimum file at the path it is written
+/// at ([`conformance::MINIMUM_FILES`]).
+#[must_use]
+pub fn writes(path: &RelativePath) -> bool {
+    let path = path.to_string();
+    [DECLARATION, CALLER, DEPENDABOT]
+        .into_iter()
+        .chain(
+            conformance::MINIMUM_FILES
+                .iter()
+                .map(|minimum| minimum.written),
+        )
+        .any(|written| written == path)
+}
+
 /// The text of a minimum file from its template: the marker, the first
 /// address of the coding guidelines the defaults hold and the repository's
-/// name in place of their placeholders. Where the defaults hold no address, a
-/// marker stands in its place.
+/// name in place of their placeholders, and the link to the licence pointed
+/// at `licence`, the path of the licence file. Where the defaults hold no
+/// address, a marker stands in its place.
 #[must_use]
-pub fn minimum_file(template: &str, name: &str, guidelines: &Guidelines) -> String {
+pub fn minimum_file(template: &str, name: &str, licence: &str, guidelines: &Guidelines) -> String {
     let address = guidelines.addresses.first().map_or(MARKER, String::as_str);
     template
         .replace(MARKER_PLACE, MARKER)
         .replace(GUIDELINES_PLACE, address)
+        .replace(LICENCE_LINK, &format!("[{licence}]({licence})"))
         .replace(NAME_PLACE, name)
 }
 
@@ -248,14 +272,21 @@ pub fn run(
 
     dependabot_file(root, &analysis, central, &mut report);
 
+    let licence = held(root, &tree, LICENCE).unwrap_or_else(|| LICENCE.written.to_owned());
     for minimum in conformance::missing(tree.files()) {
         if present(root, minimum.written) {
             report.left_alone.push(format!(
                 "{}: it exists, and init never overwrites a file",
                 minimum.written
             ));
+        } else if let Some(other) = held(root, &tree, minimum) {
+            report.left_alone.push(format!(
+                "{}: {} counts in its place, and init writes none beside it",
+                minimum.written,
+                shown(&other)
+            ));
         } else {
-            let text = minimum_file(minimum.template, &name, central.guidelines());
+            let text = minimum_file(minimum.template, &name, &licence, central.guidelines());
             if !put(root, minimum.written, &text, &mut report) {
                 report.minimum.push(minimum.written.to_owned());
             }
@@ -323,6 +354,36 @@ fn folder_name(root: &Path) -> String {
     absolute
         .file_name()
         .map_or(String::new(), |name| name.to_string_lossy().into_owned())
+}
+
+/// The first path, in name order, of the files that count as this minimum
+/// file: among those Git tracks, and among those that stand in its folders on
+/// disk, tracked or not.
+fn held(root: &Path, tree: &Tree, minimum: Minimum) -> Option<String> {
+    let mut found: Vec<String> = tree
+        .files()
+        .filter(|file| minimum.held_by(file))
+        .map(ToString::to_string)
+        .collect();
+    for folder in minimum.folders() {
+        for entry in fs::read_dir(root.join(folder))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let at = if folder.is_empty() {
+                name
+            } else {
+                format!("{folder}/{name}")
+            };
+            if minimum.held_by(&path(&at)) {
+                found.push(at);
+            }
+        }
+    }
+    found.sort();
+    found.into_iter().next()
 }
 
 /// A path `init` writes, as a path in the repository.

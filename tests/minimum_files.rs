@@ -34,7 +34,7 @@ fn the_case_holds_what_init_writes_with_each_marker_answered() {
     let mut answered = Vec::new();
 
     for minimum in MINIMUM_FILES {
-        let written = minimum_file(minimum.template, NAME, central.guidelines());
+        let written = minimum_file(minimum.template, NAME, "LICENSE", central.guidelines());
         let held = fs::read_to_string(case.join(minimum.written))
             .unwrap_or_else(|error| panic!("{}: {error}", minimum.written));
         let written_lines: Vec<&str> = written.split('\n').collect();

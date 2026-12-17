@@ -824,11 +824,13 @@ A check that needs an exception uses one of the three forms and adds none.
 
 No open task hides in a comment: `check` holds every `TODO` and `FIXME` in the
 repository to one rule, and a marker names the issue that tracks its task. It
-reads every file Git tracks that is text, each once. In a file an `[[exclude]]`
-entry takes out, its own or one of the defaults, only the marker `init` writes
-counts, and no allowance is read there: an exclusion takes a file out of the
-checks, not out of the decisions `init` left open, and `init` writes markers
-into files the defaults take out, such as `LICENSE` and `CODEOWNERS`. This is
+reads every file Git tracks that is text and that no `[[exclude]]` entry takes
+out, each once. A file an entry takes out, its own or one of the defaults, is
+read as well when it stands at a path `init` writes, for the marker `init`
+writes alone and without its allowances: the defaults take out `LICENSE` and
+`CODEOWNERS`, and `init` leaves a decision open in each. Every other excluded
+file stays unread, so that a file of someone else that happens to hold the
+marker fails nothing. This is
 phase 0 and the tool alone: no program is started and no network is used, so
 whether the issue a marker names exists, or is still open, is not asked.
 
@@ -879,13 +881,14 @@ let line = "// TODO: read the rest";
   marker on its line or the line below is the error
   [`pointless-allowance`](#pointless-allowance).
 - It allows a single place, never a whole file. A file is taken out only by an
-  `[[exclude]]` entry, with its reason, and then out of every check; the
-  marker `init` writes is still held there.
+  `[[exclude]]` entry, with its reason, and then out of every check; at a
+  path `init` writes, the marker `init` writes is still held there.
 
-**The files read** are those Git tracks. In a file an `[[exclude]]` entry takes
+**The files read** are those Git tracks, less what an `[[exclude]]` entry takes
 out, a repository's own as well as those of the defaults
-([Excluded everywhere](register.md#excluded-everywhere)), only the marker
-`init` writes is read. A file is text when no NUL byte stands among its first
+([Excluded everywhere](register.md#excluded-everywhere)), but for a file at a
+path `init` writes, which is read for the marker `init` writes alone. A file is
+text when no NUL byte stands among its first
 8000 bytes, as Git decides it, and it is valid UTF-8. Any other file is passed over, as is a file that cannot be read, such as
 one behind a link; the findings about it say why.
 
@@ -1468,9 +1471,10 @@ the marker and remove the marker.
 
 Every file is read as [Markers of open tasks](#markers-of-open-tasks) describes,
 not only those that `init` writes, so a marker copied elsewhere is held as
-well; a document that names the marker carries an allowance. In a file an
-exclusion takes out, such as `LICENSE`, every such marker is held, and an
-allowance there lets none stay. Since `declare` runs `check`,
+well; a document that names the marker carries an allowance. A file an
+exclusion takes out is held only at a path `init` writes, such as `LICENSE`
+or `.github/CODEOWNERS`, and there every such marker is held, and an allowance
+lets none stay. Since `declare` runs `check`,
 `nebensound / Declare` fails on the pull request that switches a repository
 while a marker is left.
 

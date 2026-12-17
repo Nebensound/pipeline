@@ -125,14 +125,14 @@ repository holds, each only where nothing stands at its path yet:
 
 The minimum files, and what `init` writes into each:
 
-| File                 | Written as                                                                                                                                                                                                                 |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `README.md`          | A skeleton: the repository's name as its title, a marker for what the repository is for, a section that links the organization's coding guidelines and `AGENTS.md`, and a section on the licence that points at `LICENSE`. |
-| `LICENSE`            | A marker alone, for the text of the licence or a proprietary notice. `init` chooses no licence.                                                                                                                            |
-| `AGENTS.md`          | Complete: the coding guidelines apply, and the file is where the rules of the repository alone go. It states none.                                                                                                         |
-| `.github/CODEOWNERS` | A skeleton: a marker for the owner of every file.                                                                                                                                                                          |
-| `.gitignore`         | Complete, the same text for every repository: the build output and caches of Rust, Python and C or C++, local environment files but their examples, and the files of editors and operating systems.                        |
-| `.editorconfig`      | Complete, the same text for every repository, as the pipeline's formatters write: UTF-8, line feeds, a final newline, no trailing white space, two spaces, four for Rust and Python, and tabs in a `Makefile`.             |
+| File                 | Written as                                                                                                                                                                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `README.md`          | A skeleton: the repository's name as its title, a marker for what the repository is for, a section that links the organization's coding guidelines and `AGENTS.md`, and a section on the licence that links the licence file the repository holds, the first in name order where it holds several, else `LICENSE`. |
+| `LICENSE`            | A marker alone, for the text of the licence or a proprietary notice. `init` chooses no licence.                                                                                                                                                                                                                    |
+| `AGENTS.md`          | Complete: the coding guidelines apply, and the file is where the rules of the repository alone go. It states none.                                                                                                                                                                                                 |
+| `.github/CODEOWNERS` | A skeleton: a marker for the owner of every file.                                                                                                                                                                                                                                                                  |
+| `.gitignore`         | Complete, the same text for every repository: the build output and caches of Rust, Python and C or C++, local environment files but their examples, and the files of editors and operating systems.                                                                                                                |
+| `.editorconfig`      | Complete, the same text for every repository, as the pipeline's formatters write: UTF-8, line feeds, a final newline, no trailing white space, two spaces, four for Rust and Python, and tabs in a `Makefile`.                                                                                                     |
 
 The name in the title is the one `check` takes from Git, the last part of the
 address of `origin`, else the name of the repository's folder. The link to the
@@ -140,8 +140,9 @@ coding guidelines is the first address the defaults hold under `[guidelines]`,
 so neither file gets
 [`missing-guidelines-reference`](declaration.md#missing-guidelines-reference).
 A minimum file counts as there wherever `missing-minimum-file` counts it, under
-every name and in every folder GitHub honours, and so does anything that stands
-at the path `init` would write, whether Git tracks it or not. Each marker
+every name and in every folder GitHub honours, whether Git tracks it or not,
+and so does anything that stands at the path `init` would write; the report
+names it under "Left alone". Each marker
 stands on a line of its own, which the answer replaces. Each file passes the
 checks of the base set as it is written, and still does once each marker is
 replaced by an answer: the Markdown check's case `what-init-writes` runs the
@@ -156,7 +157,8 @@ from the tree or the call, it writes a `TODO(init)` marker into the file, <!-- n
 followed by what is open, and names it in its report;
 [`check`](declaration.md#unresolved-init-marker) reports every such marker left
 in a file of the repository as an error, with its line and column, also in a
-file an exclusion takes out, such as `LICENSE`. It stages, commits and
+file an exclusion takes out when it stands at a path `init` writes, such as
+`LICENSE`. It stages, commits and
 pushes nothing, starts no program but Git, and uses no network.
 
 What the declaration says, and where it comes from:

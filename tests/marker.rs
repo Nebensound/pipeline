@@ -444,36 +444,44 @@ fn a_file_an_exclusion_takes_out_yields_no_finding() {
 }
 
 #[test]
-fn a_file_an_exclusion_takes_out_yields_the_markers_init_writes_and_no_others() {
+fn an_excluded_file_at_a_path_init_writes_yields_its_markers_and_no_other_excluded_file_does() {
     let declaration = format!(
         "{QUIET}\n[[exclude]]\npath = \"vendor\"\nreason = \"code of others, taken over \
          unchanged\"\n"
     );
     let notes = format!(
-        "# Notes\n\n{TODO_WORD}: read the rest\n{FIXME_WORD}(#12): referenced\n<!-- {ALLOW} \
-         not read in a file taken out -->\n{TODO_WORD}(init): name the owner\n{ALLOW}\n"
+        "# Notes\n\n{TODO_WORD}: read the rest\n{TODO_WORD}(init): a marker of someone else\n"
     );
-    let licence = format!("{TODO_WORD}(init): choose the licence\n");
+    let licence = format!(
+        "{TODO_WORD}: no reference\n{ALLOW} not read in a file taken out\n{TODO_WORD}(init): \
+         choose the licence\n"
+    );
+    let owners = format!("# {TODO_WORD}(init): name the owner\n");
     let dir = repository(&[
         (".nebensound/repo.toml", &declaration),
         ("vendor/notes.md", &notes),
+        ("vendor/LICENSE", &licence),
         ("LICENSE", &licence),
+        (".github/CODEOWNERS", &owners),
+        ("docs/CODEOWNERS", &owners),
     ]);
 
     let (findings, output) = check(dir.path());
 
-    // LICENSE is taken out by the defaults, vendor/ by the declaration.
+    // The defaults take out every LICENSE and CODEOWNERS, the declaration
+    // vendor/. init writes LICENSE and .github/CODEOWNERS, and nothing else
+    // of them is read.
     assert_eq!(
         findings,
         [
-            "error[unresolved-init-marker] at LICENSE:1:1",
-            "error[unresolved-init-marker] at vendor/notes.md:6:1",
+            "error[unresolved-init-marker] at .github/CODEOWNERS:1:3",
+            "error[unresolved-init-marker] at LICENSE:3:1",
         ],
         "{output}"
     );
     assert!(
         output.contains(
-            "error[unresolved-init-marker] at LICENSE:1:1: init left a decision open here, and \
+            "error[unresolved-init-marker] at LICENSE:3:1: init left a decision open here, and \
              nobody has taken it yet: choose the licence. Take it"
         ),
         "{output}"

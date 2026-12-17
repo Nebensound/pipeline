@@ -149,7 +149,16 @@ pub struct Minimum {
 }
 
 impl Minimum {
-    fn held_by(self, path: &RelativePath) -> bool {
+    /// The folders it counts in; `""` is the root.
+    #[must_use]
+    pub fn folders(self) -> &'static [&'static str] {
+        self.folders
+    }
+
+    /// Whether the file at this path counts as it: in one of its folders,
+    /// under one of its names.
+    #[must_use]
+    pub fn held_by(self, path: &RelativePath) -> bool {
         let text = path.to_string();
         let (folder, name) = text.rsplit_once('/').unwrap_or(("", &text));
         self.folders.contains(&folder) && self.name.accepts(name)
@@ -174,19 +183,22 @@ const AGENTS: Minimum = Minimum {
     name: Name::Exact(&["AGENTS.md"]),
 };
 
+/// The licence, or the proprietary notice, at the root.
+pub const LICENCE: Minimum = Minimum {
+    what: "licence or proprietary notice",
+    written: "LICENSE",
+    template: include_str!("init/minimum/LICENSE"),
+    folders: &[""],
+    name: Name::Prefix(&["license", "licence", "copying", "unlicense"]),
+};
+
 /// The files every repository holds once, each with what `init` writes where
 /// it is missing. The Dependabot configuration is one of them too;
 /// [`crate::dependabot`] reports it missing, beside a file that departs from
 /// what the declaration gives, with one code for both.
 pub const MINIMUM_FILES: &[Minimum] = &[
     README,
-    Minimum {
-        what: "licence or proprietary notice",
-        written: "LICENSE",
-        template: include_str!("init/minimum/LICENSE"),
-        folders: &[""],
-        name: Name::Prefix(&["license", "licence", "copying", "unlicense"]),
-    },
+    LICENCE,
     AGENTS,
     Minimum {
         what: "CODEOWNERS",

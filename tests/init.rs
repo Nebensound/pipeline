@@ -14,8 +14,8 @@ use nebensound_repo::audience::Visibility;
 use nebensound_repo::conformance::{Guidelines, MINIMUM_FILES, refers};
 use nebensound_repo::history::Tag;
 use nebensound_repo::init::{
-    self, CALLER, DECLARATION, DEPENDABOT, GUIDELINES_PLACE, MARKER, MARKER_PLACE, NAME_PLACE,
-    UNRESOLVED_PIN, caller, fill, highest, minimum_file, passing, release,
+    self, CALLER, DECLARATION, DEPENDABOT, GUIDELINES_PLACE, LICENCE_LINK, MARKER, MARKER_PLACE,
+    NAME_PLACE, UNRESOLVED_PIN, caller, fill, highest, minimum_file, passing, release, writes,
 };
 use nebensound_repo::register::BUILTIN_DEFAULTS;
 use nebensound_repo::repository::Repository;
@@ -945,7 +945,7 @@ fn an_empty_repository_gets_every_minimum_file_and_check_reports_exactly_the_mar
     for minimum in MINIMUM_FILES {
         assert_eq!(
             text(git.path(), minimum.written),
-            minimum_file(minimum.template, "example", central.guidelines()),
+            minimum_file(minimum.template, "example", "LICENSE", central.guidelines()),
             "{}",
             minimum.written
         );
@@ -1033,6 +1033,78 @@ fn only_the_minimum_files_the_repository_lacks_are_written() {
 }
 
 #[test]
+fn an_untracked_file_under_another_name_github_honours_is_left_alone() {
+    let dir = repository(&[(".nebensound/repo.toml", support::QUIET)]);
+    // None of them is tracked.
+    fs::write(dir.path().join("LICENCE.txt"), "All rights reserved.\n").unwrap();
+    fs::create_dir(dir.path().join("docs")).unwrap();
+    fs::write(dir.path().join("docs/CODEOWNERS"), "* @example\n").unwrap();
+    fs::write(dir.path().join("docs/notes.txt"), "Notes.\n").unwrap();
+
+    let (report, code) = init(dir.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    for line in [
+        "  LICENSE: LICENCE.txt counts in its place, and init writes none beside it\n",
+        "  .github/CODEOWNERS: docs/CODEOWNERS counts in its place, and init writes none beside \
+         it\n",
+    ] {
+        assert!(report.contains(line), "{line:?} in:\n{report}");
+    }
+    for absent in ["LICENSE", ".github/CODEOWNERS"] {
+        assert!(!dir.path().join(absent).exists(), "{absent}");
+    }
+    // The README links the licence that is there.
+    assert!(
+        text(dir.path(), "README.md").ends_with("See [LICENCE.txt](LICENCE.txt).\n"),
+        "{report}"
+    );
+}
+
+#[test]
+fn the_readme_links_the_first_licence_file_in_name_order() {
+    let dir = repository(&[
+        ("LICENSE-MIT", "MIT License\n"),
+        ("COPYING", "GNU General Public License\n"),
+    ]);
+
+    let (report, code) = init(dir.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    let readme = text(dir.path(), "README.md");
+    assert!(
+        readme.ends_with("\n## Licence\n\nSee [COPYING](COPYING).\n"),
+        "{readme}"
+    );
+    assert!(!dir.path().join("LICENSE").exists());
+    assert!(!report.contains("LICENSE:"), "{report}");
+}
+
+#[test]
+fn init_writes_the_three_files_and_each_minimum_file_at_its_path() {
+    let at = |text: &str| {
+        text.split('/').fold(
+            nebensound_repo::path::RelativePath::root(),
+            |path, segment| path.join(segment),
+        )
+    };
+    for written in [DECLARATION, CALLER, DEPENDABOT] {
+        assert!(writes(&at(written)), "{written}");
+    }
+    for minimum in MINIMUM_FILES {
+        assert!(writes(&at(minimum.written)), "{}", minimum.written);
+    }
+    for other in [
+        "vendor/LICENSE",
+        "docs/CODEOWNERS",
+        "LICENSE-MIT",
+        ".github/dependabot.yaml",
+    ] {
+        assert!(!writes(&at(other)), "{other}");
+    }
+}
+
+#[test]
 fn the_templates_hold_their_placeholders_and_the_written_files_none() {
     let central = central();
     let address = central.guidelines().addresses.first().expect("an address");
@@ -1053,7 +1125,7 @@ fn the_templates_hold_their_placeholders_and_the_written_files_none() {
             marked.push(minimum.written);
         }
 
-        let written = minimum_file(template, "example", central.guidelines());
+        let written = minimum_file(template, "example", "LICENSE", central.guidelines());
         for place in [MARKER_PLACE, GUIDELINES_PLACE, NAME_PLACE] {
             assert!(!written.contains(place), "{}: {place}", minimum.written);
         }
@@ -1071,6 +1143,13 @@ fn the_templates_hold_their_placeholders_and_the_written_files_none() {
         .map(|minimum| minimum.written)
         .collect();
     assert_eq!(referring, ["README.md", "AGENTS.md"]);
+    let linking: Vec<&str> = MINIMUM_FILES
+        .iter()
+        .filter(|minimum| minimum.template.contains(LICENCE_LINK))
+        .map(|minimum| minimum.written)
+        .collect();
+    assert_eq!(linking, ["README.md"]);
+    assert_eq!(readme.template.matches(LICENCE_LINK).count(), 1);
 }
 
 #[test]
@@ -1079,7 +1158,7 @@ fn without_an_address_of_the_guidelines_a_marker_stands_in_its_place() {
         addresses: Vec::new(),
     };
 
-    let written = minimum_file("See <{guidelines}>.\n", "example", &none);
+    let written = minimum_file("See <{guidelines}>.\n", "example", "LICENSE", &none);
 
     assert_eq!(written, format!("See <{MARKER}>.\n"));
 }

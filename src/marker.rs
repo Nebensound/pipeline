@@ -1,13 +1,16 @@
 //! Markers of open tasks: every `TODO` and `FIXME` in a repository names the
 //! issue that tracks it, or `check` fails on it.
 //!
-//! Phase 0 reads every file Git tracks that is text, each once, and judges
-//! every marker in it ([`search`]). In a file an `[[exclude]]` entry takes
-//! out, it judges only the marker `init` writes, and reads no allowance: an
-//! exclusion takes a file out of the checks, not out of the decisions `init`
-//! left open, and `init` writes markers into files the defaults take out,
-//! such as `LICENSE`. It starts no program and uses no network, so whether
-//! the issue a marker names exists, or is still open, is not asked here.
+//! Phase 0 reads every file Git tracks that is text and that no `[[exclude]]`
+//! entry takes out, each once, and judges every marker in it ([`search`]).
+//! A file an entry takes out that stands at a path `init` writes
+//! ([`crate::init::writes`]) is read as well, for the marker `init` writes
+//! alone and without its allowances: the defaults take out `LICENSE` and
+//! `CODEOWNERS`, and `init` leaves a decision open in each. Every other
+//! excluded file stays unread, so that a file of someone else that happens to
+//! hold the marker fails nothing. It starts no program and uses no network,
+//! so whether the issue a marker names exists, or is still open, is not asked
+//! here.
 //!
 //! - **A marker** is the word `TODO` or `FIXME`, in capitals, directly followed
 //!   by `(` or `:`, where the start of the line or a character that is no
@@ -44,6 +47,7 @@
 use crate::annotate::Coverage;
 use crate::exception::{self, Exception, allowances, starts_word};
 use crate::finding::{Finding, Position, Rule};
+use crate::init;
 use crate::path::RelativePath;
 use crate::report::shown;
 
@@ -346,11 +350,12 @@ pub fn judged(path: &RelativePath, text: &str) -> Judged {
     }
 }
 
-/// The findings about the markers and allowances in every file that is text,
-/// and the allowances that take effect, each file read once. In a file an
-/// `[[exclude]]` entry takes out, only the markers `init` writes count, each
-/// an error, and no allowance is read. A file that cannot be read is passed
-/// over: the findings about that file say why.
+/// The findings about the markers and allowances in every file that is text
+/// and that no `[[exclude]]` entry takes out, and the allowances that take
+/// effect, each file read once. A file an entry takes out that stands at a
+/// path `init` writes yields the markers `init` writes, each an error, and no
+/// allowance is read there; every other one is not read. A file that cannot
+/// be read is passed over: the findings about that file say why.
 #[must_use]
 pub fn search<'a>(
     files: impl IntoIterator<Item = (&'a RelativePath, &'a Coverage)>,
@@ -358,13 +363,17 @@ pub fn search<'a>(
 ) -> Judged {
     let mut found = Judged::default();
     for (path, coverage) in files {
+        let excluded = matches!(coverage, Coverage::Excluded { .. });
+        if excluded && !init::writes(path) {
+            continue;
+        }
         let Ok(bytes) = read(path) else {
             continue;
         };
         let Some(text) = text(&bytes) else {
             continue;
         };
-        if matches!(coverage, Coverage::Excluded { .. }) {
+        if excluded {
             found.findings.extend(
                 init_markers(text)
                     .into_iter()
