@@ -824,10 +824,13 @@ A check that needs an exception uses one of the three forms and adds none.
 
 No open task hides in a comment: `check` holds every `TODO` and `FIXME` in the
 repository to one rule, and a marker names the issue that tracks its task. It
-reads every file Git tracks that is text and that no `[[exclude]]` entry takes
-out, each once. This is phase 0 and the tool alone: no program is started and no
-network is used, so whether the issue a marker names exists, or is still open,
-is not asked.
+reads every file Git tracks that is text, each once. In a file an `[[exclude]]`
+entry takes out, its own or one of the defaults, only the marker `init` writes
+counts, and no allowance is read there: an exclusion takes a file out of the
+checks, not out of the decisions `init` left open, and `init` writes markers
+into files the defaults take out, such as `LICENSE` and `CODEOWNERS`. This is
+phase 0 and the tool alone: no program is started and no network is used, so
+whether the issue a marker names exists, or is still open, is not asked.
 
 | Form                                                                                                       | Result                                                                                                                                |
 | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -876,13 +879,14 @@ let line = "// TODO: read the rest";
   marker on its line or the line below is the error
   [`pointless-allowance`](#pointless-allowance).
 - It allows a single place, never a whole file. A file is taken out only by an
-  `[[exclude]]` entry, with its reason, and then out of every check.
+  `[[exclude]]` entry, with its reason, and then out of every check; the
+  marker `init` writes is still held there.
 
-**The files read** are those Git tracks, less what an `[[exclude]]` entry takes
+**The files read** are those Git tracks. In a file an `[[exclude]]` entry takes
 out, a repository's own as well as those of the defaults
-([Excluded everywhere](register.md#excluded-everywhere)). A file is text when no
-NUL byte stands among its first 8000 bytes, as Git decides it, and it is valid
-UTF-8. Any other file is passed over, as is a file that cannot be read, such as
+([Excluded everywhere](register.md#excluded-everywhere)), only the marker
+`init` writes is read. A file is text when no NUL byte stands among its first
+8000 bytes, as Git decides it, and it is valid UTF-8. Any other file is passed over, as is a file that cannot be read, such as
 one behind a link; the findings about it say why.
 
 ## Findings
@@ -1376,7 +1380,10 @@ honours counts:
 | `.gitignore`                  | `.gitignore` at the root                                                                           | `.gitignore`         |
 | `.editorconfig`               | `.editorconfig` at the root                                                                        | `.editorconfig`      |
 
-A file counts when Git tracks it, whatever it holds. Add the file.
+A file counts when Git tracks it, whatever it holds. Add the file:
+[`nebensound-repo init`](tool.md#switching-a-repository-to-the-pipeline)
+writes each one that is missing, complete or with a marker where a person has
+to decide.
 
 The Dependabot configuration is a file every repository holds as well.
 [`stale-dependabot`](#stale-dependabot) reports it missing, since it reports
@@ -1449,20 +1456,23 @@ watch the wrong folders.
 
 Error. A `TODO(init)` marker stands in a file of the repository. <!-- nebensound:allow(todo) names the marker init writes -->
 `nebensound-repo init` writes one into the files it writes,
-`.nebensound/repo.toml`, `.github/workflows/nebensound.yml` and
-`.github/dependabot.yml`, for each decision it cannot take from the tree or the
-call, such as for whom the repository is meant, the pin of a tool that belongs
-to no release, or which Cargo packages are components of their own (see
-[the tool](tool.md#switching-a-repository-to-the-pipeline)). There is one
-finding for each marker, at its line and column, and its message quotes the
-rest of the marker's line. Take the decision, write it in place of the marker
-and remove the marker.
+`.nebensound/repo.toml`, `.github/workflows/nebensound.yml`,
+`.github/dependabot.yml` and the [minimum files](#missing-minimum-file), for
+each decision it cannot take from the tree or the call, such as for whom the
+repository is meant, the pin of a tool that belongs to no release, which Cargo
+packages are components of their own, what the repository is for, its licence
+or its owners (see [the tool](tool.md#switching-a-repository-to-the-pipeline)).
+There is one finding for each marker, at its line and column, and its message
+quotes the rest of the marker's line. Take the decision, write it in place of
+the marker and remove the marker.
 
 Every file is read as [Markers of open tasks](#markers-of-open-tasks) describes,
-not only the three that `init` writes, so a marker copied elsewhere is held as
-well; a document that names the marker carries an allowance. Since `declare`
-runs `check`, `nebensound / Declare` fails on the pull request that switches a
-repository while a marker is left.
+not only those that `init` writes, so a marker copied elsewhere is held as
+well; a document that names the marker carries an allowance. In a file an
+exclusion takes out, such as `LICENSE`, every such marker is held, and an
+allowance there lets none stay. Since `declare` runs `check`,
+`nebensound / Declare` fails on the pull request that switches a repository
+while a marker is left.
 
 ### `unreferenced-marker`
 

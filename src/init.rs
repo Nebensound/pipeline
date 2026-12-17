@@ -1,13 +1,15 @@
 //! `init`: the first draft of a repository's switch to the pipeline.
 //!
 //! It reads the repository, writes the three files a repository needs to call
-//! the pipeline where they are missing, and says what it did. The declaration
-//! `.nebensound/repo.toml` follows from what it recognises in the files Git
-//! tracks and from the call; the caller `.github/workflows/nebensound.yml` is
-//! the documented caller, pinned to the release of the pipeline this tool
-//! belongs to; the Dependabot file `.github/dependabot.yml` is what
-//! [`dependabot::render`] gives for the declaration in place, the draft
-//! included.
+//! the pipeline and the minimum files every repository holds where they are
+//! missing, and says what it did. The declaration `.nebensound/repo.toml`
+//! follows from what it recognises in the files Git tracks and from the call;
+//! the caller `.github/workflows/nebensound.yml` is the documented caller,
+//! pinned to the release of the pipeline this tool belongs to; the Dependabot
+//! file `.github/dependabot.yml` is what [`dependabot::render`] gives for the
+//! declaration in place, the draft included. Each minimum file that
+//! `missing-minimum-file` would report is written from its template
+//! ([`conformance::MINIMUM_FILES`]), complete or as a skeleton with a marker.
 //!
 //! It asks nothing. Where it cannot know, it writes a [`MARKER`] into the file
 //! and names it in its report, and `check` reports every such marker left in
@@ -25,7 +27,7 @@ use crate::EDITION;
 use crate::annotate::Coverage;
 use crate::audience::Visibility;
 use crate::central::Central;
-use crate::conformance::{self, Identity, Told};
+use crate::conformance::{self, Guidelines, name_from_address};
 use crate::dependabot;
 use crate::history::Tag;
 use crate::ignored::Read;
@@ -63,6 +65,18 @@ pub const TEMPLATE: &str = include_str!("init/nebensound.yml");
 
 /// What stands in [`TEMPLATE`] where the pin goes.
 const PIN: &str = "{pin}";
+
+/// What stands in the template of a minimum file where `init` writes its
+/// marker: each on a line of its own, which the answer to the decision
+/// replaces.
+pub const MARKER_PLACE: &str = "{marker}";
+
+/// What stands in the template of a minimum file where the address of the
+/// organization's coding guidelines goes.
+pub const GUIDELINES_PLACE: &str = "{guidelines}";
+
+/// What stands in the README's template where the repository's name goes.
+pub const NAME_PLACE: &str = "{name}";
 
 /// The pin of a tool that belongs to no release: a reference no branch, tag or
 /// commit can have, since a reference holds no `..`, so that a forgotten
@@ -109,6 +123,19 @@ pub fn caller(release: Option<Version>) -> String {
     TEMPLATE.replace(PIN, &pin)
 }
 
+/// The text of a minimum file from its template: the marker, the first
+/// address of the coding guidelines the defaults hold and the repository's
+/// name in place of their placeholders. Where the defaults hold no address, a
+/// marker stands in its place.
+#[must_use]
+pub fn minimum_file(template: &str, name: &str, guidelines: &Guidelines) -> String {
+    let address = guidelines.addresses.first().map_or(MARKER, String::as_str);
+    template
+        .replace(MARKER_PLACE, MARKER)
+        .replace(GUIDELINES_PLACE, address)
+        .replace(NAME_PLACE, name)
+}
+
 /// The highest release of the unit whose records start with `prefix`, as
 /// phase 0 reads a tag: `<prefix>X.Y.Z` or `<prefix>X.Y.Z-pre.N`, with the
 /// name of the tag that records it.
@@ -147,7 +174,8 @@ pub struct Outcome {
 /// What the report gathers while `init` runs.
 #[derive(Debug, Default)]
 struct Report {
-    written: Vec<&'static str>,
+    /// Each file written, and whether it holds a marker.
+    written: Vec<(&'static str, bool)>,
     left_alone: Vec<String>,
     failed: Vec<String>,
     recognised: Vec<String>,
@@ -157,9 +185,9 @@ struct Report {
     workflows: Vec<String>,
 }
 
-/// Reads the repository, writes the three files where they are missing and
-/// says what it did. `visibility` is how GitHub shows the repository, as the
-/// call names it; `version` is this tool's own.
+/// Reads the repository, writes the three files and the minimum files where
+/// they are missing and says what it did. `visibility` is how GitHub shows the
+/// repository, as the call names it; `version` is this tool's own.
 ///
 /// # Errors
 ///
@@ -174,6 +202,7 @@ pub fn run(
 ) -> Result<Outcome, repository::Error> {
     let tree = repository.tree()?;
     let tags = repository.tags_held_by_head()?;
+    let name = name(repository)?;
     let root = repository.root();
     let read = repository.reader();
     let mut report = Report::default();
@@ -219,14 +248,19 @@ pub fn run(
 
     dependabot_file(root, &analysis, central, &mut report);
 
-    let identity = Identity {
-        name: Told::Unknown(String::new()),
-        default_branch: Told::Unknown(String::new()),
-    };
-    report.minimum = conformance::findings(&identity, tree.files())
-        .into_iter()
-        .filter_map(|finding| finding.path.map(|path| shown(&path.to_string())))
-        .collect();
+    for minimum in conformance::missing(tree.files()) {
+        if present(root, minimum.written) {
+            report.left_alone.push(format!(
+                "{}: it exists, and init never overwrites a file",
+                minimum.written
+            ));
+        } else {
+            let text = minimum_file(minimum.template, &name, central.guidelines());
+            if !put(root, minimum.written, &text, &mut report) {
+                report.minimum.push(minimum.written.to_owned());
+            }
+        }
+    }
     report.workflows = tree
         .files()
         .filter(|file| workflow(file) && file.to_string() != CALLER)
@@ -273,6 +307,24 @@ fn dependabot_file(
     }
 }
 
+/// The repository's name as `check` takes it from Git, the last part of the
+/// address of `origin`, else the name of the repository's folder.
+fn name(repository: &Repository) -> Result<String, repository::Error> {
+    let origin = repository.origin()?;
+    Ok(origin
+        .as_deref()
+        .and_then(name_from_address)
+        .unwrap_or_else(|| folder_name(repository.root())))
+}
+
+/// The name of the folder at `root`, also where the call names it as `.`.
+fn folder_name(root: &Path) -> String {
+    let absolute = fs::canonicalize(root).unwrap_or(root.to_path_buf());
+    absolute
+        .file_name()
+        .map_or(String::new(), |name| name.to_string_lossy().into_owned())
+}
+
 /// A path `init` writes, as a path in the repository.
 fn path(written: &str) -> RelativePath {
     written
@@ -291,8 +343,9 @@ fn present(root: &Path, written: &str) -> bool {
 fn put(root: &Path, written: &'static str, text: &str, report: &mut Report) -> bool {
     match write_new(root, written, text) {
         Ok(()) => {
-            report.written.push(written);
-            for (position, rest) in marker::init_markers(text) {
+            let markers = marker::init_markers(text);
+            report.written.push((written, !markers.is_empty()));
+            for (position, rest) in markers {
                 report.markers.push(format!(
                     "{written}:{}:{}: {rest}",
                     position.line, position.column
@@ -700,15 +753,17 @@ fn uncovered(analysis: &Analysis) -> Vec<String> {
 fn render(report: &Report, visibility: Option<Visibility>) -> String {
     let mut text =
         String::from("nebensound-repo init: the first draft of the switch to the pipeline\n");
-    let sections: [(&str, Vec<String>); 8] = [
-        (
-            "Written",
-            report
-                .written
-                .iter()
-                .map(|path| (*path).to_owned())
-                .collect(),
-        ),
+    let written = |marked: bool| -> Vec<String> {
+        report
+            .written
+            .iter()
+            .filter(|(_, with)| *with == marked)
+            .map(|(path, _)| (*path).to_owned())
+            .collect()
+    };
+    let sections: [(&str, Vec<String>); 9] = [
+        ("Written complete", written(false)),
+        ("Written with markers", written(true)),
         ("Left alone", report.left_alone.clone()),
         ("Not written", report.failed.clone()),
         ("Recognised", report.recognised.clone()),
@@ -719,7 +774,7 @@ fn render(report: &Report, visibility: Option<Visibility>) -> String {
         ),
         ("Files no check covers yet", report.uncovered.clone()),
         (
-            "Minimum files the repository does not hold",
+            "Minimum files the repository does not hold, since init could not write them",
             report.minimum.clone(),
         ),
         ("Workflows init did not touch", report.workflows.clone()),
@@ -742,9 +797,10 @@ fn render(report: &Report, visibility: Option<Visibility>) -> String {
         );
     }
     if !report.written.is_empty() {
+        let paths: Vec<&str> = report.written.iter().map(|(path, _)| *path).collect();
         steps.push(format!(
             "Add what init wrote, since phase 0 reads only the files Git tracks: git add {}",
-            report.written.join(" ")
+            paths.join(" ")
         ));
     }
     let given = visibility.map_or_else(String::new, |visibility| {

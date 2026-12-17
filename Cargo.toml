@@ -51,6 +51,7 @@ include = [
   "!/tests/caller_template.rs",
   "!/tests/declaration.rs",
   "!/tests/job.rs",
+  "!/tests/minimum_files.rs",
   "!/tests/register_page.rs",
 ]
 

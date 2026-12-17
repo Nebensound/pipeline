@@ -444,6 +444,43 @@ fn a_file_an_exclusion_takes_out_yields_no_finding() {
 }
 
 #[test]
+fn a_file_an_exclusion_takes_out_yields_the_markers_init_writes_and_no_others() {
+    let declaration = format!(
+        "{QUIET}\n[[exclude]]\npath = \"vendor\"\nreason = \"code of others, taken over \
+         unchanged\"\n"
+    );
+    let notes = format!(
+        "# Notes\n\n{TODO_WORD}: read the rest\n{FIXME_WORD}(#12): referenced\n<!-- {ALLOW} \
+         not read in a file taken out -->\n{TODO_WORD}(init): name the owner\n{ALLOW}\n"
+    );
+    let licence = format!("{TODO_WORD}(init): choose the licence\n");
+    let dir = repository(&[
+        (".nebensound/repo.toml", &declaration),
+        ("vendor/notes.md", &notes),
+        ("LICENSE", &licence),
+    ]);
+
+    let (findings, output) = check(dir.path());
+
+    // LICENSE is taken out by the defaults, vendor/ by the declaration.
+    assert_eq!(
+        findings,
+        [
+            "error[unresolved-init-marker] at LICENSE:1:1",
+            "error[unresolved-init-marker] at vendor/notes.md:6:1",
+        ],
+        "{output}"
+    );
+    assert!(
+        output.contains(
+            "error[unresolved-init-marker] at LICENSE:1:1: init left a decision open here, and \
+             nobody has taken it yet: choose the licence. Take it"
+        ),
+        "{output}"
+    );
+}
+
+#[test]
 fn a_file_that_is_binary_or_no_utf_8_is_passed_over() {
     let line = format!("{TODO_WORD}: read the rest\n");
     let dir = repository(&[(".nebensound/repo.toml", QUIET)]);

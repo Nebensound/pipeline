@@ -133,11 +133,15 @@ impl Name {
 /// A file every repository holds once, at the places and under the names
 /// GitHub itself honours for it.
 #[derive(Debug, Clone, Copy)]
-struct Minimum {
+pub struct Minimum {
     /// What it is, in the message.
     what: &'static str,
-    /// Where it belongs when it is written anew: what the message names.
-    written: &'static str,
+    /// Where it belongs when it is written anew: what the message names, and
+    /// where `init` writes it.
+    pub written: &'static str,
+    /// What `init` writes there: the template the tool carries beside the
+    /// caller's, with the placeholders [`crate::init`] fills.
+    pub template: &'static str,
     /// The folders it counts in; `""` is the root.
     folders: &'static [&'static str],
     /// The names it counts under.
@@ -156,6 +160,7 @@ impl Minimum {
 const README: Minimum = Minimum {
     what: "README",
     written: "README.md",
+    template: include_str!("init/minimum/README.md"),
     folders: &["", ".github", "docs"],
     name: Name::Stem("readme"),
 };
@@ -164,18 +169,21 @@ const README: Minimum = Minimum {
 const AGENTS: Minimum = Minimum {
     what: "AGENTS.md",
     written: "AGENTS.md",
+    template: include_str!("init/minimum/AGENTS.md"),
     folders: &[""],
     name: Name::Exact(&["AGENTS.md"]),
 };
 
-/// The files every repository holds once. The Dependabot configuration is one
-/// of them too; [`crate::dependabot`] reports it missing, beside a file that
-/// departs from what the declaration gives, with one code for both.
-const MINIMUM_FILES: &[Minimum] = &[
+/// The files every repository holds once, each with what `init` writes where
+/// it is missing. The Dependabot configuration is one of them too;
+/// [`crate::dependabot`] reports it missing, beside a file that departs from
+/// what the declaration gives, with one code for both.
+pub const MINIMUM_FILES: &[Minimum] = &[
     README,
     Minimum {
         what: "licence or proprietary notice",
         written: "LICENSE",
+        template: include_str!("init/minimum/LICENSE"),
         folders: &[""],
         name: Name::Prefix(&["license", "licence", "copying", "unlicense"]),
     },
@@ -183,18 +191,21 @@ const MINIMUM_FILES: &[Minimum] = &[
     Minimum {
         what: "CODEOWNERS",
         written: ".github/CODEOWNERS",
+        template: include_str!("init/minimum/.github/CODEOWNERS"),
         folders: &["", "docs", ".github"],
         name: Name::Exact(&["CODEOWNERS"]),
     },
     Minimum {
         what: ".gitignore",
         written: ".gitignore",
+        template: include_str!("init/minimum/.gitignore"),
         folders: &[""],
         name: Name::Exact(&[".gitignore"]),
     },
     Minimum {
         what: ".editorconfig",
         written: ".editorconfig",
+        template: include_str!("init/minimum/.editorconfig"),
         folders: &[""],
         name: Name::Exact(&[".editorconfig"]),
     },
@@ -241,11 +252,7 @@ pub fn findings<'a>(
             ),
         ));
     }
-    let files: Vec<&RelativePath> = files.into_iter().collect();
-    for minimum in MINIMUM_FILES {
-        if files.iter().any(|path| minimum.held_by(path)) {
-            continue;
-        }
+    for minimum in missing(files) {
         let path = minimum
             .written
             .split('/')
@@ -262,6 +269,18 @@ pub fn findings<'a>(
         );
     }
     found
+}
+
+/// The minimum files none of these files counts as, in the order of
+/// [`MINIMUM_FILES`]: what [`findings`] reports as `missing-minimum-file`.
+#[must_use]
+pub fn missing<'a>(files: impl IntoIterator<Item = &'a RelativePath>) -> Vec<Minimum> {
+    let files: Vec<&RelativePath> = files.into_iter().collect();
+    MINIMUM_FILES
+        .iter()
+        .filter(|minimum| !files.iter().any(|path| minimum.held_by(path)))
+        .copied()
+        .collect()
 }
 
 /// One line for each fact that is not known and so not checked.

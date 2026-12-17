@@ -1,10 +1,13 @@
 //! Markers of open tasks: every `TODO` and `FIXME` in a repository names the
 //! issue that tracks it, or `check` fails on it.
 //!
-//! Phase 0 reads every file Git tracks that is text and that no `[[exclude]]`
-//! entry takes out, each once, and judges every marker in it ([`search`]).
-//! It starts no program and uses no network, so whether the issue a marker
-//! names exists, or is still open, is not asked here.
+//! Phase 0 reads every file Git tracks that is text, each once, and judges
+//! every marker in it ([`search`]). In a file an `[[exclude]]` entry takes
+//! out, it judges only the marker `init` writes, and reads no allowance: an
+//! exclusion takes a file out of the checks, not out of the decisions `init`
+//! left open, and `init` writes markers into files the defaults take out,
+//! such as `LICENSE`. It starts no program and uses no network, so whether
+//! the issue a marker names exists, or is still open, is not asked here.
 //!
 //! - **A marker** is the word `TODO` or `FIXME`, in capitals, directly followed
 //!   by `(` or `:`, where the start of the line or a character that is no
@@ -233,6 +236,23 @@ pub fn init_markers(text: &str) -> Vec<(Position, String)> {
     found
 }
 
+/// The error about a marker `init` wrote that is left, given the rest of its
+/// line.
+fn unresolved(rest: &str) -> Finding {
+    let open = if rest.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", shown(rest.trim_end_matches('.')))
+    };
+    Finding::error(
+        Rule::UnresolvedInitMarker,
+        format!(
+            "init left a decision open here, and nobody has taken it yet{open}. Take it, write \
+             it in place of the marker and remove the marker"
+        ),
+    )
+}
+
 /// What the search makes of the markers and allowances of one file or of
 /// several.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -303,21 +323,7 @@ pub fn judged(path: &RelativePath, text: &str) -> Judged {
                 }
                 Kind::Marker(Marker::Referenced) => {}
                 Kind::Marker(_) if allowed => {}
-                Kind::Marker(Marker::Init) => {
-                    let rest = after_init(mark);
-                    let open = if rest.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {}", shown(rest.trim_end_matches('.')))
-                    };
-                    found.push(at(Finding::error(
-                        Rule::UnresolvedInitMarker,
-                        format!(
-                            "init left a decision open here, and nobody has taken it yet{open}. \
-                             Take it, write it in place of the marker and remove the marker"
-                        ),
-                    )));
-                }
+                Kind::Marker(Marker::Init) => found.push(at(unresolved(&after_init(mark)))),
                 Kind::Marker(Marker::Unreferenced(word)) => {
                     found.push(at(Finding::error(
                         Rule::UnreferencedMarker,
@@ -340,10 +346,11 @@ pub fn judged(path: &RelativePath, text: &str) -> Judged {
     }
 }
 
-/// The findings about the markers and allowances in every file that is text
-/// and that no `[[exclude]]` entry takes out, and the allowances that take
-/// effect, each file read once. A file that cannot be read is passed over:
-/// the findings about that file say why.
+/// The findings about the markers and allowances in every file that is text,
+/// and the allowances that take effect, each file read once. In a file an
+/// `[[exclude]]` entry takes out, only the markers `init` writes count, each
+/// an error, and no allowance is read. A file that cannot be read is passed
+/// over: the findings about that file say why.
 #[must_use]
 pub fn search<'a>(
     files: impl IntoIterator<Item = (&'a RelativePath, &'a Coverage)>,
@@ -351,13 +358,19 @@ pub fn search<'a>(
 ) -> Judged {
     let mut found = Judged::default();
     for (path, coverage) in files {
-        if matches!(coverage, Coverage::Excluded { .. }) {
-            continue;
-        }
         let Ok(bytes) = read(path) else {
             continue;
         };
-        if let Some(text) = text(&bytes) {
+        let Some(text) = text(&bytes) else {
+            continue;
+        };
+        if matches!(coverage, Coverage::Excluded { .. }) {
+            found.findings.extend(
+                init_markers(text)
+                    .into_iter()
+                    .map(|(position, rest)| unresolved(&rest).at(path.clone()).on(position)),
+            );
+        } else {
             let one = judged(path, text);
             found.findings.extend(one.findings);
             found.excepted.extend(one.excepted);
