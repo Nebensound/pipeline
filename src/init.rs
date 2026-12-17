@@ -572,7 +572,11 @@ impl<'a> Survey<'a> {
     fn check_components(&self, components: &[answers::Component]) -> Result<(), String> {
         for (index, component) in components.iter().enumerate() {
             if !self.packages.contains(&component.path) {
-                let found: Vec<String> = self.packages.iter().map(ToString::to_string).collect();
+                let found: Vec<String> = self
+                    .packages
+                    .iter()
+                    .map(|package| shown(&package.to_string()))
+                    .collect();
                 return Err(if found.is_empty() {
                     format!(
                         "{} is none of the packages init found: it found none below the root",
@@ -758,6 +762,18 @@ fn name(repository: &Repository) -> Result<String, repository::Error> {
         .as_deref()
         .and_then(name_from_address)
         .unwrap_or_else(|| folder_name(repository.root())))
+}
+
+/// A name as a key of a TOML table: bare where TOML reads it as one key,
+/// quoted where it holds a dot, which TOML would read as a key inside
+/// another. A component's name holds only letters, digits, `-` and `.`, none
+/// of which a quoted key needs to escape.
+fn key(name: &str) -> String {
+    if name.contains('.') {
+        format!("\"{name}\"")
+    } else {
+        name.to_owned()
+    }
 }
 
 /// The name of the folder at `root`, also where the call names it as `.`.
@@ -1006,8 +1022,9 @@ impl Survey<'_> {
         let mut text = String::new();
         for component in components {
             let name = &component.name;
+            let table = format!("component.{}", key(name.as_str()));
             let path = toml::Value::String(component.path.to_string());
-            let _ = write!(text, "\n[component.{name}]\npath = {path}\n");
+            let _ = write!(text, "\n[{table}]\npath = {path}\n");
             let manifest = component.path.join("Cargo.toml");
             let fit = read(&manifest)
                 .and_then(|text| {
@@ -1022,7 +1039,6 @@ impl Survey<'_> {
                         shown(&component.path.to_string())
                     ));
                     // A preset the register does not hold writes no pipeline.
-                    let table = format!("component.{name}");
                     text.push_str(
                         &fit_named(self.central.register(), wanted, why)
                             .map(|fit| pipeline(&fit, &table, false, report))

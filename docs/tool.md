@@ -214,11 +214,13 @@ escaped with a backslash, but punctuation of a sentence stays. That is `,`
 `;` `'` and `-` directly behind a letter; a run of `.` `?` `!` and `)`
 directly behind a letter, with white space or the end of the line behind it,
 unless the letters before it are `www`; and `(` behind white space with a
-letter after it. Markdown therefore reads none of the line as a heading, a
-list, a link, emphasis, code, HTML or a web address, Prettier leaves the line
-as it stands, and no marker of an open task and no allowance can form in it.
-An e-mail address is the exception: GitHub links one whatever in it is
-escaped.
+letter after it. A run of spaces becomes one space, as Prettier writes it.
+Markdown therefore reads none of the line as a heading, a list, a link,
+emphasis, code, HTML or a bare web address, Prettier leaves the line as it
+stands, and no marker of an open task and no allowance can form in it. What
+GitHub does after reading the Markdown, no escape prevents: when it shows the
+README, it still links a web or e-mail address and shows an emoji code such as
+`:rocket:` as the emoji.
 
 An answer that contradicts the repository or another answer is a wrong call,
 exit code `2`, and `init` names every such answer and writes nothing: an

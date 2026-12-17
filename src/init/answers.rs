@@ -121,13 +121,18 @@ impl Purpose {
     /// of a sentence stays: `,` `;` `'` and `-` directly behind a letter; a
     /// run of `.` `?` `!` and `)` directly behind a letter, with white space
     /// or the end of the line behind the run, unless the letters before it
-    /// are `www`, the start of an address GitHub links; and `(` behind white
-    /// space with a letter after it. Neither can start or close anything in
-    /// Markdown where it stands, so the line still starts no heading, list or
-    /// quote, holds no link, emphasis, code or HTML, and forms no bare
-    /// address. Nor can it form the marker of an open task or an allowance
-    /// for one, which need a `(` behind the word or a `:`. Prettier keeps the
-    /// line as it is written.
+    /// are `www`, which GitHub Flavored Markdown reads as the start of an
+    /// address; and `(` behind white space with a letter after it. Neither
+    /// can start or close anything in Markdown where it stands, so as
+    /// Markdown the line starts no heading, list or quote and holds no link,
+    /// emphasis, code, HTML or bare web address: what markdownlint and
+    /// Prettier read. Nor can it form the marker of an open task or an
+    /// allowance for one, which need a `(` behind the word or a `:`.
+    /// Prettier keeps the line as it is written.
+    ///
+    /// What GitHub does after reading the Markdown, no escape prevents: when
+    /// it shows the README, it still links a web or e-mail address and shows
+    /// an emoji code such as `:rocket:` as the emoji.
     #[must_use]
     pub fn markdown(&self) -> String {
         let characters: Vec<char> = self.0.chars().collect();
@@ -261,7 +266,9 @@ pub fn audience(text: &str) -> Result<Answer<Audience>, Refusal> {
     }
 }
 
-/// What the repository is for: one line; empty leaves it open.
+/// What the repository is for: one line; empty leaves it open. A run of
+/// spaces becomes one space, as Prettier writes a paragraph; every other
+/// white space character stays as it is, which Prettier leaves alone too.
 ///
 /// # Errors
 ///
@@ -279,10 +286,10 @@ pub fn purpose(text: &str) -> Result<Answer<Purpose>, Refusal> {
         ));
     }
     if line.is_empty() {
-        Ok(Answer::Open)
-    } else {
-        Ok(Answer::Is(Purpose(line.to_owned())))
+        return Ok(Answer::Open);
     }
+    let words: Vec<&str> = line.split(' ').filter(|word| !word.is_empty()).collect();
+    Ok(Answer::Is(Purpose(words.join(" "))))
 }
 
 /// The owners, separated by white space, each `@user` or

@@ -666,6 +666,29 @@ fn the_punctuation_of_a_sentence_stays_as_it_is() {
 }
 
 #[test]
+fn a_run_of_spaces_in_the_purpose_becomes_one() {
+    let dir = named(&[]);
+
+    let (report, code) = init(
+        dir.path(),
+        &[
+            "--visibility",
+            "public",
+            "--purpose",
+            "Tools for X.  Also   Y.",
+        ],
+    );
+
+    assert_eq!(code, 0, "{report}");
+    let readme = fs::read_to_string(dir.path().join("README.md")).unwrap();
+    assert!(readme.contains("\n\nTools for X. Also Y.\n\n"), "{readme}");
+    let Ok(Answer::Is(purpose)) = answers::purpose("a \u{a0}\u{a0} b") else {
+        panic!("a purpose");
+    };
+    assert_eq!(purpose.to_string(), "a \u{a0}\u{a0} b");
+}
+
+#[test]
 fn an_answer_that_does_not_read_is_asked_again() {
     let dir = named(&[]);
 
@@ -945,6 +968,96 @@ fn an_input_that_cannot_be_read_ends_the_questions() {
 
     assert!(!outcome.expect("init runs").failed);
     assert_eq!(String::from_utf8(output).unwrap().matches("? (").count(), 1);
+}
+
+#[test]
+fn a_component_whose_folder_name_holds_a_dot_is_written_as_one_key() {
+    let dir = named(&[
+        ("Cargo.toml", "[workspace]\nmembers = [\"libs/*\"]\n"),
+        ("Cargo.lock", "version = 4\n"),
+        ("libs/foo.rs/Cargo.toml", "[package]\nname = \"foo\"\n"),
+        ("libs/foo.rs/src/lib.rs", "//! Foo.\n"),
+    ]);
+
+    let (report, code) = init(
+        dir.path(),
+        &["--visibility", "public", "--component", "libs/foo.rs"],
+    );
+
+    assert_eq!(code, 0, "{report}");
+    let declaration = fs::read_to_string(dir.path().join(DECLARATION)).unwrap();
+    let table: toml::Table = toml::from_str(&declaration).expect("the declaration reads");
+    let component = &table["component"]["foo.rs"];
+    assert_eq!(
+        component["path"].as_str(),
+        Some("libs/foo.rs"),
+        "{declaration}"
+    );
+    assert!(component.get("pipeline").is_some(), "{declaration}");
+    assert!(
+        declaration.contains(" in [component.\"foo.rs\"] in place of this table.\n"),
+        "{declaration}"
+    );
+    git(dir.path(), &["add", "--all"]);
+    let (checked, _) = call(&["nebensound-repo", "-C", root(dir.path()), "check"]);
+    assert!(!checked.contains("not readable"), "{checked}");
+}
+
+#[test]
+fn a_package_folder_reaches_the_terminal_escaped() {
+    let files = &[
+        ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        ("Cargo.lock", "version = 4\n"),
+        ("crates/a/Cargo.toml", "[package]\nname = \"a\"\n"),
+        ("crates/x\u{1b}[2J/Cargo.toml", "[package]\nname = \"x\"\n"),
+    ];
+
+    let dir = named(files);
+    let (report, code) = init(dir.path(), &["--component", "crates/zz"]);
+    assert_eq!(code, 2, "{report}");
+    assert!(!report.contains('\u{1b}'), "{report:?}");
+    assert!(report.contains("crates/a, crates/x\\u{1b}[2J"), "{report}");
+
+    let dir = named(files);
+    let (_, shown) = asked(dir.path(), None, Answers::default(), "\n");
+    assert!(!shown.contains('\u{1b}'), "{shown:?}");
+    assert!(
+        shown.contains("(crates/a, crates/x\\u{1b}[2J, or none;"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn an_answer_that_is_no_utf8_text_is_asked_again() {
+    let dir = named(&[]);
+    let mut input: &[u8] = b"Gr\xfc\xdfe aus K\xf6ln\nA tool.\n@example\n\n";
+    let mut output = Vec::new();
+    let mut terminal = Terminal {
+        input: &mut input,
+        output: &mut output,
+    };
+
+    let outcome = init::run(
+        &Repository::at(dir.path()),
+        &central(),
+        Some(Visibility::Public),
+        Answers::default(),
+        Some(&mut terminal),
+        "0.0.84",
+    );
+
+    assert!(!outcome.expect("init runs").failed);
+    let shown = String::from_utf8(output).unwrap();
+    assert_eq!(
+        shown.matches("What is the repository for").count(),
+        2,
+        "{shown}"
+    );
+    assert!(shown.contains("the answer is not UTF-8 text\n"), "{shown}");
+    let readme = fs::read_to_string(dir.path().join("README.md")).unwrap();
+    assert!(readme.contains("\n\nA tool.\n\n"), "{readme}");
+    let owners = fs::read_to_string(dir.path().join(".github/CODEOWNERS")).unwrap();
+    assert!(owners.contains("\n* @example\n"), "{owners}");
 }
 
 #[test]
