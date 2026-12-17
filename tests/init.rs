@@ -710,7 +710,7 @@ fn a_git_that_does_not_name_the_tags_or_origin_is_reported() {
     let git = history(&[MINIMUM], &["v1.0.0"]);
     let tools = tempfile::tempdir().expect("a directory");
 
-    for word in ["rev-parse", "--merged", "config"] {
+    for word in ["rev-parse", "--merged", "config", "--others"] {
         let error = init::run(
             &Repository::at(git.path()).with_git(refusing(tools.path(), word)),
             &central(),
@@ -1078,6 +1078,50 @@ fn the_readme_links_the_first_licence_file_in_name_order() {
     );
     assert!(!dir.path().join("LICENSE").exists());
     assert!(!report.contains("LICENSE:"), "{report}");
+}
+
+#[test]
+fn a_folder_or_a_file_git_ignores_never_counts_as_a_minimum_file() {
+    // A REUSE layout: the licences in a folder, none at the root.
+    let dir = repository(&[("LICENSES/MIT.txt", "MIT License\n")]);
+    // An editor's backup, which the .gitignore init writes ignores.
+    fs::write(dir.path().join("README.md~"), "# old\n").unwrap();
+
+    let (report, code) = init(dir.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    assert!(!report.contains("counts in its place"), "{report}");
+    assert!(dir.path().join("LICENSE").is_file(), "{report}");
+    assert!(
+        text(dir.path(), "README.md").ends_with("See [LICENSE](LICENSE).\n"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_file_a_present_gitignore_names_never_counts_as_a_minimum_file() {
+    let dir = repository(&[(".gitignore", "*.bak\n")]);
+    fs::write(dir.path().join("LICENSE.bak"), "All rights reserved.\n").unwrap();
+
+    let (report, code) = init(dir.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    assert!(dir.path().join("LICENSE").is_file(), "{report}");
+}
+
+#[test]
+fn a_tracked_licence_comes_before_an_untracked_one_in_the_readme() {
+    let dir = repository(&[("LICENSE.md", "MIT License\n")]);
+    // Before LICENSE.md in name order, and not tracked.
+    fs::write(dir.path().join("LICENSE copy.md"), "MIT License\n").unwrap();
+
+    let (report, code) = init(dir.path(), &["--visibility", "public"]);
+
+    assert_eq!(code, 0, "{report}");
+    assert!(
+        text(dir.path(), "README.md").ends_with("See [LICENSE.md](LICENSE.md).\n"),
+        "{report}"
+    );
 }
 
 #[test]

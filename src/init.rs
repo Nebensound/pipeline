@@ -27,7 +27,7 @@ use crate::EDITION;
 use crate::annotate::Coverage;
 use crate::audience::Visibility;
 use crate::central::Central;
-use crate::conformance::{self, Guidelines, LICENCE, Minimum, name_from_address};
+use crate::conformance::{self, GITIGNORE, Guidelines, LICENCE, Minimum, name_from_address};
 use crate::dependabot;
 use crate::history::Tag;
 use crate::ignored::Read;
@@ -228,6 +228,7 @@ pub fn run(
     let tags = repository.tags_held_by_head()?;
     let name = name(repository)?;
     let root = repository.root();
+    let untracked = untracked(repository)?;
     let read = repository.reader();
     let mut report = Report::default();
 
@@ -272,14 +273,14 @@ pub fn run(
 
     dependabot_file(root, &analysis, central, &mut report);
 
-    let licence = held(root, &tree, LICENCE).unwrap_or_else(|| LICENCE.written.to_owned());
+    let licence = held(&tree, &untracked, LICENCE).unwrap_or_else(|| LICENCE.written.to_owned());
     for minimum in conformance::missing(tree.files()) {
         if present(root, minimum.written) {
             report.left_alone.push(format!(
                 "{}: it exists, and init never overwrites a file",
                 minimum.written
             ));
-        } else if let Some(other) = held(root, &tree, minimum) {
+        } else if let Some(other) = held(&tree, &untracked, minimum) {
             report.left_alone.push(format!(
                 "{}: {} counts in its place, and init writes none beside it",
                 minimum.written,
@@ -356,34 +357,53 @@ fn folder_name(root: &Path) -> String {
         .map_or(String::new(), |name| name.to_string_lossy().into_owned())
 }
 
-/// The first path, in name order, of the files that count as this minimum
-/// file: among those Git tracks, and among those that stand in its folders on
-/// disk, tracked or not.
-fn held(root: &Path, tree: &Tree, minimum: Minimum) -> Option<String> {
-    let mut found: Vec<String> = tree
-        .files()
-        .filter(|file| minimum.held_by(file))
-        .map(ToString::to_string)
+/// The files in the folders of the minimum files that Git does not track and
+/// does not ignore, read before anything is written. Where `init` is to write
+/// the `.gitignore`, what it will ignore counts as ignored already: a file it
+/// names can never be tracked, so it never counts as a minimum file.
+fn untracked(repository: &Repository) -> Result<Vec<String>, repository::Error> {
+    let mut folders: Vec<&str> = conformance::MINIMUM_FILES
+        .iter()
+        .flat_map(|minimum| minimum.folders().iter().copied())
         .collect();
-    for folder in minimum.folders() {
-        for entry in fs::read_dir(root.join(folder))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let at = if folder.is_empty() {
-                name
-            } else {
-                format!("{folder}/{name}")
-            };
-            if minimum.held_by(&path(&at)) {
-                found.push(at);
-            }
-        }
-    }
-    found.sort();
-    found.into_iter().next()
+    folders.sort_unstable();
+    folders.dedup();
+    let excludes: Vec<&str> = if present(repository.root(), GITIGNORE.written) {
+        Vec::new()
+    } else {
+        GITIGNORE
+            .template
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect()
+    };
+    repository.untracked(&folders, &excludes)
+}
+
+/// The path of the file that counts as this minimum file, as
+/// `missing-minimum-file` counts one: a file Git tracks, else one it could
+/// track, `untracked`; the first in name order of each. Folders and files Git
+/// ignores never count.
+fn held(tree: &Tree, untracked: &[String], minimum: Minimum) -> Option<String> {
+    let first = |mut found: Vec<String>| {
+        found.sort();
+        found.into_iter().next()
+    };
+    first(
+        tree.files()
+            .filter(|file| minimum.held_by(file))
+            .map(ToString::to_string)
+            .collect(),
+    )
+    .or_else(|| {
+        first(
+            untracked
+                .iter()
+                .filter(|file| minimum.held_by(&path(file)))
+                .cloned()
+                .collect(),
+        )
+    })
 }
 
 /// A path `init` writes, as a path in the repository.

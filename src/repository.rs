@@ -717,6 +717,46 @@ impl Repository {
         })
     }
 
+    /// The files directly in these folders that Git does not track and does
+    /// not ignore, as paths below the root: what could still be added. Git
+    /// ignores what the repository's ignore files name and, beside them, what
+    /// `excludes` names, each a pattern as a `.gitignore` writes it. Folders
+    /// are not listed, only the files in them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Git`] when git does not run or does not answer.
+    pub fn untracked(&self, folders: &[&str], excludes: &[&str]) -> Result<Vec<String>, Error> {
+        let mut args = vec![
+            "ls-files".to_owned(),
+            "--others".to_owned(),
+            "--exclude-standard".to_owned(),
+            "-z".to_owned(),
+        ];
+        args.extend(
+            excludes
+                .iter()
+                .map(|pattern| format!("--exclude={pattern}")),
+        );
+        // The glob form of a pathspec: `*` stops at a slash, so each folder
+        // gives the files directly in it and nothing below.
+        args.push("--".to_owned());
+        args.extend(folders.iter().map(|folder| {
+            if folder.is_empty() {
+                ":(glob)*".to_owned()
+            } else {
+                format!(":(glob){folder}/*")
+            }
+        }));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let listing = self.git_output(&args)?;
+        Ok(listing
+            .split(|byte| *byte == 0)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| String::from_utf8_lossy(entry).into_owned())
+            .collect())
+    }
+
     /// Every tag that stands on a commit `HEAD` contains, a tag on `HEAD`
     /// itself among them: the records a repository made before it called the
     /// pipeline, as `init` reads them. None in a repository without a commit.

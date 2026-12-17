@@ -192,6 +192,15 @@ pub const LICENCE: Minimum = Minimum {
     name: Name::Prefix(&["license", "licence", "copying", "unlicense"]),
 };
 
+/// The `.gitignore` at the root.
+pub const GITIGNORE: Minimum = Minimum {
+    what: ".gitignore",
+    written: ".gitignore",
+    template: include_str!("init/minimum/.gitignore"),
+    folders: &[""],
+    name: Name::Exact(&[".gitignore"]),
+};
+
 /// The files every repository holds once, each with what `init` writes where
 /// it is missing. The Dependabot configuration is one of them too;
 /// [`crate::dependabot`] reports it missing, beside a file that departs from
@@ -207,13 +216,7 @@ pub const MINIMUM_FILES: &[Minimum] = &[
         folders: &["", "docs", ".github"],
         name: Name::Exact(&["CODEOWNERS"]),
     },
-    Minimum {
-        what: ".gitignore",
-        written: ".gitignore",
-        template: include_str!("init/minimum/.gitignore"),
-        folders: &[""],
-        name: Name::Exact(&[".gitignore"]),
-    },
+    GITIGNORE,
     Minimum {
         what: ".editorconfig",
         written: ".editorconfig",
