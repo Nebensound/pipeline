@@ -292,8 +292,11 @@ fn say(out: &mut dyn Write, line: &str) {
 struct Progress {
     /// The step under way.
     step: Step,
-    /// The address of the repository on GitHub, once created.
+    /// The repository on GitHub, once created: its page, or its address
+    /// while GitHub has not named the page.
     created: Option<String>,
+    /// Whether the clone stands on this computer.
+    cloned: bool,
     /// The merge settings, as read back.
     settings: Option<String>,
 }
@@ -376,7 +379,7 @@ impl Progress {
             github.push(format!("the branch {BRANCH}"));
         }
         let mut computer = Vec::new();
-        if self.step > Step::Create {
+        if self.cloned {
             computer.push(format!("the clone in {}", call.folder.display()));
         }
         if self.step > Step::Branch {
@@ -593,13 +596,14 @@ impl<'a> Tools<'a> {
         .map_err(|why| {
             format!("GitHub did not create it: {why}. Whether it exists now, GitHub shows")
         })?;
+        // It exists from here on, whatever the answer holds.
+        progress.created = Some(call.address.to_string());
+        progress.step = Step::FirstCommit;
         let page = field(&created, "html_url")?;
         let clone = field(&created, "clone_url")?;
         say(out, &format!("Created {}, {visibility}.", shown(&page)));
         progress.created = Some(shown(&page));
-
-        progress.step = Step::FirstCommit;
-        self.first_commit(call, &clone, out)?;
+        self.first_commit(call, &clone, progress, out)?;
 
         progress.step = Step::Settings;
         let settings = self.settings(call)?;
@@ -618,6 +622,7 @@ impl<'a> Tools<'a> {
         &self,
         call: &Call<'_>,
         clone: &str,
+        progress: &mut Progress,
         out: &mut dyn Write,
     ) -> Result<(), String> {
         let folder = call.folder.as_path();
@@ -625,6 +630,7 @@ impl<'a> Tools<'a> {
             None,
             &[OsStr::new("clone"), OsStr::new(clone), folder.as_os_str()],
         )?;
+        progress.cloned = true;
         self.each(
             folder,
             &[

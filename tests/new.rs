@@ -754,12 +754,12 @@ fn a_step_that_fails_up_to_the_branch_says_what_stands_and_what_is_left() {
     stops_at(&[
         (
             &|scene| scene.write("answer-create", "{}"),
-            "Stopped at: create example/demo",
+            "Stopped at: clone it into",
             "GitHub answered without html_url",
         ),
         (
             &|scene| scene.write("answer-create", "{\"html_url\":\"https://github.com/x\"}"),
-            "Stopped at: create example/demo",
+            "Stopped at: clone it into",
             "GitHub answered without clone_url",
         ),
         (
@@ -868,6 +868,39 @@ fn a_step_that_fails_on_the_branch_says_what_stands_and_what_is_left() {
 
 #[test]
 fn what_stands_grows_with_each_step() {
+    // Each case: what the scene refuses, and what the report says stands.
+    let cases: [(&str, &str, &str); 4] = [
+        (
+            "fail-create",
+            "",
+            "On GitHub: nothing.\nOn this computer: nothing.\nLeft to do:\n- create",
+        ),
+        (
+            "answer-create",
+            "{}",
+            "On GitHub: the repository example/demo.\nOn this computer: nothing.\nLeft to \
+             do:\n- clone it into",
+        ),
+        (
+            "fail-git-clone-1",
+            "fatal: refused",
+            "On GitHub: the repository https://github.com/example/demo.\nOn this computer: \
+             nothing.\n",
+        ),
+        (
+            "fail-git-push-1",
+            "fatal: refused",
+            "On GitHub: the repository https://github.com/example/demo.\nOn this computer: \
+             the clone in ",
+        ),
+    ];
+    for (name, text, stands) in cases {
+        let scene = Scene::new();
+        scene.write(name, text);
+        let (_, report) = scene.run("example/demo", Visibility::Public, with_purpose());
+        assert!(report.contains(stands), "{stands:?} in:\n{report}");
+    }
+
     // Stopped at the push of the branch: everything but the branch on
     // GitHub stands.
     let scene = Scene::new();
