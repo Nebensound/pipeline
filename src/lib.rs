@@ -658,10 +658,12 @@ where
     let parsed = Cli::command()
         .try_get_matches_from(args)
         .and_then(|matches| {
-            let mut cli = Cli::from_arg_matches(&matches)?;
-            cli.repository_given =
-                matches.value_source("repository") == Some(ValueSource::CommandLine);
-            Ok(cli)
+            // An error of clap's takes the path of every other below.
+            Cli::from_arg_matches(&matches).map(|mut cli| {
+                cli.repository_given =
+                    matches.value_source("repository") == Some(ValueSource::CommandLine);
+                cli
+            })
         });
     let code = match parsed {
         Ok(cli) => dispatch(&cli, register, defaults, output, variables, &mut console),

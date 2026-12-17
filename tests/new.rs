@@ -799,6 +799,11 @@ fn a_step_that_fails_up_to_the_branch_says_what_stands_and_what_is_left() {
             "GitHub did not take the merge settings: gh: Forbidden (HTTP 403)",
         ),
         (
+            &|scene| scene.write("answer-repository", "no JSON"),
+            "Stopped at: set the merge settings",
+            "GitHub answered no JSON: ",
+        ),
+        (
             &|scene| scene.write("fail-repository", "gh: Server Error (HTTP 500)"),
             "Stopped at: set the merge settings",
             "GitHub did not give the settings back: gh: Server Error (HTTP 500)",
@@ -849,9 +854,11 @@ fn a_step_that_fails_on_the_branch_says_what_stands_and_what_is_left() {
         ),
         (
             &|scene| {
+                // The shell joins the two quoted halves into the marker word,
+                // so that this file holds no marker of its own.
                 scene.write(
                     "after-add-1",
-                    "printf 'TODO: decide\\n' > \"$folder/notes.md\"\n\
+                    "printf 'TO''DO: decide\\n' > \"$folder/notes.md\"\n\
                      \"$real\" -C \"$folder\" add notes.md\n",
                 );
             },
