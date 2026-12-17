@@ -277,7 +277,19 @@ pub fn run(
         return Err(Failure::Refused(refusals));
     }
     let answers = survey.asked(answers, terminal)?;
-    Ok(survey.write(&answers, version))
+    Ok(survey.write(&answers, version, Reader::Person))
+}
+
+/// Who reads the report of `init`, and so how it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    /// A person who called `init`: the report ends with the next steps and
+    /// with the steps of the organization's owner on the day the repository
+    /// switches.
+    Person,
+    /// `new`, which takes the next steps over itself and says what is left:
+    /// the report ends with what `init` wrote and found.
+    New,
 }
 
 /// What `init` reads before it writes anything: the repository, and for each
@@ -322,8 +334,14 @@ impl<'a> Survey<'a> {
         let tags = repository.tags_held_by_head()?;
         let name = name(repository)?;
         let untracked = untracked(repository)?;
+        let root = repository.root();
         Ok(Self::of(
-            repository, central, visibility, tree, tags, name, &untracked,
+            repository,
+            central,
+            visibility,
+            (tree, tags, name),
+            &untracked,
+            &|written| present(root, written),
         ))
     }
 
@@ -337,30 +355,30 @@ impl<'a> Survey<'a> {
         visibility: Option<Visibility>,
         name: String,
     ) -> Self {
+        // Nothing is read from the folder: once created, it holds only the
+        // first commit, which holds no file.
         Self::of(
             repository,
             central,
             visibility,
-            Tree::default(),
-            Vec::new(),
-            name,
+            (Tree::default(), Vec::new(), name),
             &[],
+            &|_| false,
         )
     }
 
     /// What `init` finds, from what was read of the repository.
+    /// `present` says whether a file stands at a path of the repository.
     fn of(
         repository: &'a Repository,
         central: &'a Central,
         visibility: Option<Visibility>,
-        tree: Tree,
-        tags: Vec<Tag>,
-        name: String,
+        (tree, tags, name): (Tree, Vec<Tag>, String),
         untracked: &[String],
+        present: &dyn Fn(&str) -> bool,
     ) -> Self {
-        let root = repository.root();
         let read = repository.reader();
-        let in_place = present(root, DECLARATION).then(|| read(&path(DECLARATION)));
+        let in_place = present(DECLARATION).then(|| read(&path(DECLARATION)));
         let mut fit_notes = Vec::new();
         let fits = if in_place.is_none() {
             fits(&tree, &read, central.register(), &mut fit_notes)
@@ -371,7 +389,7 @@ impl<'a> Survey<'a> {
         let minimum = conformance::missing(tree.files())
             .into_iter()
             .map(|minimum| {
-                let place = if present(root, minimum.written) {
+                let place = if present(minimum.written) {
                     Err("it exists, and init never overwrites a file".to_owned())
                 } else if let Some(other) = held(&tree, untracked, minimum) {
                     Err(format!(
@@ -657,7 +675,7 @@ impl<'a> Survey<'a> {
 
     /// Writes the files with these answers and says what it did.
     #[must_use]
-    pub fn write(&self, answers: &Answers, version: &str) -> Outcome {
+    pub fn write(&self, answers: &Answers, version: &str, reader: Reader) -> Outcome {
         let root = self.repository.root();
         let mut report = Report::default();
 
@@ -735,7 +753,7 @@ impl<'a> Survey<'a> {
             .collect();
 
         Outcome {
-            report: render(&report, self.visibility),
+            report: render(&report, self.visibility, reader),
             failed: !report.failed.is_empty(),
             markers: report.markers.len(),
         }
@@ -1411,7 +1429,7 @@ fn uncovered(analysis: &Analysis) -> Vec<String> {
 }
 
 /// The report, from what was gathered.
-fn render(report: &Report, visibility: Option<Visibility>) -> String {
+fn render(report: &Report, visibility: Option<Visibility>, reader: Reader) -> String {
     let mut text =
         String::from("nebensound-repo init: the first draft of the switch to the pipeline\n");
     let written = |marked: bool| -> Vec<String> {
@@ -1448,6 +1466,9 @@ fn render(report: &Report, visibility: Option<Visibility>) -> String {
         for line in lines {
             let _ = writeln!(text, "  {line}");
         }
+    }
+    if reader == Reader::New {
+        return text;
     }
     let mut steps = Vec::new();
     if !report.markers.is_empty() {

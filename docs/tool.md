@@ -298,8 +298,8 @@ Before it changes anything, it checks, and stops with the reason otherwise:
 
 1. the name conforms (`nonconforming-name`) and the owner is an account of
    GitHub, and the answers do not contradict each other, as `init` holds them
-   against a repository that holds nothing yet: these end the call with exit
-   code `2`;
+   against a repository that holds nothing yet, without looking into the
+   folder: these end the call with exit code `2`;
 2. Git and gh are on the `PATH`, gh is signed in (`gh api --include user`),
    and Git knows a `user.name` and a `user.email` to commit with;
 3. the sign-in has the scopes `repo` and `workflow`, where GitHub names the
@@ -307,7 +307,10 @@ Before it changes anything, it checks, and stops with the reason otherwise:
 4. the person may create a repository of this visibility in the owner: it is
    their own account (which holds no `internal` repository), they administer
    the organization, or the organization lets its members create repositories
-   of this visibility (`members_can_create_<visibility>_repositories`);
+   of this visibility (`members_can_create_<visibility>_repositories`). Where
+   GitHub shows no membership (a 404), the owner is no organization the person
+   belongs to, or the sign-in may not read memberships: a classic token needs
+   the scope `read:org` for that;
 5. no repository of that name exists;
 6. the folder it clones into does not exist or is empty: the folder `-C`
    names, or else a folder of the repository's name in the one the call runs
@@ -325,26 +328,33 @@ Then, in this order:
    the tool, which a test holds to the document. A value that reads back
    otherwise stops the run.
 3. It creates the branch `ci/central-pipeline` in the clone.
-4. It runs `init` there, with the answers.
+4. It runs `init` there, with the answers. Its report names what it wrote
+   and found, without its next steps and without the steps of the
+   organization's owner: `new` takes those over and says what is left.
 5. When no marker is left, it adds the files and runs phase 0 as
    `check --visibility` does. When phase 0 passes, it commits them as
    `ci: add the central pipeline`, pushes the branch and opens the pull
-   request with that title against `main`. Otherwise it stops after `init`,
+   request with that title against `main`. Once GitHub has taken that call,
+   the pull request counts as open, also when GitHub's answer names no address
+   for it. Otherwise it stops after `init`,
    whose report names the markers, or after phase 0, whose report names the
    findings.
 
 When a step fails after the repository was created, the report names the step,
 the reason, what stands on GitHub and in the clone by then, and what is left to
-do. When the call that creates it fails, the report says that it is unknown
-whether the repository exists, since a call that timed out or met an error of
-GitHub's may have created it, and names its address on GitHub. Nothing is
-deleted, and a run that stopped is not resumed: what is left is done by hand.
-The report names what was created, the settings as read back, the branch and
-the pull request. For a repository of an organization it adds that the
+do. When the call that creates it fails with a status of 4xx, GitHub refused
+it, and the report says that this run created nothing. When it fails
+otherwise, after a timeout, with an error of GitHub's or with no status, the
+report says that it is unknown whether the repository exists and names its
+address on GitHub. Nothing is deleted, and a run that stopped is not resumed:
+what is left is done by hand. The report names what was created, the settings
+as read back, the branch and the pull request. For a repository of an
+organization that was created, it adds that the
 [steps of the day a repository switches](organization/README.md#the-day-a-repository-switches)
 do not apply, since the repository carries `pipeline = central` from its
-creation and has no ruleset of its own; a personal account has no repository
-properties, so the report of a personal repository leaves that out.
+creation and has no ruleset of its own, also when the run stopped; a personal
+account has no repository properties, so the report of a personal repository
+leaves that out.
 
 Exit code: `0` when the pull request is open; `1` when the run stopped before
 it, before or after the repository was created; `2` when the call was wrong.

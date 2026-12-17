@@ -262,6 +262,12 @@ fn a_new_repository_gets_its_settings_and_its_pull_request() {
     let (ended, report) = scene.run("example/demo", Visibility::Public, with_purpose());
 
     assert_eq!(ended, Ended::Opened, "{report}");
+    // init's next steps and the owner's block are this report's to give.
+    assert!(!report.contains("Next steps:"), "{report}");
+    assert!(
+        !report.contains("on the day the repository switches:"),
+        "{report}"
+    );
     for line in [
         "licence: eupl-1.2, as --visibility public gives it; --license changes it, and --license \
          open leaves the marker\n",
@@ -313,6 +319,76 @@ fn a_new_repository_gets_its_settings_and_its_pull_request() {
     assert!(owners.contains("\n* @someone\n"), "{owners}");
     let licence = scene.remote_git(&["show", "ci/central-pipeline:LICENSE"]);
     assert_eq!(licence, Licence::Eupl.text());
+}
+
+#[test]
+fn a_pull_request_github_took_is_open_also_without_its_address() {
+    let scene = Scene::new();
+    scene.write("answer-pulls", "{}");
+
+    let (ended, report) = scene.run("example/demo", Visibility::Public, with_purpose());
+
+    assert_eq!(ended, Ended::Opened, "{report}");
+    assert!(
+        report.contains(
+            "Opened the pull request from ci/central-pipeline; GitHub answered without \
+             html_url, so its address is on the page of the repository.\n"
+        ),
+        "{report}"
+    );
+    assert!(!report.contains("Stopped at"), "{report}");
+}
+
+#[test]
+fn a_repository_of_an_organization_left_with_a_marker_is_told_the_switch_day_does_not_apply() {
+    let scene = Scene::new();
+
+    let (ended, report) = scene.run("example/demo", Visibility::Private, with_purpose());
+
+    assert_eq!(ended, Ended::Stopped, "{report}");
+    assert!(!report.contains("Next steps:"), "{report}");
+    assert!(
+        !report.contains("on the day the repository switches:"),
+        "{report}"
+    );
+    // What is left: the markers, then the commit, the push and the pull
+    // request.
+    assert!(
+        report.contains(
+            "Left to do:\n- take the decisions the markers name, add the files, and run \
+             `nebensound-repo check --visibility private` until it passes\n- commit the files \
+             as \"ci: add the central pipeline\"\n- push the branch ci/central-pipeline\n- open \
+             its pull request against main, titled \"ci: add the central pipeline\"\nThe steps \
+             of the day a repository switches ("
+        ),
+        "{report}"
+    );
+    assert!(
+        report.ends_with(
+            "do not apply: the repository carries the property pipeline = central from its \
+             creation and has no ruleset of its own.\nNothing was deleted.\n"
+        ),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_folder_that_holds_a_licence_is_refused_as_a_folder() {
+    let scene = Scene::new();
+    fs::create_dir(scene.folder()).unwrap();
+    fs::write(scene.folder().join("LICENSE"), "MIT\n").unwrap();
+
+    let (ended, report) = scene.run("example/demo", Visibility::Public, with_purpose());
+
+    assert_eq!(ended, Ended::Stopped, "{report}");
+    assert!(
+        report.starts_with(&format!(
+            "{} exists and is not empty, and new clones into it\n",
+            scene.folder().display()
+        )),
+        "{report}"
+    );
+    assert!(!report.contains("--license answers"), "{report}");
 }
 
 #[test]
@@ -465,8 +541,9 @@ const CHECKS: &[Check] = &[
         "example/demo",
         Visibility::Public,
         &[("fail-membership", "gh: Not Found (HTTP 404)")],
-        "example is neither the account signed in to gh, someone, nor an organization it \
-         is a member of",
+        "GitHub shows no membership of someone in example (HTTP 404): example is neither the \
+         account signed in to gh nor an organization it is a member of, or the sign-in of gh \
+         may not read memberships (a classic token needs the scope read:org)",
     ),
     (
         "example/demo",
@@ -497,6 +574,18 @@ const CHECKS: &[Check] = &[
             ("fail-organization", "gh: Forbidden (HTTP 403)"),
         ],
         "GitHub did not describe the organization example: gh: Forbidden (HTTP 403)",
+    ),
+    (
+        "example/demo",
+        Visibility::Private,
+        &[
+            (
+                "answer-membership",
+                "{\"state\":\"active\",\"role\":\"member\"}",
+            ),
+            ("answer-organization", "no JSON"),
+        ],
+        "GitHub answered no JSON: ",
     ),
     (
         "example/demo",
@@ -566,7 +655,7 @@ fn the_programs_and_the_person_are_checked_first() {
     fs::remove_file(scene.bin().join("gh")).unwrap();
     let (_, report) = scene.run("example/demo", Visibility::Public, with_purpose());
     assert!(
-        report.starts_with("gh, the command line of GitHub, is not on the PATH"),
+        report.starts_with("gh, the GitHub CLI, is not on the PATH"),
         "{report}"
     );
 
@@ -668,12 +757,9 @@ fn the_checks_run_in_their_order() {
     fs::create_dir(scene.folder()).unwrap();
     fs::write(scene.folder().join("notes.md"), "x\n").unwrap();
     let steps: [(&str, &dyn Fn()); 7] = [
-        (
-            "gh, the command line of GitHub, is not on the PATH",
-            &|| {
-                fs::rename(scene.bin().join("gh-away"), &gh).unwrap();
-            },
-        ),
+        ("gh, the GitHub CLI, is not on the PATH", &|| {
+            fs::rename(scene.bin().join("gh-away"), &gh).unwrap();
+        }),
         ("gh is not signed in", &|| {
             fs::remove_file(scene.bin().join("fail-user")).unwrap();
         }),
@@ -683,7 +769,7 @@ fn the_checks_run_in_their_order() {
         ("the sign-in of gh lacks the scope workflow", &|| {
             scene.write("answer-user", USER);
         }),
-        ("example is neither the account signed in to gh", &|| {
+        ("GitHub shows no membership of someone in example", &|| {
             fs::remove_file(scene.bin().join("fail-membership")).unwrap();
         }),
         ("example/demo exists already", &|| {
@@ -724,9 +810,9 @@ fn an_organization_that_lets_its_members_create_admits_a_member() {
     assert!(
         report.contains(
             "Stopped at: create example/demo with the visibility internal. GitHub did not \
-             create it: gh: Repository creation failed. (HTTP 422)\nOn GitHub: unknown \
-             whether example/demo exists; https://github.com/example/demo shows it.\nOn this \
-             computer: nothing.\nLeft to do:\n\
+             create it: gh: Repository creation failed. (HTTP 422)\nOn GitHub: nothing from \
+             this run, since GitHub refused the creation.\nOn this computer: nothing.\nLeft to \
+             do:\n\
              - create example/demo with the visibility internal\n- clone it into"
         ),
         "{report}"
@@ -879,11 +965,6 @@ fn a_step_that_fails_on_the_branch_says_what_stands_and_what_is_left() {
             &|scene| scene.write("fail-pulls", "gh: Validation Failed (HTTP 422)"),
             "Stopped at: open its pull request against main",
             "GitHub did not open the pull request: gh: Validation Failed (HTTP 422)",
-        ),
-        (
-            &|scene| scene.write("answer-pulls", "{}"),
-            "Stopped at: open its pull request against main",
-            "GitHub answered without html_url",
         ),
     ]);
 }

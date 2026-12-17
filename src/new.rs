@@ -31,7 +31,7 @@ use crate::audience::Visibility;
 use crate::central::Central;
 use crate::conformance::{DEFAULT_BRANCH, conforming_name, suggested_name};
 use crate::init::answers::{self, Answer, Answers, Licence};
-use crate::init::{self, Survey, Terminal};
+use crate::init::{self, Reader, Survey, Terminal};
 use crate::model::Audience;
 use crate::report::shown;
 use crate::repository::Repository;
@@ -161,8 +161,9 @@ pub struct Call<'a> {
     pub central: &'a Central,
     /// This tool's own version, as `init` pins the caller to it.
     pub version: &'a str,
-    /// The variables of the environment: [`PASSED`] and where gh and Git are
-    /// looked for.
+    /// The variables of the environment: where gh and Git are looked for
+    /// (`PATH`), and where Git reads its configuration (`GIT_CONFIG_GLOBAL`
+    /// and `GIT_CONFIG_NOSYSTEM`), each passed on to them as given.
     pub variables: &'a dyn Fn(&str) -> Option<String>,
     /// The register phase 0 runs with, as the call has it.
     pub register: &'a str,
@@ -260,8 +261,11 @@ pub fn run(call: &Call<'_>, input: Option<&mut dyn BufRead>, out: &mut dyn Write
         None => answers,
     };
 
-    let mut progress = Progress::default();
     let personal = call.address.owner.eq_ignore_ascii_case(&login);
+    let mut progress = Progress {
+        organization: !personal,
+        ..Progress::default()
+    };
     match tools.create(call, &answers, personal, &mut progress, out) {
         Ok(ended) => ended,
         Err(why) => {
@@ -297,6 +301,12 @@ struct Progress {
     created: Option<String>,
     /// Whether the clone stands on this computer.
     cloned: bool,
+    /// Whether GitHub refused the creation with a status of 4xx, so that
+    /// this run created nothing.
+    refused: bool,
+    /// Whether the owner is an organization rather than the account signed
+    /// in, so that the repository carries the organization's properties.
+    organization: bool,
     /// The merge settings, as read back.
     settings: Option<String>,
 }
@@ -361,12 +371,27 @@ impl Step {
 }
 
 impl Progress {
+    /// That the steps of the day a repository switches do not apply, for a
+    /// repository of an organization that was created. A personal account
+    /// has no repository properties, so nothing is said for one.
+    fn switch_day(&self) -> Option<String> {
+        (self.organization && self.created.is_some()).then(|| {
+            format!(
+                "The steps of the day a repository switches ({SWITCH_DOCUMENT}) do not apply: \
+                 the repository carries the property pipeline = central from its creation and \
+                 has no ruleset of its own."
+            )
+        })
+    }
+
     /// The report of a run that stopped at its step for this reason.
     fn stopped(&self, call: &Call<'_>, why: &str) -> String {
         let mut github = Vec::new();
-        if self.step == Step::Create {
-            // A call that failed may still have created it, after a timeout
-            // or an error of GitHub's; gh's text is not read to tell.
+        if self.refused {
+            github.push("nothing from this run, since GitHub refused the creation".to_owned());
+        } else if self.step == Step::Create {
+            // A call that failed otherwise may still have created it, after a
+            // timeout or an error of GitHub's.
             github.push(format!(
                 "unknown whether {} exists; https://github.com/{} shows it",
                 call.address, call.address
@@ -411,9 +436,12 @@ impl Progress {
             .filter(|step| **step >= self.step)
             .map(|step| format!("- {}", step.task(call)))
             .collect();
+        let switch_day = self
+            .switch_day()
+            .map_or_else(String::new, |line| format!("{line}\n"));
         format!(
             "Stopped at: {}. {why}\nOn GitHub: {}.\nOn this computer: {}.\nLeft to do:\n{}\n\
-             Nothing was deleted.",
+             {switch_day}Nothing was deleted.",
             self.step.task(call),
             listed(github),
             listed(computer),
@@ -436,8 +464,7 @@ impl<'a> Tools<'a> {
         let search = |command: &str| find::search(command, OsStr::new(&path), cfg!(windows));
         let git = search("git").ok_or("Git is not on the PATH, and new commits with it")?;
         let gh = search("gh").ok_or(
-            "gh, the command line of GitHub, is not on the PATH, and new creates the \
-             repository with it",
+            "gh, the GitHub CLI, is not on the PATH, and new creates the repository with it",
         )?;
         Ok(Self {
             gh,
@@ -494,7 +521,7 @@ impl<'a> Tools<'a> {
         self.may_create(call, &login)?;
         match self.gh(&["api", &format!("repos/{}", call.address)]) {
             Ok(_) => return Err(format!("{} exists already", call.address)),
-            Err(why) if why.contains("(HTTP 404)") => {}
+            Err(why) if status(&why) == Some(404) => {}
             Err(why) => {
                 return Err(format!(
                     "GitHub did not say whether {} exists: {why}",
@@ -539,10 +566,12 @@ impl<'a> Tools<'a> {
         let membership = self
             .gh(&["api", &format!("user/memberships/orgs/{owner}")])
             .map_err(|why| {
-                if why.contains("(HTTP 404)") {
+                if status(&why) == Some(404) {
                     format!(
-                        "{owner} is neither the account signed in to gh, {login}, nor an \
-                         organization it is a member of"
+                        "GitHub shows no membership of {login} in {owner} (HTTP 404): {owner} is \
+                         neither the account signed in to gh nor an organization it is a member \
+                         of, or the sign-in of gh may not read memberships (a classic token \
+                         needs the scope read:org)"
                     )
                 } else {
                     format!("GitHub did not say whether {login} is a member of {owner}: {why}")
@@ -601,7 +630,10 @@ impl<'a> Tools<'a> {
                 &format!("visibility={visibility}"),
             ])
         }
-        .map_err(|why| format!("GitHub did not create it: {why}"))?;
+        .map_err(|why| {
+            progress.refused = status(&why).is_some_and(|code| (400..500).contains(&code));
+            format!("GitHub did not create it: {why}")
+        })?;
         // It exists from here on, whatever the answer holds.
         progress.created = Some(call.address.to_string());
         progress.step = Step::FirstCommit;
@@ -619,7 +651,7 @@ impl<'a> Tools<'a> {
         progress.step = Step::Branch;
         self.each(&call.folder, &[&["switch", "--quiet", "--create", BRANCH]])?;
         say(out, &format!("Created the branch {BRANCH}."));
-        self.adopt(call, answers, personal, progress, out)
+        self.adopt(call, answers, progress, out)
     }
 
     /// Clones the new repository and pushes a first commit that holds no
@@ -678,7 +710,6 @@ impl<'a> Tools<'a> {
         &self,
         call: &Call<'_>,
         answers: &Answers,
-        personal: bool,
         progress: &mut Progress,
         out: &mut dyn Write,
     ) -> Result<Ended, String> {
@@ -686,15 +717,12 @@ impl<'a> Tools<'a> {
         let visibility = call.visibility;
         progress.step = Step::Init;
         let repository = Repository::at(folder);
-        let outcome = init::run(
-            &repository,
-            call.central,
-            Some(visibility),
-            answers.clone(),
-            None,
-            call.version,
-        )
-        .map_err(|failure| format!("init failed: {failure}"))?;
+        // The answers were held against `Survey::empty`, which is what the
+        // clone holds; `init` reads it and writes, and leaves the next steps
+        // to this report.
+        let outcome = Survey::read(&repository, call.central, Some(visibility))
+            .map_err(|failure| format!("init failed: {failure}"))?
+            .write(answers, call.version, Reader::New);
         say(out, outcome.report.trim_end());
         if outcome.failed {
             return Err("init could not write every file, as its report says".to_owned());
@@ -759,19 +787,20 @@ impl<'a> Tools<'a> {
                 &format!("body={body}"),
             ])
             .map_err(|why| format!("GitHub did not open the pull request: {why}"))?;
-        let opened = shown(&field(&pull, "html_url")?);
-        say(out, &format!("Opened the pull request {opened}."));
-        // A personal account has no repository properties, so the sentence
-        // holds only for a repository of an organization.
-        if !personal {
-            say(
+        // Once GitHub took the call, the pull request is open, whatever its
+        // answer holds.
+        match field(&pull, "html_url") {
+            Ok(page) => say(out, &format!("Opened the pull request {}.", shown(&page))),
+            Err(why) => say(
                 out,
                 &format!(
-                    "The steps of the day a repository switches ({SWITCH_DOCUMENT}) do not \
-                     apply: the repository carries the property pipeline = central from its \
-                     creation and has no ruleset of its own."
+                    "Opened the pull request from {BRANCH}; {why}, so its address is on the \
+                     page of the repository."
                 ),
-            );
+            ),
+        }
+        if let Some(line) = progress.switch_day() {
+            say(out, &line);
         }
         Ok(Ended::Opened)
     }
@@ -900,6 +929,15 @@ fn output(mut command: Command) -> Result<String, String> {
     } else {
         said
     })
+}
+
+/// The status of GitHub's answer that gh names when a call fails, as in
+/// `gh: Not Found (HTTP 404)`; [`None`] where it names none, as after a
+/// timeout.
+fn status(said: &str) -> Option<u16> {
+    said.rsplit_once("(HTTP ")
+        .and_then(|(_, rest)| rest.split(')').next())
+        .and_then(|code| code.parse().ok())
 }
 
 /// The JSON GitHub answered.
