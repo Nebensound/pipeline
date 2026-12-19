@@ -150,7 +150,9 @@ declaration from what it recognises in the tree, this file as
 `.github/workflows/nebensound.yml`, named `nebensound` and pinned to the tag of
 the release the tool belongs to, the Dependabot configuration and the minimum
 files every repository holds, such as the README and `LICENSE`. It writes each
-file only where it is missing and marks every decision it cannot take with
+file only where it is missing. The decisions a person takes, such as the
+audience, the licence and the owners, it takes as arguments, and on a terminal
+it asks for those not given. Every decision left open it marks with
 `TODO(init)`, which `check` reports until it is taken (see <!-- nebensound:allow(todo) names the marker init writes -->
 [the tool](docs/tool.md#switching-a-repository-to-the-pipeline)).
 

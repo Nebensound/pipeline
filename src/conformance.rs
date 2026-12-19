@@ -166,7 +166,7 @@ impl Minimum {
 }
 
 /// The README, at the places and under the names GitHub honours for it.
-const README: Minimum = Minimum {
+pub const README: Minimum = Minimum {
     what: "README",
     written: "README.md",
     template: include_str!("init/minimum/README.md"),
@@ -192,6 +192,15 @@ pub const LICENCE: Minimum = Minimum {
     name: Name::Prefix(&["license", "licence", "copying", "unlicense"]),
 };
 
+/// `CODEOWNERS`, in the folders GitHub reads it from.
+pub const CODEOWNERS: Minimum = Minimum {
+    what: "CODEOWNERS",
+    written: ".github/CODEOWNERS",
+    template: include_str!("init/minimum/.github/CODEOWNERS"),
+    folders: &["", "docs", ".github"],
+    name: Name::Exact(&["CODEOWNERS"]),
+};
+
 /// The `.gitignore` at the root.
 pub const GITIGNORE: Minimum = Minimum {
     what: ".gitignore",
@@ -209,13 +218,7 @@ pub const MINIMUM_FILES: &[Minimum] = &[
     README,
     LICENCE,
     AGENTS,
-    Minimum {
-        what: "CODEOWNERS",
-        written: ".github/CODEOWNERS",
-        template: include_str!("init/minimum/.github/CODEOWNERS"),
-        folders: &["", "docs", ".github"],
-        name: Name::Exact(&["CODEOWNERS"]),
-    },
+    CODEOWNERS,
     GITIGNORE,
     Minimum {
         what: ".editorconfig",
