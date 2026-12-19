@@ -222,6 +222,8 @@ pub struct Outcome {
     pub report: String,
     /// Whether a file `init` meant to write could not be written.
     pub failed: bool,
+    /// How many markers the files written hold.
+    pub markers: usize,
 }
 
 /// What the report gathers while `init` runs.
@@ -274,20 +276,20 @@ pub fn run(
     if !refusals.is_empty() {
         return Err(Failure::Refused(refusals));
     }
-    let answers = match terminal {
-        Some(terminal) => {
-            let answers = ask::ask(&survey, answers, terminal);
-            // Where the input ended before the preset was chosen, `--publish`
-            // is held to the preset written, as without a terminal.
-            let refusals = survey.refusals(&answers, false);
-            if !refusals.is_empty() {
-                return Err(Failure::Refused(refusals));
-            }
-            answers
-        }
-        None => answers,
-    };
-    Ok(survey.write(&answers, version))
+    let answers = survey.asked(answers, terminal)?;
+    Ok(survey.write(&answers, version, Reader::Person))
+}
+
+/// Who reads the report of `init`, and so how it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    /// A person who called `init`: the report ends with the next steps and
+    /// with the steps of the organization's owner on the day the repository
+    /// switches.
+    Person,
+    /// `new`, which takes the next steps over itself and says what is left:
+    /// the report ends with what `init` wrote and found.
+    New,
 }
 
 /// What `init` reads before it writes anything: the repository, and for each
@@ -333,22 +335,63 @@ impl<'a> Survey<'a> {
         let name = name(repository)?;
         let untracked = untracked(repository)?;
         let root = repository.root();
+        Ok(Self::of(
+            repository,
+            central,
+            visibility,
+            (tree, tags, name),
+            &untracked,
+            &|written| present(root, written),
+        ))
+    }
+
+    /// A repository that does not exist yet, named `name`: what `init` will
+    /// find in it once it is created with a first commit that holds no file.
+    /// So the answers can be checked and asked before it is created.
+    #[must_use]
+    pub fn empty(
+        repository: &'a Repository,
+        central: &'a Central,
+        visibility: Option<Visibility>,
+        name: String,
+    ) -> Self {
+        // Nothing is read from the folder: once created, it holds only the
+        // first commit, which holds no file.
+        Self::of(
+            repository,
+            central,
+            visibility,
+            (Tree::default(), Vec::new(), name),
+            &[],
+            &|_| false,
+        )
+    }
+
+    /// What `init` finds, from what was read of the repository.
+    /// `present` says whether a file stands at a path of the repository.
+    fn of(
+        repository: &'a Repository,
+        central: &'a Central,
+        visibility: Option<Visibility>,
+        (tree, tags, name): (Tree, Vec<Tag>, String),
+        untracked: &[String],
+        present: &dyn Fn(&str) -> bool,
+    ) -> Self {
         let read = repository.reader();
-        let in_place = present(root, DECLARATION).then(|| read(&path(DECLARATION)));
+        let in_place = present(DECLARATION).then(|| read(&path(DECLARATION)));
         let mut fit_notes = Vec::new();
         let fits = if in_place.is_none() {
             fits(&tree, &read, central.register(), &mut fit_notes)
         } else {
             Vec::new()
         };
-        let licence =
-            held(&tree, &untracked, LICENCE).unwrap_or_else(|| LICENCE.written.to_owned());
+        let licence = held(&tree, untracked, LICENCE).unwrap_or_else(|| LICENCE.written.to_owned());
         let minimum = conformance::missing(tree.files())
             .into_iter()
             .map(|minimum| {
-                let place = if present(root, minimum.written) {
+                let place = if present(minimum.written) {
                     Err("it exists, and init never overwrites a file".to_owned())
-                } else if let Some(other) = held(&tree, &untracked, minimum) {
+                } else if let Some(other) = held(&tree, untracked, minimum) {
                     Err(format!(
                         "{} counts in its place, and init writes none beside it",
                         shown(&other)
@@ -359,7 +402,7 @@ impl<'a> Survey<'a> {
                 (minimum, place)
             })
             .collect();
-        Ok(Self {
+        Self {
             repository,
             central,
             visibility,
@@ -372,7 +415,32 @@ impl<'a> Survey<'a> {
             fit_notes,
             minimum,
             licence,
-        })
+        }
+    }
+
+    /// The answers, with every question asked on the terminal, if there is
+    /// one, that applies.
+    ///
+    /// # Errors
+    ///
+    /// Returns every answer that contradicts another once the questions are
+    /// asked: where the input ended before the preset was chosen, `--publish`
+    /// is held to the preset written, as without a terminal.
+    pub fn asked(
+        &self,
+        answers: Answers,
+        terminal: Option<&mut Terminal<'_>>,
+    ) -> Result<Answers, Failure> {
+        let Some(terminal) = terminal else {
+            return Ok(answers);
+        };
+        let answers = ask::ask(self, answers, terminal);
+        let refusals = self.refusals(&answers, false);
+        if refusals.is_empty() {
+            Ok(answers)
+        } else {
+            Err(Failure::Refused(refusals))
+        }
     }
 
     /// Whether `init` drafts the declaration.
@@ -607,7 +675,7 @@ impl<'a> Survey<'a> {
 
     /// Writes the files with these answers and says what it did.
     #[must_use]
-    pub fn write(&self, answers: &Answers, version: &str) -> Outcome {
+    pub fn write(&self, answers: &Answers, version: &str, reader: Reader) -> Outcome {
         let root = self.repository.root();
         let mut report = Report::default();
 
@@ -685,8 +753,9 @@ impl<'a> Survey<'a> {
             .collect();
 
         Outcome {
-            report: render(&report, self.visibility),
+            report: render(&report, self.visibility, reader),
             failed: !report.failed.is_empty(),
+            markers: report.markers.len(),
         }
     }
 }
@@ -1360,7 +1429,7 @@ fn uncovered(analysis: &Analysis) -> Vec<String> {
 }
 
 /// The report, from what was gathered.
-fn render(report: &Report, visibility: Option<Visibility>) -> String {
+fn render(report: &Report, visibility: Option<Visibility>, reader: Reader) -> String {
     let mut text =
         String::from("nebensound-repo init: the first draft of the switch to the pipeline\n");
     let written = |marked: bool| -> Vec<String> {
@@ -1397,6 +1466,9 @@ fn render(report: &Report, visibility: Option<Visibility>) -> String {
         for line in lines {
             let _ = writeln!(text, "  {line}");
         }
+    }
+    if reader == Reader::New {
+        return text;
     }
     let mut steps = Vec::new();
     if !report.markers.is_empty() {

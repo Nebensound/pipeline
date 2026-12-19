@@ -313,15 +313,6 @@ pub fn owners(text: &str) -> Result<Answer<Vec<Owner>>, Refusal> {
 /// One owner: `@user` or `@organization/team`, as GitHub names accounts and
 /// teams.
 fn owner(text: &str) -> Result<Owner, Refusal> {
-    let account = |name: &str| {
-        (1..=39).contains(&name.len())
-            && name
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || character == '-')
-            && !name.starts_with('-')
-            && !name.ends_with('-')
-            && !name.contains("--")
-    };
     let team = |name: &str| {
         name.starts_with(|character: char| character.is_ascii_alphanumeric())
             && name.chars().all(|character| {
@@ -342,6 +333,20 @@ fn owner(text: &str) -> Result<Owner, Refusal> {
             quoted(text)
         ))
     }
+}
+
+/// Whether `name` is the name of an account on GitHub, a user's or an
+/// organization's: 1 to 39 ASCII letters, digits and single hyphens, with no
+/// hyphen at either end.
+#[must_use]
+pub fn account(name: &str) -> bool {
+    (1..=39).contains(&name.len())
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--")
 }
 
 /// The licence: `eupl-1.2` or `proprietary`; `open` or empty leaves it

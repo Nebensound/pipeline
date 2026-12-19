@@ -55,6 +55,8 @@ pub mod marker;
 pub mod model;
 pub mod names;
 pub mod nesting;
+#[cfg(feature = "program")]
+pub mod new;
 pub mod output;
 pub mod packages;
 pub mod path;
@@ -115,7 +117,8 @@ use std::fs;
 use std::io::{self, IsTerminal as _, Write};
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::parser::ValueSource;
+use clap::{Args, CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
 use thiserror::Error;
 
 use crate::audience::Visibility;
@@ -140,6 +143,11 @@ pub struct Cli {
     /// The repository this is about.
     #[arg(short = 'C', long, default_value = ".", global = true)]
     pub repository: PathBuf,
+
+    /// Whether the call names the repository with `-C`, rather than taking
+    /// the folder it runs in.
+    #[arg(skip)]
+    pub repository_given: bool,
 
     /// What to do. Without one: check.
     #[command(subcommand)]
@@ -176,6 +184,29 @@ pub enum Command {
         #[arg(long, value_enum)]
         visibility: Option<Visibility>,
         /// The decisions `init` cannot take from the repository.
+        #[command(flatten)]
+        answers: AnswerArgs,
+    },
+    /// Create a repository on GitHub and open its pull request that adds the
+    /// pipeline: create it with a first commit that holds no file, set and
+    /// read back the merge settings of every repository of the
+    /// organization, clone it into a folder of its name (or the folder `-C`
+    /// names), run `init` on the branch `ci/central-pipeline` with the
+    /// answers, and when no marker is left and `check` passes, commit, push
+    /// and open the pull request. Checks everything it can before it
+    /// creates anything, and deletes nothing. Starts gh and Git, as the
+    /// person who runs it.
+    #[cfg(feature = "program")]
+    New {
+        /// The repository to create, `<owner>/<name>`.
+        #[arg(value_name = "OWNER/NAME", value_parser = new::address)]
+        address: new::Address,
+        /// The visibility it is created with.
+        #[arg(long, value_enum)]
+        visibility: Visibility,
+        /// The decisions `init` cannot take from the repository. The licence
+        /// follows from the visibility and the owner is the account signed
+        /// in to gh unless an answer says otherwise.
         #[command(flatten)]
         answers: AnswerArgs,
     },
@@ -624,7 +655,17 @@ where
     // that keeps text from outside the pipeline from starting a workflow
     // command.
     let mut console = Console::new(out, output == Output::Workflow);
-    let code = match Cli::try_parse_from(args) {
+    let parsed = Cli::command()
+        .try_get_matches_from(args)
+        .and_then(|matches| {
+            // An error of clap's takes the path of every other below.
+            Cli::from_arg_matches(&matches).map(|mut cli| {
+                cli.repository_given =
+                    matches.value_source("repository") == Some(ValueSource::CommandLine);
+                cli
+            })
+        });
+    let code = match parsed {
         Ok(cli) => dispatch(&cli, register, defaults, output, variables, &mut console),
         Err(error) => {
             // --help and --version are not a failure, only an output.
@@ -681,6 +722,11 @@ fn dispatch(
         }
         Ok(Call::Init(visibility, answers)) => {
             return init_call(cli, register, defaults, visibility, answers, out);
+        }
+        #[cfg(feature = "program")]
+        Ok(Call::New(address, visibility, answers)) => {
+            let call = (address, visibility, answers);
+            return new_call(cli, register, defaults, variables, call, out);
         }
         #[cfg(feature = "program")]
         Ok(Call::Alone(alone)) => return alone_call(cli, &alone, variables, out),
@@ -787,6 +833,9 @@ enum Call {
     /// Write the first draft of the switch to the pipeline. The repository has
     /// no declaration yet, so it runs no phase 0.
     Init(Option<Visibility>, init::Answers),
+    /// Create a repository and open its adoption pull request.
+    #[cfg(feature = "program")]
+    New(new::Address, Visibility, init::Answers),
     /// A call of a workflow run that needs no phase 0.
     #[cfg(feature = "program")]
     Alone(Alone),
@@ -902,6 +951,80 @@ enum Job {
     Ui,
 }
 
+/// `new`: creates the repository, in the folder `-C` names or else in a
+/// folder of its name, and runs phase 0 there as `check --visibility` does.
+#[cfg(feature = "program")]
+fn new_call(
+    cli: &Cli,
+    register: &str,
+    defaults: &str,
+    variables: &dyn Fn(&str) -> Option<String>,
+    (address, visibility, answers): (new::Address, Visibility, init::Answers),
+    out: &mut Console<'_>,
+) -> u8 {
+    let central = match central_from(register, defaults) {
+        Ok(central) => central,
+        Err(failure) => {
+            say(out, &format!("{failure}\n"));
+            return FOUND;
+        }
+    };
+    let folder = if cli.repository_given {
+        cli.repository.clone()
+    } else {
+        cli.repository.join(&address.name)
+    };
+    let call = new::Call {
+        address,
+        visibility,
+        answers,
+        folder,
+        central: &central,
+        version: env!("CARGO_PKG_VERSION"),
+        variables,
+        register,
+        defaults,
+    };
+    let ended = if io::stdin().is_terminal() && io::stdout().is_terminal() {
+        new::run(&call, Some(&mut io::stdin().lock()), out)
+    } else {
+        new::run(&call, None, out)
+    };
+    ended.code()
+}
+
+/// Phase 0 on the repository in `folder`, as `check --visibility` runs it
+/// outside a workflow run: its report, and whether it passed.
+#[must_use]
+pub fn phase_zero(
+    folder: &std::path::Path,
+    visibility: Visibility,
+    register: &str,
+    defaults: &str,
+    variables: &dyn Fn(&str) -> Option<String>,
+) -> (String, bool) {
+    let cli = Cli {
+        repository: folder.to_path_buf(),
+        repository_given: true,
+        command: Some(Command::Check {
+            identity: IdentityArgs::default(),
+            visibility: Some(visibility),
+        }),
+    };
+    let mut text = Vec::new();
+    let mut console = Console::new(&mut text, false);
+    let code = dispatch(
+        &cli,
+        register,
+        defaults,
+        Output::Elsewhere,
+        variables,
+        &mut console,
+    );
+    let code = console.end(code);
+    (String::from_utf8_lossy(&text).into_owned(), code == OK)
+}
+
 /// What the call asks for, refusing a path that is not one.
 fn call(cli: &Cli, variables: &dyn Fn(&str) -> Option<String>) -> Result<Call, Failure> {
     Ok(Call::Repository(match &cli.command {
@@ -912,6 +1035,12 @@ fn call(cli: &Cli, variables: &dyn Fn(&str) -> Option<String>) -> Result<Call, F
             visibility,
             answers,
         }) => return Ok(Call::Init(*visibility, answers.answers())),
+        #[cfg(feature = "program")]
+        Some(Command::New {
+            address,
+            visibility,
+            answers,
+        }) => return Ok(Call::New(address.clone(), *visibility, answers.answers())),
         None => Job::Check(IdentityArgs::default(), None),
         Some(Command::Check {
             identity,

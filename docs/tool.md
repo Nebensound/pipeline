@@ -62,13 +62,14 @@ action builds the tool from the source of that commit, which prints `0.0.0`.
 ## Calls
 
 ```text
-nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branch>] [--visibility <public|private|internal>] | init [--visibility <public|private|internal>] | tree | explain <path> | dependabot | plan [--pull-request <number> --message <message>] | version [--markdown] [--pull-request <number> --message <message>] | files [-z] <check> <unit> | run [--plan <file>] <check> <unit> | build [--plan <file>] <build> <unit> | excluded-packages | write-versions [--plan <file>] [--workspace <path>] | setup [--pinned] [--with-runtimes] [--check] [<check or build> ...] | declare | job <entry> | gather --declare <result> --checks <result> --builds <result> --planned <json> | xtask | release | schema | register | ui]
+nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branch>] [--visibility <public|private|internal>] | init [--visibility <public|private|internal>] | new <owner>/<name> --visibility <public|private|internal> | tree | explain <path> | dependabot | plan [--pull-request <number> --message <message>] | version [--markdown] [--pull-request <number> --message <message>] | files [-z] <check> <unit> | run [--plan <file>] <check> <unit> | build [--plan <file>] <build> <unit> | excluded-packages | write-versions [--plan <file>] [--workspace <path>] | setup [--pinned] [--with-runtimes] [--check] [<check or build> ...] | declare | job <entry> | gather --declare <result> --checks <result> --builds <result> --planned <json> | xtask | release | schema | register | ui]
 ```
 
 | Call                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `check`             | Runs phase 0 and prints all of it: the resolved configuration, the linter rules laid over the defaults, the tree, the findings (annotations in a workflow run) and the counts. Warns where the name or default branch (`--name`, `--default-branch`, else Git) or a minimum file departs from the conventions. With `--visibility`, how GitHub shows the repository, it holds the declared audience against it, as `declare` does; without it nothing is compared. The default; `declare` runs it.                                                                                                                                                                                                              |
 | `init`              | Writes the first draft of a repository's switch to the pipeline where it is missing: the declaration, the caller `.github/workflows/nebensound.yml`, the Dependabot configuration and the minimum files every repository holds, from the answers given as arguments or, on a terminal, asked for, with a `TODO(init)` marker for every decision left open, and says what it did. Overwrites nothing. See [Switching a repository to the pipeline](#switching-a-repository-to-the-pipeline). <!-- nebensound:allow(todo) names the marker init writes -->                                                                                                                                                        |
+| `new`               | Creates a repository on GitHub and opens its pull request that adds the pipeline: creates it with a first commit that holds no file, sets and reads back the merge settings, clones it, runs `init` on the branch `ci/central-pipeline` with the answers, and when no marker is left and phase 0 passes, commits, pushes and opens the pull request. Checks everything it can before it creates anything, and deletes nothing. See [Starting a new repository](#starting-a-new-repository).                                                                                                                                                                                                                     |
 | `tree`              | The annotated tree and nothing else.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `explain <path>`    | What holds for one path and why: for whom the repository is meant, which units contain it, the minimum version of each of them, which commit types count like `feat`, which checks are in force, how its coverage stands.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `dependabot`        | The `.github/dependabot.yml` the declaration and the organization's [Dependabot policy](register.md#dependabot-policy) give: one entry per watched ecosystem, listing the folders that hold its manifests. Reads no history, and prints nothing but a sentence when phase 0 finds an error. `check` warns where the file in the tree departs from it ([`stale-dependabot`](declaration.md#stale-dependabot)).                                                                                                                                                                                                                                                                                                   |
@@ -267,6 +268,96 @@ and [the steps of that day](organization/README.md#the-day-a-repository-switches
 Exit code: `0` when it ran, markers or not; `1` when the repository or the
 central data cannot be read, or a file cannot be written, which the report
 names; `2` when the call was wrong.
+
+## Starting a new repository
+
+`new <owner>/<name> --visibility <public|private|internal>` starts a
+repository of the organization in one call: afterwards it exists on GitHub
+with the settings every repository carries, and its first pull request adds
+the pipeline. It takes every answer `init` takes as an argument
+([The answers](#the-answers-of-init)) and hands them on to `init`. Two of them
+have a default here that `init` alone does not have, since the repository is
+new and holds nothing of anyone else: the licence follows from `--visibility`
+alone (`eupl-1.2` for `public`, `proprietary` for `private` and `internal`,
+which allow only the audiences `internal` and `customer`), and the owner is
+the account signed in to gh. Both are written without a question; the report
+names them with the argument that changes each, and `--license open` and
+`--owner ""` leave their markers. On a terminal it asks for the other answers
+`init` would ask for, once every check below has passed and before anything is
+created.
+
+It acts through the gh and the Git of the person who runs it, with their
+rights; gh is a program only `new` starts. The tool reads, prints and writes
+no token: each call of Git that reaches GitHub gets gh as its only credential
+helper on its own command line (`-c credential.helper=`, then
+`-c credential.helper=!gh auth git-credential`), and no configuration of the
+computer is changed. Git is asked nothing on a terminal
+(`GIT_TERMINAL_PROMPT=0`), and neither is gh (`GH_PROMPT_DISABLED=1`).
+
+Before it changes anything, it checks, and stops with the reason otherwise:
+
+1. the name conforms (`nonconforming-name`) and the owner is an account of
+   GitHub, and the answers do not contradict each other, as `init` holds them
+   against a repository that holds nothing yet, without looking into the
+   folder: these end the call with exit code `2`;
+2. Git and gh are on the `PATH`, gh is signed in (`gh api --include user`),
+   and Git knows a `user.name` and a `user.email` to commit with;
+3. the sign-in has the scopes `repo` and `workflow`, where GitHub names the
+   scopes of a token (a classic token; a fine-grained one names none);
+4. the person may create a repository of this visibility in the owner: it is
+   their own account (which holds no `internal` repository), they administer
+   the organization, or the organization lets its members create repositories
+   of this visibility (`members_can_create_<visibility>_repositories`). Where
+   GitHub shows no membership (a 404), the owner is no organization the person
+   belongs to, or the sign-in may not read memberships: a classic token needs
+   the scope `read:org` for that;
+5. no repository of that name exists;
+6. the folder it clones into does not exist or is empty: the folder `-C`
+   names, or else a folder of the repository's name in the one the call runs
+   in.
+
+Then, in this order:
+
+1. It creates the repository with the visibility named, clones it, and pushes
+   a first commit to `main` that holds no file,
+   `chore: create the repository`, so that a pull request can target the
+   branch and `init` finds nothing it would have to leave alone.
+2. It sets the merge settings of
+   [every repository of the organization](repository-settings.md#every-repository-of-the-organization)
+   and reads them back as that document does. The values stand in one place in
+   the tool, which a test holds to the document. A value that reads back
+   otherwise stops the run.
+3. It creates the branch `ci/central-pipeline` in the clone.
+4. It runs `init` there, with the answers. Its report names what it wrote
+   and found, without its next steps and without the steps of the
+   organization's owner: `new` takes those over and says what is left.
+5. When no marker is left, it adds the files and runs phase 0 as
+   `check --visibility` does. When phase 0 passes, it commits them as
+   `ci: add the central pipeline`, pushes the branch and opens the pull
+   request with that title against `main`. Once GitHub has taken that call,
+   the pull request counts as open, also when GitHub's answer names no address
+   for it. Otherwise it stops after `init`,
+   whose report names the markers, or after phase 0, whose report names the
+   findings.
+
+When a step fails after the repository was created, the report names the step,
+the reason, what stands on GitHub and in the clone by then, and what is left to
+do. When the call that creates it fails with a status of 4xx, GitHub refused
+it, and the report says that this run created nothing. When it fails
+otherwise, after a timeout, with an error of GitHub's or with no status, the
+report says that it is unknown whether the repository exists and names its
+address on GitHub. Nothing is deleted, and a run that stopped is not resumed:
+what is left is done by hand. The report names what was created, the settings
+as read back, the branch and the pull request. For a repository of an
+organization that was created, it adds that the
+[steps of the day a repository switches](organization/README.md#the-day-a-repository-switches)
+do not apply, since the repository carries `pipeline = central` from its
+creation and has no ruleset of its own, also when the run stopped; a personal
+account has no repository properties, so the report of a personal repository
+leaves that out.
+
+Exit code: `0` when the pull request is open; `1` when the run stopped before
+it, before or after the repository was created; `2` when the call was wrong.
 
 ## The plan
 

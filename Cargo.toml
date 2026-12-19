@@ -192,6 +192,10 @@ name              = "declaration"
 required-features = ["program"]
 
 [[test]]
+name              = "new"
+required-features = ["program"]
+
+[[test]]
 name              = "schema"
 required-features = ["program"]
 

@@ -334,7 +334,7 @@ yet, it says so.
 - **The programs the tool may start.** The rule in
   [`AGENTS.md`](../AGENTS.md#the-tool) and the README names each program and
   who may start it, and uv, which provides the Python of the Python check, is
-  pinned in the register. Git, curl, Cargo, rustup, Docker and Clang, and further
+  pinned in the register. Git, curl, gh, Cargo, rustup, Docker and Clang, and further
   programs the workflow and its actions call, come from the runner image without
   a pinned version or digest (rule 4). No issue exists yet.
 - **An option of Clang outside its documented interface** (rule 4). The C and

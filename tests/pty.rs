@@ -1,4 +1,4 @@
-//! The interface and the questions of `init` at a real terminal.
+//! The interface and the questions of `init` and `new` at a real terminal.
 //!
 //! Everything else about them is a value and is checked without one. What is
 //! left — raw mode, the alternate screen, a blocking read, whether standard
@@ -139,6 +139,43 @@ fn init_asks_on_a_terminal_and_takes_the_default() {
         std::fs::read_to_string(dir.path().join("LICENSE")).expect("LICENSE"),
         include_str!("../LICENSE")
     );
+}
+
+#[test]
+fn new_on_a_terminal_refuses_a_wrong_call_before_it_asks() {
+    let dir = tempfile::tempdir().expect("a folder");
+
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 24,
+            cols: 110,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("a pseudo terminal");
+
+    let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_nebensound-repo"));
+    for arg in [
+        "new",
+        "example/demo",
+        "--visibility",
+        "public",
+        "--component",
+        "crates/x",
+    ] {
+        command.arg(arg);
+    }
+    command.cwd(dir.path());
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+
+    let mut child = pair.slave.spawn_command(command).expect("the tool starts");
+    drop(pair.slave);
+
+    let status = child.wait().expect("the tool ends");
+    assert_eq!(status.exit_code(), 2, "{status:?}");
+    assert!(!dir.path().join("demo").exists());
 }
 
 /// Reads along until the text shows up or the patience runs out.
