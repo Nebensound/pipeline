@@ -1559,6 +1559,7 @@ fn run_check(
     let context = run::Context {
         register: central.register(),
         rust_dependencies: central.rust_dependencies(),
+        audience: analysis.audience,
         env: environment,
         root: &root,
         temp: &std::env::temp_dir(),

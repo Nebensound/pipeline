@@ -547,6 +547,7 @@ impl Fixture {
         let context = Context {
             register,
             rust_dependencies: central.rust_dependencies(),
+            audience: None,
             env: &env,
             root: &root,
             temp,

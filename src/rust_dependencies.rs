@@ -3,8 +3,9 @@
 //!
 //! The policy stands once, in the defaults, under `[rust-dependencies]`
 //! ([`Policy`]): the registries a package may come from, the licences it may
-//! stand under, and how each kind of advisory counts. A repository cannot
-//! change it. It adds only exceptions, each with a reason, in the one file at
+//! stand under, in layers by the audience the repository declares
+//! ([`Policy::licenses_for`]), and how each kind of advisory counts. A
+//! repository cannot change it. It adds only exceptions, each with a reason, in the one file at
 //! its root the register names for cargo-deny ([`Exceptions`]): an advisory
 //! that is ignored, a package whose licence is excepted, and a package whose
 //! licence is clarified. The tool reads that file key by key
@@ -25,6 +26,7 @@ use crate::Analysis;
 use crate::exception::Exception;
 use crate::ignored::Read;
 use crate::linter_config;
+use crate::model::Audience;
 use crate::names::{ProgramName, Reason};
 use crate::path::RelativePath;
 use crate::register::Register;
@@ -98,9 +100,14 @@ pub struct Policy {
     /// index. A git source is never allowed, and neither is a dependency by
     /// path outside the repository.
     pub registries: Vec<String>,
-    /// The licences a package may stand under, each with the reason it is
-    /// allowed. The repository's own unpublished packages are not judged.
+    /// The base: the licences a package may stand under in a repository of
+    /// every audience, each with the reason it is allowed. The repository's
+    /// own unpublished packages are not judged.
     pub licenses: Vec<AllowedLicense>,
+    /// The addition for a repository that declares the audience `internal`,
+    /// whether its software is passed on or not: the licences a package may
+    /// stand under there beside the base, each with the reason it is allowed.
+    pub internal_licenses: Vec<AllowedLicense>,
     /// A known vulnerability.
     pub vulnerability: Severity,
     /// A version its registry has yanked.
@@ -113,6 +120,21 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// The licences a package may stand under in a repository of `audience`:
+    /// the base, and beside it the addition for `internal` when that is the
+    /// audience. `public` and `customer` get the base alone, and so does a
+    /// repository that declares no audience, whose phase 0 fails.
+    pub fn licenses_for(
+        &self,
+        audience: Option<Audience>,
+    ) -> impl Iterator<Item = &AllowedLicense> {
+        let addition: &[AllowedLicense] = match audience {
+            Some(Audience::Internal) => &self.internal_licenses,
+            Some(Audience::Public | Audience::Customer) | None => &[],
+        };
+        self.licenses.iter().chain(addition)
+    }
+
     /// Each kind of advisory, by the code cargo-deny gives it, with its
     /// severity.
     #[must_use]
@@ -142,12 +164,14 @@ impl Policy {
 
 /// A licence the policy allows, with the reason it is allowed.
 ///
-/// One rule decides the list: a licence stands in it when it is permissive,
-/// asking for no more than keeping a notice and putting no condition on the
-/// code that uses it, and a package in the dependencies of a repository of the
+/// One rule decides each layer. A licence stands in the base when it is
+/// permissive, asking for no more than keeping a notice and putting no
+/// condition on the code that uses it, and in the addition for `internal`
+/// when it is weak copyleft, which takes effect only once the software is
+/// passed on; in either, a package in the dependencies of a repository of the
 /// organization, whether it calls the pipeline yet or not, offers no other
-/// licence the list allows. The reason
-/// names that package; an entry without one does not read.
+/// licence the layers allow there. The reason names that package; an entry
+/// without one does not read.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AllowedLicense {
@@ -520,10 +544,11 @@ fn table<const N: usize>(entries: [(&str, Toml); N]) -> Table {
 }
 
 /// The configuration the Rust check hands cargo-deny, written from the
-/// policy and a repository's exceptions, as TOML.
+/// policy, the audience the repository declares and its exceptions, as TOML.
 ///
 /// Sources: only the policy's registries, every other registry and every git
-/// source an error. Licences: the policy's, for every dependency, one only
+/// source an error. Licences: those the policy allows for the audience
+/// ([`Policy::licenses_for`]), for every dependency, one only
 /// tests, examples or benchmarks use as well; a package unpublished from the
 /// workspace not judged, an allowed licence no package uses no finding; the
 /// exceptions and clarifications of the repository. Advisories: an
@@ -531,7 +556,11 @@ fn table<const N: usize>(entries: [(&str, Toml); N]) -> Table {
 /// and the ignored advisories with their reasons. How each kind of advisory
 /// counts the call sets ([`Policy::levels`]).
 #[must_use]
-pub fn configuration(policy: &Policy, exceptions: &Exceptions) -> String {
+pub fn configuration(
+    policy: &Policy,
+    audience: Option<Audience>,
+    exceptions: &Exceptions,
+) -> String {
     let ignore = exceptions
         .advisories
         .iter()
@@ -589,8 +618,7 @@ pub fn configuration(policy: &Policy, exceptions: &Exceptions) -> String {
                     "allow",
                     Toml::Array(
                         policy
-                            .licenses
-                            .iter()
+                            .licenses_for(audience)
                             .map(|license| text(&license.name))
                             .collect(),
                     ),

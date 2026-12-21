@@ -4,6 +4,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use nebensound_repo::Central;
+use nebensound_repo::model::Audience;
 use nebensound_repo::path::RelativePath;
 use nebensound_repo::register::Register;
 use nebensound_repo::rust_dependencies::{
@@ -50,6 +51,12 @@ fn the_compiled_in_policy_is_the_one_the_issue_states() {
             "CDLA-Permissive-2.0",
         ]
     );
+    let internal: Vec<&str> = policy
+        .internal_licenses
+        .iter()
+        .map(|license| license.name.as_str())
+        .collect();
+    assert_eq!(internal, ["MPL-2.0"]);
     assert_eq!(
         policy.levels(),
         [
@@ -175,7 +182,12 @@ reason     = "one text"
 "#,
     )
     .unwrap();
-    let written: toml::Table = toml::from_str(&configuration(&policy(), &exceptions)).unwrap();
+    let written: toml::Table = toml::from_str(&configuration(
+        &policy(),
+        Some(Audience::Public),
+        &exceptions,
+    ))
+    .unwrap();
     let expected: toml::Table = toml::from_str(
         r#"
 [advisories]
@@ -201,6 +213,45 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
     )
     .unwrap();
     assert_eq!(written, expected);
+}
+
+/// The licences the configuration for a repository of `audience` allows.
+fn allowed(audience: Option<Audience>) -> Vec<String> {
+    let written: toml::Table =
+        toml::from_str(&configuration(&policy(), audience, &Exceptions::default())).unwrap();
+    written["licenses"]["allow"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_licences_allowed_come_in_layers_by_the_audience() {
+    let policy = policy();
+    let base: Vec<String> = policy
+        .licenses
+        .iter()
+        .map(|license| license.name.clone())
+        .collect();
+    // `public` and `customer` get the base alone, and so does a repository
+    // that declares no audience.
+    for audience in [Some(Audience::Public), Some(Audience::Customer), None] {
+        assert_eq!(allowed(audience), base, "{audience:?}");
+    }
+    // `internal` gets the addition beside the base.
+    let mut internal = base.clone();
+    internal.push("MPL-2.0".to_owned());
+    assert_eq!(allowed(Some(Audience::Internal)), internal);
+    // Every entry of every layer carries its reason.
+    for license in policy.licenses.iter().chain(&policy.internal_licenses) {
+        assert!(
+            !license.reason.as_str().trim().is_empty(),
+            "{}",
+            license.name
+        );
+    }
 }
 
 /// A diagnostic as cargo-deny prints it, for the package `name` `version`.

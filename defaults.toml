@@ -58,10 +58,10 @@ exclude-from-group = ["Nebensound/pipeline/.github/workflows/nebensound.yml"]
 #
 # Sources: crates.io alone, by the address of its index; a git source and a
 # dependency by path outside the repository are errors. Licences: the ones
-# below; every other one, every copyleft licence among them, is an error
-# unless the repository excepts the package. The repository's own unpublished
-# packages are not judged. Advisories: a known vulnerability and a yanked
-# version fail the check; an unmaintained or unsound package, a direct
+# below, in layers by the audience the repository declares; every other one is
+# an error unless the repository excepts the package. The repository's own
+# unpublished packages are not judged. Advisories: a known vulnerability and a
+# yanked version fail the check; an unmaintained or unsound package, a direct
 # dependency or not, is a warning. Several versions of one package are no
 # finding.
 
@@ -72,10 +72,21 @@ yanked        = "error"
 unmaintained  = "warning"
 unsound       = "warning"
 
-# One rule holds the list of licences. A licence stands here when it is
-# permissive, asking for no more than keeping a notice and putting no condition
-# on the code that uses it, and a package in the dependencies of a repository of
-# the organization, whether it calls the pipeline yet or not, offers no other
+# The licences stand in layers, by what a licence asks once the software is
+# passed on. The base, `licenses`, holds for every audience. The addition,
+# `internal-licenses`, holds beside it for a repository that declares the
+# audience "internal"; "public" and "customer" get the base alone. The layer
+# follows the declared audience alone: the tool reads one audience, the
+# repository's, and does not know whether the software of an "internal"
+# repository is passed on. docs/register.md names the case this leaves open.
+# Every other licence, strong copyleft and source-available licences among
+# them, is allowed for one package only, by an exception with its reason, in
+# every audience.
+#
+# One rule holds the base. A licence stands in it when it is permissive, asking
+# for no more than keeping a notice and putting no condition on the code that
+# uses it, and a package in the dependencies of a repository of the
+# organization, whether it calls the pipeline yet or not, offers no other
 # licence allowed here. A licence only ever offered beside one of these, as in
 # `MIT OR Apache-2.0`, needs no entry. Allowing a licence does not admit it with
 # an exception clause the list does not name: a package whose licence carries
@@ -140,6 +151,18 @@ reason = "clipboard-win, error-code and lockfree-object-pool stand under it alon
 [[rust-dependencies.licenses]]
 name   = "CDLA-Permissive-2.0"
 reason = "webpki-root-certs (mailctl, Rentman.rs), the root certificates a TLS client ships, stands under it alone; a data licence that asks only that its text be passed on"
+
+# One rule holds the addition for "internal", by the same measure as the base.
+# A licence stands in it when it is weak copyleft, which takes effect only once
+# the software is passed on and reaches no further than the code under it, and
+# a package in the dependencies of a repository of the organization offers no
+# other licence allowed for "internal". A reason names the package that needs
+# it and never a repository: a repository whose audience is "internal" is not
+# public.
+
+[[rust-dependencies.internal-licenses]]
+name   = "MPL-2.0"
+reason = "serialport, symphonia, cssparser and option-ext stand under it alone, in a repository of the organization that is not public"
 
 # The organization's coding guidelines. A repository's README and its
 # AGENTS.md each refer to them, with a link whose target is one of these

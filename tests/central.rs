@@ -20,6 +20,7 @@ const DEPENDABOT: &str = "\n[dependabot]\ninterval = \"weekly\"\nopen-pull-reque
 
 /// The smallest policy for Rust dependencies the defaults can hold.
 const RUST_DEPENDENCIES: &str = "\n[rust-dependencies]\nregistries = []\nlicenses = []\n\
+                                 internal-licenses = []\n\
                                  vulnerability = \"error\"\nyanked = \"error\"\n\
                                  unmaintained = \"warning\"\nunsound = \"warning\"\n";
 
@@ -28,7 +29,7 @@ const POLICY: &str = concat!(
     "\n[dependabot]\ninterval = \"weekly\"\nopen-pull-requests-limit = 5\n",
     "commit-prefix = \"deps\"\n",
     "[dependabot.group]\nname = \"all\"\nupdate-types = [\"minor\", \"patch\"]\n",
-    "\n[rust-dependencies]\nregistries = []\nlicenses = []\n",
+    "\n[rust-dependencies]\nregistries = []\nlicenses = []\ninternal-licenses = []\n",
     "vulnerability = \"error\"\nyanked = \"error\"\n",
     "unmaintained = \"warning\"\nunsound = \"warning\"\n",
     "\n[guidelines]\naddresses = []\n",
@@ -287,45 +288,86 @@ fn the_defaults_hold_the_policy_for_rust_dependencies() {
 #[test]
 fn every_licence_the_defaults_allow_carries_a_reason() {
     let base = format!("[repo]\npipeline = {{ check = [] }}\n{DEPENDABOT}");
-    let policy = RUST_DEPENDENCIES.replace("licenses = []\n", "");
-    let with = |entry: &str| {
+    let policy = RUST_DEPENDENCIES.replace("licenses = []\ninternal-licenses = []\n", "");
+    // An entry of the layer `layer`, the other layer empty.
+    let with = |layer: &str, entry: &str| {
+        let other = if layer == "licenses" {
+            "internal-licenses"
+        } else {
+            "licenses"
+        };
         Central::parse(
             REGISTER,
-            &format!("{base}{GUIDELINES}{policy}\n[[rust-dependencies.licenses]]\n{entry}"),
+            &format!(
+                "{base}{GUIDELINES}{policy}{other} = []\n\n[[rust-dependencies.{layer}]]\n{entry}"
+            ),
         )
     };
 
-    let central = with("name = \"MIT\"\nreason = \"tokio stands under it alone\"\n")
-        .expect("a licence with its reason");
+    let central = with(
+        "licenses",
+        "name = \"MIT\"\nreason = \"tokio stands under it alone\"\n",
+    )
+    .expect("a licence of the base with its reason");
     let licenses = &central.rust_dependencies().licenses;
     assert_eq!(licenses.len(), 1);
     assert_eq!(licenses[0].name, "MIT");
     assert_eq!(licenses[0].reason.as_str(), "tokio stands under it alone");
+    assert!(central.rust_dependencies().internal_licenses.is_empty());
 
-    for (entry, problem) in [
-        ("name = \"MIT\"\n", "missing field `reason`"),
-        (
-            "name = \"MIT\"\nreason = \"  \"\n",
-            "a reason must say something, and this one is blank",
-        ),
-        (
-            "name = \"MIT\"\nreason = \"r\"\nwhy = \"r\"\n",
-            "unknown field `why`",
-        ),
-    ] {
-        let error = with(entry).unwrap_err();
-        assert!(
-            matches!(error, CentralError::RustDependencies { .. }),
-            "{error}"
-        );
-        let message = error.to_string();
-        assert!(
-            message
-                .starts_with("the policy for Rust dependencies in the defaults is not readable: "),
-            "{message}"
-        );
-        assert!(message.contains(problem), "{message}");
+    let central = with(
+        "internal-licenses",
+        "name = \"MPL-2.0\"\nreason = \"option-ext stands under it alone\"\n",
+    )
+    .expect("a licence of the addition for internal with its reason");
+    let internal = &central.rust_dependencies().internal_licenses;
+    assert_eq!(internal.len(), 1);
+    assert_eq!(internal[0].name, "MPL-2.0");
+    assert_eq!(
+        internal[0].reason.as_str(),
+        "option-ext stands under it alone"
+    );
+    assert!(central.rust_dependencies().licenses.is_empty());
+
+    for layer in ["licenses", "internal-licenses"] {
+        for (entry, problem) in [
+            ("name = \"MIT\"\n", "missing field `reason`"),
+            (
+                "name = \"MIT\"\nreason = \"  \"\n",
+                "a reason must say something, and this one is blank",
+            ),
+            (
+                "name = \"MIT\"\nreason = \"r\"\nwhy = \"r\"\n",
+                "unknown field `why`",
+            ),
+        ] {
+            let error = with(layer, entry).unwrap_err();
+            assert!(
+                matches!(error, CentralError::RustDependencies { .. }),
+                "{error}"
+            );
+            let message = error.to_string();
+            assert!(
+                message.starts_with(
+                    "the policy for Rust dependencies in the defaults is not readable: "
+                ),
+                "{message}"
+            );
+            assert!(message.contains(problem), "{layer}: {message}");
+        }
     }
+    // A policy without the addition for internal does not read either.
+    let error = Central::parse(
+        REGISTER,
+        &format!("{base}{GUIDELINES}{policy}licenses = []\n"),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("missing field `internal-licenses`"),
+        "{error}"
+    );
 }
 
 #[test]

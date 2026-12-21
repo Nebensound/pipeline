@@ -937,7 +937,8 @@ pub fn programs(
 /// group.
 ///
 /// Phase 0 runs as `Declare` runs it on GitHub, with the name, default branch
-/// and visibility a case declares for: `check`, and `plan` for the units.
+/// and visibility a case declares for, the visibility by the audience its
+/// declaration names: `check`, and `plan` for the units.
 /// Then the tool does what the call of a job does, as a workflow run calls
 /// it, so that the findings are annotations: `run` checks every unit the plan
 /// starts the check for; `write-versions` writes the versions; `build` builds
@@ -975,12 +976,8 @@ fn through_the_tool(
     }
     let (temp, workspace) = fresh(bench.scratch, bench.git, case)?;
     let runner = temp.path().join("runner");
-    let phase0 = [
-        "check",
-        "--name=case",
-        "--default-branch=main",
-        "--visibility=public",
-    ];
+    let visibility = format!("--visibility={}", visibility(&workspace));
+    let phase0 = ["check", "--name=case", "--default-branch=main", &visibility];
     if !tool(bench, (&workspace, &runner), &phase0, out)?.0 {
         return Ok(Some(PHASE0_FAILS.to_owned()));
     }
@@ -1041,6 +1038,25 @@ fn through_the_tool(
     Ok(outputs
         .iter()
         .find_map(|(unit, output)| product(unit, output)))
+}
+
+/// How GitHub would show the repository of the case in `workspace`, by the
+/// audience its declaration names: `private` for `internal` and `customer`,
+/// `public` for `public` and for a case whose declaration names none, so that
+/// phase 0 holds the audience to what it says.
+fn visibility(workspace: &Path) -> &'static str {
+    let text =
+        fs::read_to_string(workspace.join(".nebensound").join("repo.toml")).unwrap_or_default();
+    let declaration = text.parse::<toml::Table>().unwrap_or_default();
+    let audience = declaration
+        .get("repo")
+        .and_then(|repo| repo.get("audience"))
+        .and_then(toml::Value::as_str);
+    if matches!(audience, Some("internal" | "customer")) {
+        "private"
+    } else {
+        "public"
+    }
 }
 
 /// Why a case states what it is not to state, or does not state what it has

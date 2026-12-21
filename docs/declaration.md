@@ -342,11 +342,11 @@ some in addition for internal projects a customer can see. The value says
 which layers hold for the repository. GitHub knows whether a repository is
 public, but not whether a customer sees it, so the declaration says it.
 
-| Value        | Meaning                                                                                         |
-| ------------ | ----------------------------------------------------------------------------------------------- |
-| `"public"`   | Open source of the organization. The repository is public.                                      |
-| `"internal"` | Private, for the organization alone.                                                            |
-| `"customer"` | Private, and a customer can see it. For rules it includes everything that holds for `internal`. |
+| Value        | Meaning                                                                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"public"`   | Open source of the organization. The repository is public.                                                                                                                |
+| `"internal"` | Private, for the organization alone.                                                                                                                                      |
+| `"customer"` | Private, and a customer can see it. It includes everything `internal` requires, but not the licences `internal` allows in addition (see the paragraph on licences below). |
 
 - The declaration of the commit at hand carries it; without it, phase 0 fails
   with [`missing-audience`](#missing-audience). There is no default, since none
@@ -364,7 +364,16 @@ public, but not whether a customer sees it, so the declaration says it.
 - The plan carries the value as `audience` (see
   [the tool](tool.md#the-plan)), and
   `nebensound-repo explain` shows it for every path.
-- No rule or check uses the value yet.
+- The Rust check allows the licences of the dependencies in layers by the
+  value: the addition for `internal` holds beside the base only for
+  `"internal"`, and `"customer"` gets the base alone (see
+  [the register](register.md#rust-dependency-policy)). The addition allows
+  rather than requires, so `"customer"` does not inherit it from `"internal"`:
+  copyleft takes effect where software is passed on, as it is in a customer's
+  project. The layer follows the declared value alone: a unit carries no
+  audience, and the tool does not know whether the software of an `"internal"`
+  repository is passed on. The register names the case this leaves open. No
+  other rule or check uses the value yet.
 
 ### Where a fact lives
 

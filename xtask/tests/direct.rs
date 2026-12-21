@@ -189,6 +189,57 @@ fn call(args: &[&str], setup: &Setup) -> (u8, String) {
 }
 
 #[test]
+fn a_case_runs_phase_0_with_the_visibility_its_audience_fits() {
+    let scene = Scene::new();
+    let root = repository(&scene);
+    let tool = scene.path().join("nebensound-repo");
+    executable(&tool, NEBENSOUND_REPO);
+    let setup = setup(&root, scene.path(), cargo(&scene, &tool, 0));
+    let tests = root.join("cases/check/json");
+    // A case whose declaration names the audience `internal` or `customer`
+    // runs phase 0 as a private repository does; one that names `public`,
+    // none or no readable one, as a public repository.
+    write(
+        &tests,
+        &[
+            (
+                "pass/internal/.nebensound/repo.toml",
+                "[repo]\naudience = \"internal\"\n",
+            ),
+            (
+                "pass/customer/.nebensound/repo.toml",
+                "[repo]\naudience = \"customer\"\n",
+            ),
+            (
+                "pass/public/.nebensound/repo.toml",
+                "[repo]\naudience = \"public\"\n",
+            ),
+            ("pass/none/.nebensound/repo.toml", "[repo]\n"),
+            ("pass/unreadable/.nebensound/repo.toml", "[repo\n"),
+        ],
+    );
+    let (code, out) = call(&["check", "--all"], &setup);
+    assert_eq!(code, 0, "{out}");
+    let private = "    | check --name=case --default-branch=main --visibility=private \
+                   GITHUB_ACTIONS=true\n";
+    let public = "    | check --name=case --default-branch=main --visibility=public \
+                  GITHUB_ACTIONS=true\n";
+    for (case, visibility) in [
+        ("internal", private),
+        ("customer", private),
+        ("public", public),
+        ("none", public),
+        ("unreadable", public),
+    ] {
+        let group = out
+            .split("::group::")
+            .find(|group| group.starts_with(&format!("check json, passing case `{case}`")))
+            .unwrap();
+        assert!(group.contains(visibility), "{case}:\n{out}");
+    }
+}
+
+#[test]
 fn the_cases_of_a_check_run_through_the_tool() {
     let scene = Scene::new();
     let root = repository(&scene);
@@ -223,8 +274,8 @@ fn the_cases_of_a_check_run_through_the_tool() {
     // A check is handed no plan: it works out its versions itself.
     assert!(!out.contains("run --plan"), "{out}");
 
-    // A case phase 0 refuses, and one whose plan starts the check nowhere.
     let tests = root.join("cases/check/json");
+    // A case phase 0 refuses, and one whose plan starts the check nowhere.
     write(
         &tests,
         &[

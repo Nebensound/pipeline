@@ -395,6 +395,7 @@ impl Fixture {
         let context = Context {
             register: &self.register,
             rust_dependencies: central.rust_dependencies(),
+            audience: None,
             env: &env,
             root: &root,
             temp: &self.temp,
@@ -565,7 +566,7 @@ fn dependencies_ran(text: &str, fixture: &Fixture) {
     let central = nebensound_repo::Central::builtin().unwrap();
     assert_eq!(
         handed,
-        configuration(central.rust_dependencies(), &Exceptions::default())
+        configuration(central.rust_dependencies(), None, &Exceptions::default())
     );
     let call = text
         .lines()
