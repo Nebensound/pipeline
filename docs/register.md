@@ -326,15 +326,20 @@ go along, and fits every case. Weak copyleft takes effect when the software is
 passed on: in a published crate or in firmware at a customer it binds the
 organization, in a service that runs only inside the organization it mostly
 does not. So the base holds for every audience, and the addition for `internal`
-holds beside it for a repository whose software stays inside the organization;
-`public` and `customer` get the base alone. The audience is the repository's,
-and the tool does not tell which unit a package belongs to, so where a
-repository holds units for several audiences the stricter layer holds: the
-addition only where nothing in the repository is public or meant for a
-customer. Strong copyleft, source-available licences and special cases stand in
-no layer: a repository excepts a single package, with its reason, in every
-audience. The layers are no legal assessment; where a case is doubtful, a
-lawyer decides, not the list.
+holds beside it for a repository that declares `internal`; `public` and
+`customer` get the base alone. Strong copyleft, source-available licences and
+special cases stand in no layer: a repository excepts a single package, with
+its reason, in every audience. The layers are no legal assessment; where a case
+is doubtful, a lawyer decides, not the list.
+
+The layer follows the declared audience alone. The tool reads one audience, the
+repository's; a unit carries none. It does not know whether the software of an
+`internal` repository is passed on. One case therefore stays open: a repository
+that declares `internal` although its software leaves the organization,
+delivered to a customer who never sees the source or published from a private
+repository, gets the addition as well. Until
+[#415](https://github.com/Nebensound/pipeline/issues/415) is decided, only the
+review holds such a repository to the base.
 
 A licence stands in the base when it is permissive, asking for no more than
 keeping a notice and putting no condition on the code that uses it, and a

@@ -104,8 +104,8 @@ pub struct Policy {
     /// every audience, each with the reason it is allowed. The repository's
     /// own unpublished packages are not judged.
     pub licenses: Vec<AllowedLicense>,
-    /// The addition for a repository whose audience is `internal`, whose
-    /// software stays inside the organization: the licences a package may
+    /// The addition for a repository that declares the audience `internal`,
+    /// whether its software is passed on or not: the licences a package may
     /// stand under there beside the base, each with the reason it is allowed.
     pub internal_licenses: Vec<AllowedLicense>,
     /// A known vulnerability.

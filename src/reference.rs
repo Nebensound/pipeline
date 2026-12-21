@@ -505,15 +505,19 @@ fn rust_dependencies(central: &Central) -> String {
          passed on: in a published crate or in firmware at a customer it binds the\n\
          organization, in a service that runs only inside the organization it mostly\n\
          does not. So the base holds for every audience, and the addition for `internal`\n\
-         holds beside it for a repository whose software stays inside the organization;\n\
-         `public` and `customer` get the base alone. The audience is the repository's,\n\
-         and the tool does not tell which unit a package belongs to, so where a\n\
-         repository holds units for several audiences the stricter layer holds: the\n\
-         addition only where nothing in the repository is public or meant for a\n\
-         customer. Strong copyleft, source-available licences and special cases stand in\n\
-         no layer: a repository excepts a single package, with its reason, in every\n\
-         audience. The layers are no legal assessment; where a case is doubtful, a\n\
-         lawyer decides, not the list.\n\n\
+         holds beside it for a repository that declares `internal`; `public` and\n\
+         `customer` get the base alone. Strong copyleft, source-available licences and\n\
+         special cases stand in no layer: a repository excepts a single package, with\n\
+         its reason, in every audience. The layers are no legal assessment; where a case\n\
+         is doubtful, a lawyer decides, not the list.\n\n\
+         The layer follows the declared audience alone. The tool reads one audience, the\n\
+         repository's; a unit carries none. It does not know whether the software of an\n\
+         `internal` repository is passed on. One case therefore stays open: a repository\n\
+         that declares `internal` although its software leaves the organization,\n\
+         delivered to a customer who never sees the source or published from a private\n\
+         repository, gets the addition as well. Until\n\
+         [#415](https://github.com/Nebensound/pipeline/issues/415) is decided, only the\n\
+         review holds such a repository to the base.\n\n\
          A licence stands in the base when it is permissive, asking for no more than\n\
          keeping a notice and putting no condition on the code that uses it, and a\n\
          package in the dependencies of a repository of the organization, whether it\n\

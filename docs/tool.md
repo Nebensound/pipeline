@@ -2323,12 +2323,12 @@ change:
   a layer when a package of a repository of the organization needs it, whether
   that repository calls the pipeline yet or not; each stands in the defaults
   with its reason, and one without a reason fails the reading of the defaults.
-  The audience is the repository's and holds for every unit of it: the tool
-  does not tell which unit a package belongs to, so where a repository holds
-  units for several audiences the stricter layer holds, and the addition only
-  where nothing in the repository is public or meant for a customer. Strong
-  copyleft, source-available licences and special cases stand in no layer: a
-  repository excepts a single package, with its reason, below.
+  The layer follows the declared audience alone: the tool reads one audience,
+  the repository's, and a unit carries none. It does not know whether the
+  software of an `internal` repository is passed on; the register names the
+  case this leaves open. Strong copyleft, source-available licences and
+  special cases stand in no layer: a repository excepts a single package, with
+  its reason, below.
 - **Advisories**: a known vulnerability and a version its registry has yanked
   fail; an unmaintained or an unsound package is a warning, a direct
   dependency or not.

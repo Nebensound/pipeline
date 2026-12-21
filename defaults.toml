@@ -74,11 +74,14 @@ unsound       = "warning"
 
 # The licences stand in layers, by what a licence asks once the software is
 # passed on. The base, `licenses`, holds for every audience. The addition,
-# `internal-licenses`, holds beside it for a repository whose audience is
-# "internal", whose software stays inside the organization; "public" and
-# "customer" get the base alone. Every other licence, strong copyleft and
-# source-available licences among them, is allowed for one package only, by an
-# exception with its reason, in every audience.
+# `internal-licenses`, holds beside it for a repository that declares the
+# audience "internal"; "public" and "customer" get the base alone. The layer
+# follows the declared audience alone: the tool reads one audience, the
+# repository's, and does not know whether the software of an "internal"
+# repository is passed on. docs/register.md names the case this leaves open.
+# Every other licence, strong copyleft and source-available licences among
+# them, is allowed for one package only, by an exception with its reason, in
+# every audience.
 #
 # One rule holds the base. A licence stands in it when it is permissive, asking
 # for no more than keeping a notice and putting no condition on the code that
