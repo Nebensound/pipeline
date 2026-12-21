@@ -214,6 +214,7 @@ fn a_case_runs_phase_0_with_the_visibility_its_audience_fits() {
                 "pass/public/.nebensound/repo.toml",
                 "[repo]\naudience = \"public\"\n",
             ),
+            ("pass/none/.nebensound/repo.toml", "[repo]\n"),
             ("pass/unreadable/.nebensound/repo.toml", "[repo\n"),
         ],
     );
@@ -227,6 +228,7 @@ fn a_case_runs_phase_0_with_the_visibility_its_audience_fits() {
         ("internal", private),
         ("customer", private),
         ("public", public),
+        ("none", public),
         ("unreadable", public),
     ] {
         let group = out
