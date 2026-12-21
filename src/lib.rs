@@ -55,6 +55,8 @@ pub mod marker;
 pub mod model;
 pub mod names;
 pub mod nesting;
+#[cfg(feature = "program")]
+pub mod new;
 pub mod output;
 pub mod packages;
 pub mod path;
@@ -112,10 +114,11 @@ pub use version::{TagVersion, Version};
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
+use std::io::{self, IsTerminal as _, Write};
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::parser::ValueSource;
+use clap::{Args, CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
 use thiserror::Error;
 
 use crate::audience::Visibility;
@@ -141,6 +144,11 @@ pub struct Cli {
     #[arg(short = 'C', long, default_value = ".", global = true)]
     pub repository: PathBuf,
 
+    /// Whether the call names the repository with `-C`, rather than taking
+    /// the folder it runs in.
+    #[arg(skip)]
+    pub repository_given: bool,
+
     /// What to do. Without one: check.
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -162,17 +170,45 @@ pub enum Command {
         visibility: Option<Visibility>,
     },
     /// Write the first draft of the switch to the pipeline: the declaration,
-    /// the caller of the workflow and the Dependabot configuration, each only
+    /// the caller of the workflow, the Dependabot configuration and the
+    /// minimum files every repository holds, each only where it is missing,
+    /// from the answers given as arguments and, on a terminal, asked for the
     // nebensound:allow(todo) the help of init names the marker it writes
-    /// where it is missing, with a `TODO(init)` marker for every decision it
-    /// cannot take, and say what it did. Asks nothing, overwrites nothing,
-    /// stages nothing and starts no program but Git.
+    /// others, with a `TODO(init)` marker for every decision no answer takes,
+    /// and say what it did. Overwrites nothing, stages nothing and starts no
+    /// program but Git.
     Init {
         /// How GitHub shows the repository: `public` writes the audience
         /// `public`, the only one a public repository can have. Otherwise, and
-        /// left out, the audience is a marker.
+        /// left out, the audience is a marker unless `--audience` answers it.
         #[arg(long, value_enum)]
         visibility: Option<Visibility>,
+        /// The decisions `init` cannot take from the repository.
+        #[command(flatten)]
+        answers: AnswerArgs,
+    },
+    /// Create a repository on GitHub and open its pull request that adds the
+    /// pipeline: create it with a first commit that holds no file, set and
+    /// read back the merge settings of every repository of the
+    /// organization, clone it into a folder of its name (or the folder `-C`
+    /// names), run `init` on the branch `ci/central-pipeline` with the
+    /// answers, and when no marker is left and `check` passes, commit, push
+    /// and open the pull request. Checks everything it can before it
+    /// creates anything, and deletes nothing. Starts gh and Git, as the
+    /// person who runs it.
+    #[cfg(feature = "program")]
+    New {
+        /// The repository to create, `<owner>/<name>`.
+        #[arg(value_name = "OWNER/NAME", value_parser = new::address)]
+        address: new::Address,
+        /// The visibility it is created with.
+        #[arg(long, value_enum)]
+        visibility: Visibility,
+        /// The decisions `init` cannot take from the repository. The licence
+        /// follows from the visibility and the owner is the account signed
+        /// in to gh unless an answer says otherwise.
+        #[command(flatten)]
+        answers: AnswerArgs,
     },
     /// Print the annotated tree and nothing else.
     Tree,
@@ -383,6 +419,72 @@ pub struct GatherArgs {
     planned: String,
 }
 
+/// The answers `init` takes as arguments, each read as the question on a
+/// terminal reads it ([`init::answers`]). Each one given empty, or `open`
+/// for the licence, leaves its marker.
+#[derive(Debug, Clone, Default, Args)]
+pub struct AnswerArgs {
+    /// For whom the repository is meant: `public`, `internal` or `customer`.
+    #[arg(long, value_name = "AUDIENCE", value_parser = init::answers::audience)]
+    pub audience: Option<init::Answer<model::Audience>>,
+    /// What the repository is for, in one line, for the README.
+    #[arg(long, value_name = "TEXT", value_parser = init::answers::purpose)]
+    pub purpose: Option<init::Answer<init::answers::Purpose>>,
+    /// Who owns the repository in `CODEOWNERS`: `@user` or
+    /// `@organization/team`. Can be given several times.
+    #[arg(long = "owner", value_name = "OWNER", value_parser = init::answers::owners)]
+    pub owners: Vec<init::Answer<Vec<init::answers::Owner>>>,
+    /// What `LICENSE` holds: `eupl-1.2`, `proprietary`, or `open` for a
+    /// marker.
+    #[arg(long, value_name = "LICENCE", value_parser = init::answers::licence)]
+    pub license: Option<init::Answer<init::answers::Licence>>,
+    /// Which of the presets that fit is written.
+    #[arg(long, value_name = "NAME", value_parser = init::answers::preset)]
+    pub preset: Option<init::Answer<names::PresetName>>,
+    /// The preset written publishes where it publishes by default, instead
+    /// of `publish = false`.
+    #[arg(long)]
+    pub publish: bool,
+    /// A package `init` found that is a component, by the path of its folder.
+    /// Can be given several times.
+    #[arg(
+        long = "component",
+        value_name = "PATH",
+        value_parser = init::answers::component,
+        conflicts_with = "no_components"
+    )]
+    pub components: Vec<init::answers::Component>,
+    /// None of the packages `init` found is a component.
+    #[arg(long)]
+    pub no_components: bool,
+}
+
+impl AnswerArgs {
+    /// The answers the arguments give.
+    #[must_use]
+    pub fn answers(&self) -> init::Answers {
+        init::Answers {
+            audience: self.audience.clone().unwrap_or_default(),
+            purpose: self.purpose.clone().unwrap_or_default(),
+            owners: init::Answer::joined(self.owners.clone()),
+            licence: self.license.clone().unwrap_or_default(),
+            preset: self.preset.clone().unwrap_or_default(),
+            publish: if self.publish {
+                init::Answer::Is(true)
+            } else {
+                init::Answer::Unasked
+            },
+            components: if self.no_components {
+                init::Answer::Is(Vec::new())
+            } else if self.components.is_empty() {
+                init::Answer::Unasked
+            } else {
+                init::Answer::Is(init::answers::once(self.components.clone()))
+            },
+        }
+    }
+}
+
 /// The repository's name and default branch, as a run hands them in from its
 /// event. Each one left out is read from Git where Git knows it.
 #[derive(Debug, Clone, Default, Args)]
@@ -553,7 +655,17 @@ where
     // that keeps text from outside the pipeline from starting a workflow
     // command.
     let mut console = Console::new(out, output == Output::Workflow);
-    let code = match Cli::try_parse_from(args) {
+    let parsed = Cli::command()
+        .try_get_matches_from(args)
+        .and_then(|matches| {
+            // An error of clap's takes the path of every other below.
+            Cli::from_arg_matches(&matches).map(|mut cli| {
+                cli.repository_given =
+                    matches.value_source("repository") == Some(ValueSource::CommandLine);
+                cli
+            })
+        });
+    let code = match parsed {
         Ok(cli) => dispatch(&cli, register, defaults, output, variables, &mut console),
         Err(error) => {
             // --help and --version are not a failure, only an output.
@@ -608,7 +720,14 @@ fn dispatch(
                 }
             };
         }
-        Ok(Call::Init(visibility)) => return init_call(cli, register, defaults, visibility, out),
+        Ok(Call::Init(visibility, answers)) => {
+            return init_call(cli, register, defaults, visibility, answers, out);
+        }
+        #[cfg(feature = "program")]
+        Ok(Call::New(address, visibility, answers)) => {
+            let call = (address, visibility, answers);
+            return new_call(cli, register, defaults, variables, call, out);
+        }
         #[cfg(feature = "program")]
         Ok(Call::Alone(alone)) => return alone_call(cli, &alone, variables, out),
         #[cfg(feature = "program")]
@@ -640,31 +759,58 @@ fn dispatch(
     }
 }
 
-/// `init`: the three files written where they are missing, and the report of
-/// what was done. A file that could not be written, a repository that could
-/// not be read and central data that does not read are a problem of the
-/// repository or of the tool, not of the call.
+/// `init`: the files written where they are missing, and the report of
+/// what was done. On a terminal, standard input and output both one, it asks
+/// for the answers the call does not give. Answers that contradict the
+/// repository are a wrong call; a file that could not be written, a
+/// repository that could not be read and central data that does not read
+/// are a problem of the repository or of the tool, not of the call.
 fn init_call(
     cli: &Cli,
     register: &str,
     defaults: &str,
     visibility: Option<Visibility>,
+    answers: init::Answers,
     out: &mut Console<'_>,
 ) -> u8 {
-    let done = central_from(register, defaults).and_then(|central| {
+    let central = match central_from(register, defaults) {
+        Ok(central) => central,
+        Err(failure) => {
+            say(out, &format!("{failure}\n"));
+            return FOUND;
+        }
+    };
+    let repository = Repository::at(&cli.repository);
+    let version = env!("CARGO_PKG_VERSION");
+    let done = if io::stdin().is_terminal() && io::stdout().is_terminal() {
+        let mut input = io::stdin().lock();
+        let mut terminal = init::Terminal {
+            input: &mut input,
+            output: out,
+        };
         init::run(
-            &Repository::at(&cli.repository),
+            &repository,
             &central,
             visibility,
-            env!("CARGO_PKG_VERSION"),
+            answers,
+            Some(&mut terminal),
+            version,
         )
-    });
+    } else {
+        init::run(&repository, &central, visibility, answers, None, version)
+    };
     match done {
         Ok(outcome) => {
             say(out, &outcome.report);
             if outcome.failed { FOUND } else { OK }
         }
-        Err(failure) => {
+        Err(init::Failure::Refused(refusals)) => {
+            for refusal in refusals {
+                say(out, &format!("{refusal}\n"));
+            }
+            MISUSE
+        }
+        Err(init::Failure::Repository(failure)) => {
             say(out, &format!("{failure}\n"));
             FOUND
         }
@@ -686,7 +832,10 @@ enum Call {
     Register,
     /// Write the first draft of the switch to the pipeline. The repository has
     /// no declaration yet, so it runs no phase 0.
-    Init(Option<Visibility>),
+    Init(Option<Visibility>, init::Answers),
+    /// Create a repository and open its adoption pull request.
+    #[cfg(feature = "program")]
+    New(new::Address, Visibility, init::Answers),
     /// A call of a workflow run that needs no phase 0.
     #[cfg(feature = "program")]
     Alone(Alone),
@@ -802,13 +951,96 @@ enum Job {
     Ui,
 }
 
+/// `new`: creates the repository, in the folder `-C` names or else in a
+/// folder of its name, and runs phase 0 there as `check --visibility` does.
+#[cfg(feature = "program")]
+fn new_call(
+    cli: &Cli,
+    register: &str,
+    defaults: &str,
+    variables: &dyn Fn(&str) -> Option<String>,
+    (address, visibility, answers): (new::Address, Visibility, init::Answers),
+    out: &mut Console<'_>,
+) -> u8 {
+    let central = match central_from(register, defaults) {
+        Ok(central) => central,
+        Err(failure) => {
+            say(out, &format!("{failure}\n"));
+            return FOUND;
+        }
+    };
+    let folder = if cli.repository_given {
+        cli.repository.clone()
+    } else {
+        cli.repository.join(&address.name)
+    };
+    let call = new::Call {
+        address,
+        visibility,
+        answers,
+        folder,
+        central: &central,
+        version: env!("CARGO_PKG_VERSION"),
+        variables,
+        register,
+        defaults,
+    };
+    let ended = if io::stdin().is_terminal() && io::stdout().is_terminal() {
+        new::run(&call, Some(&mut io::stdin().lock()), out)
+    } else {
+        new::run(&call, None, out)
+    };
+    ended.code()
+}
+
+/// Phase 0 on the repository in `folder`, as `check --visibility` runs it
+/// outside a workflow run: its report, and whether it passed.
+#[must_use]
+pub fn phase_zero(
+    folder: &std::path::Path,
+    visibility: Visibility,
+    register: &str,
+    defaults: &str,
+    variables: &dyn Fn(&str) -> Option<String>,
+) -> (String, bool) {
+    let cli = Cli {
+        repository: folder.to_path_buf(),
+        repository_given: true,
+        command: Some(Command::Check {
+            identity: IdentityArgs::default(),
+            visibility: Some(visibility),
+        }),
+    };
+    let mut text = Vec::new();
+    let mut console = Console::new(&mut text, false);
+    let code = dispatch(
+        &cli,
+        register,
+        defaults,
+        Output::Elsewhere,
+        variables,
+        &mut console,
+    );
+    let code = console.end(code);
+    (String::from_utf8_lossy(&text).into_owned(), code == OK)
+}
+
 /// What the call asks for, refusing a path that is not one.
 fn call(cli: &Cli, variables: &dyn Fn(&str) -> Option<String>) -> Result<Call, Failure> {
     Ok(Call::Repository(match &cli.command {
         #[cfg(feature = "program")]
         Some(Command::Schema) => return Ok(Call::Schema),
         Some(Command::Register) => return Ok(Call::Register),
-        Some(Command::Init { visibility }) => return Ok(Call::Init(*visibility)),
+        Some(Command::Init {
+            visibility,
+            answers,
+        }) => return Ok(Call::Init(*visibility, answers.answers())),
+        #[cfg(feature = "program")]
+        Some(Command::New {
+            address,
+            visibility,
+            answers,
+        }) => return Ok(Call::New(address.clone(), *visibility, answers.answers())),
         None => Job::Check(IdentityArgs::default(), None),
         Some(Command::Check {
             identity,

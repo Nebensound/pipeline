@@ -62,13 +62,14 @@ action builds the tool from the source of that commit, which prints `0.0.0`.
 ## Calls
 
 ```text
-nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branch>] [--visibility <public|private|internal>] | init [--visibility <public|private|internal>] | tree | explain <path> | dependabot | plan [--pull-request <number> --message <message>] | version [--markdown] [--pull-request <number> --message <message>] | files [-z] <check> <unit> | run [--plan <file>] <check> <unit> | build [--plan <file>] <build> <unit> | excluded-packages | write-versions [--plan <file>] [--workspace <path>] | setup [--pinned] [--with-runtimes] [--check] [<check or build> ...] | declare | job <entry> | gather --declare <result> --checks <result> --builds <result> --planned <json> | xtask | release | schema | register | ui]
+nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branch>] [--visibility <public|private|internal>] | init [--visibility <public|private|internal>] | new <owner>/<name> --visibility <public|private|internal> | tree | explain <path> | dependabot | plan [--pull-request <number> --message <message>] | version [--markdown] [--pull-request <number> --message <message>] | files [-z] <check> <unit> | run [--plan <file>] <check> <unit> | build [--plan <file>] <build> <unit> | excluded-packages | write-versions [--plan <file>] [--workspace <path>] | setup [--pinned] [--with-runtimes] [--check] [<check or build> ...] | declare | job <entry> | gather --declare <result> --checks <result> --builds <result> --planned <json> | xtask | release | schema | register | ui]
 ```
 
 | Call                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `check`             | Runs phase 0 and prints all of it: the resolved configuration, the linter rules laid over the defaults, the tree, the findings (annotations in a workflow run) and the counts. Warns where the name or default branch (`--name`, `--default-branch`, else Git) or a minimum file departs from the conventions. With `--visibility`, how GitHub shows the repository, it holds the declared audience against it, as `declare` does; without it nothing is compared. The default; `declare` runs it.                                                                                                                                                                                                              |
-| `init`              | Writes the first draft of a repository's switch to the pipeline where it is missing: the declaration, the caller `.github/workflows/nebensound.yml` and the Dependabot configuration, with a `TODO(init)` marker for every decision it cannot take, and says what it did. Asks nothing and overwrites nothing. See [Switching a repository to the pipeline](#switching-a-repository-to-the-pipeline). <!-- nebensound:allow(todo) names the marker init writes -->                                                                                                                                                                                                                                              |
+| `init`              | Writes the first draft of a repository's switch to the pipeline where it is missing: the declaration, the caller `.github/workflows/nebensound.yml`, the Dependabot configuration and the minimum files every repository holds, from the answers given as arguments or, on a terminal, asked for, with a `TODO(init)` marker for every decision left open, and says what it did. Overwrites nothing. See [Switching a repository to the pipeline](#switching-a-repository-to-the-pipeline). <!-- nebensound:allow(todo) names the marker init writes -->                                                                                                                                                        |
+| `new`               | Creates a repository on GitHub and opens its pull request that adds the pipeline: creates it with a first commit that holds no file, sets and reads back the merge settings, clones it, runs `init` on the branch `ci/central-pipeline` with the answers, and when no marker is left and phase 0 passes, commits, pushes and opens the pull request. Checks everything it can before it creates anything, and deletes nothing. See [Starting a new repository](#starting-a-new-repository).                                                                                                                                                                                                                     |
 | `tree`              | The annotated tree and nothing else.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `explain <path>`    | What holds for one path and why: for whom the repository is meant, which units contain it, the minimum version of each of them, which commit types count like `feat`, which checks are in force, how its coverage stands.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `dependabot`        | The `.github/dependabot.yml` the declaration and the organization's [Dependabot policy](register.md#dependabot-policy) give: one entry per watched ecosystem, listing the folders that hold its manifests. Reads no history, and prints nothing but a sentence when phase 0 finds an error. `check` warns where the file in the tree departs from it ([`stale-dependabot`](declaration.md#stale-dependabot)).                                                                                                                                                                                                                                                                                                   |
@@ -100,8 +101,8 @@ something went wrong is what the exit code is for.
 ## Switching a repository to the pipeline
 
 `init` writes the first draft of a repository's switch to the pipeline, the
-three files a repository needs to call it, each only where nothing stands at its
-path yet:
+three files a repository needs to call it and the minimum files every
+repository holds, each only where nothing stands at its path yet:
 
 - `.nebensound/repo.toml`, with the `#:schema` line, three lines that point
   at [the declaration](declaration.md) and the newest edition
@@ -118,28 +119,64 @@ path yet:
   it still holds markers: the folders follow from the units, their pipelines
   and the exclusions alone. A file at `.github/dependabot.yaml` counts as one in
   place. Where no declaration that reads is in place, because the one there
-  does not read or the draft could not be written, it writes none.
+  does not read or the draft could not be written, it writes none;
+- each [minimum file](declaration.md#missing-minimum-file) the repository does
+  not hold, at the path that finding names, from a template the tool carries
+  beside the caller's.
+
+The minimum files, and what `init` writes into each:
+
+| File                 | Written as                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `README.md`          | A skeleton: the repository's name as its title, what the repository is for (`--purpose`) or a marker, a section that links the organization's coding guidelines and `AGENTS.md`, and a section on the licence that links the licence file that counts, a tracked one before one Git does not track, the first in name order where several do, else `LICENSE`. |
+| `LICENSE`            | The licence `--license` names: the text of the EUPL-1.2, this repository's own `LICENSE`, or the organization's proprietary notice, without a year. Otherwise a marker alone; `init` writes no other licence.                                                                                                                                                 |
+| `AGENTS.md`          | Complete: the coding guidelines apply, and the file is where the rules of the repository alone go. It states none.                                                                                                                                                                                                                                            |
+| `.github/CODEOWNERS` | A skeleton: the owners of every file (`--owner`), or a marker.                                                                                                                                                                                                                                                                                                |
+| `.gitignore`         | Complete, the same text for every repository: the build output and caches of Rust, Python and C or C++, local environment files but their examples, and the files of editors and operating systems.                                                                                                                                                           |
+| `.editorconfig`      | Complete, the same text for every repository, as the pipeline's formatters write: UTF-8, line feeds, a final newline, no trailing white space, two spaces, four for Rust and Python, and tabs in a `Makefile`.                                                                                                                                                |
+
+The name in the title is the one `check` takes from Git, the last part of the
+address of `origin`, else the name of the repository's folder. The link to the
+coding guidelines is the first address the defaults hold under `[guidelines]`,
+so neither file gets
+[`missing-guidelines-reference`](declaration.md#missing-guidelines-reference).
+A minimum file counts as there wherever `missing-minimum-file` counts it, under
+every name and in every folder GitHub honours: a file Git tracks, or one it
+could track, which Git lists as neither tracked nor ignored. A folder never
+counts, and neither does a file the repository's ignore files name, or the
+`.gitignore` `init` is about to write. Anything that stands at the path `init`
+would write is left alone as well; the report names both under "Left alone".
+Each marker
+stands on a line of its own, which the answer replaces. Each file passes the
+checks of the base set as it is written, and still does once each marker is
+answered: the Markdown check's case `what-init-writes` runs the README and
+`AGENTS.md` as `init` writes them with every answer given, with Prettier's
+options taken from the `.editorconfig` beside them, and a test holds the case
+to what `init` writes.
 
 It never overwrites a file, so a second run writes nothing. A file whose write
-fails halfway is removed again, so that the next run writes it whole. It asks
-nothing, whether a terminal is attached or not. Where it cannot take a decision
-from the tree or the call, it writes a `TODO(init)` marker into the file, a <!-- nebensound:allow(todo) names the marker init writes -->
-comment that says what is open, and names it in its report;
+fails halfway is removed again, so that the next run writes it whole. Where
+neither the tree, the call nor an answer
+([The answers](#the-answers-of-init)) takes a decision, it writes a
+`TODO(init)` marker into the file, <!-- nebensound:allow(todo) names the marker init writes -->
+followed by what is open, and names it in its report;
 [`check`](declaration.md#unresolved-init-marker) reports every such marker left
-in a file of the repository as an error, with its line and column. It stages, commits and
+in a file of the repository as an error, with its line and column, also in a
+file an exclusion takes out when it stands at a path `init` writes, such as
+`LICENSE`. It stages, commits and
 pushes nothing, starts no program but Git, and uses no network.
 
 What the declaration says, and where it comes from:
 
-| Field                 | Written as                                                                                                                                                                                                                                                                                                                                |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `audience`            | `"public"` with `--visibility public`, the only audience a public repository can have ([`mismatched-audience`](declaration.md#mismatched-audience)). With `private` or `internal`, a marker for `"internal"` or `"customer"`; without `--visibility`, a marker for all three. GitHub's visibility is taken from the call, never guessed.  |
-| `minimum-version`     | Above the highest release that the tags on commits `HEAD` contains record, read as phase 0 reads the records of the repository, `vX.Y.Z` and `vX.Y.Z-pre.N`: the next patch above a full release, the three numbers of a pre-release. Left out where no such tag stands; a marker where no version follows the tag.                       |
-| the pipeline          | The preset the files at the root fit, with the reason in the report: Rust by `Cargo.toml` (no `[package]`: `rust-workspace`; beside `deploy/Dockerfile`: `rust-service`; with `src/main.rs`, a file below `src/bin/` or `[[bin]]`: `rust-binary`; otherwise `rust-library`), then `uv.lock` beside `deploy/Dockerfile`: `python-service`. |
-| publication           | Nothing: a preset that publishes is written out as `[repo.pipeline]` with `publish = false` and its version writers, checks, build and Dependabot ecosystems, a decision the report names, without a marker. A preset that publishes nothing is written by its name.                                                                      |
-| more presets that fit | A marker for each beside the first, which is written.                                                                                                                                                                                                                                                                                     |
-| no preset fits        | `pipeline = "none"`: only the base set runs, and the report names the files no check covers yet, by the check that would cover them.                                                                                                                                                                                                      |
-| components            | None. Where Cargo packages stand below the root, a marker lists their folders: each can be a component of its own, with its own version.                                                                                                                                                                                                  |
+| Field                 | Written as                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `audience`            | The answer of `--audience`. Otherwise `"public"` with `--visibility public`, the only audience a public repository can have ([`mismatched-audience`](declaration.md#mismatched-audience)). With `private` or `internal`, a marker for `"internal"` or `"customer"`; without `--visibility`, a marker for all three. GitHub's visibility is taken from the call, never guessed. |
+| `minimum-version`     | Above the highest release that the tags on commits `HEAD` contains record, read as phase 0 reads the records of the repository, `vX.Y.Z` and `vX.Y.Z-pre.N`: the next patch above a full release, the three numbers of a pre-release. Left out where no such tag stands; a marker where no version follows the tag.                                                            |
+| the pipeline          | The preset the files at the root fit, with the reason in the report: Rust by `Cargo.toml` (no `[package]`: `rust-workspace`; beside `deploy/Dockerfile`: `rust-service`; with `src/main.rs`, a file below `src/bin/` or `[[bin]]`: `rust-binary`; otherwise `rust-library`), then `uv.lock` beside `deploy/Dockerfile`: `python-service`.                                      |
+| publication           | Nothing: a preset that publishes is written out as `[repo.pipeline]` with `publish = false` and its version writers, checks, build and Dependabot ecosystems, a decision the report names, without a marker. With `--publish`, and for a preset that publishes nothing, the preset is written by its name.                                                                     |
+| more presets that fit | The one `--preset` names. Otherwise the first is written, with a marker for each other.                                                                                                                                                                                                                                                                                        |
+| no preset fits        | `pipeline = "none"`: only the base set runs, and the report names the files no check covers yet, by the check that would cover them.                                                                                                                                                                                                                                           |
+| components            | The packages `--component` names, each `[component.<name>]` named after its folder, with its path and the Rust preset its manifest fits, written as for the repository with `publish = false`. `--no-components` declares none. Otherwise, where Cargo packages stand below the root, a marker lists their folders: each can be a component of its own, with its own version.  |
 
 The caller of a tool that belongs to no release, one built from source that
 prints `0.0.0` or the build of a pull request, carries a marker on the line of
@@ -152,10 +189,75 @@ uses: Nebensound/pipeline/.github/workflows/nebensound.yml@TODO..init # TODO(ini
 The file stays a valid workflow, but no branch, tag or commit can be named
 `TODO..init`, so a run of it fails at once.
 
-The report names what was written, what was left alone and why, what was
-recognised and from what, every marker with its file, line and column, the
-files no check covers yet, the minimum files the repository does not hold, and
-the workflows `init` did not touch, which it deletes none of. It ends with the
+### The answers of `init`
+
+What a person decides, `init` takes as an answer: as an argument, and on a
+terminal by asking. Each argument goes into one file:
+
+| Argument                                               | What it answers                                             | File                    |
+| ------------------------------------------------------ | ----------------------------------------------------------- | ----------------------- |
+| `--audience <public\|internal\|customer>`              | For whom the repository is meant.                           | `.nebensound/repo.toml` |
+| `--preset <name>`                                      | Which of the presets that fit is written.                   | `.nebensound/repo.toml` |
+| `--publish`                                            | The preset written publishes where it publishes by default. | `.nebensound/repo.toml` |
+| `--component <path>`, repeatable, or `--no-components` | Which of the Cargo packages below the root are components.  | `.nebensound/repo.toml` |
+| `--purpose <text>`                                     | What the repository is for, one line.                       | `README.md`             |
+| `--owner <@user or @organization/team>`, repeatable    | Who owns `*`.                                               | `.github/CODEOWNERS`    |
+| `--license <eupl-1.2\|proprietary\|open>`              | The licence; `open` leaves the marker.                      | `LICENSE`               |
+
+An answer given empty leaves its marker, as `--license open` does. A folder
+or an owner named twice, by arguments or in one answer, is written once:
+`crates/a/` names the folder `crates/a` does, and owners that differ only in
+the case of ASCII letters are one, as on GitHub. The first spelling is
+written.
+
+The purpose is written as text: every ASCII punctuation character in it is
+escaped with a backslash, but punctuation of a sentence stays. That is `,`
+`;` `'` and `-` directly behind a letter; a run of `.` `?` `!` and `)`
+directly behind a letter, with white space or the end of the line behind it,
+unless the letters before it are `www`; and `(` behind white space with a
+letter after it. A run of spaces becomes one space, as Prettier writes it.
+Markdown therefore reads none of the line as a heading, a list, a link,
+emphasis, code, HTML or a bare web address, Prettier leaves the line as it
+stands, and no marker of an open task and no allowance can form in it. What
+GitHub does after reading the Markdown, no escape prevents: when it shows the
+README, it still links a web or e-mail address and shows an emoji code such as
+`:rocket:` as the emoji.
+
+An answer that contradicts the repository or another answer is a wrong call,
+exit code `2`, and `init` names every such answer and writes nothing: an
+audience that does not fit `--visibility`, a preset that does not fit, a
+component that is none of the packages found, or whose folder's name no
+component can have, or that shares its name with another, a purpose of more
+than one line or with another control character, an owner that is neither
+`@user` nor `@organization/team`, `--publish` without a preset written that
+publishes, and an answer whose file `init` does not write, since a file in
+place is never changed. Where the preset is still to be asked on a terminal,
+`--publish` is refused only where no preset that fits publishes, and the
+question takes only a preset that does.
+
+On a terminal, where standard input and standard output both are one, `init`
+asks for each answer the call does not give, and only where its file is
+written, one question each, with its choices: the audience while the
+declaration is drafted and `--visibility` is not `public`, the preset where
+more than one fits, the publication where the preset written publishes, the
+components where packages stand below the root, then the purpose, the owners
+and the licence. Several owners or components are separated by spaces, and
+`none` declares no component. Publication defaults to no. The licence
+defaults to `eupl-1.2` for the audience `public` and to `proprietary` for the
+others, the audience as answered, as `--visibility public` gives it or as the
+declaration in place names it; while the audience is open, the licence has no
+default. No other question has one, and an empty answer leaves the marker. A
+question reads its answer as the argument does and checks it the same way,
+so both write the same files; an answer that does not read is asked again.
+The end of the input leaves what is not answered as if it had not been asked.
+Without a terminal nothing is asked. The pin of a tool that belongs to no
+release and a tag no version follows stay markers: no answer resolves them.
+
+The report names what was written complete and what was written with markers,
+what was left alone and why, what was recognised and from what, every marker
+with its file, line and column, the files no check covers yet, a minimum file
+the repository does not hold because `init` could not write it, and the
+workflows `init` did not touch, which it deletes none of. It ends with the
 next steps: take the decisions the markers name, add the files, since phase 0
 reads only what Git tracks, run `check`, decide about the workflows it did not
 touch, and open the pull request. Then the steps of the organization's owner on
@@ -166,6 +268,96 @@ and [the steps of that day](organization/README.md#the-day-a-repository-switches
 Exit code: `0` when it ran, markers or not; `1` when the repository or the
 central data cannot be read, or a file cannot be written, which the report
 names; `2` when the call was wrong.
+
+## Starting a new repository
+
+`new <owner>/<name> --visibility <public|private|internal>` starts a
+repository of the organization in one call: afterwards it exists on GitHub
+with the settings every repository carries, and its first pull request adds
+the pipeline. It takes every answer `init` takes as an argument
+([The answers](#the-answers-of-init)) and hands them on to `init`. Two of them
+have a default here that `init` alone does not have, since the repository is
+new and holds nothing of anyone else: the licence follows from `--visibility`
+alone (`eupl-1.2` for `public`, `proprietary` for `private` and `internal`,
+which allow only the audiences `internal` and `customer`), and the owner is
+the account signed in to gh. Both are written without a question; the report
+names them with the argument that changes each, and `--license open` and
+`--owner ""` leave their markers. On a terminal it asks for the other answers
+`init` would ask for, once every check below has passed and before anything is
+created.
+
+It acts through the gh and the Git of the person who runs it, with their
+rights; gh is a program only `new` starts. The tool reads, prints and writes
+no token: each call of Git that reaches GitHub gets gh as its only credential
+helper on its own command line (`-c credential.helper=`, then
+`-c credential.helper=!gh auth git-credential`), and no configuration of the
+computer is changed. Git is asked nothing on a terminal
+(`GIT_TERMINAL_PROMPT=0`), and neither is gh (`GH_PROMPT_DISABLED=1`).
+
+Before it changes anything, it checks, and stops with the reason otherwise:
+
+1. the name conforms (`nonconforming-name`) and the owner is an account of
+   GitHub, and the answers do not contradict each other, as `init` holds them
+   against a repository that holds nothing yet, without looking into the
+   folder: these end the call with exit code `2`;
+2. Git and gh are on the `PATH`, gh is signed in (`gh api --include user`),
+   and Git knows a `user.name` and a `user.email` to commit with;
+3. the sign-in has the scopes `repo` and `workflow`, where GitHub names the
+   scopes of a token (a classic token; a fine-grained one names none);
+4. the person may create a repository of this visibility in the owner: it is
+   their own account (which holds no `internal` repository), they administer
+   the organization, or the organization lets its members create repositories
+   of this visibility (`members_can_create_<visibility>_repositories`). Where
+   GitHub shows no membership (a 404), the owner is no organization the person
+   belongs to, or the sign-in may not read memberships: a classic token needs
+   the scope `read:org` for that;
+5. no repository of that name exists;
+6. the folder it clones into does not exist or is empty: the folder `-C`
+   names, or else a folder of the repository's name in the one the call runs
+   in.
+
+Then, in this order:
+
+1. It creates the repository with the visibility named, clones it, and pushes
+   a first commit to `main` that holds no file,
+   `chore: create the repository`, so that a pull request can target the
+   branch and `init` finds nothing it would have to leave alone.
+2. It sets the merge settings of
+   [every repository of the organization](repository-settings.md#every-repository-of-the-organization)
+   and reads them back as that document does. The values stand in one place in
+   the tool, which a test holds to the document. A value that reads back
+   otherwise stops the run.
+3. It creates the branch `ci/central-pipeline` in the clone.
+4. It runs `init` there, with the answers. Its report names what it wrote
+   and found, without its next steps and without the steps of the
+   organization's owner: `new` takes those over and says what is left.
+5. When no marker is left, it adds the files and runs phase 0 as
+   `check --visibility` does. When phase 0 passes, it commits them as
+   `ci: add the central pipeline`, pushes the branch and opens the pull
+   request with that title against `main`. Once GitHub has taken that call,
+   the pull request counts as open, also when GitHub's answer names no address
+   for it. Otherwise it stops after `init`,
+   whose report names the markers, or after phase 0, whose report names the
+   findings.
+
+When a step fails after the repository was created, the report names the step,
+the reason, what stands on GitHub and in the clone by then, and what is left to
+do. When the call that creates it fails with a status of 4xx, GitHub refused
+it, and the report says that this run created nothing. When it fails
+otherwise, after a timeout, with an error of GitHub's or with no status, the
+report says that it is unknown whether the repository exists and names its
+address on GitHub. Nothing is deleted, and a run that stopped is not resumed:
+what is left is done by hand. The report names what was created, the settings
+as read back, the branch and the pull request. For a repository of an
+organization that was created, it adds that the
+[steps of the day a repository switches](organization/README.md#the-day-a-repository-switches)
+do not apply, since the repository carries `pipeline = central` from its
+creation and has no ruleset of its own, also when the run stopped; a personal
+account has no repository properties, so the report of a personal repository
+leaves that out.
+
+Exit code: `0` when the pull request is open; `1` when the run stopped before
+it, before or after the repository was created; `2` when the call was wrong.
 
 ## The plan
 

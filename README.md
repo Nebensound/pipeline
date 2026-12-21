@@ -26,6 +26,7 @@ only by the calls named beside it:
 | What                                                                                         | Who may start it                                                                                                 |
 | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Git, curl                                                                                    | every call of the tool                                                                                           |
+| gh, the GitHub CLI                                                                           | only `new`                                                                                                       |
 | A program of the register                                                                    | only the check or build the register names it for                                                                |
 | The Rust toolchain that rustup provides (rustup, Cargo, rustc, rustfmt)                      | only the check for Rust and a build of Rust (and `nebensound-repo xtask`, which runs the repository's own xtask) |
 | The Python that uv provides                                                                  | only the check for Python                                                                                        |
@@ -34,8 +35,8 @@ only by the calls named beside it:
 | Code of the repository (its tests, its build scripts, the commands of the package it builds) | only executing checks and builds                                                                                 |
 
 A reading check starts no toolchain of a language and no code of the
-repository. uv is pinned in the register; rustup, Docker and Clang come from
-the machine, on GitHub Actions from the runner image.
+repository. uv is pinned in the register; rustup, Docker, Clang and gh come
+from the machine, on GitHub Actions from the runner image.
 
 ## Status
 
@@ -148,10 +149,17 @@ caller pinned to the full SHA of a commit keeps working as it is (see
 `nebensound-repo init` writes the first draft of a repository's switch: the
 declaration from what it recognises in the tree, this file as
 `.github/workflows/nebensound.yml`, named `nebensound` and pinned to the tag of
-the release the tool belongs to, and the Dependabot configuration. It writes
-each file only where it is missing and marks every decision it cannot take with
+the release the tool belongs to, the Dependabot configuration and the minimum
+files every repository holds, such as the README and `LICENSE`. It writes each
+file only where it is missing. The decisions a person takes, such as the
+audience, the licence and the owners, it takes as arguments, and on a terminal
+it asks for those not given. Every decision left open it marks with
 `TODO(init)`, which `check` reports until it is taken (see <!-- nebensound:allow(todo) names the marker init writes -->
 [the tool](docs/tool.md#switching-a-repository-to-the-pipeline)).
+`nebensound-repo new <owner>/<name> --visibility <visibility>` starts a new
+repository in one call: it creates it on GitHub, sets its merge settings, runs
+`init` in its clone with the same answers and opens the pull request that adds
+the pipeline (see [the tool](docs/tool.md#starting-a-new-repository)).
 
 The file already holds what the parts planned after `v0.1.0` need, pre-branches
 among them, so that they need no change to it. It starts the workflow on every

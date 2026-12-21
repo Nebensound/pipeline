@@ -41,6 +41,7 @@ publish = false
 # read files outside the package (docs/, the test cases), so they are
 # tests of the source.
 include = [
+  "/LICENSE",
   "/defaults.toml",
   "/register.toml",
   "/rules/",
@@ -51,6 +52,7 @@ include = [
   "!/tests/caller_template.rs",
   "!/tests/declaration.rs",
   "!/tests/job.rs",
+  "!/tests/minimum_files.rs",
   "!/tests/register_page.rs",
 ]
 
@@ -187,6 +189,10 @@ required-features = ["program"]
 # What only exists with the program or the interface is only built with it.
 [[test]]
 name              = "declaration"
+required-features = ["program"]
+
+[[test]]
+name              = "new"
 required-features = ["program"]
 
 [[test]]
