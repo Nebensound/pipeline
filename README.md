@@ -443,7 +443,10 @@ as its finding.
   repository; a leak stands at the first frame of its report in the
   repository, with the bytes and allocations LeakSanitizer counted.
 - Every line, region and function is covered, each at 100 %, counted with
-  `llvm-cov export` from the profiles of the test run. A region counts for the
+  `llvm-cov export` from the profiles of the test run. Each test program is
+  read alone, with the profiles of its own runs, and what ran in any of them is
+  covered; a program whose profile does not fit its code, which llvm-cov only
+  warns about, fails the check. A region counts for the
   file it lies in, and the tool counts every measure from the regions
   themselves, never from llvm-cov's summary of a file. The code of a macro
   lies in the file that defines it, so the branch of `assert` a passing test

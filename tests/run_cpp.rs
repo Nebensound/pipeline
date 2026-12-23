@@ -59,8 +59,8 @@ case "$1" in
     exit "$(status configure-status)" ;;
   --build)
     mkdir -p "$2"
-    echo "the test" > "$2/test_calc"
-    echo "another test" > "$2/test_more"
+    printf 'the test \253\315' > "$2/test_calc"
+    printf 'another test \001\002' > "$2/test_more"
     [ -f "$here/build-out" ] && cat "$here/build-out"
     exit "$(status build-status)" ;;
 esac
@@ -83,6 +83,7 @@ if [ -f "$here/profile" ]; then
   mkdir -p "$folder"
   echo "a profile" > "$folder/1-1.profraw"
   echo "no profile" > "$folder/notes.txt"
+  [ -f "$here/profile-more" ] && echo "a profile" > "$folder/2-2.profraw"
 fi
 echo "Test project $build"
 exit "$(status ctest-status)"
@@ -104,6 +105,11 @@ exit 0
 "#;
 
 const PROFDATA: &str = r#"
+if [ "$1" = "show" ]; then
+  [ -f "$here/show-goes" ] && chmod 000 "$0"
+  cat "$here/ids-$(basename "$3" .profraw)" 2>/dev/null
+  exit 0
+fi
 echo "llvm-profdata warns" >&2
 exit "$(status profdata-status)"
 "#;
@@ -111,6 +117,9 @@ exit "$(status profdata-status)"
 const COV: &str = r#"
 [ "$1" = "--version" ] && { echo "LLVM version 21.1.8"; [ -f "$here/cov-goes" ] && chmod 000 "$0"; exit 0; }
 echo "llvm-cov warns" >&2
+case "$3" in *shared.profdata) reading="shared-$(basename "$4")" ;; *) reading="$(basename "$4")" ;; esac
+[ -f "$here/stderr-$reading" ] && cat "$here/stderr-$reading" >&2
+[ -f "$here/fails-$reading" ] && exit 1
 cat "$here/export.json" 2>/dev/null
 exit "$(status cov-status)"
 "#;
@@ -205,6 +214,7 @@ impl Fixture {
                 r#"<?xml version="1.0"?><testsuite><testcase name="calc" status="run"/></testsuite>"#,
             )
             .mark("profile", "")
+            .mark("ids-1-1", "Total functions: 2\nBinary IDs: \nabcd\n")
             .export(
                 &["src/calc.c", "src/calc.h", "tests/test_calc.c"],
                 &[
@@ -1071,6 +1081,11 @@ fn a_report_that_cannot_be_made_fails_the_coverage() {
     starts(&text, "::error::llvm-cov cannot write the report");
     // Programs that cannot be started.
     let fixture = Fixture::new();
+    fixture.mark("show-goes", "");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    starts(&text, "::error::llvm-profdata cannot be started: ");
+    let fixture = Fixture::new();
     fixture.mark("cov-goes", "");
     let (code, text) = fixture.run();
     assert_eq!(code, 1, "{text}");
@@ -1083,23 +1098,161 @@ fn a_report_that_cannot_be_made_fails_the_coverage() {
     starts(&text, "::error::llvm-profdata cannot be started: ");
 }
 
+/// The tests of two programs, which leave a profile each.
+const TWO: &str = r#"{"tests": [{"name": "calc", "command": ["@BUILD@/test_calc"]}, {"name": "more", "command": ["@BUILD@/test_more"]}]}"#;
+
+/// The calls of one program of LLVM, each from its last folder on.
+fn calls_of(fixture: &Fixture, start: &str) -> Vec<String> {
+    fixture
+        .noted("calls")
+        .lines()
+        .filter(|line| line.starts_with(start))
+        .map(|line| {
+            line.split(' ')
+                .map(|word| word.rsplit('/').next().unwrap())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
 #[test]
-fn several_programs_of_the_tests_are_each_handed_to_llvm_cov() {
+fn each_program_of_the_tests_is_read_with_its_own_profiles() {
     let fixture = Fixture::new();
-    fixture.mark(
-        "listed",
-        r#"{"tests": [{"name": "calc", "command": ["@BUILD@/test_calc"]}, {"name": "more", "command": ["@BUILD@/test_more"]}]}"#,
-    );
+    fixture
+        .mark("listed", TWO)
+        .mark("profile-more", "")
+        .mark("ids-2-2", "Binary IDs: \n0102\n");
     let (code, text) = fixture.run();
     assert_eq!(code, 0, "{text}");
-    let calls = fixture.noted("calls");
-    let export = calls
-        .lines()
-        .find(|line| line.starts_with("llvm-cov export"))
-        .unwrap();
-    assert!(
-        export.contains("/build/test_calc -object ") && export.ends_with("/build/test_more"),
-        "{export}"
+    assert_eq!(
+        calls_of(&fixture, "llvm-profdata merge"),
+        [
+            "llvm-profdata merge -sparse tests-0.profdata 1-1.profraw",
+            "llvm-profdata merge -sparse tests-1.profdata 2-2.profraw",
+        ]
+    );
+    assert_eq!(
+        calls_of(&fixture, "llvm-cov export"),
+        [
+            "llvm-cov export -format=text tests-0.profdata test_calc",
+            "llvm-cov export -format=text tests-1.profdata test_more",
+        ]
+    );
+}
+
+#[test]
+fn a_profile_that_names_no_program_counts_for_each_in_a_second_reading() {
+    let fixture = Fixture::new();
+    fixture
+        .mark("listed", TWO)
+        .mark("profile-more", "")
+        .mark("ids-2-2", "Binary IDs: \nffff\n")
+        // What does not fit in the second reading ran in none of its profiles.
+        .mark(
+            "stderr-shared-test_calc",
+            "warning: 2 functions have mismatched data\n",
+        );
+    let (code, text) = fixture.run();
+    assert_eq!(code, 0, "{text}");
+    has(&text, "warning: 2 functions have mismatched data");
+    // A program without a profile of its own is read with one in which nothing
+    // ran.
+    assert_eq!(
+        calls_of(&fixture, "llvm-profdata merge"),
+        [
+            "llvm-profdata merge -sparse tests-shared.profdata 2-2.profraw",
+            "llvm-profdata merge -sparse tests-0.profdata 1-1.profraw",
+            "llvm-profdata merge -sparse tests-1.profdata nothing.proftext",
+        ]
+    );
+    assert_eq!(calls_of(&fixture, "llvm-cov export").len(), 4);
+    // The second reading fails like the first.
+    fixture.mark("fails-shared-test_calc", "");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    starts(&text, "::error::llvm-cov cannot write the report");
+}
+
+#[test]
+fn a_program_whose_profile_does_not_fit_its_code_fails() {
+    let fixture = Fixture::new();
+    fixture.mark(
+        "stderr-test_calc",
+        "warning: 1042 functions have mismatched data\n",
+    );
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    starts(
+        &text,
+        "::error::llvm-cov cannot match the profile of the test program 'test_calc' to its code \
+         and leaves out functions of it, so its coverage is not known: ",
+    );
+    has(&text, "0 of 3 file(s) of the unit fall short.");
+}
+
+#[test]
+fn a_program_built_without_the_flags_of_the_coverage_is_passed_over() {
+    let fixture = Fixture::new();
+    let unmeasured = "error: failed to load coverage: no coverage data found\n";
+    fixture
+        .mark("listed", TWO)
+        .mark("stderr-test_more", unmeasured)
+        .mark("fails-test_more", "");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 0, "{text}");
+    // Where none is measured, there is no report.
+    fixture
+        .mark("stderr-test_calc", unmeasured)
+        .mark("fails-test_calc", "");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    starts(&text, "::error::llvm-cov cannot write the report");
+}
+
+#[test]
+fn a_build_id_is_read_as_its_bytes_and_found_in_its_program() {
+    assert_eq!(
+        coverage::build_ids("Total functions: 3\nBinary IDs: \nab0c\n0d\n\nabcd\n"),
+        [vec![0xab, 0x0c], vec![0x0d]]
+    );
+    assert!(coverage::build_ids("Binary IDs: \né\n").is_empty());
+    assert!(coverage::build_ids("Binary IDs: \nBinary\n").is_empty());
+    assert!(coverage::build_ids("abcd\n").is_empty());
+    let programs = [b"x\xab\x0cy".to_vec(), b"\xab".to_vec(), b"\n.".to_vec()];
+    assert_eq!(coverage::holders(&[vec![0xab, 0x0c]], &programs), [0]);
+    assert_eq!(
+        coverage::holders(&[vec![0x0a, 0x2e], vec![0xab]], &programs),
+        [0, 1, 2]
+    );
+    assert!(coverage::holders(&[], &programs).is_empty());
+}
+
+#[test]
+fn a_function_a_program_only_includes_is_the_one_another_runs() {
+    // A constructor with an initialiser: the program that never calls it
+    // holds its body alone.
+    let report = |body: [u64; 8]| -> Report {
+        serde_json::from_value(json!({"data": [
+            {"files": [], "functions": [
+                {"name": "C", "count": 0, "filenames": ["/r/a.h"], "regions": [body]}
+            ]},
+            {"files": [], "functions": [
+                {"name": "C", "count": 2, "filenames": ["/r/a.h"], "regions": [
+                    [8, 32, 8, 45, 2, 0, 0, 0], [8, 47, 8, 60, 2, 0, 0, 0]
+                ]}
+            ]}
+        ]}))
+        .unwrap()
+    };
+    let files = ["a.h".to_owned()];
+    let inside = |named: &str| named.strip_prefix("/r/").map(str::to_owned);
+    let read = |body| coverage::judged(&report(body), &files, &inside);
+    assert_eq!(read([8, 47, 8, 60, 0, 0, 0, 0]), []);
+    // One with a body of its own is a function of its own.
+    assert_eq!(
+        read([9, 1, 9, 5, 0, 0, 0, 0])[0].message,
+        "not covered by the tests: 1 of 2 lines, 2 of 3 regions and 1 of 2 functions"
     );
 }
 

@@ -1,0 +1,6 @@
+# One source built into two libraries with different definitions: no test runs
+# the limit that only the second library has. Read together, llvm-cov reads the
+# source once, as the first library has it, and does not name the limit.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }
