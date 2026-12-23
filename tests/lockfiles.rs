@@ -7,10 +7,10 @@ mod support;
 use std::collections::BTreeMap;
 
 use nebensound_repo::finding::{Finding, Rule, Severity};
-use nebensound_repo::lockfiles::findings;
+use nebensound_repo::lockfiles::{findings, pointless_watches};
 use nebensound_repo::path::RelativePath;
 use nebensound_repo::register::{BUILTIN_REGISTER, Register};
-use support::{analysis, call, git, repository};
+use support::{analysis, call, central, git, repository};
 
 /// A workspace at `tool` with two members, `app` and `lib`, and no
 /// `Cargo.lock`.
@@ -68,6 +68,24 @@ fn found(declaration: &str, extra: &[(&'static str, &'static str)]) -> Vec<Findi
     files.extend_from_slice(extra);
     found_with(&builtin(), declaration, &files)
 }
+
+/// The units reported as watching for nothing, by the folder they stand at.
+fn pointless(declaration: &str, files: &[(&str, &str)]) -> Vec<Finding> {
+    let paths: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
+    pointless_watches(&analysis(declaration, &paths), &central(), &reader(files))
+}
+
+/// A declaration whose root unit has this pipeline, with the member
+/// `tool/app` of [`WORKSPACE`] as a component that names a Rust preset.
+fn with_member(root: &str) -> String {
+    format!(
+        "[repo]\naudience = \"public\"\npipeline = {root}\n\n[component.app]\npath = \
+         \"tool/app\"\npipeline = \"rust-library\"\n"
+    )
+}
+
+/// A root unit that watches Cargo.
+const WATCHING: &str = "{ dependabot = [\"cargo\"] }";
 
 fn path(text: &str) -> RelativePath {
     RelativePath::new(text).unwrap()
@@ -273,4 +291,102 @@ fn phase_zero_warns_about_a_lockfile_git_does_not_track() {
     git(dir.path(), &["add", "tool/Cargo.lock"]);
     let (text, _) = call(&["nebensound-repo", "-C", root, "check"]);
     assert!(!text.contains("missing-lockfile"), "{text}");
+}
+
+#[test]
+fn a_member_of_a_watched_workspace_watches_with_reason() {
+    let files = [WORKSPACE, &[("tool/Cargo.lock", "version = 4\n")]].concat();
+    let found = pointless(&with_member(WATCHING), &files);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_member_whose_workspace_no_unit_watches_is_reported() {
+    let files = [WORKSPACE, &[("tool/Cargo.lock", "version = 4\n")]].concat();
+    let found = pointless(&with_member("\"none\""), &files);
+
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].severity, Severity::Warning);
+    assert_eq!(found[0].rule, Rule::PointlessWatch);
+    assert_eq!(found[0].path, Some(path("tool/app")));
+    assert_eq!(
+        found[0].message,
+        "this unit has cargo watched and holds no manifest for it"
+    );
+}
+
+#[test]
+fn a_unit_without_a_package_watches_for_nothing_even_in_a_watched_workspace() {
+    let files = [
+        ("Cargo.toml", "[workspace]\nmembers = [\"app\"]\n"),
+        ("Cargo.lock", "version = 4\n"),
+        ("app/Cargo.toml", "[package]\nname = \"app\"\n"),
+        ("site/index.html", "<!doctype html>\n"),
+    ];
+    let found = pointless(
+        "[repo]\naudience = \"public\"\npipeline = { dependabot = [\"cargo\"] }\n\n\
+         [component.site]\npath = \"site\"\npipeline = { dependabot = [\"cargo\"] }\n",
+        &files,
+    );
+
+    let at: Vec<_> = found.iter().filter_map(|f| f.path.clone()).collect();
+    assert_eq!(at, [path("site")], "{found:?}");
+}
+
+#[test]
+fn a_package_the_watched_workspace_excludes_watches_for_nothing() {
+    // It is its own root, so its lockfile belongs beside it and is missing.
+    let files = [
+        (
+            "tool/Cargo.toml",
+            "[workspace]\nmembers = [\"lib\"]\nexclude = [\"app\"]\n",
+        ),
+        ("tool/Cargo.lock", "version = 4\n"),
+        ("tool/app/Cargo.toml", "[package]\nname = \"app\"\n"),
+    ];
+    let found = pointless(&with_member(WATCHING), &files);
+
+    let at: Vec<_> = found.iter().filter_map(|f| f.path.clone()).collect();
+    assert_eq!(at, [path("tool/app")], "{found:?}");
+}
+
+#[test]
+fn an_excluded_manifest_gives_a_member_no_reason_to_watch() {
+    let files = [WORKSPACE, &[("tool/Cargo.lock", "version = 4\n")]].concat();
+    let declaration = with_member(WATCHING) + &exclude("tool/app/Cargo.toml");
+    let found = pointless(&declaration, &files);
+
+    let at: Vec<_> = found.iter().filter_map(|f| f.path.clone()).collect();
+    assert_eq!(at, [path("tool/app")], "{found:?}");
+}
+
+#[test]
+fn an_ecosystem_without_a_lockfile_is_watched_for_nothing_without_its_manifest() {
+    let declaration = "[repo]\naudience = \"public\"\npipeline = { dependabot = [\"pip\", \"github-actions\"] }\n";
+
+    // The base set watches github-actions, so only pip is reported.
+    let found = pointless(declaration, &[("README.md", "# x\n")]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        found[0].message,
+        "this unit has pip watched and holds no manifest for it"
+    );
+
+    let found = pointless(declaration, &[("requirements.txt", "requests==2.0.0\n")]);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn phase_zero_warns_about_a_member_only_where_its_workspace_is_not_watched() {
+    for (root, reported) in [(WATCHING, false), ("\"none\"", true)] {
+        let declaration = with_member(root);
+        let mut files = WORKSPACE.to_vec();
+        files.push((".nebensound/repo.toml", &declaration));
+        files.push(("tool/Cargo.lock", "version = 4\n"));
+        let dir = repository(&files);
+        let at = dir.path().to_str().expect("a path in UTF-8");
+
+        let (text, _) = call(&["nebensound-repo", "-C", at, "check"]);
+        assert_eq!(text.contains("pointless-watch"), reported, "{text}");
+    }
 }
