@@ -581,7 +581,7 @@ fn dependencies_ran(text: &str, fixture: &Fixture) {
     );
     assert!(
         call.ends_with(
-            "/deny.toml check --deny vulnerability --deny yanked --warn unmaintained --warn \
+            "/deny.toml check --deny yanked --warn unmaintained --warn \
              unsound --deny index-failure advisories licenses sources"
         ),
         "{call}"

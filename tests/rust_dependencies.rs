@@ -61,8 +61,6 @@ fn the_compiled_in_policy_is_the_one_the_issue_states() {
         policy.levels(),
         [
             "--deny",
-            "vulnerability",
-            "--deny",
             "yanked",
             "--warn",
             "unmaintained",
@@ -262,9 +260,44 @@ fn diagnostic(severity: &str, code: &str, name: &str, extra: &str) -> String {
 }
 
 #[test]
+fn an_ignored_advisory_is_text_whatever_its_severity() {
+    let exceptions =
+        Exceptions::read("[[advisory]]\nid = \"RUSTSEC-2021-0003\"\nreason = \"never called\"\n")
+            .unwrap();
+    let read = |severity: &str, code: &str, id: &str| {
+        let advisory = format!(r#","advisory":{{"id":"{id}"}}"#);
+        reported(
+            &diagnostic(severity, code, "smallvec", &advisory),
+            "rust-dependencies.toml",
+            ".",
+            &[],
+            &exceptions.advisories,
+        )
+    };
+    for (severity, code) in [
+        ("note", "vulnerability"),
+        ("warning", "unmaintained"),
+        ("warning", "unsound"),
+    ] {
+        assert_eq!(
+            read(severity, code, "RUSTSEC-2021-0003"),
+            Reported::Text(format!(
+                "smallvec 1.0.0: the advisory RUSTSEC-2021-0003, what it says ({code}), is \
+                 ignored in `rust-dependencies.toml`"
+            ))
+        );
+    }
+    // Another advisory of the same package stays a finding.
+    assert!(matches!(
+        read("error", "vulnerability", "RUSTSEC-2018-0003"),
+        Reported::Error(_)
+    ));
+}
+
+#[test]
 fn each_finding_names_the_package_and_the_way_out() {
     let registries = policy().registries;
-    let read = |line: &str| reported(line, "rust-dependencies.toml", ".", &registries);
+    let read = |line: &str| reported(line, "rust-dependencies.toml", ".", &registries, &[]);
     let advisory = r#","advisory":{"id":"RUSTSEC-2021-0003"}"#;
     assert_eq!(
         read(&diagnostic("error", "vulnerability", "smallvec", advisory)),
@@ -338,7 +371,7 @@ fn an_exception_that_excepts_nothing_is_a_finding_on_the_file_of_exceptions() {
     // The file serves every unit that runs the Rust check, and the job of one
     // unit knows only its own: the finding names the unit and removes the
     // entry only where no other unit needs it.
-    let read = |line: &str| reported(line, "rust-dependencies.toml", "tools", &[]);
+    let read = |line: &str| reported(line, "rust-dependencies.toml", "tools", &[], &[]);
     // As cargo-deny 0.21 prints them, for the configuration the tool wrote.
     assert_eq!(
         read(
@@ -450,7 +483,7 @@ reason     = "a name the lockfile does not hold"
 
 #[test]
 fn what_is_no_finding_is_text() {
-    let read = |line: &str| reported(line, "rust-dependencies.toml", ".", &[]);
+    let read = |line: &str| reported(line, "rust-dependencies.toml", ".", &[], &[]);
     assert_eq!(read("not json"), Reported::Text("not json".to_owned()));
     assert_eq!(
         read(r#"{"type":"log","fields":{"level":"ERROR","message":"failed to fetch\n"}}"#),
