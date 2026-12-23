@@ -1154,6 +1154,13 @@ file.
 
 Warning. A unit has an ecosystem watched and holds no manifest of it. Remove the
 ecosystem from its `dependabot` list. An ecosystem of the base set is exempt.
+So is a unit whose own manifests lead to a lockfile outside it, when a unit that
+contains that lockfile has the ecosystem watched: a member of a Cargo workspace
+holds no `Cargo.lock`, because the workspace keeps one in its root, so a
+component for a member can name a Rust preset where the root is watched. The
+lockfile is found as for [`missing-lockfile`](#missing-lockfile). A member whose
+workspace no unit watches is still reported; there, add the ecosystem to the
+`dependabot` list of a unit that contains the lockfile instead.
 
 ### `missing-lockfile`
 
