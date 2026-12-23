@@ -230,7 +230,8 @@ fn checks_in_force<'a>(
     checks
 }
 
-/// A manifest belongs watched, and what is watched should exist.
+/// A manifest belongs watched. That what is watched exists is held where the
+/// manifests can be read: [`crate::lockfiles::pointless_watches`].
 ///
 /// Both are a **warning**, not an error. A check that finds nothing is an error
 /// because its promise is then empty; a missing Dependabot entry leaves
@@ -260,25 +261,6 @@ fn manifests_are_watched(
                 )
                 .at(file.clone()),
             );
-        }
-    }
-
-    for unit in &resolution.units {
-        for ecosystem in &unit.pipeline.dependabot {
-            let found = tree
-                .files()
-                .filter(|file| unit.path.contains(file))
-                .any(|file| central.register().ecosystem_of(&file.to_string()) == Some(ecosystem));
-            if !found && !central.base_dependabot().contains(ecosystem) {
-                findings.push(
-                    Finding::warning(
-                        Rule::PointlessWatch,
-                        format!("this unit has {ecosystem} watched and holds no manifest for it"),
-                    )
-                    .about(unit.name.clone())
-                    .at(unit.path.clone()),
-                );
-            }
         }
     }
 }

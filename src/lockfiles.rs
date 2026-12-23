@@ -18,6 +18,11 @@
 //! leaves what is resolved to the day of the run, and makes no statement of
 //! the declaration untrue. Whether a tracked lockfile is up to date is for the
 //! check of each language.
+//!
+//! The same search says when a unit watches an ecosystem for nothing
+//! ([`pointless_watches`]): a member of a Cargo workspace never holds the
+//! `Cargo.lock` its package leads to, and is right to watch `cargo` all the
+//! same where a unit that contains that lockfile watches it.
 
 use std::collections::BTreeMap;
 
@@ -25,10 +30,11 @@ use toml_edit::DocumentMut;
 
 use crate::Analysis;
 use crate::annotate::Coverage;
+use crate::central::Central;
 use crate::finding::{Finding, Rule};
 use crate::ignored::{Read, folder};
 use crate::path::RelativePath;
-use crate::register::{Register, Stands};
+use crate::register::{Lockfile, Register, Stands};
 use crate::workspace::{self, Manifests};
 
 /// The manifests read so far, each once, through a reader.
@@ -46,6 +52,35 @@ impl Manifests for Parsed<'_, '_> {
             .or_insert_with(|| read(path).ok().and_then(|text| text.parse().ok()))
             .as_ref()
     }
+}
+
+/// Where the lockfile of the manifest at `manifest` stands.
+fn expected(
+    lockfile: &Lockfile,
+    manifests: &mut impl Manifests,
+    manifest: &RelativePath,
+) -> RelativePath {
+    let place = folder(manifest);
+    let place = match lockfile.stands {
+        Stands::Manifest => place,
+        Stands::CargoWorkspaceRoot => workspace::root_of(manifests, &place),
+    };
+    place.join(&lockfile.name)
+}
+
+/// The manifests this lockfile belongs to, without those an `[[exclude]]`
+/// entry takes out.
+fn leading<'a>(analysis: &'a Analysis, lockfile: &Lockfile) -> Vec<&'a RelativePath> {
+    analysis
+        .tree
+        .files()
+        .into_iter()
+        .filter(|(node, coverage)| {
+            node.path.file_name() == Some(lockfile.manifest.as_str())
+                && !matches!(coverage, Coverage::Excluded { .. })
+        })
+        .map(|(node, _)| &node.path)
+        .collect()
 }
 
 /// One lockfile Git does not track, and where it is reported.
@@ -75,28 +110,18 @@ pub fn findings(analysis: &Analysis, register: &Register, read: &Read<'_>) -> Ve
         .values()
         .filter_map(|ecosystem| ecosystem.lockfile.as_ref());
     for lockfile in lockfiles {
-        for (node, coverage) in &nodes {
-            if node.path.file_name() != Some(lockfile.manifest.as_str())
-                || matches!(coverage, Coverage::Excluded { .. })
-            {
-                continue;
-            }
-            let place = folder(&node.path);
-            let place = match lockfile.stands {
-                Stands::Manifest => place,
-                Stands::CargoWorkspaceRoot => workspace::root_of(&mut manifests, &place),
-            };
-            let expected = place.join(&lockfile.name);
+        for path in leading(analysis, lockfile) {
+            let expected = expected(lockfile, &mut manifests, path);
             if nodes.iter().any(|(other, _)| other.path == expected) {
                 continue;
             }
             let found = missing.entry(expected).or_insert(Missing {
                 manifest: &lockfile.manifest,
                 stands: lockfile.stands,
-                at: &node.path,
+                at: path,
             });
-            if node.path.segments().len() < found.at.segments().len() {
-                found.at = &node.path;
+            if path.segments().len() < found.at.segments().len() {
+                found.at = path;
             }
         }
     }
@@ -126,4 +151,61 @@ pub fn findings(analysis: &Analysis, register: &Register, read: &Read<'_>) -> Ve
             .at(missing.at.clone())
         })
         .collect()
+}
+
+/// Every unit that has an ecosystem watched and holds no manifest of it: one
+/// warning per unit and ecosystem, at the folder of the unit.
+///
+/// Two are passed over: an ecosystem of the base set, which no unit chose,
+/// and a unit whose own manifests lead to a lockfile outside it that another
+/// unit watches, as a member of a Cargo workspace leads to the `Cargo.lock`
+/// of the root.
+#[must_use]
+pub fn pointless_watches(analysis: &Analysis, central: &Central, read: &Read<'_>) -> Vec<Finding> {
+    let register = central.register();
+    let nodes = analysis.tree.files();
+    let mut manifests = Parsed {
+        read,
+        documents: BTreeMap::new(),
+    };
+    let mut findings = Vec::new();
+    for unit in &analysis.units {
+        for ecosystem in &unit.pipeline.dependabot {
+            let holds = nodes.iter().any(|(node, _)| {
+                unit.path.contains(&node.path)
+                    && register.ecosystem_of(&node.path.to_string()) == Some(ecosystem)
+            });
+            if holds || central.base_dependabot().contains(ecosystem) {
+                continue;
+            }
+            let lockfile = register
+                .ecosystem
+                .get(ecosystem)
+                .and_then(|definition| definition.lockfile.as_ref());
+            let watched_outside = lockfile.is_some_and(|lockfile| {
+                leading(analysis, lockfile)
+                    .into_iter()
+                    .filter(|path| unit.path.contains(path))
+                    .map(|path| expected(lockfile, &mut manifests, path))
+                    .filter(|expected| !unit.path.contains(expected))
+                    .any(|expected| {
+                        analysis.units.iter().any(|other| {
+                            other.path.contains(&expected)
+                                && other.pipeline.dependabot.contains(ecosystem)
+                        })
+                    })
+            });
+            if !watched_outside {
+                findings.push(
+                    Finding::warning(
+                        Rule::PointlessWatch,
+                        format!("this unit has {ecosystem} watched and holds no manifest for it"),
+                    )
+                    .about(unit.name.clone())
+                    .at(unit.path.clone()),
+                );
+            }
+        }
+    }
+    findings
 }

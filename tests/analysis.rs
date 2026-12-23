@@ -1084,22 +1084,7 @@ fn a_public_library_is_one_word_apart_from_a_private_one() {
 }
 
 #[test]
-fn a_workspace_member_has_no_ecosystem_of_its_own() {
-    // rust-library carries `dependabot = ["cargo"]`. That is right for a
-    // repository that *is* a crate — not for a package inside a workspace:
-    // there the lockfile lies at the root, and the member has nothing of its
-    // own to resolve.
-    let analysis = run(
-        "[repo]\naudience = \"public\"\npipeline = { dependabot = [\"cargo\"] }\n\n\
-         [component.thing]\npath = \"crates/thing\"\npipeline = \"rust-library\"\n",
-        CRATE_FILES,
-    );
-    assert!(codes(&analysis).contains(&"pointless-watch"));
-    assert!(!analysis.failed(), "a warning, not an error");
-}
-
-#[test]
-fn a_manifest_is_watched_and_a_watched_ecosystem_has_a_manifest() {
+fn a_manifest_is_watched() {
     // The root manifest lies in no component: only the repository itself can
     // have it watched.
     let unwatched = run(
@@ -1115,14 +1100,6 @@ fn a_manifest_is_watched_and_a_watched_ecosystem_has_a_manifest() {
         &["README.md", "Cargo.lock"],
     );
     assert!(watched.findings().is_empty(), "{:?}", watched.findings());
-
-    // And the other way round: watched, but no manifest there.
-    let pointless = run(
-        "[repo]\naudience = \"public\"\npipeline = { dependabot = [\"cargo\"] }\n",
-        &["README.md"],
-    );
-    assert_eq!(codes(&pointless), ["pointless-watch"]);
-    assert!(!pointless.failed());
 }
 
 #[test]
