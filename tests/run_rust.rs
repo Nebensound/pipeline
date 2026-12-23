@@ -582,7 +582,8 @@ fn dependencies_ran(text: &str, fixture: &Fixture) {
     assert!(
         call.ends_with(
             "/deny.toml check --deny yanked --warn unmaintained --warn \
-             unsound --deny index-failure advisories licenses sources"
+             unsound --deny index-failure --warn advisory-ignored advisories licenses \
+             sources"
         ),
         "{call}"
     );
@@ -1728,7 +1729,10 @@ fn each_finding_of_cargo_deny_is_one_of_the_tool_on_the_lockfile() {
         &[
             finding("error", "vulnerability", "smallvec"),
             finding("warning", "unmaintained", "old"),
-            finding("note", "advisory-ignored", "kept"),
+            finding("warning", "advisory-ignored", "kept").replace(
+                r#""graphs""#,
+                r#""labels":[{"message":"advisory ignored here","span":"RUSTSEC-2018-0003"}],"graphs""#,
+            ),
             "not JSON".to_owned(),
         ]
         .join("\n"),
@@ -1747,7 +1751,10 @@ fn each_finding_of_cargo_deny_is_one_of_the_tool_on_the_lockfile() {
          (unmaintained): raise or replace the package, or ignore the advisory in \
          `rust-dependencies.toml` with a reason",
     );
-    has(&text, "kept 1.0.0: said (advisory-ignored)");
+    has(
+        &text,
+        "kept 1.0.0: the advisory RUSTSEC-2018-0003 is ignored in `rust-dependencies.toml`",
+    );
     has(&text, "not JSON");
     assert_eq!(
         text.lines().last(),

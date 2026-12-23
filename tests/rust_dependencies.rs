@@ -67,7 +67,9 @@ fn the_compiled_in_policy_is_the_one_the_issue_states() {
             "--warn",
             "unsound",
             "--deny",
-            "index-failure"
+            "index-failure",
+            "--warn",
+            "advisory-ignored"
         ]
     );
     assert_eq!(Severity::Error.word(), "error");
@@ -274,11 +276,7 @@ fn an_ignored_advisory_is_text_whatever_its_severity() {
             &exceptions.advisories,
         )
     };
-    for (severity, code) in [
-        ("note", "vulnerability"),
-        ("warning", "unmaintained"),
-        ("warning", "unsound"),
-    ] {
+    for (severity, code) in [("warning", "unmaintained"), ("warning", "unsound")] {
         assert_eq!(
             read(severity, code, "RUSTSEC-2021-0003"),
             Reported::Text(format!(
@@ -287,6 +285,35 @@ fn an_ignored_advisory_is_text_whatever_its_severity() {
             ))
         );
     }
+    // cargo-deny names a vulnerability it ignores by this code alone.
+    let label = r#","labels":[{"message":"advisory ignored here","span":"RUSTSEC-2021-0003"}]"#;
+    let named = |code: &str| {
+        reported(
+            &diagnostic("warning", code, "smallvec", label),
+            "rust-dependencies.toml",
+            ".",
+            &[],
+            &exceptions.advisories,
+        )
+    };
+    assert_eq!(
+        named("advisory-ignored"),
+        Reported::Text(
+            "smallvec 1.0.0: the advisory RUSTSEC-2021-0003 is ignored in \
+             `rust-dependencies.toml`"
+                .to_owned()
+        )
+    );
+    // An exception a newer version makes needless is worth a warning.
+    assert_eq!(
+        named("patched"),
+        Reported::Warning(
+            "smallvec 1.0.0: the advisory RUSTSEC-2021-0003, ignored in \
+             `rust-dependencies.toml`, is fixed in a version the requirements allow: update the \
+             package and remove the exception"
+                .to_owned()
+        )
+    );
     // Another advisory of the same package stays a finding.
     assert!(matches!(
         read("error", "vulnerability", "RUSTSEC-2018-0003"),

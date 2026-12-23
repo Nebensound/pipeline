@@ -2393,7 +2393,8 @@ finding is one of the tool's, on the
 workspace's `Cargo.lock`, with the package, its version, the advisory or the
 licence, and the way out: raise or replace the package, or except it in
 `rust-dependencies.toml` with a reason. An advisory ignored there is a line of
-the log and no finding.
+the log and no finding; once the requirements allow a version that fixes it, a
+warning says so.
 
 **The day counts.** cargo-deny fetches the advisory database,
 `rustsec/advisory-db` on GitHub, in every run, into `CARGO_HOME`, without a
