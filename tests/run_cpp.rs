@@ -1167,7 +1167,12 @@ fn a_profile_that_names_no_program_counts_for_each_in_a_second_reading() {
         ]
     );
     assert_eq!(calls_of(&fixture, "llvm-cov export").len(), 4);
-    // The second reading fails like the first.
+    // The second reading fails like the first, and so does its profile.
+    fixture.mark("profdata-status", "1");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    starts(&text, "::error::llvm-profdata cannot merge the profiles");
+    fixture.unmark("profdata-status");
     fixture.mark("fails-shared-test_calc", "");
     let (code, text) = fixture.run();
     assert_eq!(code, 1, "{text}");
@@ -1217,6 +1222,7 @@ fn a_build_id_is_read_as_its_bytes_and_found_in_its_program() {
         [vec![0xab, 0x0c], vec![0x0d]]
     );
     assert!(coverage::build_ids("Binary IDs: \né\n").is_empty());
+    assert!(coverage::build_ids("Binary IDs: \naé\n").is_empty());
     assert!(coverage::build_ids("Binary IDs: \nBinary\n").is_empty());
     assert!(coverage::build_ids("abcd\n").is_empty());
     let programs = [b"x\xab\x0cy".to_vec(), b"\xab".to_vec(), b"\n.".to_vec()];
