@@ -233,7 +233,7 @@ fn checks_in_force<'a>(
 /// A manifest belongs watched. That what is watched exists is held where the
 /// manifests can be read: [`crate::lockfiles::pointless_watches`].
 ///
-/// Both are a **warning**, not an error. A check that finds nothing is an error
+/// It is a **warning**, not an error. A check that finds nothing is an error
 /// because its promise is then empty; a missing Dependabot entry leaves
 /// dependencies out of date — annoying, but it makes no statement untrue.
 fn manifests_are_watched(

@@ -1159,7 +1159,8 @@ contains that lockfile has the ecosystem watched: a member of a Cargo workspace
 holds no `Cargo.lock`, because the workspace keeps one in its root, so a
 component for a member can name a Rust preset where the root is watched. The
 lockfile is found as for [`missing-lockfile`](#missing-lockfile). A member whose
-workspace no unit watches is still reported.
+workspace no unit watches is still reported; there, add the ecosystem to the
+`dependabot` list of a unit that contains the lockfile instead.
 
 ### `missing-lockfile`
 

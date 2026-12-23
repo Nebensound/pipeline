@@ -160,6 +160,9 @@ pub fn findings(analysis: &Analysis, register: &Register, read: &Read<'_>) -> Ve
 /// and a unit whose own manifests lead to a lockfile outside it that another
 /// unit watches, as a member of a Cargo workspace leads to the `Cargo.lock`
 /// of the root.
+///
+/// It is a **warning**: a watch without a manifest updates nothing, and makes
+/// no statement of the declaration untrue.
 #[must_use]
 pub fn pointless_watches(analysis: &Analysis, central: &Central, read: &Read<'_>) -> Vec<Finding> {
     let register = central.register();

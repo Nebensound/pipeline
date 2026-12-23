@@ -351,6 +351,16 @@ fn a_package_the_watched_workspace_excludes_watches_for_nothing() {
 }
 
 #[test]
+fn an_excluded_manifest_gives_a_member_no_reason_to_watch() {
+    let files = [WORKSPACE, &[("tool/Cargo.lock", "version = 4\n")]].concat();
+    let declaration = with_member(WATCHING) + &exclude("tool/app/Cargo.toml");
+    let found = pointless(&declaration, &files);
+
+    let at: Vec<_> = found.iter().filter_map(|f| f.path.clone()).collect();
+    assert_eq!(at, [path("tool/app")], "{found:?}");
+}
+
+#[test]
 fn an_ecosystem_without_a_lockfile_is_watched_for_nothing_without_its_manifest() {
     let declaration = "[repo]\naudience = \"public\"\npipeline = { dependabot = [\"pip\", \"github-actions\"] }\n";
 
