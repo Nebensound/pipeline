@@ -2278,7 +2278,10 @@ failure of the step.
 The cases run wherever the tool does, on Linux and macOS alike, except those of
 `docker`, which need an `x86_64` Linux machine with Docker, and those of
 `cargo-release`, which need a machine the register lists a target for (see
-above).
+above), and two failing cases of `cpp`, which need Linux:
+`a-helper-that-never-ran`, since a profile holds no build ID on macOS, and
+`two-programs-with-one-build-id`, which sets that ID with an option Apple's
+linker does not know. On macOS these two fail `cargo xtask check --all`.
 
 `cargo xtask setup` calls `nebensound-repo setup` for this repository with the
 tool of this commit, built from the package at the root of this repository
