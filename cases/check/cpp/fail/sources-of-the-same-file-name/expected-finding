@@ -1,0 +1,1 @@
+::error file=src/uart/driver.c,line=4,col=18::not covered by the tests: 5 of 7 lines, 4 of 5 regions and 2 of 2 functions

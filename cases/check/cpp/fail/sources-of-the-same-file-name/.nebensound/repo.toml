@@ -1,0 +1,7 @@
+# Two sources of the same file name in one test program, each with a `static`
+# function of the same name; no test runs the limit of the second. Clang names
+# such a function by the name of its file without the folder, unless it is told
+# to make the name unique, and llvm-cov reads one of the two.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

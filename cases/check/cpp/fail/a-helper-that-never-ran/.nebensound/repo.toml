@@ -1,6 +1,6 @@
 # Two test programs with a helper of the same name and shape: the one of
 # test_more never runs. Read together, llvm-cov gives it the counts of the one
-# of test_clamp, since it knows a function by its name and shape alone.
+# of test_add, since it knows a function by its name and shape alone.
 [repo]
 audience = "public"
 pipeline = { check = ["cpp"] }

@@ -74,9 +74,14 @@ use crate::workflow;
 /// at all, and the check says why ([`tests`]); the passing case of the check
 /// whose test calls `assert` is what shows, in every run of the gate, that it
 /// still does what the check relies on.
+///
+/// `-funique-internal-linkage-names` adds the source's path to the name of a
+/// `static` function, which else holds the file's name without its folder:
+/// two sources of the same file name in one program would share the record
+/// of a function they both name, and `llvm-cov` would read one of the two.
 pub const FLAGS: &str = "-fsanitize=address,undefined -fno-sanitize-recover=all \
                          -fno-omit-frame-pointer -fprofile-instr-generate -fcoverage-mapping \
-                         -mllvm -system-headers-coverage";
+                         -funique-internal-linkage-names -mllvm -system-headers-coverage";
 
 /// The option of LLVM that lays the code of a macro of a system header into
 /// that header, as [`FLAGS`] sets it.

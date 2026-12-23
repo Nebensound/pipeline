@@ -471,6 +471,13 @@ fn read(
             own[index].push(profile.clone());
         }
     }
+    if !open.is_empty() {
+        session.log.line(&format!(
+            "{} profile(s) name no program of the tests by its build ID and count for every \
+             program.",
+            open.len()
+        ));
+    }
     let nothing = paths.temp.join("nothing.proftext");
     // Where it cannot be written, merging it fails with its finding.
     let _ = std::fs::write(&nothing, NOTHING);
@@ -501,10 +508,10 @@ fn read(
                 None,
                 &format!(
                     "llvm-cov cannot match the profile of the test program '{}' to its code and \
-                     leaves out functions of it, so its coverage is not known: a function that \
-                     is defined differently in two sources of one program, such as an inline \
-                     one in a header behind an #ifdef, does that; define it the same in every \
-                     source of the program; the words of llvm-cov stand in the log",
+                     leaves out functions of it, so its coverage is not known: the profile of \
+                     another program does that where the unit gives both the same build ID \
+                     (--build-id=0x…), so leave the build ID to the linker; the words of \
+                     llvm-cov stand in the log",
                     shown.display()
                 ),
             );

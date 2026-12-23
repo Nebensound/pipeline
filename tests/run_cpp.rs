@@ -1156,6 +1156,10 @@ fn a_profile_that_names_no_program_counts_for_each_in_a_second_reading() {
     let (code, text) = fixture.run();
     assert_eq!(code, 0, "{text}");
     has(&text, "warning: 2 functions have mismatched data");
+    has(
+        &text,
+        "1 profile(s) name no program of the tests by its build ID and count for every program.",
+    );
     // A program without a profile of its own is read with one in which nothing
     // ran.
     assert_eq!(
