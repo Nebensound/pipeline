@@ -2240,7 +2240,7 @@ fn the_call_refuses_what_it_does_not_run() {
     assert!(
         text.contains(
             "`run` carries out the checks asciidoc, css, dockerfile, dotenv, html, json, \
-             markdown, platformio, python, rust, shell, toml, typst and yaml; \"sql\" is not"
+             markdown, node-red, platformio, python, rust, shell, toml, typst and yaml; \"sql\" is not"
         ),
         "{text}"
     );
@@ -4294,6 +4294,50 @@ fn the_lint_of_platformio_needs_platformio_and_a_folder() {
         text.contains("::error::no folder can be made in "),
         "{text}"
     );
+}
+
+#[test]
+fn flow_files_are_judged_by_the_tool_itself() {
+    let subflow = "[\n    {\n        \"id\": \"4e5f6a7b8c9d0e1f\",\n        \"type\": \
+                   \"subflow\"\n    }\n]\n";
+    let user = "[\n    {\n        \"id\": \"9b8a7c6d5e4f3021\",\n        \"type\": \
+                \"subflow:4e5f6a7b8c9d0e1f\"\n    }\n]\n";
+    let fixture = Fixture::new();
+    fixture
+        .file("shared/flows.json", subflow)
+        .file("pump/flows.json", user)
+        .file("tank/flows.json", "[{}]\n")
+        .file("tank/flows_cred.json", "{}\n");
+    // The subflow one file uses stands in the other.
+    let (code, text) = fixture.run(
+        Check::NodeRed,
+        &["shared/flows.json", "pump/flows.json"],
+        true,
+    );
+    assert_eq!(code, 0, "{text}");
+    has(&text, "2 Node-RED file(s) to check:");
+    let (code, text) = fixture.run(Check::NodeRed, &["pump/flows.json"], true);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(text.matches("::error").count(), 1, "{text}");
+
+    let (code, text) = fixture.run(
+        Check::NodeRed,
+        &["gone/flows.json", "tank/flows.json", "tank/flows_cred.json"],
+        true,
+    );
+    assert_eq!(code, 1, "{text}");
+    for start in [
+        "::error file=gone/flows.json::",
+        "::error file=tank/flows.json,line=1,col=2::",
+        "::error file=tank/flows_cred.json::the credentials file of Node-RED is never committed",
+    ] {
+        assert!(
+            text.lines().any(|line| line.starts_with(start)),
+            "no {start:?} in {text}"
+        );
+    }
+    assert_eq!(Check::of("node-red"), Some(Check::NodeRed));
+    assert_eq!(Check::NodeRed.name(), "node-red");
 }
 
 #[test]

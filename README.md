@@ -578,7 +578,9 @@ runs even when one before it failed, so one run shows every finding.
 ### `json`
 
 The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of the unit, every `composer.lock`,
-`flake.lock` and `Pipfile.lock`, and every `.prettierrc.json5`:
+`flake.lock` and `Pipfile.lock`, and every `.prettierrc.json5`, but no
+`flows.json`, the flow file of Node-RED, which is the check
+[`node-red`](#node-red)'s:
 
 - `.json` and `.geojson` are strict JSON, exactly one value per file. The tool
   judges it itself, with the JSON parser it links (`serde_json`), and names
@@ -683,6 +685,35 @@ unit:
   `pyproject.toml` or `package.json` is not read. lychee's report stands in
   the output, and every broken link in it is a finding on the file that holds
   it, at the line and column lychee names.
+
+### `node-red`
+
+The check `node-red` reads; it checks every `flows.json` of the unit, the file
+Node-RED keeps its flows in. The tool reads the file itself and starts no
+Node-RED. The register gives the file to this check by its name, so the check
+[`json`](#json) leaves it alone. A flow file passes when all of this holds:
+
+- It is strict JSON and an array of nodes, each an object with an `id` and a
+  `type`. No `id` stands twice.
+- Every reference leads to a node of the file: the tab or subflow a node lies
+  on, its group and the members of a group, the wires, the links between link
+  nodes, and the nodes a catch, status or complete node watches. A subflow in
+  use is defined in a flow file of the unit. Which property names a
+  configuration node is up to the author of each node, so the check knows the
+  usual names, such as `broker`, `server` and `tls`, and judges a value there
+  only when it has the form of an `id`.
+- No node carries a credential. Node-RED writes the credentials into a file of
+  its own, and one in the flow file was put there by hand. The text `__PWRD__`,
+  which the editor leaves in place of a global credential, is none.
+- The file is formatted the way Node-RED writes it with its setting
+  `flowFilePretty`, JSON with an indent of four spaces, so that a deploy on a
+  device changes only the lines it is about. A line break at the end of the
+  file passes, since editors add one.
+
+`flows_cred.json`, the credentials file Node-RED writes beside the flow file,
+is a finding wherever Git tracks it, encrypted or not. A password in the code
+of a function node, or in a property its node does not treat as a credential,
+is not found.
 
 ### The check `platformio`
 
@@ -1451,8 +1482,8 @@ build hands on one file, whatever it built. A build added to
 the register and the tool changes no workflow file. The builds are
 [`asciidoctor`](#asciidoctor), [`cargo-package`](#cargo-package),
 [`cargo-release`](#cargo-release), [`docker`](#docker),
-[`platformio`](#platformio), [`static`](#static) and
-[`typst`](#the-build-typst).
+[`node-red`](#the-build-node-red), [`platformio`](#platformio),
+[`static`](#static) and [`typst`](#the-build-typst).
 
 ### The version writer `cargo`
 
@@ -2039,6 +2070,39 @@ selects it with the checks [`cpp`](#cpp) and
 
 The build runs no test: the tests are the check [`cpp`](#cpp)'s. Nothing is
 cached, for the same reason as for a crate.
+
+### The build `node-red`
+
+The build `node-red` packs the flow files of one unit, in the unit's job of the
+Build phase, with the unit's version of the run resolved from the history. It
+starts no program, and names the artifact and its one file, the archive, as
+outputs of its step, as `nebensound-repo build node-red <unit>` does (see
+[the tool](docs/tool.md#running-a-build)). The preset `node-red-flows` selects
+it with the check [`node-red`](#node-red) and the publish target
+`release-assets`, which attaches the archive to the unit's release.
+
+- The flow files are every `flows.json` below the unit's path that the check
+  `node-red` checks, so what is published has been checked. One that an
+  `[[exclude]]` takes out of the check fails the build at that file, since a
+  device would lack it, and a unit without a flow file fails. A subflow in use
+  has to be defined in one of them, also where the check runs for a unit around
+  this one and finds it outside.
+- The archive is a `.tar.gz` named after the unit and its version, such as
+  `pump-1.2.0.tar.gz`, the unit being the component or, for the repository
+  itself, the repository. It holds the flow files under their paths from the
+  unit's folder, unchanged, and beside them `manifest.json`: the unit, its
+  version, the commit, and the modules of Node-RED the flows use, each with its
+  version, or `null` where the flows give none. For a path inside a module, such
+  as `lodash/fp`, it names the module, and it leaves out the modules of Node.js
+  itself, which no device installs. Two flow files that name one module at two
+  versions fail the build.
+- The same commit gives the same archive.
+- The archive is uploaded as an artifact of the run named
+  `flows-<path>@<version>@<sha>`, the path percent-encoded as for a crate. A
+  second attempt of the same job replaces it.
+
+The archive holds no credential, since the check refuses them: whoever sets up
+a device enters them there.
 
 ### The build `typst`
 

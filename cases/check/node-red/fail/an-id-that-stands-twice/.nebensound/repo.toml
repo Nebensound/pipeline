@@ -1,0 +1,4 @@
+# Two nodes share an id, and Node-RED keeps the later one.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }

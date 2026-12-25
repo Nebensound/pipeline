@@ -28,8 +28,9 @@
 //! itself starts no program: whether a JSON or a YAML file parses, whether a
 //! Dependabot configuration matches its schema, whether a file that names its
 //! schema matches that one ([`schemas`]), whether an HTML page carries what
-//! a page must carry, and whether the example of an environment file holds to
-//! the core of its format ([`dotenv`]).
+//! a page must carry, whether the example of an environment file holds to
+//! the core of its format ([`dotenv`]), and everything about a flow file of
+//! Node-RED ([`node_red`]).
 //!
 //! Every program is called with the flags that set its own ignore mechanisms
 //! aside: what is not to be checked is not in the list. Each part of a check
@@ -65,6 +66,7 @@ pub mod html;
 pub mod json;
 mod links;
 pub mod markdown;
+pub mod node_red;
 pub mod platformio;
 pub mod python;
 pub mod rust;
@@ -131,6 +133,8 @@ pub enum Check {
     Json,
     /// `.md` and `.markdown` files.
     Markdown,
+    /// `flows.json` and `flows_cred.json`.
+    NodeRed,
     /// `platformio.ini`.
     Platformio,
     /// `.py` and `.pyi` files, the uv project at the unit's path.
@@ -160,6 +164,7 @@ impl Check {
             "html" => Some(Self::Html),
             "json" => Some(Self::Json),
             "markdown" => Some(Self::Markdown),
+            "node-red" => Some(Self::NodeRed),
             "platformio" => Some(Self::Platformio),
             "python" => Some(Self::Python),
             "rust" => Some(Self::Rust),
@@ -183,6 +188,7 @@ impl Check {
             Self::Html => "html",
             Self::Json => "json",
             Self::Markdown => "markdown",
+            Self::NodeRed => "node-red",
             Self::Platformio => "platformio",
             Self::Python => "python",
             Self::Rust => "rust",
@@ -204,6 +210,7 @@ impl Check {
             Self::Html => "HTML file",
             Self::Json => "JSON file",
             Self::Markdown => "Markdown file",
+            Self::NodeRed => "Node-RED file",
             Self::Platformio => "PlatformIO configuration",
             Self::Python => "Python file",
             Self::Rust => "Rust file",
@@ -322,6 +329,7 @@ pub fn run(
         Check::Html => html::run(&mut session),
         Check::Json => json::run(&mut session),
         Check::Markdown => markdown::run(&mut session),
+        Check::NodeRed => node_red::run(&mut session),
         Check::Platformio => platformio::run(&mut session),
         Check::Python => python::run(&mut session),
         Check::Rust => rust::run(&mut session),

@@ -717,17 +717,23 @@ impl Register {
             .map(String::as_str)
     }
 
-    /// The check that covers a file, if any check does.
+    /// The check that covers a file, if any check does: the one that names
+    /// it by its whole name, else the one that covers its extension. So the
+    /// flow file of Node-RED, `flows.json`, is the business of the check
+    /// `node-red` and not of `json`.
     #[must_use]
     pub fn check_for(&self, path: &str) -> Option<&CheckName> {
         let name = path.rsplit('/').next().unwrap_or(path);
-        let extension = Extension::of(path);
-        self.check.iter().find_map(|(check, definition)| {
-            let by_name = definition.filenames.iter().any(|known| known == name);
-            let by_extension = extension
-                .as_ref()
-                .is_some_and(|found| definition.extensions.contains(found));
-            (by_name || by_extension).then_some(check)
-        })
+        let by_name = self
+            .check
+            .iter()
+            .find(|(_, definition)| definition.filenames.iter().any(|known| known == name));
+        let covering = by_name.or_else(|| {
+            let extension = Extension::of(path)?;
+            self.check
+                .iter()
+                .find(|(_, definition)| definition.extensions.contains(&extension))
+        });
+        covering.map(|(check, _)| check)
     }
 }

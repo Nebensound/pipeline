@@ -178,6 +178,16 @@ kind       = "reading"
 [check.dotenv.not-committed]
 ".env" = "an environment file is not committed: it holds the settings and credentials of one computer. Name its variables, without real values, in an example beside it, .env.example, which the dotenv check covers"
 
+# The flow file Node-RED writes, by the name it gives it. The tool reads it
+# itself and starts no Node-RED. `flows.json` is JSON as well, and a name goes
+# before an extension, so the check `json` leaves the file to this one, which
+# holds it to the formatting Node-RED writes. The credentials file beside it is
+# covered so that one that Git tracks is a finding of this check.
+[check.node-red]
+extensions = []
+filenames  = ["flows.json", "flows_cred.json"]
+kind       = "reading"
+
 # A build names the version writers it needs: what it produces carries the
 # version they write, and without them it would carry whatever version the
 # sources hold. A crate takes its version from Cargo.toml, so `cargo-package`
@@ -212,6 +222,13 @@ produces      = "container"
 requires-file = ["deploy/Dockerfile"]
 programs      = ["trivy"]
 images        = ["buildkit"]
+
+# The flow files of the unit, the ones the check `node-red` reads, and a
+# manifest that names the unit, its version, the commit and the modules of
+# Node-RED the flows use, in one archive a device can fetch. It starts no
+# program and no code of the repository.
+[build.node-red]
+produces = "flows"
 
 # The firmware of every environment the unit's platformio.ini builds by default,
 # compiled by PlatformIO Core. PlatformIO fetches the platform, the toolchain
@@ -276,7 +293,7 @@ requires-check          = "rust"
 dependencies-by-version = true
 
 [target.release-assets]
-accepts = ["executable", "firmware", "document"]
+accepts = ["executable", "firmware", "document", "flows"]
 
 [target.ghcr]
 accepts = ["container"]
@@ -371,6 +388,12 @@ check      = ["python", "dockerfile"]
 build      = "docker"
 publish    = ["ghcr"]
 dependabot = ["uv", "docker"]
+
+[preset.node-red-flows]
+check      = ["node-red"]
+build      = "node-red"
+publish    = ["release-assets"]
+dependabot = []
 
 [preset.platformio-firmware]
 check      = ["cpp", "platformio"]
