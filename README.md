@@ -592,9 +592,10 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
 - `extensions.json`, `launch.json`, `settings.json` and `tasks.json` directly in
   a folder `.vscode`, at the root or below it, are JSONC as well: Visual Studio
   Code reads them with comments, and the files it and its extensions write carry
-  comments. They are not format-checked: the tool that writes them decides their
-  layout, and writes it again, as PlatformIO does with `extensions.json`. Every
-  other `.json` file stays strict JSON and is formatted, in `.vscode` too.
+  comments. Every other `.json` file stays strict JSON, in `.vscode` too.
+- `extensions.json` and `launch.json` in the `.vscode` of a unit with the build
+  `platformio` have the layout PlatformIO writes, not Prettier's (see
+  [below](#the-files-platformio-writes-for-visual-studio-code)).
 - `.prettierrc.json5` is JSON5, judged with the same parser and the options
   the tool reads Prettier's configuration with: comments, unquoted keys, single
   quotes, trailing commas and the rest of what JSON5 adds, but no missing comma.
@@ -606,7 +607,8 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
   decides their layout (Composer and pipenv indent with four spaces). Every file
   of the check whose name ends in `.lock` is such a lockfile, as the register
   gives `json` no other.
-- Every other file of the check is formatted the way Prettier writes it, with the
+- Every file of the check but a lockfile and what PlatformIO writes is formatted
+  the way Prettier writes it, with the
   options the tool reads from the repository's Prettier file and
   `.editorconfig` at the root and hands Prettier, which looks for no
   configuration and no ignore file itself (see
@@ -641,6 +643,41 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
   that is held, as an editor holds it.
 
 Every part runs even when one before it failed, so one run shows every finding.
+
+#### The files PlatformIO writes for Visual Studio Code
+
+PlatformIO writes two files into the `.vscode` beside `platformio.ini`:
+`extensions.json` and `launch.json`. It writes them anew when it sets up the
+project for the editor (`pio project init --ide vscode`) and when its extension
+rebuilds the index of the code, which it does by itself after a change of
+`platformio.ini`. A file formatted with Prettier would fail again after that. So
+in a unit whose pipeline has the build `platformio`, the check holds these two to
+the layout PlatformIO writes, and everywhere else to Prettier's. `settings.json`
+and `tasks.json` PlatformIO never writes, so Prettier's layout holds for them in
+such a unit too.
+
+What PlatformIO does differently:
+
+| Layout                | PlatformIO                                 | Prettier, without a configuration            |
+| --------------------- | ------------------------------------------ | -------------------------------------------- |
+| Indentation           | four spaces                                | two spaces                                   |
+| A list                | every entry on a line of its own, even one | on one line where it fits                    |
+| An object             | every entry on a line of its own           | on one line where it fits and was written so |
+| A comment             | whole lines starting with `//`             | any, kept where it stands                    |
+| A comment of your own | lost when PlatformIO writes the file anew  | kept                                         |
+
+The check judges the layout alone: the finding names the first line that departs
+from it. A comment that is not a whole line starting with `//` departs from it as
+well, since PlatformIO writes none and cannot read the file with one: it drops
+what the file held and starts from its default. The order of the entries is not
+judged, although PlatformIO sorts the two lists of `extensions.json`.
+
+The layout cannot be set. PlatformIO's templates fix it (seen in PlatformIO Core
+5.2.5 to 6.2.0), and neither `platformio.ini`, `pio settings` nor the settings of
+the extension hold an option for it. The extension's setting
+`platformio-ide.autoRebuildAutocompleteIndex`, set to `false`, only stops the
+rebuilding that starts by itself; the completion of code then stays behind until
+someone rebuilds the index by hand, which writes the two files again.
 
 ### `markdown`
 
@@ -1350,8 +1387,9 @@ out a Rust file takes out nothing Prettier would have looked at. Taplo's
 that takes out nothing but lockfiles the register names, such as a
 `.prettierignore` naming `composer.lock` or an `exclude` naming `Cargo.lock`,
 takes nothing out of a check: no check hands a lockfile to Prettier, and Taplo
-lints without its configuration. Nor does a `.prettierignore` that names the four
-files of `.vscode` the [`json`](#json) check leaves unformatted. One that takes
+lints without its configuration. Nor does a `.prettierignore` that names the files
+of `.vscode` the [`json`](#json) check holds to the
+[layout of PlatformIO](#the-files-platformio-writes-for-visual-studio-code). One that takes
 out another file as well is reported at that file only. rustfmt's `ignore` is read in
 every folder, relative to that folder, since which configuration rustfmt applies
 to a file depends on where it runs; a `.rs` file it takes out cannot be excused

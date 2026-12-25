@@ -288,23 +288,31 @@ fn a_prettierignore_naming_a_lockfile_and_another_file_counts_at_the_other_file(
     assert_eq!(summary(&found), ["unexcused-ignore data.json"]);
 }
 
-/// The JSON check hands Prettier none of the four files; every other file of
-/// the folder it does.
+/// The JSON check hands Prettier neither of the two files `PlatformIO` writes in
+/// the project of a unit that builds with it; every other file of `.vscode` it
+/// does.
 #[test]
-fn a_prettierignore_naming_the_folder_of_vscode_counts_at_its_other_files() {
+fn a_prettierignore_naming_the_folder_of_vscode_counts_at_what_prettier_formats() {
     let found = found(
-        &excusing(".prettierignore"),
+        &format!(
+            "{}\n[component.fw]\npath = \"fw\"\npipeline = {{ build = \"platformio\" }}\n",
+            excusing(".prettierignore")
+        ),
         &with(&[
             (".vscode/extensions.json", "{}\n"),
-            (".vscode/settings.json", "{}\n"),
-            (".vscode/c_cpp_properties.json", "{}\n"),
+            ("fw/.vscode/extensions.json", "{}\n"),
+            ("fw/.vscode/launch.json", "{}\n"),
+            ("fw/.vscode/settings.json", "{}\n"),
             (".prettierignore", ".vscode/\n"),
         ]),
     );
 
     assert_eq!(
         summary(&found),
-        ["unexcused-ignore .vscode/c_cpp_properties.json"]
+        [
+            "unexcused-ignore .vscode/extensions.json",
+            "unexcused-ignore fw/.vscode/settings.json"
+        ]
     );
 }
 

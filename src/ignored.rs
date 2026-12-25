@@ -71,8 +71,8 @@
 //! file taking out a Rust file takes out nothing Prettier would have looked at.
 //! Nor does a lockfile the register names: the blocks never hand a lockfile to
 //! Prettier and lint with Taplo without its configuration, so taking one out
-//! takes nothing out of a check. Nor do the files of `.vscode` count for
-//! Prettier, whose layout the JSON check leaves alone ([`vscode`]). A setting
+//! takes nothing out of a check. Nor does a file in `.vscode` that the JSON check
+//! holds to the layout of `PlatformIO` count for Prettier ([`vscode`]). A setting
 //! that takes out one of these and another file is reported at the other file
 //! only.
 
@@ -1597,8 +1597,8 @@ fn remedy(tool: Tool) -> &'static str {
 
 /// Every file a tool's own setting takes out and no `[[exclude]]` entry
 /// does, and every setting that could not be read. A lockfile `register`
-/// names is never one of those files, and one of `.vscode` never is for
-/// Prettier.
+/// names is never one of those files, and one held to the layout of
+/// `PlatformIO` never is for Prettier.
 #[must_use]
 pub fn findings(analysis: &Analysis, register: &Register, read: &Read<'_>) -> Vec<Finding> {
     let nodes = analysis.tree.files();
@@ -1666,8 +1666,8 @@ pub fn findings(analysis: &Analysis, register: &Register, read: &Read<'_>) -> Ve
         if register.is_lockfile(&path) {
             continue;
         }
-        // Nor does one hand Prettier the files of `.vscode`.
-        let unformatted = vscode::is_file(&path);
+        // Nor does one hand Prettier what PlatformIO writes.
+        let unformatted = vscode::is_of_platformio(&analysis.units, &path);
         for setting in &settings {
             if unformatted && setting.tool == Tool::Prettier {
                 continue;

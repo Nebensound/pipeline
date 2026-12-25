@@ -26,10 +26,12 @@ use nebensound_repo::path::RelativePath;
 use nebensound_repo::programs::Platform;
 use nebensound_repo::register::{BUILTIN_DEFAULTS, BUILTIN_REGISTER};
 use nebensound_repo::repository::Repository;
+use nebensound_repo::resolve::Unit;
 use nebensound_repo::run::{
     self, Check, Context, Level, Packages, css, dockerfile, html, markdown, toml, yaml,
 };
 use nebensound_repo::setup::{Environment, find};
+use nebensound_repo::tree::Tree;
 use nebensound_repo::vscode;
 use support::{QUIET, call, program::executable};
 use tempfile::TempDir;
@@ -505,6 +507,22 @@ impl Fixture {
         }
     }
 
+    /// The units a declaration in the fixture has, none without one.
+    fn units(&self) -> Vec<Unit> {
+        let central = nebensound_repo::Central::builtin().unwrap();
+        Repository::at(self.root())
+            .declaration()
+            .map(|declaration| {
+                nebensound_repo::analyse(
+                    &declaration,
+                    &central,
+                    &Tree::new(every_file(&self.root())),
+                )
+                .units
+            })
+            .unwrap_or_default()
+    }
+
     /// What `run` writes, as it writes it.
     fn log(&self, check: Check, files: &[&str], workflow: bool) -> (u8, String) {
         self.run_with(
@@ -545,6 +563,7 @@ impl Fixture {
             .declaration()
             .map(|declaration| declaration.schema)
             .unwrap_or_default();
+        let units = self.units();
         let context = Context {
             register,
             rust_dependencies: central.rust_dependencies(),
@@ -560,6 +579,7 @@ impl Fixture {
                 orders: &[],
             },
             assigned: &assigned,
+            units: &units,
         };
         let paths: Vec<RelativePath> = files
             .iter()
@@ -860,10 +880,9 @@ fn every_kind_of_json_finding_is_reported() {
 }
 
 /// Visual Studio Code reads four files of `.vscode` with comments, wherever
-/// the folder lies, and writes them in a layout of its own, so they are not
-/// format-checked; every other `.json` file stays strict JSON.
+/// the folder lies; every other `.json` file stays strict JSON.
 #[test]
-fn the_files_of_vscode_are_read_with_comments_and_not_formatted() {
+fn the_files_of_vscode_are_read_with_comments() {
     for file in [
         ".vscode/extensions.json",
         ".vscode/launch.json",
@@ -911,13 +930,98 @@ fn the_files_of_vscode_are_read_with_comments_and_not_formatted() {
         !text.contains("::error file=.vscode/extensions.json"),
         "{text}"
     );
+}
 
-    let (code, text) = fixture.run(Check::Json, &[".vscode/extensions.json"], true);
-    assert_eq!(code, 0, "{text}");
+/// `PlatformIO` writes two files of `.vscode` beside its project file, so in
+/// the folder of a unit that builds with it they are held to its layout and
+/// not handed to Prettier.
+#[test]
+fn what_platformio_writes_in_its_unit_is_held_to_its_layout() {
+    let fixture = Fixture::new();
+    fixture
+        .everything()
+        .file(
+            ".nebensound/repo.toml",
+            "[repo]\naudience = \"public\"\npipeline = \"none\"\n\n[component.fw]\npath = \
+             \"fw\"\npipeline = { build = \"platformio\" }\n",
+        )
+        .file("fw/.vscode/extensions.json", "{\n    \"a\": 1\n}\n")
+        .file(
+            "fw/.vscode/launch.json",
+            "// PlatformIO\n\n{\n  \"a\": 1\n}\n",
+        );
+    let (code, text) = fixture.run(
+        Check::Json,
+        &["fw/.vscode/extensions.json", "fw/.vscode/launch.json"],
+        true,
+    );
+    assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "No file to format-check: lockfiles and the files of .vscode are parsed, not formatted.",
+        "::error file=fw/.vscode/launch.json,line=4,col=1::not laid out the way PlatformIO \
+         writes it: four spaces for each level, and every entry of an object or a list on a line \
+         of its own",
     );
+    assert!(!text.contains("::error file=fw/.vscode/ext"), "{text}");
+    has(
+        &text,
+        "No file to format-check with Prettier: a lockfile and what PlatformIO writes keep the \
+         layout of their tool.",
+    );
+
+    let units = fixture.units();
+    for (file, expected) in [
+        ("fw/.vscode/launch.json", true),
+        // PlatformIO does not write these, or not there.
+        ("fw/.vscode/settings.json", false),
+        ("fw/.vscode/tasks.json", false),
+        ("fw/sub/.vscode/launch.json", false),
+        ("fw/launch.json", false),
+        // The unit of the root builds nothing.
+        (".vscode/launch.json", false),
+        ("launch.json", false),
+    ] {
+        assert_eq!(vscode::is_of_platformio(&units, file), expected, "{file}");
+    }
+    fixture.file(
+        ".nebensound/repo.toml",
+        "[repo]\naudience = \"public\"\npipeline = { build = \"platformio\" }\n",
+    );
+    assert!(vscode::is_of_platformio(
+        &fixture.units(),
+        ".vscode/launch.json"
+    ));
+}
+
+#[test]
+fn the_layout_of_platformio_is_judged_by_its_lines() {
+    for text in [
+        "{}\n",
+        "[]\n",
+        "// a\n\n// b\n{\n    // c\n    \"a\": [\n        \"b\"\n    ],\n    \"c\": {},\n    \
+         \"d\": -1.50\n}\n",
+        // What a string holds is no layout.
+        "{\n    \"a:{ [\\\"\\\\\": \"// , }\"\n}\n",
+    ] {
+        assert_eq!(vscode::departs_from_platformio(text), None, "{text}");
+    }
+    for (text, line) in [
+        // Prettier's layout.
+        ("{\n  \"a\": 1\n}\n", 2),
+        ("{\n    \"a\": [\"b\"]\n}\n", 2),
+        ("{\n    \"a\": 1\n}", 3),
+        ("{\n    \"a\": 1\n}\n\n", 5),
+        ("// a\n{\n    \"a\":1\n}\n", 3),
+        ("{\n    \"a\": [ ]\n}\n", 2),
+        ("{\n    \"a\": 1,\n\n    \"b\": 2\n}\n", 3),
+        // Comments PlatformIO cannot read, and a comma it does not write.
+        ("{\n    \"a\": 1 // b\n}\n", 2),
+        ("{\n    /*b*/\"a\": 1\n}\n", 2),
+        ("{\n    \"a\": 1,\n}\n", 3),
+        ("{\r\n    \"a\": 1\r\n}\r\n", 1),
+    ] {
+        assert_eq!(vscode::departs_from_platformio(text), Some(line), "{text}");
+    }
 }
 
 #[test]
@@ -1017,7 +1121,7 @@ fn lockfiles_are_parsed_and_not_formatted() {
     has(&text, "1 file(s) parsed, 0 of them as JSONC.");
     has(
         &text,
-        "No file to format-check: lockfiles and the files of .vscode are parsed, not formatted.",
+        "No file to format-check with Prettier: a lockfile and what PlatformIO writes keep the layout of their tool.",
     );
     assert!(!text.contains("prettier "), "{text}");
 }

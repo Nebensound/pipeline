@@ -1572,6 +1572,7 @@ fn run_check(
             orders,
         },
         assigned: &analysis.assigned,
+        units: &analysis.units,
     };
     run::run(&context, check, unit, &list, out)
 }
