@@ -29,8 +29,8 @@
 //! the coverage tools. Code that does not compile fails every step that builds
 //! it, and each repeats the error. Clippy, the documentation and the release
 //! build go on with the other packages when one fails, where the workspace's
-//! Cargo can ([`KEEP_GOING`]). Every program runs in the workspace's folder, without
-//! the variables of this process that steer Cargo, rustc and rustup
+//! Cargo can. Every program runs in the workspace's folder, without the
+//! variables of this process that steer Cargo, rustc and rustup
 //! ([`steers`](crate::toolchain::steers)), so that no setting that comes as a
 //! variable changes what the check finds. Settings that come as files still
 //! apply, and the check does not hunt them down: a directory override rustup
