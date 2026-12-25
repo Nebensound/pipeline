@@ -233,13 +233,13 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
             .command(&format!("platformio project config --lint ({file})"));
         let project = session.context.root.join(folder);
         let mut command = session.command(&platformio.executable, &platformio.search_path);
-        for (name, _) in std::env::vars_os().filter(|(name, _)| steers(name)) {
-            command.env_remove(name);
-        }
         // Not started in the project's folder: PlatformIO reads the
         // configuration there before any command, and one that does not parse
         // ends it with a message and no result of the lint.
         command
+            .env_clear()
+            .envs(std::env::vars_os().filter(|(name, _)| !steers(name)))
+            .env("PATH", &platformio.search_path)
             .current_dir(&temp)
             .args(arguments(&project))
             .env("PLATFORMIO_CORE_DIR", &temp)
