@@ -242,6 +242,10 @@ pub struct Context<'a> {
     /// The `[[schema]]` entries of the declaration: the schemas the YAML
     /// check and the JSON check hold a file against beside the one it names.
     pub assigned: &'a [crate::model::Assignment],
+    /// The units of the repository: the JSON check holds what `PlatformIO`
+    /// writes in the project of one that builds with it to its layout
+    /// ([`crate::vscode`]).
+    pub units: &'a [crate::resolve::Unit],
 }
 
 /// What the Rust check reads of the repository beyond its files, and what

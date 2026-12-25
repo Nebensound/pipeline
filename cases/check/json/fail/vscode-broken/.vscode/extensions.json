@@ -1,0 +1,4 @@
+{
+  // A comment is fine, a single quote is not.
+  'recommendations': []
+}

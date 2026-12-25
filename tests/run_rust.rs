@@ -407,6 +407,7 @@ impl Fixture {
                 orders: &self.orders,
             },
             assigned: &[],
+            units: &[],
         };
         let files: Vec<RelativePath> = self.files.iter().map(|file| path(file)).collect();
         let refs: Vec<&RelativePath> = files.iter().collect();
