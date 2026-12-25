@@ -79,6 +79,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
         ("cmake", "4.5.1", None),
         ("coverage", "7.17.4", Some(("python", "3.11.0"))),
         ("dockerfmt", "1.0.0", None),
+        ("esphome", "2026.12.2", Some(("python", "3.12.0"))),
         ("hadolint", "2.15.1", None),
         ("lychee", "0.24.2", None),
         ("markdownlint", "0.41.1", Some(("node", "22.0.0"))),
@@ -120,7 +121,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
             assert!(download.url.contains(version), "{name} {platform}");
         }
     }
-    assert_eq!(register.program.len(), 25);
+    assert_eq!(register.program.len(), 26);
 
     // Stylelint brings the configurations the pipeline's default extends and
     // the syntax it reads SCSS with, Asciidoctor its library, and Asciidoctor

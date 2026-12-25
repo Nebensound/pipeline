@@ -1,0 +1,14 @@
+esphome:
+  name: hall
+
+host:
+
+logger:
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+
+greeting:
+  text: !secret greeting

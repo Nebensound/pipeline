@@ -1,0 +1,9 @@
+# The unit is published, and its configuration needs a secret: the build of a
+# published unit gets none, placeholder or not.
+[repo]
+audience = "public"
+pipeline = { check = ["yaml"] }
+
+[component.lamp]
+path     = "lamp"
+pipeline = { build = "esphome", publish = ["release-assets"] }

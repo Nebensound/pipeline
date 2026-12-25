@@ -193,6 +193,19 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     formatted && parsed && workflows_pass && dependabot_passes && named
 }
 
+/// Whether the first document of a YAML file holds the key `name` at its top.
+///
+/// # Errors
+///
+/// Returns why the file does not load.
+pub(crate) fn holds(text: &str, name: &str) -> Result<bool, ScanError> {
+    let documents = nesting::load_yaml(text)?;
+    Ok(documents
+        .first()
+        .and_then(Yaml::as_hash)
+        .is_some_and(|top| top.contains_key(&Yaml::String(name.to_owned()))))
+}
+
 /// Every document of a YAML file that parses, with every merge key `<<`
 /// applied, the place of each value the parser marks, and every number the
 /// tool cannot carry; one document `null` for a file that holds none. A file

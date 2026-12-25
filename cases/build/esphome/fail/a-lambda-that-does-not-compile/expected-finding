@@ -1,0 +1,1 @@
+::error file=lamp/hall.yaml,line=5,col=5::*brightness* was not declared in this scope

@@ -1,0 +1,1 @@
+::error file=lamp/hall.yaml,line=7,col=3::[levle] is an invalid option for [logger].*

@@ -1,0 +1,667 @@
+//! The build `esphome` of one unit: every device configuration of the unit,
+//! compiled with the `ESPHome` the register pins. A unit that is published
+//! hands its firmware on in one archive; one that is not shows that its
+//! configurations compile, with placeholders for their secrets.
+//!
+//! The steps run in this order, each in a group of the log, and the first that
+//! fails ends the build:
+//!
+//! 1. **The configurations of the unit**: every YAML file the check `yaml`
+//!    covers below the unit's path, as `nebensound-repo files` lists it
+//!    ([`Context::covered`]), that holds the key `esphome` at its top
+//!    ([`configures`]). One that an `[[exclude]]` entry takes out of the check
+//!    is left out, with a line in the log. A tracked [`SECRETS`] fails the
+//!    build. The version is the unit's version of the run, as the plan gives
+//!    it ([`Context::version`]), and the commit the one the checkout holds,
+//!    `HEAD`.
+//! 2. **The sources laid out**: a copy of every file Git tracks in the
+//!    build's folder, since `ESPHome` writes beside a configuration and a
+//!    configuration can name files outside its unit. For a unit that is not
+//!    published, each [`PLACEHOLDERS`] is copied to [`SECRETS`] beside it. For
+//!    one that is published it is not, so no firmware with a placeholder can
+//!    reach a release, and a configuration that needs a secret fails.
+//! 3. **The configurations compiled**: `esphome compile`, once per
+//!    configuration, each one even when another failed. The version reaches a
+//!    configuration as the substitution [`SUBSTITUTION`]. Every error
+//!    `ESPHome` or the compiler names is a finding at its place
+//!    ([`failure`]). For a unit that is published, the firmware is taken from
+//!    what `ESPHome` recorded of the compilation ([`FIRMWARE`]). The folder a
+//!    configuration was compiled in goes before the next one, since the
+//!    folders of many devices would fill the machine.
+//! 4. **The product**: the firmware, each file under a name that carries the
+//!    unit, the version and the configuration, at the top of one archive; or
+//!    [`REPORT`], which names what was compiled.
+//!
+//! The artifact is named after the unit's path, its version and the commit:
+//! `firmware-<path>@<version>@<sha>`, or `compiled-…` for a unit that is not
+//! published, the path percent-encoded as for a crate ([`encoded`]). The
+//! step's outputs `artifact` and `path` give the name and the one file, which
+//! stays in the build's folder in the temporary directory once the build
+//! passed.
+//!
+//! A configuration is code: its lambdas and the components it names are
+//! compiled, and the Python of those components runs while it is read. So the
+//! build runs in a job that holds no secret, and it takes every variable that
+//! could carry a setting or a password of `ESPHome` away ([`steers`]). What
+//! `ESPHome` fetches goes with the build's folder. No cache. `ESPHome` writes
+//! the time of the compilation into the firmware, so two builds of one commit
+//! differ in it.
+
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use super::Context;
+use super::cargo_package::{encoded, sha256};
+use super::cargo_release::{Entry, archive};
+use super::platformio::PRODUCES;
+use super::typst::kept;
+use crate::path::RelativePath;
+use crate::repository::{NotRead, Unread, left_out, read_plain, read_text};
+use crate::workflow::{self, Log};
+
+/// The name the register gives `ESPHome`.
+pub const NAME: &str = "esphome";
+
+/// The substitution that carries the version of the run.
+pub const SUBSTITUTION: &str = "firmware_version";
+
+/// The file `ESPHome` reads the values of `!secret` from, beside the file
+/// that names one or beside the configuration.
+pub const SECRETS: &str = "secrets.yaml";
+
+/// The tracked file that names every secret with a placeholder for its value.
+pub const PLACEHOLDERS: &str = "secrets.example.yaml";
+
+/// The product of a unit that is not published.
+pub const REPORT: &str = "compiled.json";
+
+/// The files `ESPHome` leaves of a firmware, by what stands behind
+/// `firmware.`: the image for an empty board, the one for an update, and the
+/// one for a board whose bootloader takes UF2 files or Intel HEX files.
+pub const FIRMWARE: &[&str] = &["factory.bin", "ota.bin", "uf2", "hex"];
+
+/// The one file of a board that gets none of [`FIRMWARE`].
+const PLAIN: &str = "bin";
+
+/// The name of the artifact of the unit at `path`: see [`encoded`].
+#[must_use]
+pub fn artifact(path: &str, version: &str, commit: &str, published: bool) -> String {
+    let kind = if published { PRODUCES } else { "compiled" };
+    format!("{kind}-{}@{version}@{commit}", encoded(path))
+}
+
+/// Whether a variable of this process is kept from `ESPHome`: its own settings
+/// and the passwords it takes from there (`ESPHOME_*`), those of `PlatformIO`
+/// and of the ESP-IDF, which it starts (`PLATFORMIO_*`, `IDF_*`), the ones
+/// that steer the Python it runs on (`PYTHON*`), and what the workflow hands
+/// the tool ([`workflow::handed_in`]).
+#[must_use]
+pub fn steers(name: &OsStr) -> bool {
+    let shown = name.to_string_lossy();
+    ["ESPHOME_", "PLATFORMIO_", "IDF_", "PYTHON"]
+        .iter()
+        .any(|start| shown.starts_with(start))
+        || workflow::handed_in(name)
+}
+
+/// The variables the build sets for `ESPHome`, with `folder` the build's
+/// folder and `created` when the commit was committed, in seconds since 1970:
+/// everything it fetches and compiles goes into `folder`; a compiler that
+/// knows `SOURCE_DATE_EPOCH` dates by the commit rather than the clock; Git
+/// asks for no credential; and nothing is coloured or reported.
+#[must_use]
+pub fn variables(folder: &Path, created: i64) -> Vec<(&'static str, OsString)> {
+    let within = |name: &str| folder.join(name).into_os_string();
+    vec![
+        ("ESPHOME_DATA_DIR", within("data")),
+        ("XDG_CACHE_HOME", within("cache")),
+        ("PLATFORMIO_CORE_DIR", within("platformio")),
+        ("PLATFORMIO_SETTING_ENABLE_TELEMETRY", "No".into()),
+        ("NO_COLOR", "1".into()),
+        ("PYTHONUNBUFFERED", "1".into()),
+        ("SOURCE_DATE_EPOCH", created.to_string().into()),
+        ("GIT_TERMINAL_PROMPT", "0".into()),
+    ]
+}
+
+/// Whether a YAML file is the configuration of a device: it holds the key
+/// `esphome` at its top.
+///
+/// # Errors
+///
+/// Returns a sentence when the file is no YAML.
+pub fn configures(text: &str) -> Result<bool, String> {
+    crate::run::yaml::holds(text, NAME).map_err(|error| format!("is not valid YAML: {error}"))
+}
+
+/// A finding read off what a compilation printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Read {
+    /// The file, from the repository root, where it is one Git tracks.
+    pub file: Option<String>,
+    /// The line and the column, where they are named.
+    pub place: Option<(String, Option<String>)>,
+    /// What is wrong.
+    pub message: String,
+}
+
+/// An error as `ESPHome` writes it with `--error-format line`, and as GCC and
+/// Clang do.
+static ERROR: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?P<file>[^:]+)(?::(?P<line>\d+)(?::(?P<column>\d+))?)?: (?:fatal )?error: (?P<message>.+)$",
+    )
+    .ok()
+});
+
+/// The tracked file a compiler or `ESPHome` names: the path itself, or, for a
+/// source of a component, which `ESPHome` copies into the folder it compiles
+/// in, the one tracked file whose path ends as the copy's does.
+fn tracked_file(named: &str, tracked: &[String]) -> Option<String> {
+    if tracked.iter().any(|file| file == named) {
+        return Some(named.to_owned());
+    }
+    let (_, inside) = named.split_once("src/esphome/components/")?;
+    let mut fitting = tracked
+        .iter()
+        .filter(|file| Path::new(file).ends_with(inside));
+    let found = fitting.next()?;
+    fitting.next().is_none().then(|| found.clone())
+}
+
+/// The findings of the configuration at `configuration` that did not compile,
+/// from what `ESPHome` printed: every error at its place, one that asks for a
+/// secret with what to do about it; else that the configuration failed.
+#[must_use]
+pub fn failure(
+    configuration: &str,
+    tracked: &[String],
+    published: bool,
+    printed: &[String],
+) -> Vec<Read> {
+    let mut found: Vec<Read> = Vec::new();
+    let errors = printed
+        .iter()
+        .filter_map(|line| ERROR.as_ref().and_then(|error| error.captures(line)));
+    for parts in errors {
+        let part = |name: &str| parts.name(name).map(|part| part.as_str().to_owned());
+        let named = part("file").unwrap_or_default();
+        let mut message = part("message").unwrap_or_default();
+        let file = tracked_file(&named, tracked);
+        if file.is_none() {
+            message = format!("{named}: {message}");
+        }
+        if message.contains(SECRETS) || message.contains("Secret '") {
+            message.push_str(if published {
+                ". The build of a unit that is published gets no secret: it runs code of the \
+                 repository, and a release would hand the secret out with the firmware. Take the \
+                 publish target away, and the build compiles the configuration with placeholders"
+            } else {
+                ". The build compiles with placeholders: name the secret in a tracked \
+                 secrets.example.yaml, where its secrets.yaml would lie, with a value of the same \
+                 form that is not the real one"
+            });
+        }
+        let read = Read {
+            place: file
+                .as_ref()
+                .and(part("line"))
+                .map(|line| (line, part("column"))),
+            file: file.or_else(|| Some(configuration.to_owned())),
+            message,
+        };
+        if !found.contains(&read) {
+            found.push(read);
+        }
+    }
+    if found.is_empty() {
+        found.push(Read {
+            file: Some(configuration.to_owned()),
+            place: None,
+            message: "does not compile, and what ESPHome printed names no place: its lines above \
+                      say why"
+                .to_owned(),
+        });
+    }
+    found
+}
+
+/// What `ESPHome` records of a compilation.
+#[derive(Debug, Deserialize)]
+struct Recorded {
+    /// What it compiled for, such as `ESP32`.
+    #[serde(rename = "esp_platform")]
+    platform: String,
+    /// The folder it compiled in.
+    #[serde(rename = "build_path")]
+    folder: PathBuf,
+    /// The program.
+    #[serde(rename = "firmware_bin_path")]
+    program: PathBuf,
+}
+
+/// The record `ESPHome` keeps of the configuration `name`, a file name, in its
+/// folder `data`.
+fn recorded(data: &Path, name: &str) -> Option<Recorded> {
+    fs::read(data.join("storage").join(format!("{name}.json")))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+}
+
+/// The firmware beside the program, each file with what stands behind
+/// `firmware.` in its name: every one of [`FIRMWARE`] there is, else the plain
+/// image.
+fn firmware(program: &Path) -> Vec<(Vec<u8>, &'static str)> {
+    let read = |extension: &'static str| {
+        fs::read(program.with_file_name(format!("firmware.{extension}")))
+            .ok()
+            .map(|bytes| (bytes, extension))
+    };
+    let mut found: Vec<_> = FIRMWARE
+        .iter()
+        .filter_map(|extension| read(extension))
+        .collect();
+    if found.is_empty() {
+        found.extend(read(PLAIN));
+    }
+    found
+}
+
+/// What was compiled, for a unit that is not published.
+#[derive(Debug, Serialize)]
+struct Report<'a> {
+    unit: &'a str,
+    version: &'a str,
+    commit: &'a str,
+    /// Every configuration, from the repository root, with the platform it
+    /// was compiled for.
+    configurations: &'a BTreeMap<String, String>,
+}
+
+/// The unit, as the build carries it from step to step.
+struct Found<'a> {
+    context: &'a Context<'a>,
+    program: PathBuf,
+    /// The component, or the repository by its name.
+    name: String,
+    /// The configurations, from the repository root.
+    configurations: Vec<String>,
+    version: &'a str,
+    commit: String,
+    created: i64,
+    artifact: String,
+}
+
+/// What the compilations gave.
+#[derive(Default)]
+struct Compiled {
+    firmware: Vec<Entry>,
+    platforms: BTreeMap<String, String>,
+}
+
+/// Runs the build; whether it passed.
+pub(super) fn run(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> bool {
+    steps(context, unit, log).is_some()
+}
+
+fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option<()> {
+    let made = tempfile::Builder::new()
+        .prefix("build-esphome-")
+        .tempdir_in(context.temp)
+        .and_then(|product| tempfile::tempdir_in(product.path()).map(|work| (product, work)));
+    let (product, work) = match made {
+        Ok(folders) => folders,
+        Err(error) => {
+            log.error(&format!(
+                "no folder can be made in {} for the firmware: {error}",
+                context.temp.display()
+            ));
+            return None;
+        }
+    };
+    let found = log.step("Find the configurations of the unit", |log| {
+        find(context, unit, log)
+    })?;
+    log.step("Lay out the sources", |log| {
+        lay_out(context, work.path(), log)
+    })?;
+    let compiled = log.step("Compile the configurations", |log| {
+        compile(&found, work.path(), log)
+    })?;
+    let path = log.step("Pack the product", |log| {
+        pack(&found, &compiled, product.path(), log)
+    })?;
+    // The folder of the product stays, and holds the one file alone.
+    drop(work);
+    let _ = product.keep();
+    match workflow::output(
+        context.variables,
+        &[
+            ("artifact", &found.artifact),
+            ("path", &path.to_string_lossy()),
+        ],
+    ) {
+        Ok(()) => Some(()),
+        Err(message) => {
+            log.error(&message);
+            None
+        }
+    }
+}
+
+/// The configurations, and what the build says of the unit.
+fn find<'a>(context: &'a Context<'a>, unit: &RelativePath, log: &mut Log<'_>) -> Option<Found<'a>> {
+    let shown = unit.to_string();
+    let mut usable = true;
+    for file in context.files.iter().map(ToString::to_string) {
+        if Path::new(&file).ends_with(SECRETS) {
+            log.error_on(
+                &file,
+                "is the file ESPHome reads real secrets from, and is never committed: take it out \
+                 of Git, name it in .gitignore, and replace every secret it held, since the \
+                 history keeps them. Its names stand in secrets.example.yaml, with placeholders",
+            );
+            usable = false;
+        }
+    }
+    for file in (context.excluded)("yaml") {
+        let file = file.to_string();
+        if read_text(context.root, &file, "YAML").is_ok_and(|text| configures(&text) == Ok(true)) {
+            log.line(&format!(
+                "{file} is taken out of the check yaml by an [[exclude]] entry, so it is not \
+                 compiled."
+            ));
+        }
+    }
+    let mut configurations = Vec::new();
+    for file in (context.covered)("yaml") {
+        let file = file.to_string();
+        let judged = match read_text(context.root, &file, "YAML") {
+            Ok(text) => configures(&text),
+            Err(Unread::LeftOut(reason)) => {
+                log.line(&left_out(&file, &reason));
+                Ok(false)
+            }
+            Err(Unread::Failed(message)) => Err(message),
+        };
+        match judged {
+            Ok(true) => configurations.push(file),
+            Ok(false) => {}
+            Err(message) => {
+                log.error_on(&file, &message);
+                usable = false;
+            }
+        }
+    }
+    if !usable {
+        return None;
+    }
+    if configurations.is_empty() {
+        log.error(&format!(
+            "'{shown}' builds esphome but holds no configuration of a device, a YAML file with \
+             the key esphome at its top that the check yaml checks."
+        ));
+        return None;
+    }
+    let Some(version) = context.version else {
+        log.error(&format!(
+            "The plan gives '{shown}' no version of this run, so there is no version for its \
+             firmware to carry."
+        ));
+        return None;
+    };
+    let repository = context.repository;
+    let (commit, created) = match repository
+        .head()
+        .and_then(|commit| repository.committed().map(|created| (commit, created)))
+    {
+        Ok(known) => known,
+        Err(error) => {
+            log.error(&format!("The commit of the build is not known: {error}"));
+            return None;
+        }
+    };
+    let program = super::program(context, NAME, "nebensound-repo setup esphome", log)?;
+    let artifact = artifact(&shown, version, &commit, context.published);
+    log.line(&format!(
+        "'{shown}' compiles {} at {version}; its artifact is '{artifact}'.",
+        configurations.join(", ")
+    ));
+    log.line(if context.published {
+        "The unit is published, so its firmware is handed on, and no configuration gets a secret."
+    } else {
+        "The unit is not published, so its configurations compile with the placeholders of \
+         secrets.example.yaml, and no firmware is handed on."
+    });
+    Some(Found {
+        context,
+        program,
+        name: context.component.map_or_else(
+            || super::docker::repository_name(context),
+            ToOwned::to_owned,
+        ),
+        configurations,
+        version,
+        commit,
+        created,
+        artifact,
+    })
+}
+
+/// The folder of the sources in the folder of the work.
+fn sources(work: &Path) -> PathBuf {
+    work.join("sources")
+}
+
+/// A copy of every tracked file, with the placeholders in the place of the
+/// secrets for a unit that is not published.
+fn lay_out(context: &Context<'_>, work: &Path, log: &mut Log<'_>) -> Option<()> {
+    let folder = sources(work);
+    let write = |file: &str, bytes: &[u8]| -> io::Result<()> {
+        let path = folder.join(file);
+        fs::create_dir_all(path.parent().unwrap_or(&folder))?;
+        fs::write(path, bytes)
+    };
+    let mut copied = 0_usize;
+    let mut complete = true;
+    for file in context.tracked.iter().map(ToString::to_string) {
+        let bytes = match read_plain(context.root, &file) {
+            Ok(bytes) => bytes,
+            Err(NotRead::Io(error)) => {
+                log.error_on(&file, &format!("cannot be read: {error}"));
+                complete = false;
+                continue;
+            }
+            Err(reason) => {
+                log.line(&left_out(&file, &reason));
+                continue;
+            }
+        };
+        // The secrets of another unit are its own build's finding.
+        if Path::new(&file).ends_with(SECRETS) {
+            continue;
+        }
+        let beside = file
+            .strip_suffix(PLACEHOLDERS)
+            .filter(|folder| !context.published && (folder.is_empty() || folder.ends_with('/')));
+        let written = write(&file, &bytes).and_then(|()| match beside {
+            Some(folder) => write(&format!("{folder}{SECRETS}"), &bytes),
+            None => Ok(()),
+        });
+        if let Err(error) = written {
+            log.error_on(&file, &format!("cannot be copied: {error}"));
+            complete = false;
+        }
+        copied += 1;
+    }
+    log.line(&format!("{copied} file(s) copied."));
+    complete.then_some(())
+}
+
+/// Every configuration compiled, and the firmware of each for a unit that is
+/// published; or nothing, with why written.
+fn compile(found: &Found<'_>, work: &Path, log: &mut Log<'_>) -> Option<Compiled> {
+    let context = found.context;
+    let folder = sources(work);
+    let data = work.join("data");
+    let tracked: Vec<String> = context.tracked.iter().map(ToString::to_string).collect();
+    let mut written: Vec<Read> = Vec::new();
+    let mut compiled = Compiled::default();
+    let mut passed = true;
+    for configuration in &found.configurations {
+        let mut command = Command::new(&found.program);
+        command
+            .env_clear()
+            .envs(std::env::vars_os().filter(|(name, _)| !steers(name)))
+            .env("PATH", context.search_path)
+            .envs(variables(work, found.created))
+            .current_dir(&folder)
+            .stdin(Stdio::null())
+            .args(["--error-format", "line"])
+            .args(["-s", SUBSTITUTION, found.version])
+            .args(["compile", configuration]);
+        let mut printed = Vec::new();
+        let done = log.follow(command, NAME, &mut |line| printed.push(line.to_owned()));
+        if !done {
+            passed = false;
+            for finding in failure(configuration, &tracked, context.published, &printed) {
+                if written.contains(&finding) {
+                    continue;
+                }
+                let place = finding
+                    .place
+                    .as_ref()
+                    .map(|(line, column)| (line.as_str(), column.as_deref()));
+                log.annotate(&crate::run::annotation(
+                    finding.file.as_deref(),
+                    place,
+                    &finding.message,
+                ));
+                written.push(finding);
+            }
+        }
+        let name = configuration.rsplit('/').next().unwrap_or(configuration);
+        let record = recorded(&data, name);
+        if done {
+            passed &= collect(found, configuration, record.as_ref(), &mut compiled, log);
+        }
+        // A configuration can name the folder it is compiled in, so only one
+        // that lies in the build's own goes.
+        let made = record.and_then(|record| fs::canonicalize(record.folder).ok());
+        if let (Some(made), Ok(data)) = (made, fs::canonicalize(&data))
+            && made.starts_with(data)
+        {
+            let _ = fs::remove_dir_all(made);
+        }
+    }
+    passed.then_some(compiled)
+}
+
+/// What one compilation gave, added to `compiled`: whether it gave what the
+/// unit hands on.
+fn collect(
+    found: &Found<'_>,
+    configuration: &str,
+    record: Option<&Recorded>,
+    compiled: &mut Compiled,
+    log: &mut Log<'_>,
+) -> bool {
+    let Some(record) = record else {
+        log.error_on(
+            configuration,
+            "compiled, and ESPHome does not name its program",
+        );
+        return false;
+    };
+    compiled
+        .platforms
+        .insert(configuration.to_owned(), record.platform.clone());
+    if !found.context.published {
+        return true;
+    }
+    let files = firmware(&record.program);
+    if files.is_empty() {
+        log.error_on(
+            configuration,
+            &format!(
+                "leaves no firmware for a board: it compiles for the platform {}. Move it out of \
+                 the unit that is published",
+                record.platform.to_lowercase()
+            ),
+        );
+        return false;
+    }
+    let file = configuration.rsplit('/').next().unwrap_or(configuration);
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    let mut complete = true;
+    for (bytes, extension) in files {
+        let name = format!("{}-{}-{stem}.{extension}", found.name, found.version);
+        if !kept(&name) {
+            log.error_on(
+                configuration,
+                &format!(
+                    "its firmware would be named {name}, which GitHub would not keep as the name \
+                     of a release asset as it is: a name of ASCII letters, digits, '.', '-' and \
+                     '_' that does not start with a dot is kept"
+                ),
+            );
+            return false;
+        }
+        if compiled.firmware.iter().any(|(known, _, _)| *known == name) {
+            log.error_on(
+                configuration,
+                &format!(
+                    "its firmware would be named {name}, as that of another configuration of the \
+                     unit is: give one of the two files another name"
+                ),
+            );
+            complete = false;
+            continue;
+        }
+        log.line(&format!("{}  {name}", sha256(&bytes)));
+        compiled.firmware.push((name, bytes, 0o644));
+    }
+    complete
+}
+
+/// The one file the build hands on, in the folder of the product: its path; or
+/// nothing, with why written.
+fn pack(
+    found: &Found<'_>,
+    compiled: &Compiled,
+    product: &Path,
+    log: &mut Log<'_>,
+) -> Option<PathBuf> {
+    let (path, bytes) = if found.context.published {
+        (product.join("firmware.tar.gz"), archive(&compiled.firmware))
+    } else {
+        let report = Report {
+            unit: &found.name,
+            version: found.version,
+            commit: &found.commit,
+            configurations: &compiled.platforms,
+        };
+        // A report is text and a map of text, which always write.
+        let text = serde_json::to_string_pretty(&report).unwrap_or_default() + "\n";
+        log.lines(&text);
+        (product.join(REPORT), Ok(text.into_bytes()))
+    };
+    match bytes.and_then(|bytes| fs::write(&path, &bytes).map(|()| bytes)) {
+        Ok(bytes) => {
+            log.line(&format!("{}  {}", sha256(&bytes), path.display()));
+            Some(path)
+        }
+        Err(error) => {
+            log.error(&format!("'{}' cannot be written: {error}", path.display()));
+            None
+        }
+    }
+}

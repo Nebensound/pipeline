@@ -280,6 +280,10 @@ name              = "build_asciidoctor"
 required-features = ["program"]
 
 [[test]]
+name              = "build_esphome"
+required-features = ["program"]
+
+[[test]]
 name              = "build_node_red"
 required-features = ["program"]
 

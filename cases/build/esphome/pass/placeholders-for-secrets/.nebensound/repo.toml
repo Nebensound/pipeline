@@ -1,0 +1,11 @@
+# A device whose configuration needs a secret, and a component of the repository
+# outside the unit. The unit is not published, so the build shows that the
+# configuration compiles, with the placeholder beside it, and hands no firmware
+# on. The device is a program for the computer, which compiles the fastest.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp", "python", "yaml"] }
+
+[component.lamp]
+path     = "lamp"
+pipeline = { build = "esphome" }

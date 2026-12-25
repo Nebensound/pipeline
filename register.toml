@@ -231,8 +231,14 @@ produces      = "firmware"
 requires-file = ["platformio.ini"]
 programs      = ["platformio"]
 
+# Every device configuration of the unit, compiled by ESPHome, which fetches
+# the platforms, the toolchains and the components a configuration names from
+# their public sources: the job holds no credential. A unit with a publish
+# target hands its firmware on; one without shows that its configurations
+# compile, with placeholders for their secrets.
 [build.esphome]
 produces = "firmware"
+programs = ["esphome"]
 
 # A page of HTML for every AsciiDoc document of the unit that no other
 # document of the unit includes, built with the Asciidoctor.js the check
@@ -1036,6 +1042,19 @@ executable = "ninja.exe"
 url        = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-winarm64.zip"
 digest     = "sha256:e52f0bdef9dfb1003229dbd6508a508c4073fd017247002adc66e5e806cb0391"
 executable = "ninja.exe"
+
+# ESPHome ships a wheel for every system, and PyPI states the digest. It pins
+# most of what it needs, PlatformIO Core among it, and pip resolves the rest.
+# It fetches frameworks, toolchains and components itself while it builds.
+[program.esphome]
+version         = "2026.12.2"
+command         = "esphome"
+runtime         = "python"
+runtime-minimum = "3.12.0"
+
+[program.esphome.download.any]
+url    = "https://files.pythonhosted.org/packages/fa/9e/037075ea49461875a1ec002d61e8ae150275b1f663441730a093e2294d0f/esphome-2026.12.2-py3-none-any.whl"
+digest = "sha256:cb75144310a3402d48861c8bef8f04c17f06361ee90a5ebe61a6a7ab70c14dc6"
 
 # PlatformIO Core ships a wheel for every system, and PyPI states the digest.
 # What it needs besides, pip resolves. It fetches platforms, toolchains and

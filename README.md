@@ -1459,8 +1459,9 @@ build hands on one file, whatever it built. A build added to
 the register and the tool changes no workflow file. The builds are
 [`asciidoctor`](#asciidoctor), [`cargo-package`](#cargo-package),
 [`cargo-release`](#cargo-release), [`docker`](#docker),
-[`node-red`](#the-build-node-red), [`platformio`](#platformio),
-[`static`](#static) and [`typst`](#the-build-typst).
+[`esphome`](#esphome), [`node-red`](#the-build-node-red),
+[`platformio`](#platformio), [`static`](#static) and
+[`typst`](#the-build-typst).
 
 ### The version writer `cargo`
 
@@ -2046,6 +2047,57 @@ selects it with the check `cpp` and the publish target `release-assets`.
 
 The build runs no test: the tests are the check [`cpp`](#cpp)'s. Nothing is
 cached, for the same reason as for a crate.
+
+### `esphome`
+
+The build `esphome` compiles every device configuration of one unit with
+ESPHome, in the unit's job of the Build phase, with the unit's version of the
+run resolved from the history. The call sets up the program the register pins
+for the build first, ESPHome 2026.12.2, then runs each of the steps below in a
+group of the log, up to the first that fails, and names the artifact and its
+one file as outputs of its step, as `nebensound-repo build esphome <unit>` does
+(see [the tool](docs/tool.md#running-a-build)).
+
+- A configuration is a YAML file below the unit's path with the key `esphome`
+  at its top that the check [`yaml`](#yaml) checks. A file that configurations
+  share, a package, leaves that key out. A configuration that an `[[exclude]]`
+  takes out of the check, such as that of a device no longer in use, is not
+  compiled, and the log says so.
+- **A unit with a publish target** hands its firmware on. The preset
+  `esphome-firmware` selects the build with the check `yaml` and the target
+  `release-assets`, which attaches each file to the unit's release. No
+  configuration gets a secret, not even a placeholder: one that names a
+  `!secret` fails the build. The job runs code of the repository, so it holds
+  none, and the release would hand the secret out with the firmware.
+- **A unit without a publish target** shows that its configurations compile.
+  The values of their secrets are placeholders: each `secrets.example.yaml`,
+  tracked where the `secrets.yaml` ESPHome reads would lie, names every secret
+  with a value of the right form that is not the real one. No firmware is
+  handed on. The firmware a device runs is compiled where it is flashed, with
+  the real `secrets.yaml`.
+- A tracked `secrets.yaml` fails the build of either.
+- The version reaches a configuration as the substitution `firmware_version`.
+  A configuration that uses it gives a default under `substitutions`, for a
+  build on a developer's computer.
+- ESPHome fetches the frameworks, the toolchains and the components a
+  configuration names while it builds, and everything named has to be public.
+  The pipeline pins ESPHome alone: a component of a repository can be newer in
+  the next build where the configuration names no `ref`.
+- The firmware of a device is every file ESPHome leaves for a board:
+  `.factory.bin` for an empty one, `.ota.bin` for an update, `.uf2` or `.hex`
+  where the platform writes one, and `.bin` where it writes none of these. It
+  is named after the unit, the version and the file of the configuration, such
+  as `lights-1.2.0-hall.ota.bin`, the unit being the component or, for the
+  repository itself, the repository. ESPHome writes the time of the compilation
+  into the firmware, so two builds of one commit differ in it.
+- The artifact of the run is named `firmware-<path>@<version>@<sha>` and holds
+  the firmware in one archive, or `compiled-<path>@<version>@<sha>` and holds a
+  list of what was compiled, the path percent-encoded as for a crate. A second
+  attempt of the same job replaces it.
+
+The configurations of a unit compile one after the other in one job, which ends
+after an hour. A repository with many devices declares several units, each with
+a build of its own. Nothing is cached, for the same reason as for a crate.
 
 ### The build `node-red`
 

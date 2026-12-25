@@ -44,6 +44,7 @@ fn this_repository_agrees() {
             "build cargo-package",
             "build cargo-release",
             "build docker",
+            "build esphome",
             "build node-red",
             "build platformio",
             "build static",

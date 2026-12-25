@@ -1,0 +1,1 @@
+::error file=lamp/hall.yaml::*secrets.yaml*The build of a unit that is published gets no secret: *

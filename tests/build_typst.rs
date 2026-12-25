@@ -255,6 +255,7 @@ impl Fixture {
             version: call.version,
             // The preset typst-document selects no version writer.
             writers: &[],
+            published: true,
         };
         let mut out = Vec::new();
         let mut console = Console::new(&mut out, true);
