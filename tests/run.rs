@@ -859,18 +859,18 @@ fn every_kind_of_json_finding_is_reported() {
 }
 
 /// Visual Studio Code reads four files of `.vscode` with comments, wherever
-/// the folder lies; every other `.json` file stays strict JSON.
+/// the folder lies, and writes them in a layout of its own, so they are not
+/// format-checked; every other `.json` file stays strict JSON.
 #[test]
-fn the_files_of_vscode_are_read_with_comments() {
+fn the_files_of_vscode_are_read_with_comments_and_not_formatted() {
     for file in [
         ".vscode/extensions.json",
         ".vscode/launch.json",
         ".vscode/settings.json",
         ".vscode/tasks.json",
         "firmware/.vscode/settings.json",
-        "a.jsonc",
     ] {
-        assert!(run::json::is_commented(file), "{file}");
+        assert!(run::json::is_vscode(file), "{file}");
     }
     for file in [
         "settings.json",
@@ -879,7 +879,7 @@ fn the_files_of_vscode_are_read_with_comments() {
         ".vscode/deep/settings.json",
         "my.vscode/settings.json",
     ] {
-        assert!(!run::json::is_commented(file), "{file}");
+        assert!(!run::json::is_vscode(file), "{file}");
     }
 
     let fixture = Fixture::new();
@@ -909,6 +909,13 @@ fn the_files_of_vscode_are_read_with_comments() {
     assert!(
         !text.contains("::error file=.vscode/extensions.json"),
         "{text}"
+    );
+
+    let (code, text) = fixture.run(Check::Json, &[".vscode/extensions.json"], true);
+    assert_eq!(code, 0, "{text}");
+    has(
+        &text,
+        "No file to format-check: lockfiles and the files of .vscode are parsed, not formatted.",
     );
 }
 
@@ -1009,7 +1016,7 @@ fn lockfiles_are_parsed_and_not_formatted() {
     has(&text, "1 file(s) parsed, 0 of them as JSONC.");
     has(
         &text,
-        "No file to format-check: lockfiles are parsed, not formatted.",
+        "No file to format-check: lockfiles and the files of .vscode are parsed, not formatted.",
     );
     assert!(!text.contains("prettier "), "{text}");
 }

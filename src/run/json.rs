@@ -2,10 +2,10 @@
 //! formatted the way Prettier writes it; every JSON lockfile parses, and so
 //! does `.prettierrc.json5`, which is formatted as well. The files Visual
 //! Studio Code keeps in `.vscode` ([`VSCODE`]) are read with comments, as the
-//! editor reads them. A file that names its
-//! schema by a string `$schema` at its top level matches that one, and
-//! every file matches each schema the declaration assigns to it
-//! ([`schemas`]), unless it is a linter's configuration.
+//! editor reads them, and not held to a layout. A file that names its schema
+//! by a string `$schema` at its top level matches that one, and every file
+//! matches each schema the declaration assigns to it ([`schemas`]), unless it
+//! is a linter's configuration.
 //!
 //! Whether a file parses, and whether it matches its schema, is the tool's
 //! own judgement: `serde_json` reads
@@ -47,7 +47,7 @@ pub const JSONC: ParseOptions = ParseOptions {
 
 /// The files of a folder `.vscode` that Visual Studio Code reads as JSON with
 /// comments, although their names end in `.json`, and that it and its
-/// extensions write with comments.
+/// extensions write, with comments and in a layout of their own.
 pub const VSCODE: [&str; 4] = [
     "extensions.json",
     "launch.json",
@@ -55,16 +55,13 @@ pub const VSCODE: [&str; 4] = [
     "tasks.json",
 ];
 
-/// Whether a file, by its path from the repository root, is JSONC: one with
-/// the extension `.jsonc`, or one of [`VSCODE`] directly in a folder
-/// `.vscode`, at the root or below it, since the editor reads that folder in
-/// whichever folder it opens. Every other `.json` file is strict JSON.
+/// Whether a file, by its path from the repository root, is one of [`VSCODE`]
+/// directly in a folder `.vscode`, at the root or below it, since the editor
+/// reads that folder in whichever folder it opens.
 #[must_use]
-pub fn is_commented(file: &str) -> bool {
+pub fn is_vscode(file: &str) -> bool {
     let mut segments = file.rsplit('/');
-    has_extension(file, "jsonc")
-        || segments.next().is_some_and(|name| VSCODE.contains(&name))
-            && segments.next() == Some(".vscode")
+    segments.next().is_some_and(|name| VSCODE.contains(&name)) && segments.next() == Some(".vscode")
 }
 
 /// Runs the check; whether it found nothing.
@@ -81,9 +78,9 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     parsed && formatted
 }
 
-/// Every file parses: strict JSON, JSONC for a file that is that
-/// ([`is_commented`]), or JSON5 for a `.json5` file. A finding names the file, and the line and column where the
-/// parser stopped.
+/// Every file parses: strict JSON, JSONC for a `.jsonc` file and those of
+/// `.vscode` ([`is_vscode`]), or JSON5 for a `.json5` file. A finding names
+/// the file, and the line and column where the parser stopped.
 ///
 /// A file that parses and names its schema is held against it.
 fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
@@ -93,7 +90,7 @@ fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
     // needs them.
     let mut schemas = None;
     for file in files {
-        let jsonc = is_commented(file);
+        let jsonc = has_extension(file, "jsonc") || is_vscode(file);
         commented += usize::from(jsonc);
         let Some(bytes) = session.contents(file) else {
             passed = false;
@@ -240,17 +237,19 @@ fn lenient_finding(bytes: &[u8], options: &ParseOptions, format: &str) -> Option
     }
 }
 
-/// Formatted the way Prettier writes it, every file but a lockfile.
+/// Formatted the way Prettier writes it, every file but a lockfile and those
+/// of `.vscode` ([`is_vscode`]): the tool that writes them decides their
+/// layout, and writes it again.
 fn formatted(session: &mut Session<'_, '_, '_>, prettier: &Tool, files: &[&str]) -> bool {
     let formatted: Vec<&str> = files
         .iter()
         .copied()
-        .filter(|file| !is_lockfile(file))
+        .filter(|file| !is_lockfile(file) && !is_vscode(file))
         .collect();
     if formatted.is_empty() {
         session
             .log
-            .line("No file to format-check: lockfiles are parsed, not formatted.");
+            .line("No file to format-check: lockfiles and the files of .vscode are parsed, not formatted.");
         return true;
     }
     let Some(temp) = session.folder(|_| vec![("nothing-ignored".to_owned(), Some(Vec::new()))])

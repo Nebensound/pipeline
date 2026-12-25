@@ -581,10 +581,9 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
 `flake.lock` and `Pipfile.lock`, and every `.prettierrc.json5`:
 
 - `.json` and `.geojson` are strict JSON, exactly one value per file, except the
-  four files of `.vscode` below. The tool
-  judges it itself, with the JSON parser it links (`serde_json`), and names
-  the line and column where a file stops being JSON. A byte order mark at the
-  start is passed over.
+  four files of `.vscode` below. The tool judges it itself, with the JSON parser
+  it links (`serde_json`), and names the line and column where a file stops being
+  JSON. A byte order mark at the start is passed over.
 - `.jsonc` is strict JSONC as [jsonc.org](https://jsonc.org) defines it: JSON
   plus comments, trailing commas allowed, exactly one value per file. The tool
   judges it with the JSONC parser it links (`jsonc-parser`), which refuses what
@@ -593,9 +592,9 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
 - `extensions.json`, `launch.json`, `settings.json` and `tasks.json` directly in
   a folder `.vscode`, at the root or below it, are JSONC as well: Visual Studio
   Code reads them with comments, and the files it and its extensions write carry
-  comments. Every other `.json` file stays strict JSON, in `.vscode` too.
-  Prettier formats the four with its parser `json`, which it guesses from the
-  extension: it keeps the comments and writes no trailing comma.
+  comments. They are not format-checked: the tool that writes them decides their
+  layout, and writes it again, as PlatformIO does with `extensions.json`. Every
+  other `.json` file stays strict JSON and is formatted, in `.vscode` too.
 - `.prettierrc.json5` is JSON5, judged with the same parser and the options
   the tool reads Prettier's configuration with: comments, unquoted keys, single
   quotes, trailing commas and the rest of what JSON5 adds, but no missing comma.
@@ -607,8 +606,7 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
   decides their layout (Composer and pipenv indent with four spaces). Every file
   of the check whose name ends in `.lock` is such a lockfile, as the register
   gives `json` no other.
-- The three extensions and `.prettierrc.json5` are formatted the way Prettier
-  writes them, with the
+- Every other file of the check is formatted the way Prettier writes it, with the
   options the tool reads from the repository's Prettier file and
   `.editorconfig` at the root and hands Prettier, which looks for no
   configuration and no ignore file itself (see
