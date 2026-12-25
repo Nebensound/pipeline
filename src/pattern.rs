@@ -61,8 +61,10 @@ pub enum Pattern {
     /// It matches a file whose name starts this way, goes on, and has no
     /// extension: `**/LICENSE-*` is `LICENSE-MIT`, and neither `LICENSE-`
     /// nor `LICENSE-MIT.md`, since an extension names a kind of file, and a
-    /// kind of file has its check. Unlike a name it matches no folder: what
-    /// lies below one is not told by how the folder's name starts.
+    /// kind of file has its check. What follows the last dot is no extension
+    /// here when it starts with a digit, but the end of a version, as in
+    /// `LICENSE-APACHE-2.0`. Unlike a name it matches no folder: what lies
+    /// below one is not told by how the folder's name starts.
     Start(String),
     /// A type, written `*.<extension>`.
     Type(Extension),
@@ -112,7 +114,9 @@ impl Pattern {
             Self::Start(start) => file.file_name().is_some_and(|name| {
                 name.len() > start.len()
                     && name.starts_with(start.as_str())
-                    && Extension::of(name).is_none()
+                    && Extension::of(name).is_none_or(|extension| {
+                        extension.as_str()[1..].starts_with(|first: char| first.is_ascii_digit())
+                    })
             }),
             Self::Type(extension) => Extension::of(&file.to_string()).as_ref() == Some(extension),
         }
@@ -133,10 +137,10 @@ impl Pattern {
         }
     }
 
-    /// Whether it is a pattern and not a concrete path: a type, a name
-    /// or its start anywhere, or a path with `*` or `?` in a segment, which a reader takes
-    /// for a glob whatever this format makes of it. `[` stays a character of
-    /// a file name.
+    /// Whether it is a pattern and not a concrete path: a type, a name or its
+    /// start anywhere, or a path with `*` or `?` in a segment, which a reader
+    /// takes for a glob whatever this format makes of it. `[` stays a character
+    /// of a file name.
     ///
     /// A repository may only use a pattern to add work.
     #[must_use]

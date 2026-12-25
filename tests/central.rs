@@ -105,10 +105,13 @@ fn a_pattern_matches_and_writes_itself_back() {
     assert!(!modules.matches(&path("assets/node_modules_alt/x.js")));
 
     // The start of a name matches the file name alone, which has to go on and
-    // to have no extension.
+    // to have no extension; the end of a version is none.
     let licenses = Pattern::new("**/LICENSE-*").expect("the start of a name");
     assert!(licenses.matches(&path("LICENSE-MIT")));
     assert!(licenses.matches(&path("crates/a/LICENSE-APACHE")));
+    for version in ["LICENSE-APACHE-2.0", "LICENSE-GPL-3.0-only"] {
+        assert!(licenses.matches(&path(version)), "{version}");
+    }
     for other in [
         "LICENSE",
         "LICENSE-",
