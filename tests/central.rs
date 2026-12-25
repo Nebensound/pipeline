@@ -506,6 +506,11 @@ const UNCHECKED_TABLE: &[(&str, &str)] = &[
         "build description in CMake's language; the C and C++ check builds the tests with it, \
          and no tool in the organization formats it",
     ),
+    (
+        "**/platformio.ini",
+        "PlatformIO's project file in a syntax of its own; the build platformio reads it, and no \
+         tool in the organization formats it",
+    ),
     ("**/.gitkeep", MARKER),
     ("**/.keep", MARKER),
     (
