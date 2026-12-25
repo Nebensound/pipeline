@@ -1,1 +1,1 @@
-::error*the test 'calc' fails: AddressSanitizer: heap-buffer-overflow*
+::error file=src/calc.c,line=9,col=*::src/calc.c:9:*: the test 'calc' fails: AddressSanitizer: heap-buffer-overflow*

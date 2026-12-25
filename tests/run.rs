@@ -2074,6 +2074,15 @@ fn workflow_commands_read_plainly_elsewhere() {
         run::annotation(Some("docs/a\nb.md"), None, "m"),
         "::error file=docs/a%0Ab.md::docs/a\\nb.md: m"
     );
+    // A message that brings its place, as some programs write it, names it once.
+    assert_eq!(
+        run::annotation(Some("a.md"), None, "a.md: x"),
+        "::error file=a.md::a.md: x"
+    );
+    assert_eq!(
+        run::annotation(Some("a.md"), Some(("3", None)), "a.md:3: x"),
+        "::error file=a.md,line=3::a.md:3: x"
+    );
     // The place the message repeats for the log stands once elsewhere.
     for (file, position, line) in [
         ("a.md", None, "a.md: error: a: b"),

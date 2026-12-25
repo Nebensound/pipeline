@@ -1316,7 +1316,7 @@ fn a_wheel_that_cannot_be_built() {
     for (manifest, finding) in [
         (
             "[project]\nname = \"sample\"\n",
-            "::error file=pyproject.toml::pyproject.toml: pyproject.toml declares no build backend \
+            "::error file=pyproject.toml::pyproject.toml: declares no build backend \
              ([build-system]), or `tool.uv.package = false`, so no wheel can be built: \
              check-python checks every Python unit as an installable package; declare one, such \
              as uv_build",
@@ -1342,7 +1342,7 @@ fn a_wheel_that_cannot_be_built() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=pyproject.toml::pyproject.toml: pyproject.toml cannot be read: ",
+        "::error file=pyproject.toml::pyproject.toml: cannot be read: ",
     );
 
     // A manifest that cannot be read is named with the I/O error, not taken
@@ -1356,9 +1356,7 @@ fn a_wheel_that_cannot_be_built() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        &format!(
-            "::error file=pyproject.toml::pyproject.toml: pyproject.toml cannot be read: {error}"
-        ),
+        &format!("::error file=pyproject.toml::pyproject.toml: cannot be read: {error}"),
     );
     lacks(&text, "TOML parse error");
     lacks(&text, "declares no build backend");
