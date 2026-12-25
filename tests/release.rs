@@ -3081,6 +3081,22 @@ fn a_firmware_archive_unpacks_to_no_more_than_its_limit() {
         refused.starts_with("the firmware in firmware.tar.gz cannot be unpacked: "),
         "{refused}"
     );
+    let nowhere = PathBuf::from("/nonexistent/scratch");
+    let unwritten = release::Artifacts::new(&settings.github, RUN, &nowhere)
+        .firmware(&archive, 1 << 20)
+        .expect_err("no folder to unpack into");
+    assert!(
+        unwritten.starts_with("the firmware in firmware.tar.gz cannot be unpacked: "),
+        "{unwritten}"
+    );
+    drop(folder);
+    let gone = artifacts
+        .firmware(&archive, 1 << 20)
+        .expect_err("a file that is gone");
+    assert!(
+        gone.starts_with("the firmware in firmware.tar.gz cannot be unpacked: "),
+        "{gone}"
+    );
 }
 
 #[test]

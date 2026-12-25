@@ -291,11 +291,13 @@ impl<'a> Artifacts<'a> {
         let label = &archive.name;
         let broken =
             |error: io::Error| format!("the firmware in {label} cannot be unpacked: {error}");
-        let file = File::open(&archive.file).map_err(broken)?;
         // An archive that is larger ends early here, and does not read.
-        let mut tar = tar::Archive::new(GzDecoder::new(file).take(limit));
+        let mut tar = File::open(&archive.file)
+            .map(|file| tar::Archive::new(GzDecoder::new(file).take(limit)))
+            .map_err(broken)?;
         let mut files: Vec<Archive> = Vec::new();
-        for entry in tar.entries().map_err(broken)? {
+        // The entries of an archive nothing was read of yet are always there.
+        for entry in tar.entries().into_iter().flatten() {
             let entry = entry.map_err(broken)?;
             let raw = entry.path_bytes().into_owned();
             let name = String::from_utf8_lossy(&raw).into_owned();

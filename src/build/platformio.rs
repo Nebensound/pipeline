@@ -232,10 +232,8 @@ pub fn failure(paths: &Paths, environment: &str, printed: &str) -> Vec<Read> {
 /// writes: an object with an entry per environment, whose `prog_path` names
 /// the program.
 fn program(metadata: &[u8], environment: &str) -> Option<PathBuf> {
-    serde_json::from_slice::<Value>(metadata)
-        .ok()?
-        .get(environment)?
-        .get("prog_path")?
+    let metadata: Value = serde_json::from_slice(metadata).unwrap_or_default();
+    metadata[environment]["prog_path"]
         .as_str()
         .map(PathBuf::from)
 }
