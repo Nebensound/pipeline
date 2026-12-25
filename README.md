@@ -703,7 +703,8 @@ Node-RED. The register gives the file to this check by its name, so the check
   usual names, such as `broker`, `server` and `tls`, and judges a value there
   only when it has the form of an `id`.
 - No node carries a credential. Node-RED writes the credentials into a file of
-  its own, and one in the flow file was put there by hand.
+  its own, and one in the flow file was put there by hand. The text `__PWRD__`,
+  which the editor leaves in place of a global credential, is none.
 - The file is formatted the way Node-RED writes it with its setting
   `flowFilePretty`, JSON with an indent of four spaces, so that a deploy on a
   device changes only the lines it is about. A line break at the end of the
@@ -2083,14 +2084,18 @@ it with the check [`node-red`](#node-red) and the publish target
 - The flow files are every `flows.json` below the unit's path that the check
   `node-red` checks, so what is published has been checked. One that an
   `[[exclude]]` takes out of the check fails the build at that file, since a
-  device would lack it, and a unit without a flow file fails.
+  device would lack it, and a unit without a flow file fails. A subflow in use
+  has to be defined in one of them, also where the check runs for a unit around
+  this one and finds it outside.
 - The archive is a `.tar.gz` named after the unit and its version, such as
   `pump-1.2.0.tar.gz`, the unit being the component or, for the repository
   itself, the repository. It holds the flow files under their paths from the
   unit's folder, unchanged, and beside them `manifest.json`: the unit, its
   version, the commit, and the modules of Node-RED the flows use, each with its
-  version, or `null` where the flows give none. Two flow files that name one
-  module at two versions fail the build.
+  version, or `null` where the flows give none. For a path inside a module, such
+  as `lodash/fp`, it names the module, and it leaves out the modules of Node.js
+  itself, which no device installs. Two flow files that name one module at two
+  versions fail the build.
 - The same commit gives the same archive.
 - The archive is uploaded as an artifact of the run named
   `flows-<path>@<version>@<sha>`, the path percent-encoded as for a crate. A

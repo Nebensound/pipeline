@@ -33,7 +33,16 @@ path     = "pump"
 pipeline = { build = "node-red" }
 "#;
 
-const FLOW: &str = r#"[{"id":"a","type":"global-config","modules":{"x":"1.0.0"}}]"#;
+const FLOW: &str = r#"[
+    {
+        "id": "a",
+        "type": "global-config",
+        "modules": {
+            "x": "1.0.0"
+        }
+    }
+]
+"#;
 
 /// How one build is called.
 struct Call {
@@ -361,4 +370,29 @@ fn the_names_are_those_the_release_looks_for() {
     assert_eq!(Build::of("node-red"), Some(Build::NodeRed));
     assert_eq!(Build::NodeRed.name(), "node-red");
     assert!(Build::NodeRed.takes_version());
+}
+
+#[test]
+fn what_is_packed_is_judged_on_its_own() {
+    // The check covers more than the unit in a repository that runs it at a
+    // unit around this one, and takes the subflow from there.
+    let user = "[\n    {\n        \"id\": \"n\",\n        \"type\": \"subflow:s\"\n    }\n]\n";
+    let subflow = "[\n    {\n        \"id\": \"s\",\n        \"type\": \"subflow\"\n    }\n]\n";
+    let fixture = Fixture::new(
+        DECLARATION,
+        &[("pump/flows.json", user), ("other/flows.json", subflow)],
+    );
+    let (code, text) = fixture.run(&Call::default());
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error file=pump/flows.json,line=4,col=17::the node \"n\" is an instance of the subflow \
+         \"s\", which no flow file of the unit defines",
+    );
+    let fixture = Fixture::new(
+        DECLARATION,
+        &[("pump/flows.json", user), ("pump/s/flows.json", subflow)],
+    );
+    let (code, text) = fixture.run(&Call::default());
+    assert_eq!(code, 0, "{text}");
 }

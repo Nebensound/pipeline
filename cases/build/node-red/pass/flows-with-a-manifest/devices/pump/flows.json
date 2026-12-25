@@ -87,7 +87,13 @@
     {
         "id": "e0f1a2b3c4d5e6f7",
         "type": "global-config",
-        "env": [],
+        "env": [
+            {
+                "name": "KEY",
+                "value": "__PWRD__",
+                "type": "cred"
+            }
+        ],
         "modules": {
             "node-red-contrib-modbus": "5.44.1"
         }

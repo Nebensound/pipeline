@@ -1726,7 +1726,7 @@ of the log, up to the first that fails:
    finding at it, and a unit without one fails. The modules are the ones the
    files name: those of the nodes in use, which Node-RED writes into the
    property `modules` of the node `global-config`, and those a function node
-   imports, in its property `libs`. Two files that name one module at two
+   imports, in its property `libs`, less those of Node.js itself. Two files that name one module at two
    versions fail. The commit is `HEAD`. The artifact is named
    `flows-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
 2. The archive: `manifest.json` and the flow files, each under its path from
