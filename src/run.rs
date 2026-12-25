@@ -425,6 +425,11 @@ impl Level {
 
 /// A finding as the workflow command `error`, on a file if it names one, at a
 /// line and a column if it gives them, escaped the way the runner reads it.
+///
+/// The message starts with the place, as `file:line:col: `. The runner takes
+/// the properties out of the line it prints and shows an annotation for the
+/// first ten findings of a step alone, so without the place in the message the
+/// log would not say where any other finding lies.
 #[must_use]
 pub fn annotation(
     file: Option<&str>,
@@ -448,13 +453,19 @@ pub fn annotation_at(
         return format!("::{level}::{}", data(message));
     };
     let mut properties = format!("file={}", property(file));
+    let mut place = shown(file);
     if let Some((line, column)) = position {
         let _ = write!(properties, ",line={line}");
+        let _ = write!(place, ":{line}");
         if let Some(column) = column {
             let _ = write!(properties, ",col={column}");
+            let _ = write!(place, ":{column}");
         }
     }
-    format!("::{level} {properties}::{}", data(message))
+    format!(
+        "::{level} {properties}::{}",
+        data(&format!("{place}: {message}"))
+    )
 }
 
 /// The message of a workflow command: a line break would end the command, and

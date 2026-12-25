@@ -1,2 +1,2 @@
-::error file=broken.sh,line=2,col=10::shfmt cannot read it: `then` must be followed by a statement list
-::error file=broken.sh,line=3,col=1::SC1048 (error): *
+::error file=broken.sh,line=2,col=10::broken.sh:2:10: shfmt cannot read it: `then` must be followed by a statement list
+::error file=broken.sh,line=3,col=1::broken.sh:3:1: SC1048 (error): *

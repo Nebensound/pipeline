@@ -1,1 +1,1 @@
-::error*::the test 'calc' fails: AddressSanitizer: heap-buffer-overflow*
+::error*the test 'calc' fails: AddressSanitizer: heap-buffer-overflow*

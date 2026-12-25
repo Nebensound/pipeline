@@ -1,1 +1,1 @@
-::error file=pdm.lock*::fails taplo lint*
+::error file=pdm.lock*::pdm.lock*: fails taplo lint*

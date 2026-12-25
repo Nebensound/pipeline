@@ -1,1 +1,1 @@
-::error file=src/calc.c,line=3,col=*::the build fails: use of undeclared identifier 'rigth'*
+::error file=src/calc.c,line=3,col=*::src/calc.c:3:*: the build fails: use of undeclared identifier 'rigth'*

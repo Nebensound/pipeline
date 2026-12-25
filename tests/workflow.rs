@@ -229,7 +229,7 @@ fn a_log_writes_workflow_commands_in_a_run_and_plain_lines_elsewhere() {
         logged(true, write),
         format!(
             "::group::A group\n::stop-commands::{TOKEN}\none\n::warning::two\n::{TOKEN}::\n\
-             ::error::broken\n::error file=a/file::broken there\n::endgroup::\n"
+             ::error::broken\n::error file=a/file::a/file: broken there\n::endgroup::\n"
         )
     );
     assert_eq!(

@@ -2136,8 +2136,12 @@ they stand, and none of them starts a command: a name that starts with `=`
 that ends in white space when `file=` comes last (the runner trims it), and
 a name with a control character it has no escape for, which the tool writes
 as `\t` or `\u{1b}`, as the report shows it (the annotation sits on no file).
-A finding of phase 0 names the file in its message as well; a check's finding
-does where the program's message does.
+The message of an annotation names the place as well: a finding of phase 0
+behind its code, `[uncovered-file] at src/main.rs: …`, every other one at its
+start, `src/drive.c:12:3: not covered by the tests: …`. The log of a run prints
+an annotation without its properties, as `##[error]` and the message, and GitHub
+shows at most ten error annotations per step, so the log is where a reader finds
+the place of every finding, whatever their number.
 
 Only the tool writes workflow commands. In a workflow run everything else it
 prints, what the programs print and every text from the repository, stands in

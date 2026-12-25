@@ -1,1 +1,1 @@
-::error file=docs/autumn.adoc,line=4::unterminated listing block
+::error file=docs/autumn.adoc,line=4::docs/autumn.adoc:4: unterminated listing block

@@ -1,1 +1,1 @@
-::error file=src/calc.c,line=3,col=1::clang-format is switched off here without an allowance*
+::error file=src/calc.c,line=3,col=1::src/calc.c:3:1: clang-format is switched off here without an allowance*

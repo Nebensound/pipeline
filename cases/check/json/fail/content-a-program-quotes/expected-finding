@@ -1,2 +1,2 @@
-::error file=data.json,line=2,col=10::not valid JSON: *
-::error file=data.json::Prettier cannot read it: *
+::error file=data.json,line=2,col=10::data.json:2:10: not valid JSON: *
+::error file=data.json::data.json: Prettier cannot read it: *

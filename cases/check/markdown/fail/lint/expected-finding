@@ -1,1 +1,1 @@
-::error file=README.md,line=3*::MD001/heading-increment*
+::error file=README.md,line=3*::README.md:3*: MD001/heading-increment*

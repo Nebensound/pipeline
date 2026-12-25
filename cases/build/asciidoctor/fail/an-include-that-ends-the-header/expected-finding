@@ -1,1 +1,1 @@
-::error file=index.adoc::The header and the footer of its page would show no version, and the version of this run is 2.0.0, so its page would not state the version it was built from. *
+::error file=index.adoc::index.adoc: The header and the footer of its page would show no version, and the version of this run is 2.0.0, so its page would not state the version it was built from. *

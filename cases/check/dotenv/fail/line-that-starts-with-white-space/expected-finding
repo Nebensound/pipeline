@@ -1,1 +1,1 @@
-::error file=.env.example,line=1,col=1::the line is no empty line, no comment*
+::error file=.env.example,line=1,col=1::.env.example:1:1: the line is no empty line, no comment*

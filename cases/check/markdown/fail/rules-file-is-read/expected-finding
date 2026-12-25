@@ -1,1 +1,1 @@
-::error file=README.md,line=1*::MD003/heading-style*
+::error file=README.md,line=1*::README.md:1*: MD003/heading-style*

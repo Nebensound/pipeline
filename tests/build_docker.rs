@@ -700,7 +700,7 @@ fn what_keeps_the_image_from_being_found_is_named() {
         &fixture,
         &run,
         "Find the image of the unit",
-        "::error file=nowhere/deploy/Dockerfile::'nowhere' builds docker but holds no \
+        "::error file=nowhere/deploy/Dockerfile::nowhere/deploy/Dockerfile: 'nowhere' builds docker but holds no \
          deploy/Dockerfile.",
     );
 
@@ -987,7 +987,7 @@ fn an_image_without_a_health_check_is_not_started() {
             &fixture,
             &Run::new(&fixture),
             "Require a health check",
-            "::error file=api/deploy/Dockerfile::The image of 'api' has no HEALTHCHECK, so \
+            "::error file=api/deploy/Dockerfile::api/deploy/Dockerfile: The image of 'api' has no HEALTHCHECK, so \
              nothing shows that it starts and serves. Give api/deploy/Dockerfile a HEALTHCHECK \
              instruction.",
         );
@@ -1049,7 +1049,7 @@ fn an_image_that_never_becomes_healthy_shows_its_log() {
         &fixture,
         &Run::new(&fixture),
         "Wait until it is healthy",
-        "::error file=api/deploy/Dockerfile::The image of 'api' never became healthy: Docker \
+        "::error file=api/deploy/Dockerfile::api/deploy/Dockerfile: The image of 'api' never became healthy: Docker \
          reports it unhealthy.",
     );
     for line in [
@@ -1126,7 +1126,7 @@ fn an_image_that_runs_as_root_fails_whatever_name_its_user_has() {
             "4242",
             "Uid:\t100000\t100000\t100000\t100000\n",
             None,
-            "::error file=api/deploy/Dockerfile::The image of 'api' runs as root: its first \
+            "::error file=api/deploy/Dockerfile::api/deploy/Dockerfile: The image of 'api' runs as root: its first \
              process has the user ID 0. Give api/deploy/Dockerfile a USER other than root.",
         ),
         // The saved ID alone would let it switch back.
@@ -1211,18 +1211,18 @@ fn the_scan_names_every_vulnerability_with_a_fixed_version() {
         &fixture,
         &Run::new(&fixture),
         "Scan the image",
-        "::error file=api/deploy/Dockerfile::The image of 'api' has 2 vulnerabilities of \
+        "::error file=api/deploy/Dockerfile::api/deploy/Dockerfile: The image of 'api' has 2 vulnerabilities of \
          severity HIGH or CRITICAL with a fixed version.",
     );
     let first = text
         .find(
-            "::error file=api/deploy/Dockerfile::CVE-2000-1 (HIGH) in zlib 1, fixed in null, in \
+            "::error file=api/deploy/Dockerfile::api/deploy/Dockerfile: CVE-2000-1 (HIGH) in zlib 1, fixed in null, in \
              image (alpine 3.10.0)",
         )
         .unwrap();
     let second = text
         .find(
-            "::error file=api/deploy/Dockerfile::CVE-2019-14697 (CRITICAL) in musl 1.1.22-r2, \
+            "::error file=api/deploy/Dockerfile::api/deploy/Dockerfile: CVE-2019-14697 (CRITICAL) in musl 1.1.22-r2, \
              fixed in 1.1.22-r3, in image (alpine 3.10.0)",
         )
         .unwrap();

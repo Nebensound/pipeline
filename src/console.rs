@@ -254,7 +254,8 @@ impl Write for Console<'_> {
 ///
 /// An annotation (`::error`, `::warning` or `::notice`) becomes
 /// `file:line:col: error: message`, with the parts it does not give left
-/// out, its title in brackets behind the level and every escape undone. A
+/// out, its title in brackets behind the level and every escape undone. The
+/// place a check's finding repeats in its message stands there once. A
 /// group (`::group::name`) becomes its name, and its end nothing, [`None`],
 /// as does a mask (`::add-mask::value`), whose value is a secret and means
 /// nothing to a reader. Every other line stays as it is.
@@ -282,11 +283,12 @@ pub fn plain(line: &str) -> Option<String> {
         }
     }
     let message = unescape(message);
-    Some(if place.is_empty() {
-        format!("{level}{title}: {message}")
-    } else {
-        format!("{}: {level}{title}: {message}", place.join(":"))
-    })
+    if place.is_empty() {
+        return Some(format!("{level}{title}: {message}"));
+    }
+    let place = format!("{}: ", place.join(":"));
+    let message = message.strip_prefix(&place).unwrap_or(&message);
+    Some(format!("{place}{level}{title}: {message}"))
 }
 
 /// An annotation, taken apart: its level, its properties (empty when it has
@@ -328,8 +330,8 @@ pub fn annotation(line: &str) -> Option<(&str, &str, &str)> {
 ///   it (`\t`, `\u{1b}`) and the annotation sits on no file. Phase 0 refuses
 ///   a tracked name that holds one (`control-character`).
 ///
-/// The message of a finding of phase 0 names the file as well; the message
-/// of a check's finding names it only where the program's message does.
+/// The message of every finding with a file names the place as well, a
+/// control character written as [`shown`] writes it.
 #[must_use]
 pub fn property(text: &str) -> String {
     let mut written = String::with_capacity(text.len());

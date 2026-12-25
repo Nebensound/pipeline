@@ -1,1 +1,1 @@
-::error file=poetry.lock*::fails taplo lint*
+::error file=poetry.lock*::poetry.lock*: fails taplo lint*

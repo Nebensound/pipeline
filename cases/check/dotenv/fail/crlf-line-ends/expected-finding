@@ -1,1 +1,1 @@
-::error file=.env.example,line=1,col=16::the line ends with CR LF, and the shell keeps the CR in the value while other readers drop it; save the file with LF line ends
+::error file=.env.example,line=1,col=16::.env.example:1:16: the line ends with CR LF, and the shell keeps the CR in the value while other readers drop it; save the file with LF line ends

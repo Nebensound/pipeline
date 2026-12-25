@@ -734,19 +734,19 @@ fn what_prettier_is_not_handed_fails_the_check_by_name() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=prettier.config.mjs::not read: the tool reads the configuration of prettier \
+        "::error file=prettier.config.mjs::prettier.config.mjs: not read: the tool reads the configuration of prettier \
          only as data, from one file at the root of the repository (`.prettierrc`, \
          `.prettierrc.json`, `.prettierrc.yml`, `.prettierrc.yaml`, `.prettierrc.json5`, \
          `.prettierrc.toml`), and never runs this one",
     );
     has(
         &text,
-        "::error file=.prettierrc.json::`plugins` is not handed to Prettier: it names modules that \
+        "::error file=.prettierrc.json::.prettierrc.json: `plugins` is not handed to Prettier: it names modules that \
          would be loaded and run, and the check runs no code of the repository",
     );
     has(
         &text,
-        "::error file=.prettierrc.json::`overrides[0].options.parser` is not the name of a parser \
+        "::error file=.prettierrc.json::.prettierrc.json: `overrides[0].options.parser` is not the name of a parser \
          Prettier brings itself; any other would need a plugin, so it is not handed to Prettier",
     );
     assert!(!text.contains("`requirePragma`"), "{text}");
@@ -812,20 +812,20 @@ fn every_kind_of_json_finding_is_reported() {
     let (code, text) = fixture.run(Check::Json, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
-        "::error file=broken.json,line=1,col=22::not valid JSON: key must be a string",
-        "::error file=empty.jsonc::not valid JSONC: the file holds no value, a JSONC document is \
+        "::error file=broken.json,line=1,col=22::broken.json:1:22: not valid JSON: key must be a string",
+        "::error file=empty.jsonc::empty.jsonc: not valid JSONC: the file holds no value, a JSONC document is \
          exactly one",
-        "::error file=latin.jsonc::not valid JSONC: it is not UTF-8 (invalid utf-8 sequence of 1 \
+        "::error file=latin.jsonc::latin.jsonc: not valid JSONC: it is not UTF-8 (invalid utf-8 sequence of 1 \
          bytes from index 4)",
-        "::error file=quoted.jsonc,line=1,col=3::not valid JSONC: Single-quoted strings are not \
+        "::error file=quoted.jsonc,line=1,col=3::quoted.jsonc:1:3: not valid JSONC: Single-quoted strings are not \
          allowed",
-        "::error file=two.json::not valid JSON: the file holds 2 values, a JSON document is \
+        "::error file=two.json::two.json: not valid JSON: the file holds 2 values, a JSON document is \
          exactly one",
         "[warn] unformatted.json",
-        "::error file=unformatted.json::not formatted the way Prettier writes it",
-        "::error file=unreadable.geojson::Prettier cannot read it: SyntaxError: Unexpected token \
+        "::error file=unformatted.json::unformatted.json: not formatted the way Prettier writes it",
+        "::error file=unreadable.geojson::unreadable.geojson: Prettier cannot read it: SyntaxError: Unexpected token \
          (1:1)",
-        "::error file=loose.json5,line=2,col=7::not valid JSON5: Expected comma",
+        "::error file=loose.json5,line=2,col=7::loose.json5:2:7: not valid JSON5: Expected comma",
         "9 file(s) parsed, 3 of them as JSONC.",
         // A folder is no file of the repository; it is left out.
         "folder.json is left out: it is no regular file, and only a file as it stands in the \
@@ -837,7 +837,7 @@ fn every_kind_of_json_finding_is_reported() {
     if fs::read(&locked).is_err() {
         // Whoever can read every file reads this one too.
         assert!(
-            text.contains("::error file=locked.json::cannot be read: "),
+            text.contains("::error file=locked.json::locked.json: cannot be read: "),
             "{text}"
         );
     }
@@ -1131,12 +1131,12 @@ fn every_kind_of_toml_finding_is_reported_with_taplos_diagnostic() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=invalid.lock,line=2,col=5::fails taplo lint%0Aerror[x]: invalid \
+        "::error file=invalid.lock,line=2,col=5::invalid.lock:2:5: fails taplo lint%0Aerror[x]: invalid \
          TOML%0Awarning: careful%0AWARN something",
     );
     has(
         &text,
-        "::error file=unformatted.toml::does not parse, or is not formatted the way Taplo writes \
+        "::error file=unformatted.toml::unformatted.toml: does not parse, or is not formatted the way Taplo writes \
          it; 'taplo format' fixes the latter%0AERROR operation failed error=the input was not \
          properly formatted",
     );
@@ -1163,7 +1163,7 @@ fn a_pipfile_is_formatted_and_linted_and_its_finding_names_the_standard_input_fo
     // so the lint fails here.
     let (code, text) = fixture.run(Check::Toml, &["Pipfile"], true);
     assert_eq!(code, 1, "{text}");
-    has(&text, "::error file=Pipfile::fails taplo lint");
+    has(&text, "::error file=Pipfile::Pipfile: fails taplo lint");
     // No lockfile: a Pipfile is format-checked as well. `taplo format
     // a%b/Pipfile` would skip the file, so the hint names the standard-input
     // form; the path in it is escaped like the rest of the message.
@@ -1175,7 +1175,7 @@ fn a_pipfile_is_formatted_and_linted_and_its_finding_names_the_standard_input_fo
     );
     has(
         &text,
-        "::error file=a%25b/Pipfile::does not parse, or is not formatted the way Taplo writes \
+        "::error file=a%25b/Pipfile::a%25b/Pipfile: does not parse, or is not formatted the way Taplo writes \
          it; 'taplo format --stdin-filepath a%25b/Pipfile - < a%25b/Pipfile' prints the fixed \
          file%0AERROR operation failed error=the input was not properly formatted",
     );
@@ -1200,7 +1200,7 @@ fn a_file_that_cannot_be_read_is_a_finding() {
     let (code, text) = fixture.run(Check::Toml, &["locked.toml"], true);
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=locked.toml::cannot be read: "),
+        text.contains("::error file=locked.toml::locked.toml: cannot be read: "),
         "{text}"
     );
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
@@ -1213,7 +1213,7 @@ fn a_file_that_cannot_be_read_is_a_finding() {
     let (code, text) = fixture.run(Check::Markdown, &["README.md"], true);
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=lychee.toml::cannot be read: "),
+        text.contains("::error file=lychee.toml::lychee.toml: cannot be read: "),
         "{text}"
     );
 
@@ -1224,7 +1224,7 @@ fn a_file_that_cannot_be_read_is_a_finding() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=lychee.toml::cannot be read: stream did not contain valid UTF-8",
+        "::error file=lychee.toml::lychee.toml: cannot be read: stream did not contain valid UTF-8",
     );
 }
 
@@ -1303,18 +1303,18 @@ fn every_kind_of_markdown_finding_is_reported() {
     let (code, text) = fixture.run(Check::Markdown, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
-        "::error file=unformatted.md::not formatted the way Prettier writes it",
+        "::error file=unformatted.md::unformatted.md: not formatted the way Prettier writes it",
         "heading.md:3 error MD001/heading-increment Heading levels should only increment by one \
          level at a time [Expected: h2; Actual: h3]",
-        "::error file=heading.md,line=3::MD001/heading-increment Heading levels should only \
+        "::error file=heading.md,line=3::heading.md:3: MD001/heading-increment Heading levels should only \
          increment by one level at a time [Expected: h2; Actual: h3]",
         "style.md:1:1 error MD003/heading-style Heading style [Context: \"# x\"]",
-        "::error file=style.md,line=1,col=1::MD003/heading-style Heading style [Context: \"# \
+        "::error file=style.md,line=1,col=1::style.md:1:1: MD003/heading-style Heading style [Context: \"# \
          x\"]",
         "* [ERROR] <file:///x/missing.md> (at 3:11) | File not found",
-        "::error file=README-broken.md,line=3,col=11::[ERROR] <file:///x/missing.md> | File not \
+        "::error file=README-broken.md,line=3,col=11::README-broken.md:3:11: [ERROR] <file:///x/missing.md> | File not \
          found",
-        "::error file=README-broken.md::[ERROR] <file:///x/other.md> | File not found",
+        "::error file=README-broken.md::README-broken.md: [ERROR] <file:///x/other.md> | File not found",
         "config: ",
     ] {
         has(&text, line);
@@ -1377,13 +1377,15 @@ fn a_key_that_starts_a_command_ends_the_run_or_reads_other_files_fails_by_name()
         assert_eq!(code, 1, "{text}");
         has(
             &text,
-            &format!("::error file=lychee.toml::`{key}` is not handed to lychee: it {why}"),
+            &format!(
+                "::error file=lychee.toml::lychee.toml: `{key}` is not handed to lychee: it {why}"
+            ),
         );
         // lychee does not start, and the other parts of the check still run.
         assert!(!text.contains("lychee --"), "{text}");
         has(
             &text,
-            "::error file=unformatted.md::not formatted the way Prettier writes it",
+            "::error file=unformatted.md::unformatted.md: not formatted the way Prettier writes it",
         );
     }
 
@@ -1397,11 +1399,11 @@ fn a_key_that_starts_a_command_ends_the_run_or_reads_other_files_fails_by_name()
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=lychee.toml::`exclude_paths` is not a setting the link check knows, so it is \
+        "::error file=lychee.toml::lychee.toml: `exclude_paths` is not a setting the link check knows, so it is \
          not handed to lychee",
     );
     assert!(
-        text.contains("::error file=lychee.toml::`preprocess` "),
+        text.contains("::error file=lychee.toml::lychee.toml: `preprocess` "),
         "{text}"
     );
     assert!(!text.contains("lychee --"), "{text}");
@@ -1413,7 +1415,10 @@ fn a_key_that_starts_a_command_ends_the_run_or_reads_other_files_fails_by_name()
         .file("index.html", "<p></p>\n");
     let (code, text) = fixture.run(Check::Html, &["index.html"], true);
     assert_eq!(code, 1, "{text}");
-    assert!(text.contains("::error file=lychee.toml::`dump` "), "{text}");
+    assert!(
+        text.contains("::error file=lychee.toml::lychee.toml: `dump` "),
+        "{text}"
+    );
     assert!(!text.contains("lychee --"), "{text}");
 }
 
@@ -1432,7 +1437,7 @@ fn a_lychee_configuration_the_tool_cannot_read_fails_by_name() {
         let (code, text) = fixture.run(Check::Markdown, &["README.md"], true);
         assert_eq!(code, 1, "{source}: {text}");
         assert!(
-            text.contains(&format!("::error file=lychee.toml::{message}")),
+            text.contains(&format!("::error file=lychee.toml::lychee.toml: {message}")),
             "{source}: {text}"
         );
         assert!(!text.contains("lychee --"), "{source}: {text}");
@@ -1479,7 +1484,7 @@ fn a_lycheeignore_is_read_only_as_it_stands_in_the_repository() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=.lycheeignore::the check reads it by name, so it is not taken as absent, \
+        "::error file=.lycheeignore::.lycheeignore: the check reads it by name, so it is not taken as absent, \
          and it is not read: it is a symbolic link or lies behind one, and only a file as it \
          stands in the repository is read; a link could point out of it",
     );
@@ -1495,7 +1500,7 @@ fn a_lycheeignore_is_read_only_as_it_stands_in_the_repository() {
     let (code, text) = fixture.run(Check::Markdown, &["README.md"], true);
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=.lycheeignore::cannot be read: "),
+        text.contains("::error file=.lycheeignore::.lycheeignore: cannot be read: "),
         "{text}"
     );
 }
@@ -1585,16 +1590,16 @@ fn every_kind_of_yaml_finding_is_reported() {
     let (code, text) = fixture.run(Check::Yaml, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
-        "::error file=unformatted.yml::not formatted the way Prettier writes it",
-        "::error file=duplicate.yaml,line=2,col=1::the key \"name\" stands twice in this \
+        "::error file=unformatted.yml::unformatted.yml: not formatted the way Prettier writes it",
+        "::error file=duplicate.yaml,line=2,col=1::duplicate.yaml:2:1: the key \"name\" stands twice in this \
          mapping: a mapping holds each key once",
-        "::error file=alias.yaml,line=1,col=4::not valid YAML: the alias \"*x\" names no anchor \
+        "::error file=alias.yaml,line=1,col=4::alias.yaml:1:4: not valid YAML: the alias \"*x\" names no anchor \
          declared before it in its document",
-        "::error file=.github/workflows/broken.yaml,line=10,col=3::\"runs-on\" section is missing \
+        "::error file=.github/workflows/broken.yaml,line=10,col=3::.github/workflows/broken.yaml:10:3: \"runs-on\" section is missing \
          in job \"test\" [syntax-check]",
-        "::error file=.github/dependabot.yaml,line=3,col=5::$.updates[0]: Additional properties \
+        "::error file=.github/dependabot.yaml,line=3,col=5::.github/dependabot.yaml:3:5: $.updates[0]: Additional properties \
          are not allowed ('schedules' was unexpected)",
-        "::error file=.github/dependabot.yaml,line=3,col=5::$.updates[0]: \"schedule\" is a \
+        "::error file=.github/dependabot.yaml,line=3,col=5::.github/dependabot.yaml:3:5: $.updates[0]: \"schedule\" is a \
          required property",
         ".github/dependabot.yaml against the Dependabot schema: 2 finding(s).",
         "ShellCheck is not on the search path, so actionlint reads no `run:` script with it",
@@ -1609,7 +1614,7 @@ fn every_kind_of_yaml_finding_is_reported() {
     if fs::read(&locked).is_err() {
         // Whoever can read every file reads this one too.
         assert!(
-            text.contains("::error file=locked.yaml::cannot be read: "),
+            text.contains("::error file=locked.yaml::locked.yaml: cannot be read: "),
             "{text}"
         );
     }
@@ -1647,7 +1652,7 @@ fn a_dependabot_configuration_that_does_not_parse_is_not_held_against_the_schema
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=.github/dependabot.yml,line=2,col=1::the key \"version\" stands twice in \
+        "::error file=.github/dependabot.yml,line=2,col=1::.github/dependabot.yml:2:1: the key \"version\" stands twice in \
          this mapping: a mapping holds each key once",
     );
     assert!(!text.contains("against the Dependabot schema"), "{text}");
@@ -1662,7 +1667,9 @@ fn a_dependabot_configuration_that_does_not_parse_is_not_held_against_the_schema
     let (code, text) = fixture.run(Check::Yaml, &[".github/dependabot.yml"], true);
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=.github/dependabot.yml::cannot be read: "),
+        text.contains(
+            "::error file=.github/dependabot.yml::.github/dependabot.yml: cannot be read: "
+        ),
         "{text}"
     );
     assert!(!text.contains("against the Dependabot schema"), "{text}");
@@ -1972,12 +1979,12 @@ fn markdownlint_gets_the_rules_of_each_file_and_every_problem_fails_the_check() 
     }
     has(
         &text,
-        "::error file=.markdownlint-cli2.jsonc::`customRules` is not handed to markdownlint: it \
+        "::error file=.markdownlint-cli2.jsonc::.markdownlint-cli2.jsonc: `customRules` is not handed to markdownlint: it \
          names modules of rules, which would be loaded and run, and the Markdown check runs no \
          code of the repository",
     );
     assert!(
-        text.contains("::error file=docs/.markdownlint.mjs::not read: "),
+        text.contains("::error file=docs/.markdownlint.mjs::docs/.markdownlint.mjs: not read: "),
         "{text}"
     );
     has(
@@ -1986,7 +1993,7 @@ fn markdownlint_gets_the_rules_of_each_file_and_every_problem_fails_the_check() 
     );
     has(
         &text,
-        "::warning file=warned.md,line=2::MD009/no-trailing-spaces Trailing spaces",
+        "::warning file=warned.md,line=2::warned.md:2: MD009/no-trailing-spaces Trailing spaces",
     );
 }
 
@@ -1998,7 +2005,7 @@ fn a_warning_of_markdownlint_fails_nothing() {
     assert_eq!(code, 0, "{text}");
     has(
         &text,
-        "::warning file=warned.md,line=2::MD009/no-trailing-spaces Trailing spaces",
+        "::warning file=warned.md,line=2::warned.md:2: MD009/no-trailing-spaces Trailing spaces",
     );
 }
 
@@ -2013,13 +2020,13 @@ fn a_front_matter_javascript_does_not_read_fails_at_its_file_and_the_rest_still_
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=.markdownlint-cli2.jsonc::`frontMatter` is not a pattern JavaScript reads, \
+        "::error file=.markdownlint-cli2.jsonc::.markdownlint-cli2.jsonc: `frontMatter` is not a pattern JavaScript reads, \
          so it is not handed to markdownlint, which skips the front matter it knows by default: \
          Invalid regular expression: /(/u: Unterminated group",
     );
     has(
         &text,
-        "::error file=heading.md,line=3::MD001/heading-increment Heading levels should only \
+        "::error file=heading.md,line=3::heading.md:3: MD001/heading-increment Heading levels should only \
          increment by one level at a time [Expected: h2; Actual: h3]",
     );
 }
@@ -2058,15 +2065,54 @@ fn workflow_commands_read_plainly_elsewhere() {
     }
     assert_eq!(
         run::annotation(Some("a,b:c%.md"), Some(("3", None)), "one\ntwo\r%"),
-        "::error file=a%2Cb%3Ac%25.md,line=3::one%0Atwo%0D%25"
+        "::error file=a%2Cb%3Ac%25.md,line=3::a,b:c%25.md:3: one%0Atwo%0D%25"
     );
     assert_eq!(run::annotation(None, None, "x"), "::error::x");
     // A line break in a name is written in the runner's own escape, as phase
     // 0 writes it (`console::property`).
     assert_eq!(
         run::annotation(Some("docs/a\nb.md"), None, "m"),
-        "::error file=docs/a%0Ab.md::m"
+        "::error file=docs/a%0Ab.md::docs/a\\nb.md: m"
     );
+    // The place the message repeats for the log stands once elsewhere.
+    for (file, position, line) in [
+        ("a.md", None, "a.md: error: a: b"),
+        ("a.md", Some(("3", None)), "a.md:3: error: a: b"),
+        ("a.md", Some(("3", Some("4"))), "a.md:3:4: error: a: b"),
+        ("a,b:c%.md", None, "a,b:c%.md: error: a: b"),
+        ("a\nb.md", None, "a\\nb.md: error: a: b"),
+        ("a\tb.md", None, "a\\tb.md: error: a: b"),
+    ] {
+        let annotation = run::annotation(Some(file), position, "a: b");
+        assert_eq!(run::plain(&annotation).as_deref(), Some(line));
+    }
+}
+
+/// The runner prints the message of an annotation without its properties and
+/// shows the first ten of a step alone, so the message of every finding names
+/// its place, however many there are.
+#[test]
+fn the_log_names_the_place_of_every_finding() {
+    let fixture = Fixture::new();
+    fixture.everything();
+    let files: Vec<String> = (1..=12)
+        .map(|number| format!("data/{number}.json"))
+        .collect();
+    for file in &files {
+        fixture.file(file, "{\n  \"a\": 1,\n}\n");
+    }
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let (code, text) = fixture.run(Check::Json, &files, true);
+    assert_eq!(code, 1, "{text}");
+    for file in files {
+        assert!(
+            text.lines()
+                .filter_map(|line| line.strip_prefix("::error "))
+                .filter_map(|line| line.split_once("::"))
+                .any(|(_, message)| message.starts_with(&format!("{file}:3:1: not valid JSON: "))),
+            "{file}\n{text}"
+        );
+    }
 }
 
 #[test]
@@ -2316,7 +2362,7 @@ fn the_binary_runs_a_check_with_the_programs_of_the_computer() {
     );
     assert!(text.starts_with("::stop-commands::"), "{text}");
     assert!(
-        text.contains("::error file=unformatted.toml::does not parse"),
+        text.contains("::error file=unformatted.toml::unformatted.toml: does not parse"),
         "{text}"
     );
     assert_eq!(fs::read_dir(fixture.base.join("tmp")).unwrap().count(), 0);
@@ -2369,7 +2415,7 @@ fn a_missing_program_leaves_the_other_parts_of_its_check_running() {
     assert!(text.contains("::error::lychee "), "{text}");
     has(
         &text,
-        "::error file=heading.md,line=3::MD001/heading-increment Heading levels should only \
+        "::error file=heading.md,line=3::heading.md:3: MD001/heading-increment Heading levels should only \
          increment by one level at a time [Expected: h2; Actual: h3]",
     );
     assert!(!text.contains("lychee --"), "{text}");
@@ -2383,7 +2429,7 @@ fn a_missing_program_leaves_the_other_parts_of_its_check_running() {
     );
     has(
         &text,
-        "::error file=duplicate.yaml,line=2,col=1::the key \"name\" stands twice in this \
+        "::error file=duplicate.yaml,line=2,col=1::duplicate.yaml:2:1: the key \"name\" stands twice in this \
          mapping: a mapping holds each key once",
     );
 }
@@ -2399,7 +2445,7 @@ fn actionlint_findings_are_escaped_and_other_output_is_kept() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=.github/workflows/a%2Cbroken.yml,line=10,col=3::\"runs-on\" section is \
+        "::error file=.github/workflows/a%2Cbroken.yml,line=10,col=3::.github/workflows/a,broken.yml:10:3: \"runs-on\" section is \
          missing in job \"test\" [syntax-check]",
     );
     let (_, text) = fixture.run(Check::Yaml, &[".github/workflows/a,broken.yml"], false);
@@ -2494,25 +2540,25 @@ fn every_kind_of_dockerfmt_finding_is_reported() {
     assert_eq!(code, 1, "{text}");
     for line in [
         "unformatted.dockerfile is not formatted",
-        "::error file=unformatted.dockerfile::not formatted the way dockerfmt writes it; \
+        "::error file=unformatted.dockerfile::unformatted.dockerfile: not formatted the way dockerfmt writes it; \
          'dockerfmt --write' fixes it",
         "left.dockerfile:2: left unformatted: BuildKit would read it differently",
-        "::error file=left.dockerfile,line=2::dockerfmt left the RUN instruction on this line \
+        "::error file=left.dockerfile,line=2::left.dockerfile:2: dockerfmt left the RUN instruction on this line \
          unformatted (BuildKit would read it differently), so it was not checked; write it so \
          that dockerfmt can format it, or put '# dockerfmt-ignore' on the line before it to \
          leave it as written on purpose",
-        "::error file=left.dockerfile,line=9::dockerfmt left the instruction on this line \
+        "::error file=left.dockerfile,line=9::left.dockerfile:9: dockerfmt left the instruction on this line \
          unformatted (beyond the end), so it was not checked; write it so that dockerfmt can \
          format it, or put '# dockerfmt-ignore' on the line before it to leave it as written on \
          purpose",
-        "::error file=left.dockerfile::left.dockerfile:x: left unformatted: no number",
-        "::error file=unreadable.dockerfile,line=3::dockerfmt cannot read it: unknown \
+        "::error file=left.dockerfile::left.dockerfile: left.dockerfile:x: left unformatted: no number",
+        "::error file=unreadable.dockerfile,line=3::unreadable.dockerfile:3: dockerfmt cannot read it: unknown \
          instruction: FORM",
-        "::error file=unreadable.dockerfile::dockerfmt cannot read it: no such thing",
-        "::warning file=warned.dockerfile::dockerfmt is indent_size 3 is not used",
-        "::error file=crashing.dockerfile::dockerfmt failed on it with exit status 3; its output \
+        "::error file=unreadable.dockerfile::unreadable.dockerfile: dockerfmt cannot read it: no such thing",
+        "::warning file=warned.dockerfile::warned.dockerfile: dockerfmt is indent_size 3 is not used",
+        "::error file=crashing.dockerfile::crashing.dockerfile: dockerfmt failed on it with exit status 3; its output \
          stands in the log",
-        "::error file=killed.dockerfile::dockerfmt failed on it (signal: 9 (SIGKILL)); its \
+        "::error file=killed.dockerfile::killed.dockerfile: dockerfmt failed on it (signal: 9 (SIGKILL)); its \
          output stands in the log",
     ] {
         has(&text, line);
@@ -2546,11 +2592,11 @@ fn hadolint_findings_are_judged_against_the_threshold() {
     let (code, text) = fixture.run(Check::Dockerfile, &["latest.dockerfile"], true);
     assert_eq!(code, 1, "{text}");
     for line in [
-        "::error file=latest.dockerfile,line=1,col=1::DL3007 (warning): Using latest is prone to \
+        "::error file=latest.dockerfile,line=1,col=1::latest.dockerfile:1:1: DL3007 (warning): Using latest is prone to \
          errors",
-        "::error file=latest.dockerfile,line=2,col=1::DL3059 (info): Multiple consecutive RUN",
-        "::warning file=latest.dockerfile,line=3,col=5::SC1001 (style): odd%25%0Aline",
-        "::warning file=latest.dockerfile,line=null,col=null::X (null): null",
+        "::error file=latest.dockerfile,line=2,col=1::latest.dockerfile:2:1: DL3059 (info): Multiple consecutive RUN",
+        "::warning file=latest.dockerfile,line=3,col=5::latest.dockerfile:3:5: SC1001 (style): odd%25%0Aline",
+        "::warning file=latest.dockerfile,line=null,col=null::latest.dockerfile:null:null: X (null): null",
         "hadolint about latest.dockerfile",
     ] {
         has(&text, line);
@@ -2565,7 +2611,7 @@ fn hadolint_findings_are_judged_against_the_threshold() {
     has(&text, "Failure threshold: error");
     has(
         &text,
-        "::warning file=latest.dockerfile,line=1,col=1::DL3007 (warning): Using latest is prone \
+        "::warning file=latest.dockerfile,line=1,col=1::latest.dockerfile:1:1: DL3007 (warning): Using latest is prone \
          to errors",
     );
     assert!(
@@ -2605,7 +2651,7 @@ fn a_hadolint_that_says_too_little_fails_the_check() {
         has(
             &text,
             &format!(
-                "::error file={file}::Hadolint gave no report for it; its output stands in the log"
+                "::error file={file}::{file}: Hadolint gave no report for it; its output stands in the log"
             ),
         );
     }
@@ -2616,7 +2662,7 @@ fn a_hadolint_that_says_too_little_fails_the_check() {
     has(&text, "\"Error parsing your config file at line 1\"");
     has(
         &text,
-        "::error file=.hadolint.yaml::Hadolint cannot read this configuration and would run \
+        "::error file=.hadolint.yaml::.hadolint.yaml: Hadolint cannot read this configuration and would run \
          without it; its message stands in the log",
     );
     assert!(!text.contains("hadolint about"), "{text}");
@@ -2668,7 +2714,7 @@ fn without_its_programs_the_dockerfile_check_fails() {
     // The other part still runs.
     has(
         &text,
-        "::error file=unformatted.dockerfile::not formatted the way dockerfmt writes it; \
+        "::error file=unformatted.dockerfile::unformatted.dockerfile: not formatted the way dockerfmt writes it; \
          'dockerfmt --write' fixes it",
     );
     fs::remove_file(fixture.base.join("bin/dockerfmt")).unwrap();
@@ -2808,7 +2854,7 @@ fn what_hadolint_prints_with_verbose_is_read_as_it_reads_it() {
     );
     assert_eq!(
         run::annotation_at(Level::Warning, Some("a,b"), Some(("1", Some("2"))), "m%"),
-        "::warning file=a%2Cb,line=1,col=2::m%25"
+        "::warning file=a%2Cb,line=1,col=2::a,b:1:2: m%25"
     );
     assert_eq!(
         run::annotation_at(Level::Warning, None, None, "m"),
@@ -2944,19 +2990,19 @@ fn the_css_check_hands_stylelint_the_rules_of_the_repository_and_refuses_what_lo
     // the rest of it is handed over.
     has(
         &text,
-        "::error file=.stylelintrc.json::`plugins` is not handed to Stylelint: it names modules \
+        "::error file=.stylelintrc.json::.stylelintrc.json: `plugins` is not handed to Stylelint: it names modules \
          of rules, which would be loaded and run, and the CSS check runs no code of the \
          repository",
     );
     has(
         &text,
-        "::error file=stylelint.config.mjs::not read: the tool reads the configuration of \
+        "::error file=stylelint.config.mjs::stylelint.config.mjs: not read: the tool reads the configuration of \
          stylelint only as data, from one file at the root of the repository (`.stylelintrc`, \
          `.stylelintrc.json`, `.stylelintrc.yaml`, `.stylelintrc.yml`), and never runs this one",
     );
     has(
         &text,
-        "::error file=package.json::not read: the tool reads the configuration of stylelint \
+        "::error file=package.json::package.json: not read: the tool reads the configuration of stylelint \
          only as data, from one file at the root of the repository, and not from the \
          `stylelint` key of `package.json`",
     );
@@ -2999,12 +3045,12 @@ fn every_kind_of_css_finding_is_reported() {
     let (code, text) = fixture.run(Check::Css, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
-        "::error file=unformatted.scss::not formatted the way Prettier writes it",
-        "::error file=unreadable.css::Prettier cannot read it: SyntaxError: Unexpected token (1:1)",
-        "::error file=styled.css,line=2,col=10::Expected \"#00aa77\" to be \"#0a7\" \
+        "::error file=unformatted.scss::unformatted.scss: not formatted the way Prettier writes it",
+        "::error file=unreadable.css::unreadable.css: Prettier cannot read it: SyntaxError: Unexpected token (1:1)",
+        "::error file=styled.css,line=2,col=10::styled.css:2:10: Expected \"#00aa77\" to be \"#0a7\" \
          (color-hex-length)",
-        "::warning file=warned.css,line=1,col=1::Unexpected empty block (block-no-empty)",
-        "::error file=missing.css::Stylelint cannot check it: Could not find \
+        "::warning file=warned.css,line=1,col=1::warned.css:1:1: Unexpected empty block (block-no-empty)",
+        "::error file=missing.css::missing.css: Stylelint cannot check it: Could not find \
          \"stylelint-config-clean-order\"",
     ] {
         has(&text, line);
@@ -3068,8 +3114,8 @@ fn a_program_and_the_repository_print_only_inside_a_stopped_stretch() {
     assert_eq!(
         support::outside(&text),
         [
-            "::error file=a##[warning]x-unformatted.css::not formatted the way Prettier writes it",
-            "::error file=styled.css,line=2,col=10::Expected \"#00aa77\" to be \"#0a7\" \
+            "::error file=a##[warning]x-unformatted.css::a##[warning]x-unformatted.css: not formatted the way Prettier writes it",
+            "::error file=styled.css,line=2,col=10::styled.css:2:10: Expected \"#00aa77\" to be \"#0a7\" \
              (color-hex-length)",
         ],
         "{text}"
@@ -3100,7 +3146,7 @@ fn without_its_programs_the_css_check_fails() {
     // The other part still runs.
     has(
         &text,
-        "::error file=unformatted.css::not formatted the way Prettier writes it",
+        "::error file=unformatted.css::unformatted.css: not formatted the way Prettier writes it",
     );
 
     fs::remove_file(fixture.base.join("bin/prettier")).unwrap();
@@ -3121,7 +3167,7 @@ fn without_its_programs_the_css_check_fails() {
     );
     has(
         &text,
-        "::error file=styled.css,line=2,col=10::Expected \"#00aa77\" to be \"#0a7\" \
+        "::error file=styled.css,line=2,col=10::styled.css:2:10: Expected \"#00aa77\" to be \"#0a7\" \
          (color-hex-length)",
     );
 
@@ -3270,19 +3316,19 @@ fn every_kind_of_html_finding_is_reported() {
     let (code, text) = fixture.run(Check::Html, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
-        "::error file=unformatted.html::not formatted the way Prettier writes it",
-        "::error file=unreadable.htm::Prettier cannot read it: SyntaxError: Unexpected token (1:1)",
+        "::error file=unformatted.html::unformatted.html: not formatted the way Prettier writes it",
+        "::error file=unreadable.htm::unreadable.htm: Prettier cannot read it: SyntaxError: Unexpected token (1:1)",
         // A page without what it must carry, each finding at its element.
-        "::error file=bare.html,line=3,col=4::page/title: the page has no title: give it a \
+        "::error file=bare.html,line=3,col=4::bare.html:3:4: page/title: the page has no title: give it a \
          <title> element with text in it",
-        "::error file=bare.html,line=3,col=4::page/description: the page has no description: \
+        "::error file=bare.html,line=3,col=4::bare.html:3:4: page/description: the page has no description: \
          give it <meta name=\"description\" content=\"...\"> with text in the content",
-        "::error file=bare.html,line=6,col=4::page/one-h1: the page has no <h1>, and a page has \
+        "::error file=bare.html,line=6,col=4::bare.html:6:4: page/one-h1: the page has no <h1>, and a page has \
          exactly one",
         // The report stands in the output, and the broken link is a finding
         // at lychee's line and column.
         "* [ERROR] <file:///x/missing.html> (at 11:29) | File not found",
-        "::error file=broken.html,line=11,col=29::[ERROR] <file:///x/missing.html> | File not \
+        "::error file=broken.html,line=11,col=29::broken.html:11:29: [ERROR] <file:///x/missing.html> | File not \
          found",
         "config: ",
     ] {
@@ -3296,7 +3342,7 @@ fn every_kind_of_html_finding_is_reported() {
     if fs::read(&locked).is_err() {
         // Whoever can read every file reads this one too.
         assert!(
-            text.contains("::error file=locked.html::cannot be read: "),
+            text.contains("::error file=locked.html::locked.html: cannot be read: "),
             "{text}"
         );
     }
@@ -3382,11 +3428,11 @@ fn without_its_programs_the_html_check_fails() {
     // The other parts still run.
     has(
         &text,
-        "::error file=unformatted.html::not formatted the way Prettier writes it",
+        "::error file=unformatted.html::unformatted.html: not formatted the way Prettier writes it",
     );
     has(
         &text,
-        "::error file=bare.html,line=6,col=4::page/one-h1: the page has no <h1>, and a page has \
+        "::error file=bare.html,line=6,col=4::bare.html:6:4: page/one-h1: the page has no <h1>, and a page has \
          exactly one",
     );
 
@@ -3412,7 +3458,7 @@ fn without_its_programs_the_html_check_fails() {
         let (code, text) = fixture.run(Check::Html, &["index.html"], true);
         assert_eq!(code, 1, "{text}");
         assert!(
-            text.contains("::error file=lychee.toml::cannot be read: "),
+            text.contains("::error file=lychee.toml::lychee.toml: cannot be read: "),
             "{text}"
         );
         assert!(!text.contains("lychee --"), "{text}");
@@ -3509,31 +3555,31 @@ fn a_yaml_file_is_held_against_the_schema_it_names() {
     assert_eq!(code, 1, "{text}");
     for line in [
         "0 `$id`(s) of schema files in the repository.",
-        "::error file=items/broken.yaml,line=2,col=1::$: \"name\" is a required property",
-        "::error file=items/broken.yaml,line=2,col=5::$.id: \"R12x\" does not match \
+        "::error file=items/broken.yaml,line=2,col=1::items/broken.yaml:2:1: $: \"name\" is a required property",
+        "::error file=items/broken.yaml,line=2,col=5::items/broken.yaml:2:5: $.id: \"R12x\" does not match \
          \"^R(?:[0-9]+)(?![\\s\\S])\"",
-        "::error file=items/broken.yaml,line=2,col=1::$: Additional properties are not allowed \
+        "::error file=items/broken.yaml,line=2,col=1::items/broken.yaml:2:1: $: Additional properties are not allowed \
          ('extra' was unexpected)",
-        "::error file=items/broken.yaml,line=2,col=1::$: \"level\" is a required property",
+        "::error file=items/broken.yaml,line=2,col=1::items/broken.yaml:2:1: $: \"level\" is a required property",
         "items/broken.yaml against its schema ../schemas/item.json: 4 finding(s).",
-        "::error file=items/several.yaml,line=3,col=11::document 1, $.list[1]: \"x\" is not of \
+        "::error file=items/several.yaml,line=3,col=11::items/several.yaml:3:11: document 1, $.list[1]: \"x\" is not of \
          type \"integer\"",
-        "::error file=items/several.yaml,line=5,col=7::document 2, $.name: 1 is not of type \
+        "::error file=items/several.yaml,line=5,col=7::items/several.yaml:5:7: document 2, $.name: 1 is not of type \
          \"string\"",
         "items/keys.yaml against its schema ../schemas/any.json: 0 finding(s).",
-        "::error file=items/empty.yaml::$: null is not of type \"object\"",
+        "::error file=items/empty.yaml::items/empty.yaml: $: null is not of type \"object\"",
         // An empty list has the place of its start.
-        "::error file=items/empty-list.yaml,line=3,col=7::$.list: [] has less than 1 item",
+        "::error file=items/empty-list.yaml,line=3,col=7::items/empty-list.yaml:3:7: $.list: [] has less than 1 item",
         // Past a directive and a document marker; a number the tool cannot
         // carry keeps the document from being held at all.
-        "::error file=items/marker.yaml,line=6,col=8::$.level: the number .inf lies outside \
+        "::error file=items/marker.yaml,line=6,col=8::items/marker.yaml:6:8: $.level: the number .inf lies outside \
          what the tool can carry, so the file is not held against its schema with another value \
          in its stead",
         "items/marker.yaml against its schema ../schemas/item.json: 1 finding(s).",
         "items/valid.yaml against its schema ../schemas/item.json: 0 finding(s).",
-        "::error file=items/loads.yaml,line=3,col=7::not valid YAML: Boolean(true): duplicated \
+        "::error file=items/loads.yaml,line=3,col=7::items/loads.yaml:3:7: not valid YAML: Boolean(true): duplicated \
          key in mapping",
-        "::warning file=url.yaml::not held against its schema https://example.org/nowhere.json: \
+        "::warning file=url.yaml::url.yaml: not held against its schema https://example.org/nowhere.json: \
          no file of the repository carries it as its `$id`, and the tool fetches nothing; a copy \
          of the schema in the repository, a `.json` file with the `$id` \
          https://example.org/nowhere.json, holds the file against it",
@@ -3559,7 +3605,10 @@ fn a_yaml_file_that_names_a_url_nothing_resolves_passes_with_its_warning() {
         .file("plain.yaml", "a: 1\n");
     let (code, text) = fixture.run(Check::Yaml, &["url.yaml"], true);
     assert_eq!(code, 0, "{text}");
-    assert!(text.contains("::warning file=url.yaml::not held"), "{text}");
+    assert!(
+        text.contains("::warning file=url.yaml::url.yaml: not held"),
+        "{text}"
+    );
     // Without a file that names a schema, no schema file is looked for.
     let (code, text) = fixture.run(Check::Yaml, &["plain.yaml"], true);
     assert_eq!(code, 0, "{text}");
@@ -3615,18 +3664,18 @@ fn a_json_file_is_held_against_the_schema_it_names() {
     assert_eq!(code, 1, "{text}");
     for line in [
         "2 `$id`(s) of schema files in the repository.",
-        "::error file=broken.json,line=1,col=1::$: \"name\" is a required property",
-        "::error file=broken.json,line=3,col=9::$.id: \"R12x\" does not match \
+        "::error file=broken.json,line=1,col=1::broken.json:1:1: $: \"name\" is a required property",
+        "::error file=broken.json,line=3,col=9::broken.json:3:9: $.id: \"R12x\" does not match \
          \"^R(?:[0-9]+)(?![\\s\\S])\"",
-        "::error file=broken.json,line=1,col=1::$: Additional properties are not allowed \
+        "::error file=broken.json,line=1,col=1::broken.json:1:1: $: Additional properties are not allowed \
          ('extra' was unexpected)",
-        "::error file=broken.json,line=1,col=1::$: \"level\" is a required property",
+        "::error file=broken.json,line=1,col=1::broken.json:1:1: $: \"level\" is a required property",
         "valid.jsonc against its schema schemas/item.json: 0 finding(s).",
         "schemas/item.json against its schema https://json-schema.org/draft/2020-12/schema: 0 \
          finding(s).",
         // Two files with one `$id` are a finding only where a file names it,
         // here by an escaped `$schema`.
-        "::error file=names-same.json::the `$id` https://example.org/same.json is carried by \
+        "::error file=names-same.json::names-same.json: the `$id` https://example.org/same.json is carried by \
          more than one file, same-a.json, same-b.json: a schema is found by its `$id`, so none \
          of them is",
     ] {
@@ -3664,12 +3713,12 @@ fn a_yaml_file_carries_its_numbers_exactly_and_is_placed_by_exact_paths() {
     for line in [
         // Carried as the integer it is, not as the nearest double, which
         // would equal the constant.
-        "::error file=exact.yaml,line=2,col=4::$.n: 18446744073709551614 was expected",
+        "::error file=exact.yaml,line=2,col=4::exact.yaml:2:4: $.n: 18446744073709551614 was expected",
         // At the value whose key holds a dot, not at the nested one.
-        "::error file=exact.yaml,line=5,col=6::$.a.b: \"bad\" is not of type \"integer\"",
+        "::error file=exact.yaml,line=5,col=6::exact.yaml:5:6: $.a.b: \"bad\" is not of type \"integer\"",
         // A whole number outside 64 bits is a finding; one written with a
         // fraction is a float and none.
-        "::error file=large.yaml,line=3,col=4::$.n: the number 123456789012345678901234567890 \
+        "::error file=large.yaml,line=3,col=4::large.yaml:3:4: $.n: the number 123456789012345678901234567890 \
          lies outside what the tool can carry, so the file is not held against its schema with \
          another value in its stead",
         "large.yaml against its schema schemas/exact.json: 1 finding(s).",
@@ -3819,7 +3868,7 @@ fn a_configuration_a_check_reads_by_name_fails_by_name_when_it_is_a_link() {
     has(
         &text,
         &format!(
-            "::error file=lychee.toml::the check reads it by name, so it is not taken as absent, \
+            "::error file=lychee.toml::lychee.toml: the check reads it by name, so it is not taken as absent, \
              and it is not read: {LINK}"
         ),
     );
@@ -3831,7 +3880,7 @@ fn a_configuration_a_check_reads_by_name_fails_by_name_when_it_is_a_link() {
     has(
         &text,
         &format!(
-            "::error file=.hadolint.yaml::the check reads it by name, so it is not taken as \
+            "::error file=.hadolint.yaml::.hadolint.yaml: the check reads it by name, so it is not taken as \
              absent, and it is not read: {LINK}"
         ),
     );
@@ -3841,7 +3890,7 @@ fn a_configuration_a_check_reads_by_name_fails_by_name_when_it_is_a_link() {
     let (code, text) = fixture.run(Check::Json, &["a.json"], true);
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains(&format!("::error file=.prettierrc.json::cannot be read, so nothing of it is handed to Prettier: {LINK}")),
+        text.contains(&format!("::error file=.prettierrc.json::.prettierrc.json: cannot be read, so nothing of it is handed to Prettier: {LINK}")),
         "{text}"
     );
 }
@@ -3912,7 +3961,7 @@ fn a_yaml_file_is_held_against_every_schema_the_declaration_assigns_to_it() {
     let assigns = |schema: &str| format!("against {schema}, which the declaration assigns: ");
     for line in [
         format!(
-            "::error file=items/broken.yaml,line=1,col=1::{}$: \"name\" is a required property",
+            "::error file=items/broken.yaml,line=1,col=1::items/broken.yaml:1:1: {}$: \"name\" is a required property",
             assigns("schemas/item.json")
         ),
         "items/broken.yaml against schemas/item.json, which the declaration assigns: 1 \
@@ -3927,12 +3976,12 @@ fn a_yaml_file_is_held_against_every_schema_the_declaration_assigns_to_it() {
         // The schema it names by its `$id` is one the declaration assigns,
         // so it is held once, as the assigned one.
         format!(
-            "::error file=items/both.yaml,line=2,col=1::{}$: \"level\" is a required property",
+            "::error file=items/both.yaml,line=2,col=1::items/both.yaml:2:1: {}$: \"level\" is a required property",
             assigns("schemas/level.json")
         ),
         // A file that names one schema and is assigned another is held
         // against both, each finding naming the schema it comes from.
-        "::error file=items/named.yaml,line=2,col=1::against its schema ../schemas/level.json: \
+        "::error file=items/named.yaml,line=2,col=1::items/named.yaml:2:1: against its schema ../schemas/level.json: \
          $: \"level\" is a required property"
             .to_owned(),
         "items/named.yaml against its schema ../schemas/level.json: 1 finding(s).".to_owned(),
@@ -3986,10 +4035,10 @@ fn a_json_file_is_held_against_every_schema_the_declaration_assigns_to_it() {
     let (code, text) = fixture.run(Check::Json, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
-        "::error file=items/broken.json,line=1,col=10::against schemas/item.json, which the \
+        "::error file=items/broken.json,line=1,col=10::items/broken.json:1:10: against schemas/item.json, which the \
          declaration assigns: $.name: 1 is not of type \"string\"",
         // Named by its path and assigned: held once, as the assigned one.
-        "::error file=items/both.json,line=1,col=1::against schemas/level.json, which the \
+        "::error file=items/both.json,line=1,col=1::items/both.json:1:1: against schemas/level.json, which the \
          declaration assigns: $: \"level\" is a required property",
         "items/both.json against schemas/item.json, which the declaration assigns: 0 \
          finding(s).",
@@ -4038,7 +4087,7 @@ fn a_file_that_carries_the_address_of_a_draft_as_its_id_does_not_stand_in_for_th
     );
     assert!(
         text.lines().any(|line| line.starts_with(
-            "::error file=bad.json,line=1,col=69::against its schema \
+            "::error file=bad.json,line=1,col=69::bad.json:1:69: against its schema \
              https://json-schema.org/draft/2020-12/schema: $.type: "
         )),
         "{text}"
@@ -4152,7 +4201,7 @@ fn the_examples_of_an_environment_file_are_read_by_the_tool() {
     assert!(!text.contains("Allowed in"), "{text}");
     has(
         &text,
-        "::error file=deploy/.env.sample,line=1,col=2::white space between the name and =, \
+        "::error file=deploy/.env.sample,line=1,col=2::deploy/.env.sample:1:2: white space between the name and =, \
          which not every reader takes; write = right after the name",
     );
     assert_eq!(text.matches("::error").count(), 2, "{text}");
@@ -4178,7 +4227,7 @@ fn the_examples_of_an_environment_file_are_read_by_the_tool() {
     let (code, text) = fixture.run(Check::Dotenv, &["deploy/.env.template"], true);
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=deploy/.env.template::cannot be read: "),
+        text.contains("::error file=deploy/.env.template::deploy/.env.template: cannot be read: "),
         "{text}"
     );
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
@@ -4213,12 +4262,12 @@ fn every_message_of_asciidoctor_from_a_warning_up_is_a_finding_at_its_file_and_l
     // A path below the root in a message is written from the root.
     has(
         &text,
-        "::error file=warned.adoc,line=3::include file not found: missing.adoc",
+        "::error file=warned.adoc,line=3::warned.adoc:3: include file not found: missing.adoc",
     );
     // A message about an included part is a finding at that part.
     has(
         &text,
-        "::error file=part.adoc,line=2::unterminated listing block",
+        "::error file=part.adoc,line=2::part.adoc:2: unterminated listing block",
     );
     // A message below a warning is none, and the part is checked only where
     // it is included.
@@ -4293,12 +4342,12 @@ fn an_asciidoc_file_that_is_not_utf8_is_a_finding_and_not_handed_to_asciidoctor(
     assert_eq!(code, 1, "{text}");
     assert!(
         text.contains(
-            "::error file=latin.adoc::not valid AsciiDoc: it is not UTF-8 (invalid utf-8 sequence"
+            "::error file=latin.adoc::latin.adoc: not valid AsciiDoc: it is not UTF-8 (invalid utf-8 sequence"
         ),
         "{text}"
     );
     assert!(
-        text.contains("::error file=missing.adoc::cannot be read: "),
+        text.contains("::error file=missing.adoc::missing.adoc: cannot be read: "),
         "{text}"
     );
     // Only the file that reads is handed over.
@@ -4360,13 +4409,13 @@ fn every_kind_of_shell_finding_is_reported() {
     let (code, text) = fixture.run(Check::Shell, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
-        "::error file=unformatted.sh::not formatted the way shfmt writes it; 'shfmt --write \
+        "::error file=unformatted.sh::unformatted.sh: not formatted the way shfmt writes it; 'shfmt --write \
          --indent=2' fixes it",
-        "::error file=unparsed.sh,line=2,col=10::shfmt cannot read it: `then` must be followed \
+        "::error file=unparsed.sh,line=2,col=10::unparsed.sh:2:10: shfmt cannot read it: `then` must be followed \
          by a statement list",
-        "::error file=quoted.sh,line=2,col=12::SC2086 (info): Double quote to prevent globbing \
+        "::error file=quoted.sh,line=2,col=12::quoted.sh:2:12: SC2086 (info): Double quote to prevent globbing \
          and word splitting.",
-        "::error file=reasonless.sh,line=2,col=3::'# shellcheck disable=SC2086' gives no reason \
+        "::error file=reasonless.sh,line=2,col=3::reasonless.sh:2:3: '# shellcheck disable=SC2086' gives no reason \
          why the script tells ShellCheck this here. Write the reason behind it, on the same \
          line: '# shellcheck disable=SC2086 # <reason>'",
         // What the programs printed stands in the log as well.
@@ -4375,11 +4424,13 @@ fn every_kind_of_shell_finding_is_reported() {
         has(&text, line);
     }
     assert!(
-        text.contains("::error file=latin.sh::not valid shell: it is not UTF-8 (invalid utf-8"),
+        text.contains(
+            "::error file=latin.sh::latin.sh: not valid shell: it is not UTF-8 (invalid utf-8"
+        ),
         "{text}"
     );
     assert!(
-        text.contains("::error file=missing.sh::cannot be read: "),
+        text.contains("::error file=missing.sh::missing.sh: cannot be read: "),
         "{text}"
     );
     // Only the files that read are handed to the programs.
@@ -4469,7 +4520,7 @@ fn without_its_programs_the_shell_check_fails() {
     // The other part still runs.
     has(
         &text,
-        "::error file=unformatted.sh::not formatted the way shfmt writes it; 'shfmt --write \
+        "::error file=unformatted.sh::unformatted.sh: not formatted the way shfmt writes it; 'shfmt --write \
          --indent=2' fixes it",
     );
     fs::remove_file(fixture.base.join("bin/shfmt")).unwrap();
@@ -4483,7 +4534,7 @@ fn without_its_programs_the_shell_check_fails() {
     );
     has(
         &text,
-        "::error file=quoted.sh,line=2,col=12::SC2086 (info): Double quote to prevent globbing \
+        "::error file=quoted.sh,line=2,col=12::quoted.sh:2:12: SC2086 (info): Double quote to prevent globbing \
          and word splitting.",
     );
 }
@@ -4594,18 +4645,18 @@ fn every_kind_of_typst_finding_is_reported() {
     let (code, text) = fixture.run(Check::Typst, &files, true);
     assert_eq!(code, 1, "{text}");
     for line in [
-        "::error file=unformatted.typ::not formatted the way typstyle writes it; 'typstyle \
+        "::error file=unformatted.typ::unformatted.typ: not formatted the way typstyle writes it; 'typstyle \
          --inplace' fixes it",
-        "::error file=unparsed.typ::typstyle cannot parse it, so its layout is not checked; the \
+        "::error file=unparsed.typ::unparsed.typ: typstyle cannot parse it, so its layout is not checked; the \
          compiler names where it is broken",
-        "::error file=warned.typ,line=1,col=16::unknown font family: arial; Typst has its own \
+        "::error file=warned.typ,line=1,col=16::warned.typ:1:16: unknown font family: arial; Typst has its own \
          fonts here and the font files the unit tracks, and none of the computer's: commit the \
          font file to the unit (a warning of Typst, which fails the check as an error does)",
-        "::error file=broken.typ,line=2,col=5::unknown variable: x",
-        "::error file=broken.typ::failed to write PDF file",
-        "::error file=part.typ,line=1,col=1::unknown variable: y",
-        "::error file=network.typ,line=1,col=8::failed to download package",
-        "::error file=network.typ::imports a package, which Typst would fetch from the network, \
+        "::error file=broken.typ,line=2,col=5::broken.typ:2:5: unknown variable: x",
+        "::error file=broken.typ::broken.typ: failed to write PDF file",
+        "::error file=part.typ,line=1,col=1::part.typ:1:1: unknown variable: y",
+        "::error file=network.typ,line=1,col=8::network.typ:1:8: failed to download package",
+        "::error file=network.typ::network.typ: imports a package, which Typst would fetch from the network, \
          and the check fetches nothing: Typst asked to reach packages.typst.org:443, and the \
          request was refused before it left the computer",
     ] {
@@ -4614,18 +4665,20 @@ fn every_kind_of_typst_finding_is_reported() {
     // A part two documents include is reported once.
     assert_eq!(text.matches("::error file=part.typ,").count(), 1, "{text}");
     assert!(
-        text.contains("::error file=latin.typ::not valid Typst: it is not UTF-8 (invalid utf-8"),
+        text.contains(
+            "::error file=latin.typ::latin.typ: not valid Typst: it is not UTF-8 (invalid utf-8"
+        ),
         "{text}"
     );
     assert!(
-        text.contains("::error file=missing.typ::cannot be read: "),
+        text.contains("::error file=missing.typ::missing.typ: cannot be read: "),
         "{text}"
     );
     // Only the files that read are handed to the programs.
     assert!(!text.contains("-- latin.typ"), "{text}");
     assert!(!text.contains("::error::typstyle ended"), "{text}");
     assert!(
-        !text.contains("::error file=broken.typ::Typst ended"),
+        !text.contains("::error file=broken.typ::broken.typ: Typst ended"),
         "{text}"
     );
 
@@ -4657,13 +4710,16 @@ fn a_program_of_the_typst_check_that_ends_oddly_fails_it() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=odd.typ::Typst ended with exit status 1 although it printed no error, so \
+        "::error file=odd.typ::odd.typ: Typst ended with exit status 1 although it printed no error, so \
          its result cannot be trusted; its output stands in the log",
     );
-    has(&text, "::error file=crashed.typ,line=1,col=1::internal");
     has(
         &text,
-        "::error file=crashed.typ::Typst ended with exit status 101 although it printed 1 \
+        "::error file=crashed.typ,line=1,col=1::crashed.typ:1:1: internal",
+    );
+    has(
+        &text,
+        "::error file=crashed.typ::crashed.typ: Typst ended with exit status 101 although it printed 1 \
          error(s), so its result cannot be trusted; its output stands in the log",
     );
 
@@ -4703,7 +4759,7 @@ fn without_its_programs_the_typst_check_fails() {
     // The other part still runs.
     has(
         &text,
-        "::error file=unformatted.typ::not formatted the way typstyle writes it; 'typstyle \
+        "::error file=unformatted.typ::unformatted.typ: not formatted the way typstyle writes it; 'typstyle \
          --inplace' fixes it",
     );
     fs::remove_file(fixture.base.join("bin/typstyle")).unwrap();
@@ -4718,7 +4774,7 @@ fn without_its_programs_the_typst_check_fails() {
     );
     has(
         &text,
-        "::error file=broken.typ,line=2,col=5::unknown variable: x",
+        "::error file=broken.typ,line=2,col=5::broken.typ:2:5: unknown variable: x",
     );
 
     // Without a folder for what Typst is handed, nothing is compiled.

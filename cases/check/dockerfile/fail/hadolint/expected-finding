@@ -1,1 +1,1 @@
-::error file=images/app.dockerfile,line=1,col=1::DL3007 (warning): *
+::error file=images/app.dockerfile,line=1,col=1::images/app.dockerfile:1:1: DL3007 (warning): *

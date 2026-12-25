@@ -1158,7 +1158,7 @@ fn a_build_entry_whose_documents_get_no_version_builds_nothing() {
     let (text, code) = computer.job(&root, &asciidoctor_entry(), &[]);
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=index.adoc::not valid AsciiDoc: it is not UTF-8"),
+        text.contains("::error file=index.adoc::index.adoc: not valid AsciiDoc: it is not UTF-8"),
         "{text}"
     );
     assert!(!text.contains("::group::Find the documents"), "{text}");

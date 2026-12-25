@@ -1,1 +1,1 @@
-::error file=lychee.toml::`dump` is not handed to lychee: it makes lychee print the links and end without checking them
+::error file=lychee.toml::lychee.toml: `dump` is not handed to lychee: it makes lychee print the links and end without checking them

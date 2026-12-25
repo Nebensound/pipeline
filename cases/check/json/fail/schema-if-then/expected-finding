@@ -1,1 +1,1 @@
-::error file=item.json,line=1,col=1::$: "level" is a required property
+::error file=item.json,line=1,col=1::item.json:1:1: $: "level" is a required property
