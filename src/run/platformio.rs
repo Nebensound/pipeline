@@ -122,9 +122,34 @@ pub struct Reported {
     pub message: String,
 }
 
+/// The path from the repository root of a file `PlatformIO` names: `source`,
+/// from the project's folder `folder` or whole, where the root starts it with
+/// `below`; [`None`] when the file lies outside the repository.
+fn within(below: &str, folder: &str, source: &str) -> Option<String> {
+    let whole = source
+        .strip_prefix(below)
+        .map_or_else(|| format!("{folder}{source}"), str::to_owned);
+    let mut parts: Vec<&str> = Vec::new();
+    for part in whole.split('/') {
+        match part {
+            // A path from the root of the computer: the empty part stands
+            // before its first slash.
+            "" => return None,
+            "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 /// The findings of a lint of `file`, a path from the repository root `root`:
-/// every error, at the file and the line it names, then every warning. Text
-/// `PlatformIO` breaks into lines stands on one.
+/// every error, at the file and the line it names, then every warning. An
+/// error in a file outside the repository, which `extra_configs` can name,
+/// stands at the project's file. Text `PlatformIO` breaks into lines stands on
+/// one.
 #[must_use]
 pub fn findings(lint: &Lint, root: &Path, file: &str) -> Vec<Reported> {
     let below = format!("{}/", root.display());
@@ -138,19 +163,28 @@ pub fn findings(lint: &Lint, root: &Path, file: &str) -> Vec<Reported> {
     let mut found: Vec<Reported> = lint
         .errors
         .iter()
-        .map(|error| Reported {
-            // PlatformIO opens the project's own file by its whole path and a
-            // file that one names from the project's folder.
-            file: error.source.as_ref().map_or_else(
-                || file.to_owned(),
-                |source| {
-                    source
-                        .strip_prefix(&below)
-                        .map_or_else(|| format!("{folder}{source}"), str::to_owned)
+        .map(|error| {
+            let message = said(&error.message);
+            let number = error.lineno.map(|line| line.to_string());
+            let Some(source) = &error.source else {
+                return Reported {
+                    file: file.to_owned(),
+                    line: number,
+                    message,
+                };
+            };
+            match within(&below, folder, source) {
+                Some(file) => Reported {
+                    file,
+                    line: number,
+                    message,
                 },
-            ),
-            line: error.lineno.map(|line| line.to_string()),
-            message: said(&error.message),
+                None => Reported {
+                    file: file.to_owned(),
+                    line: None,
+                    message: format!("in {source}, outside the repository: {message}"),
+                },
+            }
         })
         .collect();
     found.extend(lint.warnings.iter().map(|warning| Reported {
@@ -199,13 +233,13 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
             .command(&format!("platformio project config --lint ({file})"));
         let project = session.context.root.join(folder);
         let mut command = session.command(&platformio.executable, &platformio.search_path);
-        for (name, _) in std::env::vars_os().filter(|(name, _)| steers(name)) {
-            command.env_remove(name);
-        }
         // Not started in the project's folder: PlatformIO reads the
         // configuration there before any command, and one that does not parse
         // ends it with a message and no result of the lint.
         command
+            .env_clear()
+            .envs(std::env::vars_os().filter(|(name, _)| !steers(name)))
+            .env("PATH", &platformio.search_path)
             .current_dir(&temp)
             .args(arguments(&project))
             .env("PLATFORMIO_CORE_DIR", &temp)
