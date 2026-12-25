@@ -579,6 +579,39 @@ fn in_a_run_every_finding_is_an_annotation() {
     assert!(!text.contains("::"), "{text}");
 }
 
+/// Warnings fail no call, but one whose summary cannot be written does: the
+/// list of the findings is missing there.
+#[test]
+fn a_call_that_cannot_list_its_findings_in_the_summary_fails() {
+    let dir = repository(&[(".nebensound/repo.toml", QUIET)]);
+    let check = |summary: &str| {
+        let mut out = Vec::new();
+        let code = nebensound_repo::run_with(
+            ["nebensound-repo", "-C", root(&dir), "check"],
+            BUILTIN_REGISTER,
+            BUILTIN_DEFAULTS,
+            Output::Workflow,
+            &|name| (name == "GITHUB_STEP_SUMMARY").then(|| summary.to_owned()),
+            &mut out,
+        );
+        (code, String::from_utf8(out).expect("the output is UTF-8"))
+    };
+    let folder = tempfile::tempdir().expect("a directory");
+    let file = folder.path().join("summary");
+    let (code, text) = check(file.to_str().expect("UTF-8"));
+    assert_eq!(code, 0, "{text}");
+    let summary = std::fs::read_to_string(&file).expect("the summary");
+    assert!(summary.contains("\n0 errors, "), "{summary}");
+
+    // A folder is no file to write into.
+    let (code, text) = check(folder.path().to_str().expect("UTF-8"));
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::the summary of the run cannot be written to "),
+        "{text}"
+    );
+}
+
 #[test]
 fn an_annotation_names_the_place_in_its_file_and_escapes_what_would_end_it() {
     let mut analysis = analysis(QUIET, &["docs/a.md", "docs/b,c:d.md"]);
