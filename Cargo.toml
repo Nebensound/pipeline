@@ -220,6 +220,10 @@ name              = "run_typst"
 required-features = ["program"]
 
 [[test]]
+name              = "run_platformio"
+required-features = ["program"]
+
+[[test]]
 name              = "run_dotenv"
 required-features = ["program"]
 

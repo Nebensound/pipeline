@@ -2,4 +2,4 @@
 # finding, at its place, and once although both environments stumble over it.
 [repo]
 audience = "public"
-pipeline = { check = ["cpp"], build = "platformio" }
+pipeline = { check = ["cpp", "platformio"], build = "platformio" }

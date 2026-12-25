@@ -151,6 +151,15 @@ filenames  = ["Dockerfile", "Containerfile"]
 programs   = ["dockerfmt", "hadolint"]
 kind       = "reading"
 
+# The project file of PlatformIO decides what its build compiles, and PlatformIO
+# passes over an option it does not know. Its own lint reads the file, fetches
+# nothing and starts no script of the project.
+[check.platformio]
+extensions = []
+filenames  = ["platformio.ini"]
+programs   = ["platformio"]
+kind       = "reading"
+
 # The example of an environment file names every variable a program reads when
 # it starts, one `NAME=value` on each line, without a real value. The tool reads
 # it itself and holds it to the core that every reader of the format reads the
@@ -364,7 +373,7 @@ publish    = ["ghcr"]
 dependabot = ["uv", "docker"]
 
 [preset.platformio-firmware]
-check      = ["cpp"]
+check      = ["cpp", "platformio"]
 build      = "platformio"
 publish    = ["release-assets"]
 dependabot = []

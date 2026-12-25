@@ -1,0 +1,4 @@
+# The default environment is not among the ones the file defines.
+[repo]
+audience = "public"
+pipeline = { check = ["platformio"] }

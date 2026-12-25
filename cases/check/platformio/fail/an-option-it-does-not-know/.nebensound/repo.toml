@@ -1,0 +1,5 @@
+# The libraries stand under "lib_dep" in place of "lib_deps". PlatformIO passes
+# over the option when it builds, and its lint only warns; the check fails.
+[repo]
+audience = "public"
+pipeline = { check = ["platformio"] }

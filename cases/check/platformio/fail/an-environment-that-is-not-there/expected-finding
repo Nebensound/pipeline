@@ -1,0 +1,1 @@
+::error file=platformio.ini::Unknown environment names 'nano'. Valid names are 'uno'
