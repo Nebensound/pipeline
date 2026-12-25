@@ -221,16 +221,33 @@ fn finding(error: bool, message: &str) -> Found {
 fn the_summary_lists_every_finding_with_its_place_and_the_errors_first() {
     assert_eq!(workflow::findings(&[]), "");
     // What a message holds starts nothing in Markdown, and a line break in it
-    // stays one.
+    // starts no finding.
     assert_eq!(
         workflow::findings(&[
             finding(false, "a.md:3: long"),
-            finding(true, "b|<b>.md: [x](y)\n- two\u{1b}"),
+            finding(true, "b|<b>.md: [x](y)\nerror: two\u{1b}"),
         ]),
-        "\n### Findings\n\n1 error, 1 warning\n\n\
-         - **error:** b\\|\\<b\\>\\.md\\: \\[x\\]\\(y\\)<br>\\- two\\\\u\\{1b\\}\n\
-         - **warning:** a\\.md\\:3\\: long\n"
+        "\n### Findings\n\n1 error, 1 warning\n\n```text\n\
+         error: b|<b>.md: [x](y)\n  error: two\\u{1b}\n\
+         warning: a.md:3: long\n```\n"
     );
+    // A fence in a message ends no block.
+    assert_eq!(
+        workflow::findings(&[finding(true, "a\n````\n# b")]),
+        "\n### Findings\n\n1 error, 0 warnings\n\n`````text\nerror: a\n  ````\n  # b\n`````\n"
+    );
+}
+
+/// The runner masks a secret in the summary only where it stands letter for
+/// letter.
+#[test]
+fn a_secret_in_a_finding_stands_in_the_list_as_the_runner_looks_for_it() {
+    for secret in ["ghs_AbC-12.xyz_9", "a+b/c==", "p*s'\"\\#s"] {
+        // Also beside a character that is written out.
+        let message = format!("the server answered: {secret}\u{1b}");
+        let text = workflow::findings(&[finding(true, &message)]);
+        assert!(text.contains(secret), "{text}");
+    }
 }
 
 /// GitHub shows nothing of a summary that is too long, so the list ends
@@ -240,9 +257,9 @@ fn a_list_of_findings_that_would_be_too_long_says_what_it_leaves_out() {
     let long = "x".repeat(workflow::LISTED / 2);
     let last = finding(true, "short");
     let text = workflow::findings(&[finding(true, &long), finding(true, &long), last.clone()]);
-    assert!(text.starts_with("\n### Findings\n\n3 errors, 0 warnings\n\n- **error:** xxx"));
+    assert!(text.starts_with("\n### Findings\n\n3 errors, 0 warnings\n\n```text\nerror: xxx"));
     assert!(text.ends_with(
-        "\n- **error:** short\n\n1 finding is left out here, since the summary of a step is \
+        "\nerror: short\n```\n\n1 finding is left out here, since the summary of a step is \
          limited. The log names every one.\n"
     ));
     assert!(text.len() < workflow::LISTED + 200);
@@ -275,8 +292,8 @@ fn the_findings_of_a_call_are_listed_when_it_ends() {
     logged(true, write);
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
-        "\n### Findings\n\n1 error, 1 warning\n\n- **error:** c\\.md\\: broken\n\
-         - **warning:** a\\,b\\.md\\: 50\\%\n"
+        "\n### Findings\n\n1 error, 1 warning\n\n```text\nerror: c.md: broken\n\
+         warning: a,b.md: 50%\n```\n"
     );
 
     // A summary that cannot be written is one finding, however often the call

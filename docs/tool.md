@@ -1142,7 +1142,9 @@ the errors first, then the warnings, each with its message, which names its
 place. GitHub shows ten error annotations of a step at most, so
 this list and the log are where every finding stands. A step's summary may
 hold 1 MiB, so the list takes 512 KiB at most, and its last line says how many
-findings it leaves out; the log names those too. A call without a finding writes
+findings it leaves out; the log names those too. The list is a block of code and
+holds every message as it stands, so the runner masks a secret in it as it does
+in the log. A call without a finding writes
 no list, and one that cannot write it fails.
 
 | Variable                                                                | What it says                                                                                                                                                                                                     |

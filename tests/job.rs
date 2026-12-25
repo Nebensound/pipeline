@@ -779,12 +779,12 @@ fn the_reading_entry_runs_every_reading_check_and_writes_a_table() {
     assert_eq!(
         computer.summary(),
         format!(
-            "### Reading checks\n\n{table}\n### Findings\n\n3 errors, 0 warnings\n\n\
-             - **error:** The check \\'javascript\\' is not written yet\\, so the component fw is \
-             not checked for it\\.\n\
-             - **error:** The build \\'platformio\\' is not written yet\\, so the component fw \
-             is not built\\.\n\
-             - **error:** unformatted\\.json\\: not formatted the way Prettier writes it\n"
+            "### Reading checks\n\n{table}\n### Findings\n\n3 errors, 0 warnings\n\n```text\n\
+             error: The check 'javascript' is not written yet, so the component fw is not checked \
+             for it.\n\
+             error: The build 'platformio' is not written yet, so the component fw is not \
+             built.\n\
+             error: unformatted.json: not formatted the way Prettier writes it\n```\n"
         )
     );
 }

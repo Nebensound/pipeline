@@ -35,7 +35,7 @@ use std::process::Command;
 
 use crate::report::plural;
 use crate::run::{annotation, data, property};
-use crate::versions::{PullRequest, escaped};
+use crate::versions::PullRequest;
 
 /// How a call reads the variables of the process: by name, [`None`] for one
 /// that is not set. Handed in, so that a test sets the run it needs without
@@ -174,13 +174,17 @@ pub const LISTED: usize = 512 * 1024;
 /// how many there are, and each with its message, which names its place, the
 /// errors first. Empty without a finding.
 ///
-/// GitHub shows the first ten annotations of a step alone, so this is where a
+/// GitHub shows ten error annotations of a step at most, so this is where a
 /// reader sees every finding without opening the log. A finding that would
 /// take the list over [`LISTED`] is left out, and the last line says how many
 /// are.
 ///
-/// What a message holds, such as the name of a file, comes from the
-/// repository, so all of it is escaped, and Markdown shows it as it stands.
+/// The list is a block of code, so Markdown reads nothing in a message, which
+/// may hold the name of a file or what a server answered, and every message
+/// stands as it is. An escaped one would not do: the runner masks a secret in
+/// the summary where it finds it letter for letter, and a backslash in front of
+/// its punctuation would hide it from the runner and not from the reader. Only
+/// a control character is written out.
 #[must_use]
 pub fn findings(found: &[Found]) -> String {
     if found.is_empty() {
@@ -188,22 +192,30 @@ pub fn findings(found: &[Found]) -> String {
     }
     let (errors, warnings): (Vec<&Found>, Vec<&Found>) =
         found.iter().partition(|finding| finding.error);
-    let mut text = format!(
-        "\n### Findings\n\n{}, {}\n\n",
+    let counts = format!(
+        "{}, {}",
         plural(errors.len(), "error", "errors"),
         plural(warnings.len(), "warning", "warnings")
     );
+    let mut list = String::new();
     let mut left_out = 0;
     for finding in errors.into_iter().chain(warnings) {
         let level = if finding.error { "error" } else { "warning" };
-        let message: Vec<String> = finding.message.lines().map(escaped).collect();
-        let line = format!("- **{level}:** {}\n", message.join("<br>"));
-        if text.len() + line.len() > LISTED {
+        let message: Vec<String> = finding.message.lines().map(literal).collect();
+        // The lines after the first are indented, so that none passes for a
+        // finding of its own.
+        let entry = format!("{level}: {}\n", message.join("\n  "));
+        if list.len() + entry.len() > LISTED {
             left_out += 1;
         } else {
-            text.push_str(&line);
+            list.push_str(&entry);
         }
     }
+    // One longer than the longest run in the list, so nothing in it ends the
+    // block.
+    let longest = list.split(|character| character != '`').map(str::len).max();
+    let fence = "`".repeat(longest.map_or(3, |longest| (longest + 1).max(3)));
+    let mut text = format!("\n### Findings\n\n{counts}\n\n{fence}text\n{list}{fence}\n");
     if left_out > 0 {
         let _ = writeln!(
             text,
@@ -212,6 +224,18 @@ pub fn findings(found: &[Found]) -> String {
         );
     }
     text
+}
+
+/// A line as it stands, only its control characters written out.
+fn literal(line: &str) -> String {
+    line.chars().fold(String::new(), |mut out, character| {
+        if character.is_control() {
+            out.extend(character.escape_debug());
+        } else {
+            out.push(character);
+        }
+        out
+    })
 }
 
 /// Lists the findings of a call in the summary of the run ([`findings`]):

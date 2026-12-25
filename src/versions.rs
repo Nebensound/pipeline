@@ -193,7 +193,7 @@ fn table_line(cells: &[String]) -> String {
 /// link, close a table cell or open an element. Every ASCII punctuation mark is
 /// escaped, which Markdown allows for each of them, and a control character is
 /// written out as [`shown`] writes it.
-pub(crate) fn escaped(text: &str) -> String {
+fn escaped(text: &str) -> String {
     shown(text)
         .chars()
         .fold(String::new(), |mut out, character| {

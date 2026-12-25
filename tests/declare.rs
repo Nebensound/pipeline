@@ -188,8 +188,8 @@ fn phase_0_passes_and_hands_on_the_entries_of_the_checks_and_of_the_builds() {
     // Below it the findings, warnings here.
     assert!(
         findings.starts_with(
-            "\n### Findings\n\n0 errors, 8 warnings\n\n- **warning:** \\[missing\\-minimum\\-file\\] \
-             at \\.editorconfig\\: "
+            "\n### Findings\n\n0 errors, 8 warnings\n\n```text\nwarning: [missing-minimum-file] \
+             at .editorconfig: "
         ),
         "{findings}"
     );
@@ -512,7 +512,7 @@ fn phase_0_errors_hand_nothing_on() {
     let (before, findings) = files.parts();
     assert_eq!(before, "");
     assert!(
-        findings.contains("\n1 error, 7 warnings\n\n- **error:** \\[mismatched\\-audience\\] "),
+        findings.contains("\n1 error, 7 warnings\n\n```text\nerror: [mismatched-audience] "),
         "{findings}"
     );
 }
