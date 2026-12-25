@@ -2172,7 +2172,12 @@ names every step that fails below its group as `<step>: failed`. Every step runs
 even when one before it failed, so one run reports every finding; only the first
 two end the check when they fail, since every later step needs the toolchain and
 the packages, and the coverage needs its tools. Code that does not compile fails
-every step that builds it, and each repeats the error:
+every step that builds it, and each repeats the error. A test that fails also
+fails the coverage, which then measures nothing, and may fail the package test.
+From Rust 1.74 on, Clippy, the documentation and the release build run with
+`--keep-going`, so that a package that fails keeps only the packages that depend
+on it from being judged; an older Cargo refuses the option and starts no further
+package once one has failed:
 
 1. Install the toolchain the workspace pins: `rustup toolchain install` from its
    `rust-toolchain.toml`, with rustfmt and Clippy.
@@ -2191,7 +2196,8 @@ every step that builds it, and each repeats the error:
    ([`todo!`, `unimplemented!` and `dbg!`](#todo-unimplemented-and-dbg)).
 5. Dependencies: sources, licences and advisories, held to the policy of the
    defaults by cargo-deny as the register pins it
-   ([Dependencies](#dependencies)).
+   ([Dependencies](#dependencies)). What this step refuses is still compiled by
+   the later steps, its build scripts included.
 6. Clippy with all features and with no default features, `--no-deps` and
    `-D warnings`, and with the lints for `todo!`, `unimplemented!` and `dbg!`
    as errors: `-D clippy::todo`, `-D clippy::unimplemented` and
@@ -2215,7 +2221,8 @@ every step that builds it, and each repeats the error:
     names or, without it, resolved from the history; every published package
     that is checked packaged in one `cargo package`, each copied out of the
     workspace and tested there with its siblings' copies and the other local
-    packages it reaches in place of crates.io. Every `Cargo.toml` and
+    packages it reaches in place of crates.io, each even when one before it
+    failed. Every `Cargo.toml` and
     `Cargo.lock` Git tracks is put back as it was, byte for byte, so a
     developer's working tree keeps what it held.
 

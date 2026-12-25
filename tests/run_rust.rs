@@ -94,6 +94,7 @@ exit 0
 "#;
 
 const RUSTC: &str = r#"
+[ -f "$here/rustc" ] && { cat "$here/rustc"; exit 0; }
 echo "rustc 1.98.1 ($*)"
 failing "rustc $*" && exit 1
 exit 0
@@ -490,21 +491,21 @@ fn every_step_runs_in_its_order_and_leaves_out_what_is_excluded() {
 
     // Every step from here leaves out the excluded member.
     for line in [
-        "> cargo clippy --locked --workspace --exclude=old --all-features --all-targets --no-deps \
-         -- -D warnings -D clippy::todo -D clippy::unimplemented -D clippy::dbg_macro",
-        "> cargo clippy --locked --workspace --exclude=old --no-default-features --all-targets \
+        "> cargo clippy --locked --workspace --exclude=old --all-features --keep-going --all-targets \
          --no-deps -- -D warnings -D clippy::todo -D clippy::unimplemented -D clippy::dbg_macro",
+        "> cargo clippy --locked --workspace --exclude=old --no-default-features --keep-going \
+         --all-targets --no-deps -- -D warnings -D clippy::todo -D clippy::unimplemented -D clippy::dbg_macro",
         "> cargo test --locked --workspace --exclude=old --all-features --no-fail-fast",
         "> cargo test --locked --workspace --exclude=old --all-features --no-fail-fast --doc",
         "> cargo test --locked --workspace --exclude=old --no-default-features --no-fail-fast",
-        "> cargo doc --locked --workspace --exclude=old --all-features --no-deps",
-        "> cargo build --locked --workspace --exclude=old --all-features --release",
+        "> cargo doc --locked --workspace --exclude=old --all-features --no-deps --keep-going",
+        "> cargo build --locked --workspace --exclude=old --all-features --release --keep-going",
     ] {
         has(&text, line);
     }
     has(
         &text,
-        "cargo doc --locked --workspace --exclude=old --all-features --no-deps in repo \
+        "cargo doc --locked --workspace --exclude=old --all-features --no-deps --keep-going in repo \
          RUSTDOCFLAGS=-D warnings CARGO_MANIFEST_DIR=unset",
     );
 
@@ -637,8 +638,9 @@ fn package_test_ran(text: &str, root: &str) {
         let copy = text
             .lines()
             .find(|line| {
-                line.starts_with("> cargo +1.98.1-x86_64-unknown-linux-gnu test --all-features")
-                    && line.contains(&format!("patch.crates-io.{sibling}.path="))
+                line.starts_with(
+                    "> cargo +1.98.1-x86_64-unknown-linux-gnu test --all-features --no-fail-fast",
+                ) && line.contains(&format!("patch.crates-io.{sibling}.path="))
             })
             .unwrap_or_else(|| panic!("no test of {name}\n{text}"));
         assert!(
@@ -700,7 +702,7 @@ const FAILURES: &[(&str, &str, &str)] = &[
         "error: it failed",
     ),
     (
-        "--no-default-features --all-targets",
+        "--no-default-features --keep-going --all-targets",
         "Clippy, no default features",
         "error: it failed",
     ),
@@ -752,7 +754,7 @@ const FAILURES: &[(&str, &str, &str)] = &[
         "> cargo package --locked",
     ),
     (
-        " test --all-features --config patch.crates-io.inner",
+        " test --all-features --no-fail-fast --config patch.crates-io.inner",
         "Each published package builds and tests from its own contents",
         "error: it failed",
     ),
@@ -824,6 +826,75 @@ fn a_step_that_fails_leaves_out_only_what_needs_it() {
         );
         assert_eq!(fixture.manifests(), before, "{pattern}");
     }
+}
+
+/// Cargo takes `--keep-going` for these commands from 1.74 on and refuses it
+/// before.
+#[test]
+fn cargo_keeps_going_where_the_toolchain_of_the_workspace_can() {
+    for (printed, going) in [
+        ("rustc 1.73.0 (cc66ad468 2023-10-03)\n", 0),
+        ("rustc 1.74.0 (79e9716c9 2023-11-13)\n", 4),
+        ("rustc 1.98.0-nightly (0123456789 2026-07-01)\n", 4),
+    ] {
+        let fixture = Fixture::new();
+        fixture.mark("rustc", printed);
+        let (code, text) = fixture.run();
+        assert_eq!(code, 0, "{text}");
+        has(&text, printed.trim_end());
+        let called = text
+            .lines()
+            .filter(|line| line.starts_with("> cargo ") && line.contains(" --keep-going"))
+            .count();
+        assert_eq!(called, going, "{text}");
+    }
+
+    let fixture = Fixture::new();
+    fixture.mark("rustc", "a rustc of its own\n");
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "rustc names no version the check can read; what it said stands above.",
+    );
+    assert_eq!(
+        failed(&text),
+        ["Install the toolchain the workspace pins"],
+        "{text}"
+    );
+
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.base.path().join("bin/rustc")).unwrap();
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with("::error::rustc cannot be started: ")),
+        "{text}"
+    );
+}
+
+/// The copy of a package that fails keeps no other copy from being tested.
+#[test]
+fn every_copy_is_tested_when_one_fails() {
+    let fixture = Fixture::new();
+    fixture.fail(&["test --all-features --no-fail-fast --config"]);
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    for copy in ["demo-1.2.3", "inner-1.2.3"] {
+        assert!(
+            text.lines().any(|line| line
+                .starts_with("cargo +1.98.1-x86_64-unknown-linux-gnu test ")
+                && line.contains(&format!(" in {copy} "))),
+            "{copy}\n{text}"
+        );
+    }
+    assert!(!text.contains("Verified "), "{text}");
+    assert_eq!(
+        failed(&text),
+        ["Each published package builds and tests from its own contents"],
+        "{text}"
+    );
 }
 
 #[test]

@@ -8,7 +8,8 @@
 //! before it holds the one way to exempt an item from that
 //! ([`leftovers`]). The step of the dependencies stands before the first one
 //! that compiles anything of them (`dependencies`); what it finds fails the
-//! check and keeps no later step from running.
+//! check and keeps no later step from running, so what it refuses is still
+//! compiled by them, its build scripts included.
 //!
 //! Unlike the other checks it runs code of the repository, and it runs it
 //! with the Rust toolchain rustup provides: the one the workspace pins in its
@@ -26,7 +27,9 @@
 //! Only a step that what comes after needs ends the check, installing the
 //! toolchain and finding the packages, or leaves out the step that needs it,
 //! the coverage tools. Code that does not compile fails every step that builds
-//! it, and each repeats the error. Every program runs in the workspace's folder, without
+//! it, and each repeats the error. Clippy, the documentation and the release
+//! build go on with the other packages when one fails, where the workspace's
+//! Cargo can ([`KEEP_GOING`]). Every program runs in the workspace's folder, without
 //! the variables of this process that steer Cargo, rustc and rustup
 //! ([`steers`](crate::toolchain::steers)), so that no setting that comes as a
 //! variable changes what the check finds. Settings that come as files still
@@ -61,6 +64,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 
+use super::python::major_minor;
 use super::{Session, Tool, chunks, has_extension};
 use crate::path::RelativePath;
 use crate::writer;
@@ -69,6 +73,10 @@ use crate::writer;
 /// `disable_all_formatting` in the repository's configuration would, and the
 /// command line wins over the configuration.
 const FORMAT_ALL: [&str; 2] = ["--config", "disable_all_formatting=false"];
+
+/// The first version of the toolchain, major and minor, whose Cargo takes
+/// `--keep-going` for `clippy`, `doc` and `build`; an older one refuses it.
+const KEEP_GOING: (u64, u64) = (1, 74);
 
 /// What `cargo metadata` prints, as far as the check reads it.
 #[derive(Debug, Clone, Deserialize)]
@@ -375,11 +383,18 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
 
 /// The steps, in their order: whether every one of them passed.
 fn steps(session: &mut Session<'_, '_, '_>, dir: &Path) -> bool {
-    if !holds(session, "Install the toolchain the workspace pins", |s| {
+    let Some(version) = step(session, "Install the toolchain the workspace pins", |s| {
         toolchain(s, dir)
-    }) {
+    }) else {
         return false;
-    }
+    };
+    // Cargo starts no further package once one has failed, unless it is told
+    // to keep going.
+    let going: &[&str] = if version >= KEEP_GOING {
+        &["--keep-going"]
+    } else {
+        &[]
+    };
     let Some(locals) = step(session, "Find the packages", |s| packages(s, dir)) else {
         return false;
     };
@@ -414,6 +429,7 @@ fn steps(session: &mut Session<'_, '_, '_>, dir: &Path) -> bool {
         ("Clippy, no default features", "--no-default-features"),
     ] {
         let mut rest = vec![features];
+        rest.extend(going);
         rest.extend(clippy);
         rest.extend(leftovers::denied());
         let args = workspace(&["clippy"], &rest);
@@ -431,11 +447,17 @@ fn steps(session: &mut Session<'_, '_, '_>, dir: &Path) -> bool {
     passed &= holds(session, "Tests, no default features", |s| {
         cargo(s, dir, &none, &[])
     });
-    let docs = workspace(&["doc"], &["--all-features", "--no-deps"]);
+    let docs = workspace(
+        &["doc"],
+        &[&["--all-features", "--no-deps"], going].concat(),
+    );
     passed &= holds(session, "Documentation without warnings", |s| {
         cargo(s, dir, &docs, &[("RUSTDOCFLAGS", "-D warnings")])
     });
-    let release = workspace(&["build"], &["--all-features", "--release"]);
+    let release = workspace(
+        &["build"],
+        &[&["--all-features", "--release"], going].concat(),
+    );
     passed &= holds(session, "Release build", |s| cargo(s, dir, &release, &[]));
     passed &= holds(session, "Oldest supported Rust version", |s| {
         oldest_version(s, dir, &locals, &without)
@@ -689,16 +711,36 @@ fn cargo(
 }
 
 /// The toolchain the workspace pins, with rustfmt and Clippy, installed
-/// through rustup from its `rust-toolchain.toml`.
-fn toolchain(session: &mut Session<'_, '_, '_>, dir: &Path) -> bool {
-    call(session, dir, "rustup", &["toolchain", "install"])
+/// through rustup from its `rust-toolchain.toml`: its version, major and
+/// minor, as its rustc prints it.
+fn toolchain(session: &mut Session<'_, '_, '_>, dir: &Path) -> Option<(u64, u64)> {
+    let installed = call(session, dir, "rustup", &["toolchain", "install"])
         && call(
             session,
             dir,
             "rustup",
             &["component", "add", "rustfmt", "clippy"],
-        )
-        && call(session, dir, "rustc", &["--version"])
+        );
+    if !installed {
+        return None;
+    }
+    let mut command = command(session, "rustc", dir);
+    command.arg("--version");
+    session.log.line("> rustc --version");
+    let output = session.output(command, "rustc")?;
+    let printed = String::from_utf8_lossy(&output.stdout);
+    session.log.lines(&printed);
+    session.log.lines(&String::from_utf8_lossy(&output.stderr));
+    if !output.status.success() {
+        return None;
+    }
+    let version = major_minor(&printed);
+    if version.is_none() {
+        session
+            .log
+            .line("rustc names no version the check can read; what it said stands above.");
+    }
+    version
 }
 
 /// What `cargo metadata` says about the workspace, with all features, so that
@@ -1159,7 +1201,8 @@ fn verify(session: &mut Session<'_, '_, '_>, dir: &Path, locals: &[Local]) -> bo
 
 /// Each package `cargo package` packaged (`published`, name and version)
 /// copied out of the workspace and tested there, with the copies of its
-/// siblings and the patches in `others` laid over crates.io.
+/// siblings and the patches in `others` laid over crates.io. Each is tested
+/// even when one before it failed.
 fn test_copies(
     session: &mut Session<'_, '_, '_>,
     dir: &Path,
@@ -1204,11 +1247,13 @@ fn test_copies(
             .line("rustup names no active toolchain for the workspace, so no copy can be tested.");
         return false;
     };
+    let mut passed = true;
     for (name, copy) in &copies {
         let mut args = vec![
             toolchain.clone(),
             "test".to_owned(),
             "--all-features".to_owned(),
+            "--no-fail-fast".to_owned(),
         ];
         for (other, path) in &copies {
             if other != name {
@@ -1216,15 +1261,15 @@ fn test_copies(
             }
         }
         args.extend(others.iter().cloned());
-        if !cargo(session, copy, &args, &[]) {
-            return false;
-        }
+        passed &= cargo(session, copy, &args, &[]);
     }
-    session.log.line(&format!(
-        "Verified {} package(s) outside the source tree.",
-        copies.len()
-    ));
-    true
+    if passed {
+        session.log.line(&format!(
+            "Verified {} package(s) outside the source tree.",
+            copies.len()
+        ));
+    }
+    passed
 }
 
 /// Copies the folder `from` with everything in it to `to`, which must not

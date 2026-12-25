@@ -756,7 +756,8 @@ the register pins them and calls `nebensound-repo run rust`, which runs the step
 order, each in a group of the log, and names each one that fails (see
 [the tool](docs/tool.md#the-rust-check)). Every step runs even when one before it
 failed, so one run shows every finding; only without the toolchain of the
-workspace or its packages does the check end early. The toolchain is
+workspace or its packages does the check end early, and the coverage is left out
+when its tools are missing. The toolchain is
 the one the workspace pins in its `rust-toolchain.toml`; the oldest supported
 version is the `rust-version` its packages claim; coverage is measured on the
 nightly toolchain [the register](docs/register.md#checks) pins for the check.
