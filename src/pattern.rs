@@ -1,8 +1,9 @@
 //! What an exclusion or an inclusion may name.
 //!
-//! A concrete path, a type (`*.png`) or a file name anywhere (`**/LICENSE`).
-//! Nothing more: both are recognizable by their prefix, so no glob library is
-//! needed and no edge cases nobody reads.
+//! A concrete path, a type (`*.png`), a name anywhere (`**/LICENSE`) or the
+//! start of a file name anywhere (`**/LICENSE-*`). Nothing more: each is
+//! recognizable by its first and last characters, so no glob library is needed
+//! and no edge cases nobody reads.
 
 use std::fmt;
 
@@ -24,9 +25,10 @@ pub enum PatternError {
         /// What was wrong with the extension.
         source: NameError,
     },
-    /// After `**/` came no plain name.
+    /// After `**/` came no plain name and no start of one.
     #[error(
-        "{value:?} names nothing after `**/`; exactly one path segment goes there, with no `/` in it"
+        "{value:?} names nothing after `**/`; exactly one path segment goes there, with no `/` in \
+         it, or the start of a file name with a `*` behind it"
     )]
     Name {
         /// The rejected string.
@@ -54,6 +56,14 @@ pub enum Pattern {
     /// case it is written for — `**/node_modules` means the directory, not a
     /// file of the same name.
     Name(String),
+    /// The start of a file name anywhere, written `**/<start>*`.
+    ///
+    /// It matches a file whose name starts this way, goes on, and has no
+    /// extension: `**/LICENSE-*` is `LICENSE-MIT`, and neither `LICENSE-`
+    /// nor `LICENSE-MIT.md`, since an extension names a kind of file, and a
+    /// kind of file has its check. Unlike a name it matches no folder: what
+    /// lies below one is not told by how the folder's name starts.
+    Start(String),
     /// A type, written `*.<extension>`.
     Type(Extension),
 }
@@ -74,12 +84,16 @@ impl Pattern {
                 });
         }
         if let Some(name) = value.strip_prefix("**/") {
-            if name.is_empty() || name.contains('/') {
+            let start = name.strip_suffix('*');
+            if start.unwrap_or(name).is_empty() || name.contains('/') {
                 return Err(PatternError::Name {
                     value: value.to_owned(),
                 });
             }
-            return Ok(Self::Name(name.to_owned()));
+            return Ok(start.map_or_else(
+                || Self::Name(name.to_owned()),
+                |start| Self::Start(start.to_owned()),
+            ));
         }
         RelativePath::new(value)
             .map(Self::Path)
@@ -95,6 +109,11 @@ impl Pattern {
         match self {
             Self::Path(path) => path.contains(file),
             Self::Name(name) => file.segments().iter().any(|segment| segment == name),
+            Self::Start(start) => file.file_name().is_some_and(|name| {
+                name.len() > start.len()
+                    && name.starts_with(start.as_str())
+                    && Extension::of(name).is_none()
+            }),
             Self::Type(extension) => Extension::of(&file.to_string()).as_ref() == Some(extension),
         }
     }
@@ -102,19 +121,20 @@ impl Pattern {
     /// How specific the pattern is. Greater beats smaller.
     ///
     /// A concrete path beats every pattern, a longer path a shorter one, and a
-    /// name beats a type: it names a place in the tree, the type a class of
-    /// files everywhere.
+    /// name beats the start of one, which beats a type: a name names a place in
+    /// the tree, its start a few of them, the type a class of files everywhere.
     #[must_use]
     pub fn specificity(&self) -> (u8, usize) {
         match self {
-            Self::Path(path) => (2, path.segments().len()),
-            Self::Name(_) => (1, 0),
+            Self::Path(path) => (3, path.segments().len()),
+            Self::Name(_) => (2, 0),
+            Self::Start(_) => (1, 0),
             Self::Type(_) => (0, 0),
         }
     }
 
     /// Whether it is a pattern and not a concrete path: a type, a name
-    /// anywhere, or a path with `*` or `?` in a segment, which a reader takes
+    /// or its start anywhere, or a path with `*` or `?` in a segment, which a reader takes
     /// for a glob whatever this format makes of it. `[` stays a character of
     /// a file name.
     ///
@@ -126,7 +146,7 @@ impl Pattern {
                 .segments()
                 .iter()
                 .any(|segment| segment.contains(['*', '?'])),
-            Self::Name(_) | Self::Type(_) => true,
+            Self::Name(_) | Self::Start(_) | Self::Type(_) => true,
         }
     }
 }
@@ -136,6 +156,7 @@ impl fmt::Display for Pattern {
         match self {
             Self::Path(path) => write!(f, "{path}"),
             Self::Name(name) => write!(f, "**/{name}"),
+            Self::Start(start) => write!(f, "**/{start}*"),
             Self::Type(extension) => write!(f, "*{extension}"),
         }
     }

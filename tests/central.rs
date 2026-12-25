@@ -53,6 +53,10 @@ fn a_pattern_is_a_type_a_name_or_a_path() {
         Pattern::Name("LICENSE".to_owned())
     );
     assert_eq!(
+        Pattern::new("**/LICENSE-*").expect("the start of a name"),
+        Pattern::Start("LICENSE-".to_owned())
+    );
+    assert_eq!(
         Pattern::new("crates/foo").expect("a path"),
         Pattern::Path(path("crates/foo"))
     );
@@ -65,10 +69,12 @@ fn a_pattern_is_a_type_a_name_or_a_path() {
         Pattern::new("**/a/b"),
         Err(PatternError::Name { .. })
     ));
-    assert!(matches!(
-        Pattern::new("**/"),
-        Err(PatternError::Name { .. })
-    ));
+    for nothing in ["**/", "**/*", "**/a/b*"] {
+        assert!(
+            matches!(Pattern::new(nothing), Err(PatternError::Name { .. })),
+            "{nothing} names no file"
+        );
+    }
     assert!(matches!(Pattern::new(""), Err(PatternError::Path { .. })));
 
     for message in [
@@ -98,21 +104,40 @@ fn a_pattern_matches_and_writes_itself_back() {
     assert!(modules.matches(&path("node_modules/x.js")));
     assert!(!modules.matches(&path("assets/node_modules_alt/x.js")));
 
+    // The start of a name matches the file name alone, which has to go on and
+    // to have no extension.
+    let licenses = Pattern::new("**/LICENSE-*").expect("the start of a name");
+    assert!(licenses.matches(&path("LICENSE-MIT")));
+    assert!(licenses.matches(&path("crates/a/LICENSE-APACHE")));
+    for other in [
+        "LICENSE",
+        "LICENSE-",
+        "LICENSE-MIT.md",
+        "OLD-LICENSE-MIT",
+        "LICENSE-texts/run",
+    ] {
+        assert!(!licenses.matches(&path(other)), "{other}");
+    }
+
     // A folder needs no pattern for that: a path contains by segment.
     assert!(vendor.matches(&path("vendor/thing.rs")));
     assert!(!vendor.matches(&path("vendored/thing.rs")));
 
     assert_eq!(png.to_string(), "*.png");
     assert_eq!(license.to_string(), "**/LICENSE");
+    assert_eq!(licenses.to_string(), "**/LICENSE-*");
     assert_eq!(vendor.to_string(), "vendor");
 
     assert!(png.is_wildcard());
     assert!(license.is_wildcard());
+    assert!(licenses.is_wildcard());
     assert!(!vendor.is_wildcard(), "a path is not a pattern");
 
-    // A concrete path beats every pattern, a file name beats a type.
+    // A concrete path beats every pattern, a file name beats the start of one,
+    // and that beats a type.
     assert!(vendor.specificity() > license.specificity());
-    assert!(license.specificity() > png.specificity());
+    assert!(license.specificity() > licenses.specificity());
+    assert!(licenses.specificity() > png.specificity());
     assert!(
         path("a/b/c").segments().len() > path("a").segments().len(),
         "and a longer path a shorter one"
@@ -488,6 +513,7 @@ const UNCHECKED_TABLE: &[(&str, &str)] = &[
         "project file of the editor adoc Studio; written by the editor on every save",
     ),
     ("**/LICENSE", LEGAL),
+    ("**/LICENSE-*", LEGAL),
     ("**/NOTICE", LEGAL),
     (
         "**/CODEOWNERS",
