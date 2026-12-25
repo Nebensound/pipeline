@@ -581,6 +581,7 @@ fn in_a_run_every_finding_is_an_annotation() {
 
 /// Warnings fail no call, but one whose summary cannot be written does: the
 /// list of the findings is missing there.
+#[cfg(feature = "program")]
 #[test]
 fn a_call_that_cannot_list_its_findings_in_the_summary_fails() {
     let dir = repository(&[(".nebensound/repo.toml", QUIET)]);
