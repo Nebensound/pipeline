@@ -1,0 +1,7 @@
+# Two test programs that each define a helper `check` with a body of its own,
+# and a header whose function and constructor one of them calls and the other
+# only includes. Each is counted in the program it lies in; read together,
+# llvm-cov drops functions with "mismatched data".
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

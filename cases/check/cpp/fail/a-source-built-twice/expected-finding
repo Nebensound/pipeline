@@ -1,0 +1,1 @@
+::error file=src/scale.c,line=5,col=20::not covered by the tests: 6 of 8 lines, 3 of 4 regions and 1 of 1 functions

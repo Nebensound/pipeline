@@ -1,0 +1,1 @@
+::error::llvm-cov cannot match the profile of the test program 'test_twice' to its code and leaves out functions of it, so its coverage is not known: the profile of another program does that where the unit gives both the same build ID (--build-id=0x…), so leave the build ID to the linker; the words of llvm-cov stand in the log

@@ -1,0 +1,7 @@
+# Two test programs that the unit gives one build ID, so the check cannot tell
+# whose profile is whose and reads each with both. The one that only includes
+# the header holds stand-ins for its functions, and the profile of the other
+# does not fit them.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

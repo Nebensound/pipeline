@@ -2513,8 +2513,8 @@ it before the tests, and a unit that registers no test before the tests run:
    `CMAKE_MAKE_PROGRAM`, `CMAKE_C_COMPILER`, `CMAKE_CXX_COMPILER`,
    `CMAKE_BUILD_TYPE=Debug` and the flags in `CMAKE_C_FLAGS` and
    `CMAKE_CXX_FLAGS`: `-fsanitize=address,undefined -fno-sanitize-recover=all
--fno-omit-frame-pointer -fprofile-instr-generate -fcoverage-mapping -mllvm
--system-headers-coverage`, then `cmake --build`. An error of the compiler
+-fno-omit-frame-pointer -fprofile-instr-generate -fcoverage-mapping
+-funique-internal-linkage-names -mllvm -system-headers-coverage`, then `cmake --build`. An error of the compiler
    (`file:line[:column]: error:`) and of CMake (`CMake Error at file:line`) is a
    finding there; one outside the repository names its place in the message.
    A Clang that refuses `-system-headers-coverage` gets a finding of its own
@@ -2531,9 +2531,26 @@ it before the tests, and a unit that registers no test before the tests run:
    passes is not read: with the flags the tool sets, a report ends the program
    it is in, so one in a test that passes comes from a program the test
    started on purpose to see it fail.
-5. Coverage: the profiles merged with `llvm-profdata merge -sparse`, and
-   `llvm-cov export` over the programs CTest starts that CMake built, each
-   once. The tool reads the regions of every function the report names and
+5. Coverage: the programs CTest starts that CMake built, each once and one by
+   one: its own profiles merged with `llvm-profdata merge -sparse`, and
+   `llvm-cov export` over that program alone; the tool adds the reports up
+   place by place. One report of several programs would not count right:
+   llvm-cov finds the counts of a function by its name and the shape of its
+   code, so a helper no test ran would count as run where another program ran
+   one of the same name and shape, a source built twice with different
+   definitions would be read once, and a function of a header that one program
+   calls and another only includes would be left out with the warning
+   `functions have mismatched data`. That warning for a program read with its
+   own profiles is a finding, since the coverage of the program is not known
+   then. A profile belongs to the program that holds the build ID the profile
+   names (`llvm-profdata show --binary-ids`), which the linker writes into a
+   program on Linux where Clang asks for it, as the one of the runner image
+   does. One that names no ID, as on macOS, or that of no program of the
+   tests, as from a program a test started, counts for every program, in a
+   second reading, and the log says how many do; so there a helper of the same
+   name and shape in another program can still hide one that never ran. One
+   gap stays within a program: a `static` function of a source that is linked
+   into it twice with different definitions is read once. The tool reads the regions of every function the report names and
    counts each for the file it lies in: a region of code counts, an expansion
    and a gap do not; a line counts where a region covers it and is covered
    where a region that starts on it ran, or, where none starts on it, the
