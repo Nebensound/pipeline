@@ -95,6 +95,7 @@ only by the calls named beside it:
 | The Rust toolchain that rustup provides (rustup, Cargo, rustc, rustfmt)                      | only the check for Rust and a build of Rust (and `nebensound-repo xtask`, which runs the repository's own xtask) |
 | The Python that uv provides                                                                  | only the check for Python                                                                                        |
 | Docker with its Buildx                                                                       | only the image build                                                                                             |
+| PlatformIO, with the platforms, toolchains and libraries it fetches                          | only the build `platformio`                                                                                      |
 | Clang (clang, clang++) and the llvm-profdata, llvm-cov and llvm-symbolizer it names          | only the check for C and C++                                                                                     |
 | Code of the repository (its tests, its build scripts, the commands of the package it builds) | only executing checks and builds                                                                                 |
 

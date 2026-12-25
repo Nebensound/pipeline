@@ -1,0 +1,1 @@
+::error file=src/main.c,line=2,col=10::the build fails: 'brightness' undeclared (first use in this function)

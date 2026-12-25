@@ -224,7 +224,13 @@ impl Console<'_> {
     /// Its lines are text: the stretch that opens before the first of them
     /// stays open while the program runs, and closes only when the tool
     /// writes its next command, whether the program passed or failed.
-    pub fn stream(&mut self, mut command: Command, what: &str) -> bool {
+    pub fn stream(&mut self, command: Command, what: &str) -> bool {
+        self.follow(command, what, &mut |_| {})
+    }
+
+    /// Runs a command as [`Console::stream`] does and hands every line it
+    /// prints to `keep` as well, for a call that reads findings off them.
+    pub fn follow(&mut self, mut command: Command, what: &str, keep: &mut dyn FnMut(&str)) -> bool {
         let shown: Vec<String> = std::iter::once(what.to_owned())
             .chain(
                 command
@@ -245,7 +251,10 @@ impl Console<'_> {
         match started {
             Ok((reader, mut child)) => {
                 for line in BufReader::new(reader).split(b'\n').map_while(Result::ok) {
-                    self.line(String::from_utf8_lossy(&line).trim_end_matches('\r'));
+                    let line = String::from_utf8_lossy(&line);
+                    let line = line.trim_end_matches('\r');
+                    keep(line);
+                    self.line(line);
                 }
                 child.wait().is_ok_and(|status| status.success())
             }

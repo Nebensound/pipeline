@@ -32,6 +32,12 @@
 //! whose checksum does not match), into a folder the tool creates for the run
 //! outside the checkout, which only its user may read, and which goes with the
 //! stage. Nothing of an artifact is started.
+//!
+//! An artifact of the kind `firmware` holds a tar archive compressed with
+//! gzip, and a release takes the files in it rather than the archive
+//! ([`Artifacts::firmware`]). They are held to the same: plain files at the
+//! top, each under a name GitHub keeps as it is, no name twice, and no more
+//! than [`FIRMWARE_SIZE`] bytes in all, unpacked each into a folder of its own.
 
 use std::cell::{Cell, OnceCell};
 use std::ffi::OsStr;
@@ -40,15 +46,21 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write as _};
 use std::path::{Component, Path, PathBuf};
 
+use flate2::read::GzDecoder;
 use sha2::{Digest as _, Sha256};
 use tempfile::{NamedTempFile, TempDir};
 
 use super::assets::Archive;
 use super::curl::{self, Downloaded, Service};
 use super::github::{Artifact, GitHub};
+use crate::build::typst::kept;
 
 /// How long the download of an archive may take at most, in seconds.
 pub const DOWNLOAD_TIME: u64 = 600;
+
+/// How many bytes the archive of a firmware artifact may unpack to at most,
+/// the headers of the archive included.
+pub const FIRMWARE_SIZE: u64 = 256 * 1024 * 1024;
 
 /// The artifacts of one run, listed once and fetched one by one.
 pub struct Artifacts<'a> {
@@ -263,6 +275,61 @@ impl<'a> Artifacts<'a> {
             file: path,
             sha256: hex(&hashing.hasher.finalize()),
         })
+    }
+
+    /// The files in `archive`, the one file of a firmware artifact, each
+    /// unpacked as a file a release takes, in the order of the archive.
+    /// `limit` bounds what it unpacks to, in bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence that names the archive when it does not read as a
+    /// tar archive compressed with gzip, is larger than `limit`, holds no
+    /// file, or holds anything but plain files at its top, each under a name
+    /// of its own that GitHub keeps ([`kept`]).
+    pub fn firmware(&self, archive: &Archive, limit: u64) -> Result<Vec<Archive>, String> {
+        let label = &archive.name;
+        let broken =
+            |error: io::Error| format!("the firmware in {label} cannot be unpacked: {error}");
+        let file = File::open(&archive.file).map_err(broken)?;
+        // An archive that is larger ends early here, and does not read.
+        let mut tar = tar::Archive::new(GzDecoder::new(file).take(limit));
+        let mut files: Vec<Archive> = Vec::new();
+        for entry in tar.entries().map_err(broken)? {
+            let entry = entry.map_err(broken)?;
+            let raw = entry.path_bytes().into_owned();
+            let name = String::from_utf8_lossy(&raw).into_owned();
+            if !entry.header().entry_type().is_file() {
+                return Err(format!("{label} holds {name:?}, which is no plain file"));
+            }
+            if name.is_empty() || !kept(&name) {
+                return Err(format!(
+                    "{label} holds {name:?}, and GitHub keeps a name of ASCII letters, digits, \
+                     '.', '-' and '_' alone that does not start with a dot"
+                ));
+            }
+            if files.iter().any(|earlier| earlier.name == name) {
+                return Err(format!("{label} holds two files named {name}"));
+            }
+            let mut hashing = Hashing {
+                inner: entry,
+                hasher: Sha256::new(),
+            };
+            let path = self
+                .folder()
+                .and_then(|folder| self.file(folder, &name))
+                .and_then(|(path, mut file)| io::copy(&mut hashing, &mut file).map(|_| path))
+                .map_err(broken)?;
+            files.push(Archive {
+                name,
+                file: path,
+                sha256: hex(&hashing.hasher.finalize()),
+            });
+        }
+        if files.is_empty() {
+            return Err(format!("{label} holds no firmware"));
+        }
+        Ok(files)
     }
 
     /// The folder of the archives, which the first call creates, and a new

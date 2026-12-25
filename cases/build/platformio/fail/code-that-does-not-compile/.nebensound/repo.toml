@@ -1,0 +1,5 @@
+# Firmware whose code does not compile: the error of the compiler is the
+# finding, at its place, and once although both environments stumble over it.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"], build = "platformio" }

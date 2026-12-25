@@ -1429,7 +1429,8 @@ build hands on one file, whatever it built. A build added to
 the register and the tool changes no workflow file. The builds are
 [`asciidoctor`](#asciidoctor), [`cargo-package`](#cargo-package),
 [`cargo-release`](#cargo-release), [`docker`](#docker),
-[`static`](#static) and [`typst`](#the-build-typst).
+[`platformio`](#platformio), [`static`](#static) and
+[`typst`](#the-build-typst).
 
 ### The version writer `cargo`
 
@@ -1973,6 +1974,48 @@ check, such as
   replaces it.
 
 Nothing is cached, for the same reason as for a crate.
+
+### `platformio`
+
+The build `platformio` compiles the firmware of one unit's PlatformIO project,
+in the unit's job of the Build phase, with the unit's version of the run
+resolved from the history. The call sets up the program the register pins for
+the build first, PlatformIO Core 6.2.0, then runs each of the steps below in a
+group of the log, up to the first that fails, and names the artifact and its
+one file, an archive, as outputs of its step, as
+`nebensound-repo build platformio <unit>` does (see
+[the tool](docs/tool.md#running-a-build)). The preset `platformio-firmware`
+selects it with the check `cpp` and the publish target `release-assets`.
+
+- The unit is a PlatformIO project: its `platformio.ini` lies at the unit's
+  path. The environments `default_envs` names are built, and every one when it
+  names none. An environment that builds for the computer, such as one of the
+  platform `native` for the tests, leaves no firmware and fails the build:
+  leave it out of `default_envs`.
+- The version reaches the code as the preprocessor definition
+  `FIRMWARE_VERSION`, a string, on top of the flags the project names. No file
+  of the tree is written, so the build needs no version writer. Code that uses
+  it gives a default for a build on a developer's computer, with `#ifndef`.
+- PlatformIO fetches the platform, the toolchain and the libraries the project
+  names while it builds. The job holds no secret, since a project is code that
+  names scripts and brings those of its libraries, so everything the project
+  names has to be public; the finding for anything else says so. The pipeline
+  pins PlatformIO alone. What the project names as a range, and what its
+  platform and its libraries name as one in turn, can be newer in the next
+  build.
+- The firmware of an environment is the file that is written to a board, the
+  first there is of `.uf2`, `.bin` and `.hex`. It is named after the unit, the
+  version and the environment, such as `lamp-1.2.0-uno.hex`, the unit being
+  the component or, for the repository itself, the repository. On the release
+  each file stands on its own. A platform that needs more than one file for an
+  empty board, such as the bootloader and the partition table of an ESP32,
+  gets the application alone, which is what an update takes.
+- The files are uploaded in one archive as an artifact of the run named
+  `firmware-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
+  A second attempt of the same job replaces it.
+
+The build runs no test: the tests are the check [`cpp`](#cpp)'s. Nothing is
+cached, for the same reason as for a crate.
 
 ### The build `typst`
 
