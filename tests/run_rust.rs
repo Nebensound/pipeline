@@ -454,34 +454,10 @@ fn every_step_runs_in_its_order_and_leaves_out_what_is_excluded() {
     let root = root.display();
 
     has(&text, "3 Rust file(s) to check:");
-    let groups: Vec<&str> = text
-        .lines()
-        .filter_map(|line| line.strip_prefix("::group::"))
-        .collect();
-    assert_eq!(
-        groups,
-        [
-            "Install the toolchain the workspace pins",
-            "Find the packages",
-            "Formatting",
-            "todo!, unimplemented! and dbg! stay errors",
-            "Dependencies: sources, licences and advisories",
-            "Clippy, all features",
-            "Clippy, no default features",
-            "Tests, all features",
-            "Tests, no default features",
-            "Documentation without warnings",
-            "Release build",
-            "Oldest supported Rust version",
-            "Coverage tools",
-            "Regions, lines and functions are fully covered",
-            "Each published package builds and tests from its own contents",
-        ],
-        "{text}"
-    );
+    assert_eq!(groups(&text), STEPS, "{text}");
     assert_eq!(
         text.lines().filter(|line| *line == "::endgroup::").count(),
-        groups.len()
+        STEPS.len()
     );
 
     // The toolchain the workspace pins, with rustfmt and Clippy.
@@ -518,9 +494,9 @@ fn every_step_runs_in_its_order_and_leaves_out_what_is_excluded() {
          -- -D warnings -D clippy::todo -D clippy::unimplemented -D clippy::dbg_macro",
         "> cargo clippy --locked --workspace --exclude=old --no-default-features --all-targets \
          --no-deps -- -D warnings -D clippy::todo -D clippy::unimplemented -D clippy::dbg_macro",
-        "> cargo test --locked --workspace --exclude=old --all-features",
-        "> cargo test --locked --workspace --exclude=old --all-features --doc",
-        "> cargo test --locked --workspace --exclude=old --no-default-features",
+        "> cargo test --locked --workspace --exclude=old --all-features --no-fail-fast",
+        "> cargo test --locked --workspace --exclude=old --all-features --no-fail-fast --doc",
+        "> cargo test --locked --workspace --exclude=old --no-default-features --no-fail-fast",
         "> cargo doc --locked --workspace --exclude=old --all-features --no-deps",
         "> cargo build --locked --workspace --exclude=old --all-features --release",
     ] {
@@ -782,33 +758,102 @@ const FAILURES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The steps of the fixture's workspace, in their order.
+const STEPS: [&str; 15] = [
+    "Install the toolchain the workspace pins",
+    "Find the packages",
+    "Formatting",
+    "todo!, unimplemented! and dbg! stay errors",
+    "Dependencies: sources, licences and advisories",
+    "Clippy, all features",
+    "Clippy, no default features",
+    "Tests, all features",
+    "Tests, no default features",
+    "Documentation without warnings",
+    "Release build",
+    "Oldest supported Rust version",
+    "Coverage tools",
+    "Regions, lines and functions are fully covered",
+    "Each published package builds and tests from its own contents",
+];
+
+/// The names of the steps a log holds, in their order.
+fn groups(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("::group::"))
+        .collect()
+}
+
+/// The names of the steps a log says failed, in their order.
+fn failed(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter_map(|line| line.strip_suffix(": failed"))
+        .collect()
+}
+
+/// What a step that fails leaves out: every later one behind the first two,
+/// the coverage behind its tools, and nothing behind any other.
 #[test]
-fn the_first_step_that_fails_ends_the_check() {
+fn a_step_that_fails_leaves_out_only_what_needs_it() {
     for &(pattern, step, last) in FAILURES {
         let fixture = Fixture::new();
         fixture.fail(&[pattern]);
         let before = fixture.manifests();
         let (code, text) = fixture.run();
         assert_eq!(code, 1, "{pattern}\n{text}");
-        let failed = format!("{step}: failed");
-        has(&text, &failed);
-        assert_eq!(
-            text.lines().last(),
-            Some(failed.as_str()),
-            "{pattern}: nothing runs after the step that failed\n{text}"
-        );
-        let lines: Vec<&str> = text.lines().collect();
-        let end = lines
-            .iter()
-            .rposition(|line| *line == "::endgroup::")
-            .unwrap();
-        let inside = &lines[..end];
+        assert_eq!(failed(&text), [step], "{pattern}\n{text}");
+        let at = STEPS.iter().position(|name| *name == step).unwrap();
+        let ran: Vec<&str> = STEPS
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| match at {
+                0 | 1 => *index <= at,
+                12 => *index != 13,
+                _ => true,
+            })
+            .map(|(_, name)| name)
+            .collect();
+        assert_eq!(groups(&text), ran, "{pattern}\n{text}");
+        let inside = text
+            .lines()
+            .skip_while(|line| *line != format!("::group::{step}"))
+            .take_while(|line| *line != "::endgroup::");
         assert!(
-            inside.iter().any(|line| line.starts_with(last)),
+            inside.into_iter().any(|line| line.starts_with(last)),
             "{pattern}: {last:?}\n{text}"
         );
         assert_eq!(fixture.manifests(), before, "{pattern}");
     }
+}
+
+#[test]
+fn every_step_that_fails_is_named_in_one_run() {
+    let fixture = Fixture::new();
+    fixture.fail(&[
+        "cargo-deny --format",
+        "clippy --locked",
+        "test --locked --workspace --exclude=old --all-features",
+        "package --locked",
+    ]);
+    let (code, text) = fixture.run();
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        failed(&text),
+        [
+            "Dependencies: sources, licences and advisories",
+            "Clippy, all features",
+            "Clippy, no default features",
+            "Tests, all features",
+            "Each published package builds and tests from its own contents",
+        ],
+        "{text}"
+    );
+    assert_eq!(groups(&text), STEPS, "{text}");
+    // The doc tests run although the other tests failed.
+    has(
+        &text,
+        "> cargo test --locked --workspace --exclude=old --all-features --no-fail-fast --doc",
+    );
 }
 
 #[test]
@@ -876,7 +921,7 @@ fn only_the_files_of_the_checked_packages_are_read_for_what_lowers_the_three() {
 }
 
 #[test]
-fn what_lowers_todo_unimplemented_or_dbg_fails_before_clippy_runs() {
+fn what_lowers_todo_unimplemented_or_dbg_fails_beside_clippy() {
     let mut fixture = Fixture::new();
     fixture
         .file(
@@ -922,8 +967,11 @@ fn what_lowers_todo_unimplemented_or_dbg_fails_before_clippy_runs() {
          #[expect(clippy::dbg_macro, reason = \"…\")] on it",
     );
     assert_eq!(text.matches("::error ").count(), 3, "{text}");
-    has(&text, "todo!, unimplemented! and dbg! stay errors: failed");
-    assert!(!text.contains("cargo clippy"), "{text}");
+    assert_eq!(
+        failed(&text),
+        ["todo!, unimplemented! and dbg! stay errors"],
+        "{text}"
+    );
 }
 
 #[test]
@@ -1042,7 +1090,7 @@ fn outside_a_workflow_run_a_finding_is_a_line() {
         "src/lib.rs: error: not formatted the way cargo fmt writes it",
     );
     has(&text, "Formatting");
-    assert!(!text.contains("::"), "{text}");
+    assert!(!text.lines().any(|line| line.starts_with("::")), "{text}");
     // The line that the gate decides belongs to the command, not to the check.
     assert!(!text.contains(run::OUTSIDE), "{text}");
 }
@@ -1155,7 +1203,10 @@ fn without_a_rust_version_there_is_no_oldest_version_to_build_with() {
     );
     assert!(!text.contains("Not counted"), "{text}");
     assert!(!text.contains("--exclude="), "{text}");
-    has(&text, "> cargo test --locked --workspace --all-features");
+    has(
+        &text,
+        "> cargo test --locked --workspace --all-features --no-fail-fast",
+    );
 }
 
 #[test]
@@ -1715,8 +1766,8 @@ fn a_path_dependency_outside_the_repository_is_formatted_and_then_a_finding() {
     );
     assert!(!text.contains("> cargo-deny"), "{text}");
     assert_eq!(
-        text.lines().last(),
-        Some("Dependencies: sources, licences and advisories: failed")
+        failed(&text),
+        ["Dependencies: sources, licences and advisories"]
     );
 }
 
@@ -1750,8 +1801,8 @@ fn each_finding_of_cargo_deny_is_one_of_the_tool_on_the_lockfile() {
     has(&text, "kept 1.0.0: said (advisory-ignored)");
     has(&text, "not JSON");
     assert_eq!(
-        text.lines().last(),
-        Some("Dependencies: sources, licences and advisories: failed")
+        failed(&text),
+        ["Dependencies: sources, licences and advisories"]
     );
 
     // A warning alone fails nothing.
@@ -1773,8 +1824,8 @@ fn each_finding_of_cargo_deny_is_one_of_the_tool_on_the_lockfile() {
          registry can be reached",
     );
     assert_eq!(
-        text.lines().last(),
-        Some("Dependencies: sources, licences and advisories: failed")
+        failed(&text),
+        ["Dependencies: sources, licences and advisories"]
     );
 }
 

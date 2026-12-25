@@ -753,8 +753,10 @@ Python write no cache and no bytecode into the checkout.
 The check `rust` executes, in a job of its own per unit; it checks one Cargo
 workspace, the unit's path. Its job sets up cargo-deny and cargo-llvm-cov as
 the register pins them and calls `nebensound-repo run rust`, which runs the steps below in this
-order, each in a group of the log, up to the first that fails (see
-[the tool](docs/tool.md#running-a-check)). The toolchain is
+order, each in a group of the log, and names each one that fails (see
+[the tool](docs/tool.md#the-rust-check)). Every step runs even when one before it
+failed, so one run shows every finding; only without the toolchain of the
+workspace or its packages does the check end early. The toolchain is
 the one the workspace pins in its `rust-toolchain.toml`; the oldest supported
 version is the `rust-version` its packages claim; coverage is measured on the
 nightly toolchain [the register](docs/register.md#checks) pins for the check.

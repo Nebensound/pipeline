@@ -2116,9 +2116,9 @@ tool's own that refuses every request, with no font of the computer and no
 package ([`typst`](../README.md#typst)).
 
 Every part of a check runs even when one before it failed, so one run reports
-every finding; the Rust check is the exception ([below](#the-rust-check)), and
-the Python check and the C and C++ check leave out what needs a step that
-failed ([below](#the-python-check), [below](#the-c-and-c-check)). What the programs print stands in the output. A
+every finding; the Rust check, the Python check and the C and C++ check leave
+out what needs a step that failed ([below](#the-rust-check),
+[below](#the-python-check), [below](#the-c-and-c-check)). What the programs print stands in the output. A
 finding names
 its file, and its line and column where the program gives them: in a workflow
 run (`GITHUB_ACTIONS=true` without a terminal) as an annotation, elsewhere as a
@@ -2167,8 +2167,12 @@ where the parser marks it.
 
 `run rust` checks the Cargo workspace at the unit's path, and unlike the other
 checks it runs code of the repository. It runs these steps in this order, each
-in a group of the log (`::group::` in a workflow run, its name elsewhere), up to
-the first that fails, which it names below the group as `<step>: failed`:
+in a group of the log (`::group::` in a workflow run, its name elsewhere), and
+names every step that fails below its group as `<step>: failed`. Every step runs
+even when one before it failed, so one run reports every finding; only the first
+two end the check when they fail, since every later step needs the toolchain and
+the packages, and the coverage needs its tools. Code that does not compile fails
+every step that builds it, and each repeats the error:
 
 1. Install the toolchain the workspace pins: `rustup toolchain install` from its
    `rust-toolchain.toml`, with rustfmt and Clippy.
@@ -2193,7 +2197,8 @@ the first that fails, which it names below the group as `<step>: failed`:
    as errors: `-D clippy::todo`, `-D clippy::unimplemented` and
    `-D clippy::dbg_macro`.
 7. Tests with all features, the doc tests included, and with no default
-   features.
+   features, both with `--no-fail-fast`, so that a test program that fails keeps
+   no other from running.
 8. Documentation with `RUSTDOCFLAGS=-D warnings`.
 9. A release build.
 10. The oldest `rust-version` a checked package claims, compared as numbers,
@@ -2203,7 +2208,8 @@ the first that fails, which it names below the group as `<step>: failed`:
     cargo-llvm-cov as the register pins it, found as for every other program,
     at 100% of regions, lines and functions. An excluded package's folder is
     left uncounted, or its own `.rs` files one by one where another package
-    lies inside it.
+    lies inside it. Installing the toolchain and finding cargo-llvm-cov is a
+    step of its own, and where it fails, the coverage is left out.
 12. The package test: the versions written as
     `write-versions --workspace <unit>` writes them, from the plan `--plan`
     names or, without it, resolved from the history; every published package

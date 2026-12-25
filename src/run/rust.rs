@@ -6,8 +6,9 @@
 //!
 //! Clippy holds `todo!`, `unimplemented!` and `dbg!` as errors, and a step
 //! before it holds the one way to exempt an item from that
-//! ([`leftovers`]). The step of the dependencies runs before anything of
-//! them is compiled (`dependencies`).
+//! ([`leftovers`]). The step of the dependencies stands before the first one
+//! that compiles anything of them (`dependencies`); what it finds fails the
+//! check and keeps no later step from running.
 //!
 //! Unlike the other checks it runs code of the repository, and it runs it
 //! with the Rust toolchain rustup provides: the one the workspace pins in its
@@ -20,9 +21,12 @@
 //! None of this is an input, so no repository can tell the check to look
 //! away.
 //!
-//! The steps run in this order, each in a group of the log, and the first
-//! that fails ends the check: what comes after a failed build would only
-//! repeat its error. Every program runs in the workspace's folder, without
+//! The steps run in this order, each in a group of the log, and each one runs
+//! even when one before it failed, so that one run reports every finding.
+//! Only a step that what comes after needs ends the check, installing the
+//! toolchain and finding the packages, or leaves out the step that needs it,
+//! the coverage tools. Code that does not compile fails every step that builds
+//! it, and each repeats the error. Every program runs in the workspace's folder, without
 //! the variables of this process that steer Cargo, rustc and rustup
 //! ([`steers`](crate::toolchain::steers)), so that no setting that comes as a
 //! variable changes what the check finds. Settings that come as files still
@@ -366,22 +370,25 @@ pub fn patch(name: &str, dir: &str) -> String {
 /// Runs the check; whether it found nothing.
 pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     let dir = session.context.root.join(session.unit.to_string());
-    steps(session, &dir).is_some()
+    steps(session, &dir)
 }
 
-/// The steps, in their order, up to the first that fails.
-fn steps(session: &mut Session<'_, '_, '_>, dir: &Path) -> Option<()> {
-    step(session, "Install the toolchain the workspace pins", |s| {
-        toolchain(s, dir).then_some(())
-    })?;
-    let locals = step(session, "Find the packages", |s| packages(s, dir))?;
+/// The steps, in their order: whether every one of them passed.
+fn steps(session: &mut Session<'_, '_, '_>, dir: &Path) -> bool {
+    if !holds(session, "Install the toolchain the workspace pins", |s| {
+        toolchain(s, dir)
+    }) {
+        return false;
+    }
+    let Some(locals) = step(session, "Find the packages", |s| packages(s, dir)) else {
+        return false;
+    };
+    let mut passed = true;
     if locals.iter().any(|local| local.reason.is_none()) {
-        step(session, "Formatting", |s| {
-            formatting(s, dir, &locals).then_some(())
-        })?;
+        passed &= holds(session, "Formatting", |s| formatting(s, dir, &locals));
     }
     if !locals.iter().any(Local::checked) {
-        return Some(());
+        return passed;
     }
     let without: Vec<String> = locals
         .iter()
@@ -389,14 +396,14 @@ fn steps(session: &mut Session<'_, '_, '_>, dir: &Path) -> Option<()> {
         .map(|local| format!("--exclude={}", local.name))
         .collect();
     let workspace = |command: &[&str], rest: &[&str]| workspace(command, &without, rest);
-    step(session, "todo!, unimplemented! and dbg! stay errors", |s| {
-        leftovers(s, &locals).then_some(())
-    })?;
-    step(
+    passed &= holds(session, "todo!, unimplemented! and dbg! stay errors", |s| {
+        leftovers(s, &locals)
+    });
+    passed &= holds(
         session,
         "Dependencies: sources, licences and advisories",
-        |s| dependencies::dependencies(s, dir, &locals).then_some(()),
-    )?;
+        |s| dependencies::dependencies(s, dir, &locals),
+    );
     // Clippy lints a workspace member it compiles as a dependency of another
     // one all the same, `-D warnings` included, unless it is told
     // `--no-deps`: then it lints only the packages it was asked for. A path
@@ -410,40 +417,53 @@ fn steps(session: &mut Session<'_, '_, '_>, dir: &Path) -> Option<()> {
         rest.extend(clippy);
         rest.extend(leftovers::denied());
         let args = workspace(&["clippy"], &rest);
-        step(session, name, |s| cargo(s, dir, &args, &[]).then_some(()))?;
+        passed &= holds(session, name, |s| cargo(s, dir, &args, &[]));
     }
-    let all = workspace(&["test"], &["--all-features"]);
-    let doc = workspace(&["test"], &["--all-features", "--doc"]);
-    step(session, "Tests, all features", |s| {
-        (cargo(s, dir, &all, &[]) && cargo(s, dir, &doc, &[])).then_some(())
-    })?;
-    let none = workspace(&["test"], &["--no-default-features"]);
-    step(session, "Tests, no default features", |s| {
-        cargo(s, dir, &none, &[]).then_some(())
-    })?;
+    // Without `--no-fail-fast` Cargo ends at the first test program that
+    // fails, and the ones behind it would say nothing.
+    let all = workspace(&["test"], &["--all-features", "--no-fail-fast"]);
+    let doc = workspace(&["test"], &["--all-features", "--no-fail-fast", "--doc"]);
+    passed &= holds(session, "Tests, all features", |s| {
+        let tested = cargo(s, dir, &all, &[]);
+        cargo(s, dir, &doc, &[]) && tested
+    });
+    let none = workspace(&["test"], &["--no-default-features", "--no-fail-fast"]);
+    passed &= holds(session, "Tests, no default features", |s| {
+        cargo(s, dir, &none, &[])
+    });
     let docs = workspace(&["doc"], &["--all-features", "--no-deps"]);
-    step(session, "Documentation without warnings", |s| {
-        cargo(s, dir, &docs, &[("RUSTDOCFLAGS", "-D warnings")]).then_some(())
-    })?;
+    passed &= holds(session, "Documentation without warnings", |s| {
+        cargo(s, dir, &docs, &[("RUSTDOCFLAGS", "-D warnings")])
+    });
     let release = workspace(&["build"], &["--all-features", "--release"]);
-    step(session, "Release build", |s| {
-        cargo(s, dir, &release, &[]).then_some(())
-    })?;
-    step(session, "Oldest supported Rust version", |s| {
-        oldest_version(s, dir, &locals, &without).then_some(())
-    })?;
-    let (toolchain, llvm_cov) = step(session, "Coverage tools", |s| coverage_tools(s, dir))?;
-    let coverage = workspace(&["llvm-cov"], &["--all-features"]);
-    step(
-        session,
-        "Regions, lines and functions are fully covered",
-        |s| covered(s, dir, &locals, coverage, &toolchain, &llvm_cov).then_some(()),
-    )?;
-    step(
+    passed &= holds(session, "Release build", |s| cargo(s, dir, &release, &[]));
+    passed &= holds(session, "Oldest supported Rust version", |s| {
+        oldest_version(s, dir, &locals, &without)
+    });
+    let tools = step(session, "Coverage tools", |s| coverage_tools(s, dir));
+    passed &= tools.is_some_and(|(toolchain, llvm_cov)| {
+        let coverage = workspace(&["llvm-cov"], &["--all-features"]);
+        holds(
+            session,
+            "Regions, lines and functions are fully covered",
+            |s| covered(s, dir, &locals, coverage, &toolchain, &llvm_cov),
+        )
+    });
+    passed &= holds(
         session,
         "Each published package builds and tests from its own contents",
-        |s| package_test(s, dir, &locals).then_some(()),
-    )
+        |s| package_test(s, dir, &locals),
+    );
+    passed
+}
+
+/// One [`step`] that hands nothing on: whether it passed.
+fn holds(
+    session: &mut Session<'_, '_, '_>,
+    name: &str,
+    body: impl FnOnce(&mut Session<'_, '_, '_>) -> bool,
+) -> bool {
+    step(session, name, |s| body(s).then_some(())).is_some()
 }
 
 /// The folders, from the repository root, of the manifests among `tracked`:
