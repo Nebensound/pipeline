@@ -18,6 +18,10 @@
 //!   releases and to the commit at hand, and is for a target of the build;
 //! - every artifact it takes holds exactly one plain file, the archive, whose
 //!   name names its target ([`super::artifacts::Artifacts::fetch`]);
+//! - an artifact of the kind `firmware` holds an archive of firmware files,
+//!   and the release takes each of those files in its place
+//!   ([`super::artifacts::Artifacts::firmware`]), since whoever flashes a
+//!   board takes the one file for it;
 //! - no two archives of one release carry the same name.
 //!
 //! Anything else is named, and nothing is written. Artifacts of other units, or
@@ -26,9 +30,10 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use super::artifacts::Artifacts;
+use super::artifacts::{Artifacts, FIRMWARE_SIZE};
 use super::github::Artifact;
 use crate::build::cargo_package::encoded;
+use crate::build::platformio;
 use crate::finding::UnitName;
 use crate::path::RelativePath;
 use crate::{Analysis, Central, plan};
@@ -165,6 +170,12 @@ pub fn found(
                         "the artifact {name} holds {}, whose name does not name {target}",
                         archive.name
                     ));
+                }
+                _ if unit.produces == platformio::PRODUCES => {
+                    match artifacts.firmware(&archive, FIRMWARE_SIZE) {
+                        Ok(files) => archives.extend(files),
+                        Err(problem) => problems.push(format!("the artifact {name}: {problem}")),
+                    }
                 }
                 _ => archives.push(archive),
             },

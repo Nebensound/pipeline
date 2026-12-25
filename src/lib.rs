@@ -308,8 +308,8 @@ pub enum Command {
     /// Run one check over the files it covers in one unit, less what
     /// `[[exclude]]` takes out, with the programs `setup` finds or installs:
     /// what its building block runs. For the checks asciidoc, css,
-    /// dockerfile, dotenv, html, json, markdown, python, rust, shell, toml,
-    /// typst and yaml.
+    /// dockerfile, dotenv, html, json, markdown, platformio, python, rust,
+    /// shell, toml, typst and yaml.
     // It starts the programs `setup` finds, so it is part of the feature
     // `program` as well.
     #[cfg(feature = "program")]
@@ -328,7 +328,7 @@ pub enum Command {
     },
     /// Run one build of one unit, as the job of its entry runs it after the
     /// version writers: for the builds asciidoctor, cargo-package,
-    /// cargo-release, docker, static and typst. Names the artifact it leaves
+    /// cargo-release, docker, platformio, static and typst. Names the artifact it leaves
     /// as outputs of the step.
     // It starts Cargo and the Rust toolchain, Docker and Trivy, Node.js with
     // Asciidoctor.js, or the Typst compiler, and unpacks what it built, so it
@@ -555,7 +555,7 @@ pub enum Failure {
     #[cfg(feature = "program")]
     #[error(
         "`build` carries out the builds asciidoctor, cargo-package, cargo-release, docker, \
-         static and typst; {build:?} is not one of them"
+         platformio, static and typst; {build:?} is not one of them"
     )]
     NotBuilt {
         /// What was named.
@@ -569,8 +569,8 @@ pub enum Failure {
     #[cfg(feature = "program")]
     #[error(
         "`run` carries out the checks asciidoc, css, dockerfile, dotenv, html, json, markdown, \
-         python, rust, shell, toml, typst and yaml; {check:?} is not one of them, and its \
-         building block runs it"
+         platformio, python, rust, shell, toml, typst and yaml; {check:?} is not one of them, \
+         and its building block runs it"
     )]
     NotRun {
         /// What was named.

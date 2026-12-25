@@ -84,8 +84,11 @@ not, for the root unit the folder `.git` included, and what it reads it can
 print into the log and the annotations. It writes nothing but the one output,
 outside the repository, reaches no network and starts no program. The job
 that compiles it, `Check files`, holds a token that only reads and no secret,
-and its checkout keeps no credentials. The other linters still find and read
-the repository's configuration themselves.
+and its checkout keeps no credentials. The lint of PlatformIO gets none of the
+computer's `PLATFORMIO_*` variables, but reads every file a `platformio.ini`
+names in `extra_configs`, one outside the repository included, and an error
+quotes the line it is about; it runs in the same job. The other linters still
+find and read the repository's configuration themselves.
 
 ## 3. All logic is Rust, in the tool, and tested
 
@@ -103,8 +106,8 @@ settings that come as files, such as a rustup override on the checkout or
 Cargo's configuration files, which the tool does not neutralise.
 
 **Today.** The checks for AsciiDoc, C and C++, CSS, Dockerfiles, the examples of an environment
-file, HTML, JSON, Markdown, Python, Rust, shell scripts, TOML, Typst and YAML run from the tool, each job of the checks as one call, and
-so do the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker`, `static` and `typst`
+file, HTML, JSON, Markdown, `platformio.ini`, Python, Rust, shell scripts, TOML, Typst and YAML run from the tool, each job of the checks as one call, and
+so do the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker`, `platformio`, `static` and `typst`
 with the version writers `cargo` and `asciidoc`, each job of the builds as one call. Phase 0, the release stage
 in `Publish` and every other step of `nebensound.yml` are one call of the tool
 each, beside the steps of GitHub's own actions that check out the repository,

@@ -471,7 +471,7 @@ fn a_plan_gives_one_build_entry_per_unit_that_builds_and_per_target() {
         .iter_mut()
         .find(|unit| unit.path.to_string() == "fw")
         .unwrap();
-    fw.build = Some(BuildName::new("platformio").unwrap());
+    fw.build = Some(BuildName::new("esphome").unwrap());
     let register = Register::builtin().unwrap();
     let entries = entry::builds(&plan, &register, false);
     let shown: Vec<Value> = entries.iter().map(Entry::to_json).collect();
@@ -543,7 +543,7 @@ pipeline = "none"
 
 [component.fw]
 path     = "fw"
-pipeline = { check = ["javascript"], version = ["cargo", "asciidoc", "manual"], build = "platformio", publish = ["release-assets", "private-registry"] }
+pipeline = { check = ["javascript"], version = ["cargo", "asciidoc", "manual"], build = "esphome", publish = ["release-assets", "private-registry"] }
 "#;
     // Every version writer of the register is written, so a register with
     // one more names one that is not.
@@ -573,7 +573,7 @@ pipeline = { check = ["javascript"], version = ["cargo", "asciidoc", "manual"], 
     assert_eq!(
         found.others,
         [
-            "The build 'platformio' is not written yet, so the component fw is not built.",
+            "The build 'esphome' is not written yet, so the component fw is not built.",
             "The version writer 'manual' is not written yet, so the version of the component \
              fw is not written.",
             "The publish target 'private-registry' is not written yet, so the component fw is not \
@@ -724,7 +724,7 @@ fn unformatted() -> TempDir {
         (
             ".nebensound/repo.toml",
             "[repo]\naudience = \"public\"\npipeline = \"none\"\n\n[component.fw]\npath = \
-             \"fw\"\npipeline = { check = [\"javascript\"], build = \"platformio\" }\n",
+             \"fw\"\npipeline = { check = [\"javascript\"], build = \"esphome\" }\n",
         ),
         ("unformatted.json", "{}\n"),
         ("fw/main.js", "export {};\n"),
@@ -765,7 +765,7 @@ fn the_reading_entry_runs_every_reading_check_and_writes_a_table() {
     );
     assert!(
         text.contains(
-            "::error::The build 'platformio' is not written yet, so the component fw is not \
+            "::error::The build 'esphome' is not written yet, so the component fw is not \
              built."
         ),
         "{text}"
@@ -787,7 +787,7 @@ fn the_reading_entry_runs_every_reading_check_and_writes_a_table() {
     assert_eq!(
         computer.summary(),
         format!(
-            "### Reading checks\n\n{table}\n- The build 'platformio' is not written yet, so \
+            "### Reading checks\n\n{table}\n- The build 'esphome' is not written yet, so \
              the component fw is not built.\n"
         )
     );
@@ -1255,6 +1255,7 @@ fn every_build_and_version_writer_the_tool_carries_out_brings_its_cases() {
             "cargo-package",
             "cargo-release",
             "docker",
+            "platformio",
             "static",
             "typst"
         ]

@@ -220,6 +220,10 @@ name              = "run_typst"
 required-features = ["program"]
 
 [[test]]
+name              = "run_platformio"
+required-features = ["program"]
+
+[[test]]
 name              = "run_dotenv"
 required-features = ["program"]
 
@@ -277,6 +281,10 @@ required-features = ["program"]
 
 [[test]]
 name              = "build_asciidoctor"
+required-features = ["program"]
+
+[[test]]
+name              = "build_platformio"
 required-features = ["program"]
 
 [[test]]

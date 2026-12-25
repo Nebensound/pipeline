@@ -1,0 +1,1 @@
+::error file=platformio.ini::the environment uno names something PlatformIO cannot fetch without a credential, or that does not exist (*

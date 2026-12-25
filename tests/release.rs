@@ -2943,6 +2943,173 @@ fn a_build_without_targets_hands_on_one_archive() {
     assert!(!folder.exists(), "the folder goes with the stage");
 }
 
+/// The tar archive of these entries, each with its name as it stands and its
+/// kind, compressed with gzip.
+fn packed(entries: &[(&str, &[u8], tar::EntryType)]) -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    for (name, bytes, kind) in entries {
+        let mut header = tar::Header::new_ustar();
+        header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_entry_type(*kind);
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append(&header, *bytes).expect("an entry");
+    }
+    let tar = builder.into_inner().expect("a tar archive");
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut encoder, &tar).expect("gzip");
+    encoder.finish().expect("gzip")
+}
+
+/// What the release of a unit with the build `platformio` takes when its
+/// artifact holds `archive`: the name, the bytes and the digest of each file.
+type Taken = Result<Vec<(String, Vec<u8>, String)>, Vec<String>>;
+
+fn firmware(archive: &[u8]) -> Taken {
+    let unit = release::Declared {
+        name: UnitName::Repository,
+        path: nebensound_repo::path::RelativePath::root(),
+        build: "platformio".to_owned(),
+        produces: "firmware".to_owned(),
+        targets: Vec::new(),
+        package: None,
+        limit: None,
+    };
+    let double = Double::new();
+    let settings = double.settings(None);
+    double.artifact("firmware-.@1.0.0@c", &[("firmware.tar.gz", archive)]);
+    let artifacts = release::Artifacts::new(&settings.github, RUN, &settings.scratch);
+    release::assets::found(&artifacts, &unit, "1.0.0", "c")
+        .expect("a listing")
+        .map(|files| {
+            files
+                .into_iter()
+                .map(|file| {
+                    let bytes = fs::read(&file.file).expect("the file");
+                    (file.name, bytes, file.sha256)
+                })
+                .collect()
+        })
+}
+
+#[test]
+fn the_release_takes_every_firmware_file_out_of_its_archive() {
+    let plain = tar::EntryType::Regular;
+    let taken = firmware(&packed(&[
+        ("lamp-1.0.0-v1.bin", b"one", plain),
+        ("lamp-1.0.0-v2.hex", b"two", plain),
+    ]))
+    .expect("the firmware");
+    let file = |name: &str, bytes: &[u8]| (name.to_owned(), bytes.to_vec(), sha256(bytes));
+    assert_eq!(
+        taken,
+        [
+            file("lamp-1.0.0-v1.bin", b"one"),
+            file("lamp-1.0.0-v2.hex", b"two")
+        ]
+    );
+}
+
+#[test]
+fn a_firmware_archive_that_holds_anything_else_fails_by_name() {
+    let plain = tar::EntryType::Regular;
+    let kept = "GitHub keeps a name of ASCII letters, digits, '.', '-' and '_' alone that does \
+                not start with a dot";
+    for (archive, said) in [
+        (packed(&[]), "firmware.tar.gz holds no firmware".to_owned()),
+        (
+            packed(&[("a.bin", b"", tar::EntryType::Symlink)]),
+            "firmware.tar.gz holds \"a.bin\", which is no plain file".to_owned(),
+        ),
+        (
+            packed(&[("../a.bin", b"x", plain)]),
+            format!("firmware.tar.gz holds \"../a.bin\", and {kept}"),
+        ),
+        (
+            packed(&[("", b"x", plain)]),
+            format!("firmware.tar.gz holds \"\", and {kept}"),
+        ),
+        (
+            packed(&[("a.bin", b"x", plain), ("a.bin", b"y", plain)]),
+            "firmware.tar.gz holds two files named a.bin".to_owned(),
+        ),
+    ] {
+        assert_eq!(
+            firmware(&archive).expect_err("a refusal"),
+            [format!("the artifact firmware-.@1.0.0@c: {said}")]
+        );
+    }
+    let whole = packed(&[("a.bin", &[7; 4096], plain)]);
+    for broken in [b"no gzip at all".as_slice(), &whole[..whole.len() / 2]] {
+        let problems = firmware(broken).expect_err("a refusal");
+        assert!(
+            problems[0].starts_with(
+                "the artifact firmware-.@1.0.0@c: the firmware in firmware.tar.gz cannot be \
+                 unpacked: "
+            ),
+            "{problems:?}"
+        );
+    }
+}
+
+#[test]
+fn a_firmware_archive_unpacks_to_no_more_than_its_limit() {
+    let double = Double::new();
+    let settings = double.settings(None);
+    let artifacts = release::Artifacts::new(&settings.github, RUN, &settings.scratch);
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = folder.path().join("firmware.tar.gz");
+    let bytes = packed(&[("a.bin", &[7; 4096], tar::EntryType::Regular)]);
+    fs::write(&file, bytes).expect("the archive");
+    let archive = release::assets::Archive {
+        name: "firmware.tar.gz".to_owned(),
+        file,
+        sha256: String::new(),
+    };
+    assert_eq!(
+        artifacts
+            .firmware(&archive, 1 << 20)
+            .expect("the firmware")
+            .len(),
+        1
+    );
+    let refused = artifacts
+        .firmware(&archive, 2048)
+        .expect_err("more than its limit");
+    assert!(
+        refused.starts_with("the firmware in firmware.tar.gz cannot be unpacked: "),
+        "{refused}"
+    );
+    // Cut where the first file ends: the second is not left out in silence.
+    let plain = tar::EntryType::Regular;
+    let two = packed(&[("a.bin", &[7; 512], plain), ("b.bin", &[7; 512], plain)]);
+    fs::write(&archive.file, two).expect("the archive");
+    let refused = artifacts
+        .firmware(&archive, 1024)
+        .expect_err("more than its limit");
+    assert!(
+        refused.starts_with("the firmware in firmware.tar.gz cannot be unpacked: "),
+        "{refused}"
+    );
+    let nowhere = PathBuf::from("/nonexistent/scratch");
+    let unwritten = release::Artifacts::new(&settings.github, RUN, &nowhere)
+        .firmware(&archive, 1 << 20)
+        .expect_err("no folder to unpack into");
+    assert!(
+        unwritten.starts_with("the firmware in firmware.tar.gz cannot be unpacked: "),
+        "{unwritten}"
+    );
+    drop(folder);
+    let gone = artifacts
+        .firmware(&archive, 1 << 20)
+        .expect_err("a file that is gone");
+    assert!(
+        gone.starts_with("the firmware in firmware.tar.gz cannot be unpacked: "),
+        "{gone}"
+    );
+}
+
 #[test]
 fn the_artifact_names_are_those_of_the_build() {
     let path = nebensound_repo::path::RelativePath::new("tools/a b").expect("a path");

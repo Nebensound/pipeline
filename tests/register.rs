@@ -135,7 +135,7 @@ const PRESET_TABLE: &[Row] = &[
     (
         "platformio-firmware",
         &[],
-        &["cpp"],
+        &["cpp", "platformio"],
         Some("platformio"),
         &["release-assets"],
         &[],
@@ -244,6 +244,7 @@ fn every_check_on_offer_is_here() {
         "asciidoc",
         "typst",
         "dockerfile",
+        "platformio",
     ] {
         let check = CheckName::new(name).expect("a name");
         assert!(
@@ -300,6 +301,7 @@ const COVERAGE_TABLE: &[Coverage] = &[
     ),
     ("markdown", &[".md", ".markdown"], &[]),
     ("php", &[".php"], &[]),
+    ("platformio", &[], &["platformio.ini"]),
     ("python", &[".py", ".pyi"], &[]),
     ("qml", &[".qml"], &[]),
     ("r", &[".r"], &[]),
@@ -963,6 +965,7 @@ fn every_written_check_names_its_side_and_no_other_does() {
         "html",
         "json",
         "markdown",
+        "platformio",
         "shell",
         "toml",
         "typst",

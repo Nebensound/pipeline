@@ -76,8 +76,8 @@ nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branc
 | `plan`              | Which unit runs which check and builds what, and which version each unit carries, as one line of JSON for a matrix to read. With `--pull-request <number> --message <message>`, for a pull request, as `version` reads it. See [The plan](#the-plan).                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `version`           | The version of every unit that carries one, as a table: current version and the version of the commit at hand. `--markdown` prints it as the preparing job `Declare` writes it. See [The versions](#the-versions).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `files`             | The files one check covers in one unit, less what `[[exclude]]` takes out: exactly what the check checks there. One per line, or each ended by a zero byte with `-z`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `run`               | Runs one check over the files `files` names for it in one unit, with the programs `setup` finds or installs, the way a job of the checks runs it: for the checks `asciidoc`, `css`, `dockerfile`, `dotenv`, `html`, `json`, `markdown`, `python`, `rust`, `shell`, `toml`, `typst` and `yaml`. The rust check writes the versions of `--plan <file>` before its package test, or, without it, the versions resolved from the history, for the pull request the variables of a run name as `declare` reads it. Every finding names its file, and its line and column where the program gives them; in a workflow run it is an annotation. See [Running a check](#running-a-check).                               |
-| `build`             | Runs one build of one unit the way the job of its entry runs it, for the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker`, `static` and `typst`, and names the artifact it leaves as outputs of the step. The builds `asciidoctor`, `docker`, `cargo-release`, `static` and `typst` take the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `asciidoctor`, `static` and `typst` name the artifact after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build). |
+| `run`               | Runs one check over the files `files` names for it in one unit, with the programs `setup` finds or installs, the way a job of the checks runs it: for the checks `asciidoc`, `css`, `dockerfile`, `dotenv`, `html`, `json`, `markdown`, `platformio`, `python`, `rust`, `shell`, `toml`, `typst` and `yaml`. The rust check writes the versions of `--plan <file>` before its package test, or, without it, the versions resolved from the history, for the pull request the variables of a run name as `declare` reads it. Every finding names its file, and its line and column where the program gives them; in a workflow run it is an annotation. See [Running a check](#running-a-check).                 |
+| `build`             | Runs one build of one unit the way the job of its entry runs it, for the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker`, `platformio`, `static` and `typst`, and names its artifact as outputs of the step. Each build but `cargo-package` takes the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `asciidoctor`, `static` and `typst` name the artifact after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it, `platformio` hands it on to the code. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build). |
 | `excluded-packages` | The Rust packages `[[exclude]]` takes out as a whole, each with its reason, as one line of JSON: what the Rust check leaves out of every step, and what `declare` names in the summary of the run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `write-versions`    | Writes the version of every unit with the version writer `cargo` into its `Cargo.toml`, the path dependencies on it and `Cargo.lock`, and of every unit with the version writer `asciidoc` into the header of its AsciiDoc documents, in the working tree; never committed. With `--plan <file>`, takes the versions from a printed plan instead of the history; without it, resolves them from the history for the pull request the variables of a run name; with `--workspace <path>`, starts from the units of the workspace at that path.                                                                                                                                                                   |
 | `setup`             | Finds or installs the programs that the checks the plan starts call, or those of the checks and builds named, as the register pins them: by default it uses those on the computer and installs the pinned version of what is missing; `--pinned` installs every one into its own folder; `--check` changes nothing. See [Setting up the programs](#setting-up-the-programs).                                                                                                                                                                                                                                                                                                                                    |
@@ -645,6 +645,11 @@ unit:
    takes fetched ([Fetching an artifact](#fetching-an-artifact)), and then:
    - each archive holds exactly one plain file at its top, whose name names
      its target: the archive the release takes;
+   - the archive of a build of `firmware` is a tar archive compressed with
+     gzip, and the release takes the files in it instead: at least one, plain
+     files at its top alone, each under a name of its own that GitHub keeps
+     (ASCII letters, digits, `.`, `-` and `_`, no dot at the start), and no
+     more than 256 MiB in all;
    - no two archives carry the same name.
 
    Artifacts of other units and of other kinds are passed over and not
@@ -1304,7 +1309,7 @@ stays. Elsewhere nothing saves a cache, and what Cargo built is left alone.
 `build <build> <unit>` carries out one build of one unit the way the job of its
 entry runs it (see [The entries of the checks](#the-entries-of-the-checks)),
 after the version writers the unit selects: the builds `asciidoctor`,
-`cargo-package`, `cargo-release`, `docker`, `static` and `typst`. The unit has to be
+`cargo-package`, `cargo-release`, `docker`, `platformio`, `static` and `typst`. The unit has to be
 one the plan starts that build for; a repository with errors builds nothing. As
 for `run`, the gate decides, and every call of `build` outside a workflow run
 opens with the same line. A temporary folder a build makes lies in the folder
@@ -1662,6 +1667,54 @@ Its steps, each in a group of the log, up to the first that fails:
 Then it names the artifact and the tar as the outputs `artifact` and `path` of
 the step, for the step that uploads it with `actions/upload-artifact`. The tar
 stays in the build's folder in the temporary directory.
+
+`build platformio` compiles the firmware of the unit's PlatformIO project with
+PlatformIO Core, the pinned copy in the tool's folder or the one on the
+computer. The version of the run is resolved as for `build typst`. Its steps,
+each in a group of the log, up to the first that fails:
+
+1. The environments of the unit: `platformio project config` reads the unit's
+   `platformio.ini`, with the files it includes. The build takes the
+   environments `default_envs` names, and every one when it names none. A
+   unit without the file, a project without an environment and a default
+   environment the project does not define fail. The commit is `HEAD`. The
+   artifact is named `firmware-<path>@<version>@<sha>`, the path
+   percent-encoded as for a crate.
+2. The firmware compiled: `platformio run` once per environment, every one
+   even when another failed. An error of the compiler is a finding at its
+   place, written once however many environments share it. Where PlatformIO
+   or Git says that something the project names is not there, or not without
+   signing in, the finding at `platformio.ini` quotes the line and says that
+   the job holds no credential. Any other failure is a finding at
+   `platformio.ini` that points to the log. What an environment left is moved
+   out of the folder PlatformIO builds in before PlatformIO starts again,
+   since it empties that folder when a script of the project wrote a source
+   file.
+3. The firmware found: `platformio project metadata` names the program of each
+   environment, and the firmware is the file beside it that is written to a
+   board: the first there is of `.uf2`, `.bin` and `.hex`. An environment
+   without one, such as one of the platform `native`, fails by name. Each
+   file is named `<unit>-<version>-<environment>` with its extension, after
+   the component or, for the repository itself, the repository. That name has
+   to be one GitHub keeps, as for the PDF of `build typst`.
+4. The archive: the firmware files at the top of one tar archive, compressed
+   with gzip and written so that the same files give the same bytes. The
+   SHA-256 of each file and of the archive is printed.
+
+PlatformIO runs in the unit's folder with the `PATH` of the run, without the
+variables of the computer whose names start with `PLATFORMIO_` or `PYTHON`
+and without the ones the workflow hands the tool (`NEBENSOUND_*`). The build
+sets the ones it needs: the folders PlatformIO fetches and compiles into, all
+of them in the build's folder, so that nothing is written into the checkout;
+the version, as `PLATFORMIO_BUILD_FLAGS` with the definition
+`FIRMWARE_VERSION`, a string; `SOURCE_DATE_EPOCH` with the time of the commit;
+`GIT_TERMINAL_PROMPT` with `0`; and the settings that turn off colours,
+progress bars and the reports to PlatformIO.
+
+Then it names the artifact and the archive as the outputs `artifact` and
+`path` of the step, for the step that uploads it with
+`actions/upload-artifact`. The archive stays in the build's folder in the
+temporary directory.
 
 `build typst` builds the PDF of the unit's one Typst document with the Typst
 compiler, the pinned copy in the tool's folder or the one on the computer, as
@@ -2586,6 +2639,22 @@ without a tag, such as the `<head>` of a page that writes none, has no place,
 so no finding stands there. A file that is not UTF-8 is read with every byte
 that is not replaced. Nothing switches a rule off but an `[[exclude]]` entry:
 the tool reads no configuration for them and no comment in the page.
+
+### The configuration of PlatformIO
+
+The check `platformio` runs `platformio project config --lint` with the options
+`--json-output` and `--project-dir` once per file, with the pinned copy in the
+tool's folder or the one on the computer. PlatformIO ends with 0 whatever its
+lint finds, so the check reads the result, a dictionary the way Python writes
+it, and a call that ends otherwise or prints something else fails at the file.
+An error stands at the file and the line PlatformIO names, which can be a file
+of `extra_configs`, and a warning, which has no line, at `platformio.ini`.
+
+PlatformIO is started in a folder of its own, since it reads a `platformio.ini`
+of the folder it is started in before any command, and keeps its settings there.
+It gets no variable of the computer whose name starts with `PLATFORMIO_` or
+`PYTHON` and none a step of the workflow hands the tool, reports nothing to its
+makers and does not look for a newer version of itself.
 
 ### The example of an environment file
 
