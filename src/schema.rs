@@ -233,8 +233,9 @@ impl JsonSchema for Pattern {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
             "type": "string",
-            "description": "A path inside the repository, a type ('*.png') or a name anywhere \
-                            ('**/LICENSE'), without a control character.",
+            "description": "A path inside the repository, a type ('*.png'), a name anywhere \
+                            ('**/LICENSE') or the start of a file name anywhere ('**/LICENSE-*'), \
+                            without a control character.",
             "anyOf": [
                 { "pattern": format!(r"^\*\.{NAME}$") },
                 { "pattern": format!(r"^\*\*/[^/{CONTROL}]+$") },
