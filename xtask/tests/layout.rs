@@ -43,6 +43,7 @@ fn this_repository_agrees() {
             "build cargo-package",
             "build cargo-release",
             "build docker",
+            "build platformio",
             "build static",
             "build typst",
             "publish target crates.io",
