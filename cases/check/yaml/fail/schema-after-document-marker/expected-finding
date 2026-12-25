@@ -1,1 +1,1 @@
-::error file=item.yaml,line=3,col=1::$: "name" is a required property
+::error file=item.yaml,line=3,col=1::item.yaml:3:1: $: "name" is a required property

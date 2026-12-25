@@ -1,1 +1,1 @@
-::error file=schemas/item.json,line=3,col=11::$.type: *
+::error file=schemas/item.json,line=3,col=11::schemas/item.json:3:11: $.type: *

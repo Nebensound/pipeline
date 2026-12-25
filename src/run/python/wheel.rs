@@ -485,7 +485,7 @@ fn build(session: &mut Session<'_, '_, '_>, paths: &Paths, programs: &Programs) 
             session.log.error(
                 Some(&paths.manifest),
                 None,
-                &format!("pyproject.toml cannot be read: {error}"),
+                &format!("cannot be read: {error}"),
             );
             return None;
         }
@@ -494,7 +494,7 @@ fn build(session: &mut Session<'_, '_, '_>, paths: &Paths, programs: &Programs) 
         session.log.error(
             Some(&paths.manifest),
             None,
-            "pyproject.toml declares no build backend ([build-system]), or `tool.uv.package = \
+            "declares no build backend ([build-system]), or `tool.uv.package = \
              false`, so no wheel can be built: check-python checks every Python unit as an \
              installable package; declare one, such as uv_build",
         );

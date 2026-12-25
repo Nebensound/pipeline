@@ -91,7 +91,7 @@ case "$1" in
     git ls-files | grep -q -e expected-finding -e forbidden-line && { echo "the finding is committed"; exit 1; }
     if [ "$1" = "--plan" ]; then echo "plan: $(cat "$2")"; shift 2; fi
     echo "run $*"
-    [ -f bad ] && { echo "::error file=bad::wrong"; exit 1; }
+    [ -f bad ] && { echo "::error file=bad::bad: wrong"; exit 1; }
     exit 0 ;;
   write-versions)
     [ -z "$2" ] || { echo "handed: $*"; exit 2; }
@@ -160,7 +160,7 @@ fn repository(scene: &Scene) -> PathBuf {
             ("cases/check/json/fail/bad/bad", ""),
             (
                 "cases/check/json/fail/bad/expected-finding",
-                "::error file=bad::wrong\n",
+                "::error file=bad::bad: wrong\n",
             ),
             ("cases/check/json/fail/bad/forbidden-line", "::warning::*\n"),
         ],

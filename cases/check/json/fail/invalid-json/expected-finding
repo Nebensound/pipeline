@@ -1,1 +1,1 @@
-::error file=data.json,line=1,col=22::not valid JSON: key must be a string
+::error file=data.json,line=1,col=22::data.json:1:22: not valid JSON: key must be a string

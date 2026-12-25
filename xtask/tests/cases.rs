@@ -149,7 +149,7 @@ fn a_pattern_matches_a_whole_line() {
 
 #[test]
 fn a_run_is_judged_against_what_the_case_expects() {
-    let log = ["one line".to_owned(), "::error file=a::wrong".to_owned()];
+    let log = ["one line".to_owned(), "::error file=a::a: wrong".to_owned()];
     assert_eq!(cases::judge(&Expect::Pass, &[], true, &log), None);
     assert!(
         cases::judge(&Expect::Pass, &[], false, &log)
@@ -157,7 +157,7 @@ fn a_run_is_judged_against_what_the_case_expects() {
             .contains("meant to pass")
     );
     let fail = Expect::Fail(vec![
-        "::error file=a::*".to_owned(),
+        "::error file=a::a: *".to_owned(),
         "missing*".to_owned(),
         "other".to_owned(),
     ]);
@@ -275,8 +275,8 @@ fn the_command_of_a_line_is_the_one_the_runner_reads() {
         ("::warning::x", Some("::warning::x")),
         ("  ::Warning::x", Some("::Warning::x")),
         (
-            "  ::error file=a##[warning]b::m",
-            Some("::error file=a##[warning]b::m"),
+            "  ::error file=a##[warning]b::a##[warning]b: m",
+            Some("::error file=a##[warning]b::a##[warning]b: m"),
         ),
         ("[warn] ::warning::x", None),
         ("::no second", None),
@@ -299,10 +299,10 @@ fn a_command_counts_only_outside_a_stopped_stretch() {
         "::stop-commands::t",
         "::warning::x inside",
         "a ##[warning]y inside",
-        "::error file=a::stopped",
+        "::error file=a::a: stopped",
         "plain text inside",
         "::t::",
-        "::error file=b::outside",
+        "::error file=b::b: outside",
         "b ##[warning]y outside",
     ]
     .map(str::to_owned)
@@ -315,7 +315,7 @@ fn a_command_counts_only_outside_a_stopped_stretch() {
     );
     // The tool's own annotation on a file whose name holds the older form is
     // the command `error`, and starts no warning.
-    let own = ["::error file=a##[warning]y.dockerfile::m".to_owned()];
+    let own = ["::error file=a##[warning]y.dockerfile::a##[warning]y.dockerfile: m".to_owned()];
     assert_eq!(cases::judge(&Expect::Pass, &forbidden, true, &own), None);
     assert_eq!(
         cases::judge(&Expect::Pass, &forbidden, true, &log[1..8]),
@@ -324,14 +324,14 @@ fn a_command_counts_only_outside_a_stopped_stretch() {
 
     // An annotation counts outside a stopped stretch only; any other line
     // anywhere.
-    let stopped = Expect::Fail(vec!["::error file=a::*".to_owned()]);
+    let stopped = Expect::Fail(vec!["::error file=a::a: *".to_owned()]);
     assert!(
         cases::judge(&stopped, &[], false, &log)
             .unwrap()
-            .contains("no line matches `::error file=a::*`")
+            .contains("no line matches `::error file=a::a: *`")
     );
     let found = Expect::Fail(vec![
-        "::error file=b::*".to_owned(),
+        "::error file=b::b: *".to_owned(),
         "plain text*".to_owned(),
     ]);
     assert_eq!(cases::judge(&found, &[], false, &log), None);

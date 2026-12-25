@@ -555,11 +555,11 @@ fn every_file_of_the_unit_is_compiled_and_every_finding_reported() {
     assert_eq!(compiled(&text).len(), 4, "{text}");
     has(
         &text,
-        "::error file=handbook/broken.typ,line=2,col=5::unknown variable: x",
+        "::error file=handbook/broken.typ,line=2,col=5::handbook/broken.typ:2:5: unknown variable: x",
     );
     has(
         &text,
-        "::error file=handbook/warned.typ,line=1,col=1::no text within stars (a warning of \
+        "::error file=handbook/warned.typ,line=1,col=1::handbook/warned.typ:1:1: no text within stars (a warning of \
          Typst, which fails the build as an error does)",
     );
     has(&text, "Compile the files: failed");
@@ -576,7 +576,7 @@ fn a_compilation_that_ends_without_a_word_fails_the_build() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=handbook/silent.typ::Typst ended with exit status 3 although it printed \
+        "::error file=handbook/silent.typ::handbook/silent.typ: Typst ended with exit status 3 although it printed \
          no error, so its result cannot be trusted; its output stands in the log",
     );
 }
@@ -613,7 +613,7 @@ fn what_a_compilation_read_has_to_be_named() {
         assert_eq!(code, 1, "{name}: {text}");
         assert!(
             text.contains(&format!(
-                "::error file={file}::what Typst read to compile it cannot be told: "
+                "::error file={file}::{file}: what Typst read to compile it cannot be told: "
             )),
             "{name}: {text}"
         );
@@ -635,7 +635,7 @@ fn a_pdf_typst_did_not_write_fails_the_build() {
     assert_eq!(code, 1, "{text}");
     assert!(
         text.contains(
-            "::error file=handbook/unwritten.typ::its PDF cannot be handed on as unwritten.pdf: "
+            "::error file=handbook/unwritten.typ::handbook/unwritten.typ: its PDF cannot be handed on as unwritten.pdf: "
         ),
         "{text}"
     );
@@ -660,7 +660,7 @@ fn a_document_whose_pdf_github_would_rename_fails_the_build() {
         let (code, text) = fixture.build();
         assert_eq!(code, 1, "{document}: {text}");
         let said = format!(
-            "::its PDF would be named {name}, which GitHub would not keep as the name of a \
+            "::{path}: its PDF would be named {name}, which GitHub would not keep as the name of a \
              release asset as it is: rename the document to a name of ASCII letters, digits, \
              '.', '-' and '_' that does not start with a dot"
         );
@@ -685,12 +685,12 @@ fn the_files_are_read_as_the_check_reads_them() {
     let (code, text) = fixture.build();
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=handbook/gone.typ::cannot be read: "),
+        text.contains("::error file=handbook/gone.typ::handbook/gone.typ: cannot be read: "),
         "{text}"
     );
     assert!(
         text.contains(
-            "::error file=handbook/latin.typ::not valid Typst: it is not UTF-8 (invalid utf-8 \
+            "::error file=handbook/latin.typ::handbook/latin.typ: not valid Typst: it is not UTF-8 (invalid utf-8 \
              sequence"
         ),
         "{text}"
@@ -725,7 +725,7 @@ fn a_typst_file_of_the_unit_excluded_as_a_whole_fails_the_build() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=handbook/handbook.typ::is taken out of the check typst as a whole by an \
+        "::error file=handbook/handbook.typ::handbook/handbook.typ: is taken out of the check typst as a whole by an \
          [[exclude]] entry, and the build needs every Typst file of the unit to tell which one is \
          the document: remove the entry, or, if the file is not part of the document, move it out \
          of the unit",

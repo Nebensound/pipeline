@@ -1,2 +1,2 @@
 # The rule written after its tag counts: a second top-level heading fails.
-::error file=README.md,line=5*::MD025/single-title*
+::error file=README.md,line=5*::README.md:5*: MD025/single-title*

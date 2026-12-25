@@ -1,1 +1,1 @@
-::error file=Pipfile*::does not parse, or is not formatted the way Taplo writes it*
+::error file=Pipfile*::Pipfile*: does not parse, or is not formatted the way Taplo writes it*

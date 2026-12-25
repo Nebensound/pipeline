@@ -56,7 +56,7 @@ pub(crate) fn column(indent: usize, text: &str) -> String {
     format!("{padded:COLUMN$}")
 }
 
-fn plural(count: usize, one: &str, many: &str) -> String {
+pub(crate) fn plural(count: usize, one: &str, many: &str) -> String {
     if count == 1 {
         format!("{count} {one}")
     } else {

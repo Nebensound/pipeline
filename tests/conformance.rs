@@ -501,7 +501,7 @@ fn in_a_run_every_finding_is_an_annotation() {
         ("src/main.rs", "fn main() {}\n"),
     ]);
     let mut out = Vec::new();
-    let code = nebensound_repo::run_against(
+    let code = nebensound_repo::run_with(
         [
             "nebensound-repo",
             "-C",
@@ -513,6 +513,7 @@ fn in_a_run_every_finding_is_an_annotation() {
         BUILTIN_REGISTER,
         BUILTIN_DEFAULTS,
         Output::Workflow,
+        &|_| None,
         &mut out,
     );
     let text = String::from_utf8(out).expect("the output is UTF-8");
@@ -557,7 +558,7 @@ fn in_a_run_every_finding_is_an_annotation() {
     // Without a finding there is nothing to annotate.
     let clean = repository(MINIMUM);
     let mut out = Vec::new();
-    let code = nebensound_repo::run_against(
+    let code = nebensound_repo::run_with(
         [
             "nebensound-repo",
             "-C",
@@ -569,12 +570,47 @@ fn in_a_run_every_finding_is_an_annotation() {
         BUILTIN_REGISTER,
         BUILTIN_DEFAULTS,
         Output::Workflow,
+        &|_| None,
         &mut out,
     );
     let text = support::printed(&String::from_utf8(out).expect("the output is UTF-8"));
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("Findings\n\n  none"), "{text}");
     assert!(!text.contains("::"), "{text}");
+}
+
+/// Warnings fail no call, but one whose summary cannot be written does: the
+/// list of the findings is missing there.
+#[cfg(feature = "program")]
+#[test]
+fn a_call_that_cannot_list_its_findings_in_the_summary_fails() {
+    let dir = repository(&[(".nebensound/repo.toml", QUIET)]);
+    let check = |summary: &str| {
+        let mut out = Vec::new();
+        let code = nebensound_repo::run_with(
+            ["nebensound-repo", "-C", root(&dir), "check"],
+            BUILTIN_REGISTER,
+            BUILTIN_DEFAULTS,
+            Output::Workflow,
+            &|name| (name == "GITHUB_STEP_SUMMARY").then(|| summary.to_owned()),
+            &mut out,
+        );
+        (code, String::from_utf8(out).expect("the output is UTF-8"))
+    };
+    let folder = tempfile::tempdir().expect("a directory");
+    let file = folder.path().join("summary");
+    let (code, text) = check(file.to_str().expect("UTF-8"));
+    assert_eq!(code, 0, "{text}");
+    let summary = std::fs::read_to_string(&file).expect("the summary");
+    assert!(summary.contains("\n0 errors, "), "{summary}");
+
+    // A folder is no file to write into.
+    let (code, text) = check(folder.path().to_str().expect("UTF-8"));
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::the summary of the run cannot be written to "),
+        "{text}"
+    );
 }
 
 #[test]

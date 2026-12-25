@@ -1,1 +1,1 @@
-::error file=src/lib.rs,line=2,col=4::#![allow(clippy::todo)] covers the whole crate or module*
+::error file=src/lib.rs,line=2,col=4::src/lib.rs:2:4: #![allow(clippy::todo)] covers the whole crate or module*

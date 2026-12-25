@@ -633,7 +633,7 @@ fn a_file_clang_format_writes_otherwise_is_a_finding_at_its_first_difference() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=src/calc.c,line=3,col=31::not formatted the way clang-format writes it: it \
+        "::error file=src/calc.c,line=3,col=31::src/calc.c:3:31: not formatted the way clang-format writes it: it \
          first differs here",
     );
     has(
@@ -652,7 +652,7 @@ fn a_file_clang_format_cannot_format_is_a_finding() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=src/calc.c::clang-format cannot format it (with exit status 1); its \
+        "::error file=src/calc.c::src/calc.c: clang-format cannot format it (with exit status 1); its \
          message stands in the log",
     );
 }
@@ -677,9 +677,12 @@ fn a_file_that_cannot_be_read_or_is_no_utf8_is_a_finding() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=src/calc.c::clang-format reads C and C++ as UTF-8, and this is not: ",
+        "::error file=src/calc.c::src/calc.c: clang-format reads C and C++ as UTF-8, and this is not: ",
     );
-    starts(&text, "::error file=src/linked.c::cannot be read: ");
+    starts(
+        &text,
+        "::error file=src/linked.c::src/linked.c: cannot be read: ",
+    );
 }
 
 #[test]
@@ -693,7 +696,7 @@ fn a_stretch_switched_off_without_an_allowance_is_a_finding() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=src/calc.c,line=3,col=1::clang-format is switched off here without an \
+        "::error file=src/calc.c,line=3,col=1::src/calc.c:3:1: clang-format is switched off here without an \
          allowance",
     );
 }
@@ -715,10 +718,13 @@ fn the_configuration_is_read_as_data_and_handed_over() {
     );
     has(
         &text,
-        "::error file=.clang-format::`IndentWidthh` is not an option clang-format 23.1.5 names, \
+        "::error file=.clang-format::.clang-format: `IndentWidthh` is not an option clang-format 23.1.5 names, \
          so it is not handed to clang-format",
     );
-    starts(&text, "::error file=src/.clang-format::not read: ");
+    starts(
+        &text,
+        "::error file=src/.clang-format::src/.clang-format: not read: ",
+    );
     assert_eq!(fixture.noted("style"), "---\nBasedOnStyle: Google\n");
     let calls = fixture.noted("calls");
     assert!(calls.contains("clang-format --style=file:"), "{calls}");
@@ -739,7 +745,7 @@ fn a_build_that_fails_is_a_finding_where_the_compiler_or_cmake_names_a_place() {
     assert_eq!(groups(&text), &ALL[..3]);
     has(
         &text,
-        "::error file=CMakeLists.txt,line=4::CMake cannot configure the tests (add_executable): \
+        "::error file=CMakeLists.txt,line=4::CMakeLists.txt:4: CMake cannot configure the tests (add_executable): \
          Cannot find source file: missing.c",
     );
     has(&text, "The tests build: failed");
@@ -764,7 +770,7 @@ fn a_build_that_fails_is_a_finding_where_the_compiler_or_cmake_names_a_place() {
     let (_, text) = fixture.run();
     has(
         &text,
-        "::error file=src/calc.c,line=3,col=44::the build fails: use of undeclared identifier \
+        "::error file=src/calc.c,line=3,col=44::src/calc.c:3:44: the build fails: use of undeclared identifier \
          'rigth'",
     );
     has(
@@ -773,7 +779,7 @@ fn a_build_that_fails_is_a_finding_where_the_compiler_or_cmake_names_a_place() {
     );
     has(
         &text,
-        "::error file=src/calc.h,line=1::the build fails: no column",
+        "::error file=src/calc.h,line=1::src/calc.h:1: the build fails: no column",
     );
     starts(&text, "::error::the build fails: outside (at ");
     // A build that names no place.
@@ -823,7 +829,7 @@ fn a_unit_that_registers_no_test_fails_at_its_cmakelists() {
     assert_eq!(groups(&text), &ALL[..4]);
     has(
         &text,
-        "::error file=CMakeLists.txt::'.' registers no test with CTest, so nothing of it is \
+        "::error file=CMakeLists.txt::CMakeLists.txt: '.' registers no test with CTest, so nothing of it is \
          tested; register its tests with enable_testing and add_test",
     );
     // A list CTest cannot write, or one that does not read.
@@ -886,7 +892,7 @@ SUMMARY: LeakSanitizer: 4 byte(s) leaked in 1 allocation(s).</system-out></testc
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=src/calc.c,line=3,col=44::the test 'ub' fails: UndefinedBehaviorSanitizer: \
+        "::error file=src/calc.c,line=3,col=44::src/calc.c:3:44: the test 'ub' fails: UndefinedBehaviorSanitizer: \
          signed integer overflow",
     );
     has(
@@ -895,7 +901,7 @@ SUMMARY: LeakSanitizer: 4 byte(s) leaked in 1 allocation(s).</system-out></testc
     );
     has(
         &text,
-        "::error file=src/calc.c,line=3,col=12::the test 'leak' fails: LeakSanitizer: 8 byte(s) \
+        "::error file=src/calc.c,line=3,col=12::src/calc.c:3:12: the test 'leak' fails: LeakSanitizer: 8 byte(s) \
          leaked in 1 allocation(s)",
     );
     has(
@@ -988,12 +994,12 @@ fn uncovered_code_is_a_finding_at_the_first_region_no_test_ran() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=src/calc.c,line=5,col=22::not covered by the tests: 1 of 4 lines, 1 of 2 \
+        "::error file=src/calc.c,line=5,col=22::src/calc.c:5:22: not covered by the tests: 1 of 4 lines, 1 of 2 \
          regions and 2 of 3 functions",
     );
     has(
         &text,
-        "::error file=src/calc.h,line=2,col=5::not covered by the tests: 3 of 4 lines, 1 of 2 \
+        "::error file=src/calc.h,line=2,col=5::src/calc.h:2:5: not covered by the tests: 3 of 4 lines, 1 of 2 \
          regions and 1 of 1 functions",
     );
     lacks(&text, "file=tests/test_calc.c");
@@ -1011,7 +1017,7 @@ fn a_source_file_no_test_builds_fails_and_a_header_does_not() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=src/device.c::no test builds it, so nothing of it was measured: build it \
+        "::error file=src/device.c::src/device.c: no test builds it, so nothing of it was measured: build it \
          into a test program, or take it out with an [[exclude]] entry and its reason where it \
          builds only for the device; code built only into a shared library is not measured, so \
          build it into the test programs as a static library",
@@ -1027,7 +1033,7 @@ fn without_a_profile_or_a_program_of_the_tests_nothing_is_measured() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=CMakeLists.txt::no test wrote a profile of its run, so nothing was measured",
+        "::error file=CMakeLists.txt::CMakeLists.txt: no test wrote a profile of its run, so nothing was measured",
     );
     // The tests run no program CMake built.
     let fixture = Fixture::new();
@@ -1039,7 +1045,7 @@ fn without_a_profile_or_a_program_of_the_tests_nothing_is_measured() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=CMakeLists.txt::the tests wrote profiles, and no test starts a program CMake \
+        "::error file=CMakeLists.txt::CMakeLists.txt: the tests wrote profiles, and no test starts a program CMake \
          built: the check measures the programs the tests name first in their command, and a \
          test started through another program, such as `cmake -E env` or a script, names none \
          of them; register each test with its own program first (add_test(NAME … COMMAND \
