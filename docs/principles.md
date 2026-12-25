@@ -84,8 +84,11 @@ not, for the root unit the folder `.git` included, and what it reads it can
 print into the log and the annotations. It writes nothing but the one output,
 outside the repository, reaches no network and starts no program. The job
 that compiles it, `Check files`, holds a token that only reads and no secret,
-and its checkout keeps no credentials. The other linters still find and read
-the repository's configuration themselves.
+and its checkout keeps no credentials. The lint of PlatformIO gets none of the
+computer's `PLATFORMIO_*` variables, but reads every file a `platformio.ini`
+names in `extra_configs`, one outside the repository included, and an error
+quotes the line it is about; it runs in the same job. The other linters still
+find and read the repository's configuration themselves.
 
 ## 3. All logic is Rust, in the tool, and tested
 

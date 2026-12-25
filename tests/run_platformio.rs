@@ -131,3 +131,41 @@ fn an_error_stands_in_the_file_it_names_and_a_warning_in_the_project_file() {
         ]
     );
 }
+
+#[test]
+fn an_error_in_a_file_of_another_folder_stands_where_that_file_is() {
+    let at = |project: &str, source: &str| {
+        let lint = Lint {
+            errors: vec![Fault {
+                message: "Parsing error: x".to_owned(),
+                source: Some(source.to_owned()),
+                lineno: Some(2),
+            }],
+            warnings: Vec::new(),
+        };
+        let mut found = platformio::findings(&lint, Path::new("/repo"), project);
+        assert_eq!(found.len(), 1);
+        let found = found.remove(0);
+        (found.file, found.line, found.message)
+    };
+    let two = Some("2".to_owned());
+    let said = "Parsing error: x".to_owned();
+    assert_eq!(
+        at("lamp/platformio.ini", ".././shared/more.ini"),
+        ("shared/more.ini".to_owned(), two.clone(), said.clone())
+    );
+    assert_eq!(
+        at("platformio.ini", "/repo/shared/more.ini"),
+        ("shared/more.ini".to_owned(), two, said)
+    );
+    for outside in ["../../more.ini", "/etc/more.ini"] {
+        assert_eq!(
+            at("lamp/platformio.ini", outside),
+            (
+                "lamp/platformio.ini".to_owned(),
+                None,
+                format!("in {outside}, outside the repository: Parsing error: x")
+            )
+        );
+    }
+}
