@@ -30,6 +30,7 @@ use nebensound_repo::run::{
     self, Check, Context, Level, Packages, css, dockerfile, html, markdown, toml, yaml,
 };
 use nebensound_repo::setup::{Environment, find};
+use nebensound_repo::vscode;
 use support::{QUIET, call, program::executable};
 use tempfile::TempDir;
 
@@ -870,7 +871,7 @@ fn the_files_of_vscode_are_read_with_comments_and_not_formatted() {
         ".vscode/tasks.json",
         "firmware/.vscode/settings.json",
     ] {
-        assert!(run::json::is_vscode(file), "{file}");
+        assert!(vscode::is_file(file), "{file}");
     }
     for file in [
         "settings.json",
@@ -879,7 +880,7 @@ fn the_files_of_vscode_are_read_with_comments_and_not_formatted() {
         ".vscode/deep/settings.json",
         "my.vscode/settings.json",
     ] {
-        assert!(!run::json::is_vscode(file), "{file}");
+        assert!(!vscode::is_file(file), "{file}");
     }
 
     let fixture = Fixture::new();

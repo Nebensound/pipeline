@@ -1350,8 +1350,9 @@ out a Rust file takes out nothing Prettier would have looked at. Taplo's
 that takes out nothing but lockfiles the register names, such as a
 `.prettierignore` naming `composer.lock` or an `exclude` naming `Cargo.lock`,
 takes nothing out of a check: no check hands a lockfile to Prettier, and Taplo
-lints without its configuration. One that takes out another file as well is
-reported at that file only. rustfmt's `ignore` is read in
+lints without its configuration. Nor does a `.prettierignore` that names the four
+files of `.vscode` the [`json`](#json) check leaves unformatted. One that takes
+out another file as well is reported at that file only. rustfmt's `ignore` is read in
 every folder, relative to that folder, since which configuration rustfmt applies
 to a file depends on where it runs; a `.rs` file it takes out cannot be excused
 by an `[[exclude]]` entry of its own, only by one that takes out its whole
