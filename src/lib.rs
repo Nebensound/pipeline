@@ -93,6 +93,7 @@ pub mod unread;
 pub mod validate;
 pub mod version;
 pub mod versions;
+pub mod vscode;
 #[cfg(feature = "program")]
 pub mod workflow;
 pub mod workspace;
@@ -1586,6 +1587,7 @@ fn run_check(
             orders,
         },
         assigned: &analysis.assigned,
+        units: &analysis.units,
     };
     run::run(&context, check, unit, &list, out)
 }

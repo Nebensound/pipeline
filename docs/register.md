@@ -416,6 +416,7 @@ while the file is empty excuses nothing once the file holds content.
 | `*.db`               | database file, binary; no tool reads it                                                                                         |
 | `*.adocproject`      | project file of the editor adoc Studio; written by the editor on every save                                                     |
 | `**/LICENSE`         | legal text, taken over unchanged                                                                                                |
+| `**/LICENSE-*`       | legal text, taken over unchanged                                                                                                |
 | `**/NOTICE`          | legal text, taken over unchanged                                                                                                |
 | `**/CODEOWNERS`      | a syntax of its own, read by GitHub; no formatter for it                                                                        |
 | `**/.gitignore`      | tool configuration without a formatter                                                                                          |
