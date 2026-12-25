@@ -7,4 +7,4 @@ pipeline = "none"
 
 [component.lamp]
 path     = "lamp"
-pipeline = { check = ["cpp", "python"], build = "platformio" }
+pipeline = { check = ["cpp", "platformio", "python"], build = "platformio" }

@@ -714,6 +714,28 @@ is a finding wherever Git tracks it, encrypted or not. A password in the code
 of a function node, or in a property its node does not treat as a credential,
 is not found.
 
+### The check `platformio`
+
+The check `platformio` reads; it checks every `platformio.ini` of the unit, the
+file that decides what the build [`platformio`](#platformio) compiles, with the
+lint of PlatformIO itself, `platformio project config --lint`:
+
+- Every error is a finding: a line that does not read, a section or an option
+  that stands twice, a value PlatformIO does not take, a default environment
+  that is not defined, a reference to a section that is not there.
+- Every warning is one as well. PlatformIO passes over an option it does not
+  know, so `lib_dep` in place of `lib_deps` leaves the libraries out without a
+  word when it builds. It takes an option of the project's own whose name starts
+  with `custom_` or `board_`.
+
+The lint reads the configuration alone, with the files it names in
+`extra_configs`: it fetches nothing and starts no script of the project. Whether
+a board or a library exists shows when the firmware is built. A file of
+`extra_configs` is covered by no check of its own, so an `[[exclude]]` with that
+reason takes it out. A repository with a `platformio.ini` needs the check in the
+unit that holds the file, whether it builds the firmware or not; the preset
+`platformio-firmware` selects it.
+
 ### `python`
 
 The check `python` executes, in a job of its own per unit; it checks one uv
@@ -2015,7 +2037,8 @@ group of the log, up to the first that fails, and names the artifact and its
 one file, an archive, as outputs of its step, as
 `nebensound-repo build platformio <unit>` does (see
 [the tool](docs/tool.md#running-a-build)). The preset `platformio-firmware`
-selects it with the check `cpp` and the publish target `release-assets`.
+selects it with the checks [`cpp`](#cpp) and
+[`platformio`](#the-check-platformio) and the publish target `release-assets`.
 
 - The unit is a PlatformIO project: its `platformio.ini` lies at the unit's
   path. The environments `default_envs` names are built, and every one when it

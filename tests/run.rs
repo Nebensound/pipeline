@@ -2240,7 +2240,7 @@ fn the_call_refuses_what_it_does_not_run() {
     assert!(
         text.contains(
             "`run` carries out the checks asciidoc, css, dockerfile, dotenv, html, json, \
-             markdown, node-red, python, rust, shell, toml, typst and yaml; \"sql\" is not"
+             markdown, node-red, platformio, python, rust, shell, toml, typst and yaml; \"sql\" is not"
         ),
         "{text}"
     );
@@ -4182,6 +4182,118 @@ fn the_examples_of_an_environment_file_are_read_by_the_tool() {
         "{text}"
     );
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+/// `PlatformIO`, which gives as the result of its lint what the project's file
+/// holds, and says on its other output how it was called and which of its
+/// variables it got. A project in a folder named `broken` ends it with 2, and
+/// so does a project in the folder it is started in.
+const PLATFORMIO: &str = r#"#!/bin/sh
+for last; do :; done
+echo "platformio $* telemetry=$PLATFORMIO_SETTING_ENABLE_TELEMETRY token=$PLATFORMIO_AUTH_TOKEN" >&2
+[ -e platformio.ini ] && exit 2
+cat "$last/platformio.ini"
+case "$last" in
+  */broken/) exit 2 ;;
+esac
+"#;
+
+#[test]
+fn every_platformio_project_passes_the_lint_of_platformio() {
+    const CLEAN: &str = "{'errors': [], 'warnings': []}\n";
+    let fixture = Fixture::new();
+    fixture
+        .computer("platformio", PLATFORMIO)
+        .file("platformio.ini", CLEAN)
+        .file("lamp/platformio.ini", CLEAN)
+        .file(
+            "pump/platformio.ini",
+            "{'errors': [{'type': 'ParsingError', 'message': 'Parsing error: x', 'lineno': 3, \
+             'source': 'platformio.ini'}], 'warnings': ['Ignore y']}\n",
+        )
+        .file("broken/platformio.ini", CLEAN)
+        .file("garbled/platformio.ini", "Error\n")
+        .file("lamp/more.ini", CLEAN)
+        .file("lamp/xplatformio.ini", CLEAN);
+    let (code, text) = fixture.run(
+        Check::Platformio,
+        &["platformio.ini", "lamp/platformio.ini"],
+        true,
+    );
+    assert_eq!(code, 0, "{text}");
+    has(&text, "2 PlatformIO configuration(s) to check:");
+    assert!(
+        text.contains(&format!(
+            "platformio project config --lint --json-output --project-dir {} telemetry=No token=\n",
+            fixture.root().join("lamp/").display()
+        )),
+        "{text}"
+    );
+
+    let (code, text) = fixture.run(
+        Check::Platformio,
+        &[
+            "pump/platformio.ini",
+            "gone/platformio.ini",
+            "broken/platformio.ini",
+            "garbled/platformio.ini",
+            "lamp/more.ini",
+            "lamp/xplatformio.ini",
+        ],
+        true,
+    );
+    assert_eq!(code, 1, "{text}");
+    for start in [
+        "::error file=pump/platformio.ini,line=3::Parsing error: x",
+        "::error file=pump/platformio.ini::Ignore y (a warning of PlatformIO",
+        "::error file=gone/platformio.ini::cannot be read: ",
+        "::error file=broken/platformio.ini::PlatformIO ended with exit status 2 without a result",
+        "::error file=garbled/platformio.ini::PlatformIO ended with exit status 0 without a result",
+        "::error file=lamp/more.ini::PlatformIO checks the configuration of a project only under",
+        "::error file=lamp/xplatformio.ini::PlatformIO checks the configuration of a project only",
+    ] {
+        assert!(
+            text.lines().any(|line| line.starts_with(start)),
+            "no {start:?} in {text}"
+        );
+    }
+    assert_eq!(text.matches("::error").count(), 7, "{text}");
+    assert_eq!(Check::of("platformio"), Some(Check::Platformio));
+    assert_eq!(Check::Platformio.name(), "platformio");
+}
+
+#[test]
+fn the_lint_of_platformio_needs_platformio_and_a_folder() {
+    let fixture = Fixture::new();
+    fixture.file("platformio.ini", "");
+    let (code, text) = fixture.run(Check::Platformio, &["platformio.ini"], true);
+    assert_eq!(code, 1, "{text}");
+    has(
+        &text,
+        "::error::platformio 6.2.0 is neither pinned in the tool's folder nor on the computer; \
+         `nebensound-repo setup` installs it",
+    );
+
+    fixture.computer("platformio", GARBAGE);
+    let (code, text) = fixture.run(Check::Platformio, &["platformio.ini"], true);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::PlatformIO cannot be started: "),
+        "{text}"
+    );
+
+    let (code, text) = fixture.run_in(
+        &Register::builtin().expect("the register"),
+        &fixture.base.join("no-such-folder"),
+        Check::Platformio,
+        &["platformio.ini"],
+        true,
+    );
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("::error::no folder can be made in "),
+        "{text}"
+    );
 }
 
 #[test]

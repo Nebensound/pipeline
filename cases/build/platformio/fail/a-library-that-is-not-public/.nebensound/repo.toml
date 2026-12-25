@@ -3,4 +3,4 @@
 # holds no credential, and says so.
 [repo]
 audience = "public"
-pipeline = { check = ["cpp"], build = "platformio" }
+pipeline = { check = ["cpp", "platformio"], build = "platformio" }

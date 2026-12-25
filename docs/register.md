@@ -47,7 +47,7 @@ Its checks come on top of the base set.
 | `esphome-firmware`            | none       | `yaml`                 | `esphome`       | `release-assets`   | none              |
 | `node-red-flows`              | none       | `node-red`             | `node-red`      | `release-assets`   | none              |
 | `none`                        | none       | none                   | none            | nothing            | none              |
-| `platformio-firmware`         | none       | `cpp`                  | `platformio`    | `release-assets`   | none              |
+| `platformio-firmware`         | none       | `cpp`, `platformio`    | `platformio`    | `release-assets`   | none              |
 | `python-service`              | none       | `python`, `dockerfile` | `docker`        | `ghcr`             | `uv`, `docker`    |
 | `rust-binary`                 | `cargo`    | `rust`                 | `cargo-release` | `release-assets`   | `cargo`           |
 | `rust-library`                | `cargo`    | `rust`                 | `cargo-package` | `private-registry` | `cargo`           |
@@ -85,6 +85,7 @@ then the check fails by name.
 | `markdown`   | `.md`, `.markdown`                                       | none                                                               | `lychee`, `markdownlint`, `prettier` | none                 | `reading`       |
 | `node-red`   | none                                                     | `flows.json`, `flows_cred.json`                                    | none                                 | none                 | `reading`       |
 | `php`        | `.php`                                                   | none                                                               | none                                 | none                 | not written yet |
+| `platformio` | none                                                     | `platformio.ini`                                                   | `platformio`                         | none                 | `reading`       |
 | `python`     | `.py`, `.pyi`                                            | none                                                               | `coverage`, `pyright`, `ruff`, `uv`  | none                 | `executing`     |
 | `qml`        | `.qml`                                                   | none                                                               | none                                 | none                 | not written yet |
 | `r`          | `.r`                                                     | none                                                               | none                                 | none                 | not written yet |
@@ -431,7 +432,6 @@ while the file is empty excuses nothing once the file holds content.
 | `**/justfile`        | command list in a syntax of its own; no tool in the organization checks it                                                      |
 | `**/Makefile`        | command list in a syntax of its own; no tool in the organization checks it                                                      |
 | `**/CMakeLists.txt`  | build description in CMake's language; the C and C++ check builds the tests with it, and no tool in the organization formats it |
-| `**/platformio.ini`  | PlatformIO's project file in a syntax of its own; the build platformio reads it, and no tool in the organization formats it     |
 | `**/.gitkeep`        | an empty marker that keeps a folder; only while the file is empty                                                               |
 | `**/.keep`           | an empty marker that keeps a folder; only while the file is empty                                                               |
 | `**/py.typed`        | an empty marker of a typed package (PEP 561); only while the file is empty                                                      |

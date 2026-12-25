@@ -307,7 +307,7 @@ pub enum Command {
     /// Run one check over the files it covers in one unit, less what
     /// `[[exclude]]` takes out, with the programs `setup` finds or installs:
     /// what its building block runs. For the checks asciidoc, css,
-    /// dockerfile, dotenv, html, json, markdown, node-red, python, rust,
+    /// dockerfile, dotenv, html, json, markdown, node-red, platformio, python, rust,
     /// shell, toml, typst and yaml.
     // It starts the programs `setup` finds, so it is part of the feature
     // `program` as well.
@@ -568,7 +568,7 @@ pub enum Failure {
     #[cfg(feature = "program")]
     #[error(
         "`run` carries out the checks asciidoc, css, dockerfile, dotenv, html, json, markdown, \
-         node-red, python, rust, shell, toml, typst and yaml; {check:?} is not one of them, and its \
+         node-red, platformio, python, rust, shell, toml, typst and yaml; {check:?} is not one of them, and its \
          building block runs it"
     )]
     NotRun {
