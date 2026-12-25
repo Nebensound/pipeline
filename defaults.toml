@@ -299,6 +299,15 @@ reason = "project file of the editor adoc Studio; written by the editor on every
 path   = "**/LICENSE"
 reason = "legal text, taken over unchanged"
 
+# A project under several licences holds each text in a file of its own, such as
+# LICENSE-MIT beside LICENSE-APACHE, at the root and again in every package it
+# publishes. One with an extension, such as LICENSE-MIT.md, is a file of that
+# kind and stays with its check; the end of a version, as in
+# LICENSE-APACHE-2.0, is none.
+[[exclude]]
+path   = "**/LICENSE-*"
+reason = "legal text, taken over unchanged"
+
 [[exclude]]
 path   = "**/NOTICE"
 reason = "legal text, taken over unchanged"

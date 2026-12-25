@@ -583,15 +583,22 @@ runs even when one before it failed, so one run shows every finding.
 The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of the unit, every `composer.lock`,
 `flake.lock` and `Pipfile.lock`, and every `.prettierrc.json5`:
 
-- `.json` and `.geojson` are strict JSON, exactly one value per file. The tool
-  judges it itself, with the JSON parser it links (`serde_json`), and names
-  the line and column where a file stops being JSON. A byte order mark at the
-  start is passed over.
+- `.json` and `.geojson` are strict JSON, exactly one value per file, except the
+  four files of `.vscode` below. The tool judges it itself, with the JSON parser
+  it links (`serde_json`), and names the line and column where a file stops being
+  JSON. A byte order mark at the start is passed over.
 - `.jsonc` is strict JSONC as [jsonc.org](https://jsonc.org) defines it: JSON
   plus comments, trailing commas allowed, exactly one value per file. The tool
   judges it with the JSONC parser it links (`jsonc-parser`), which refuses what
   JSON5 would add: unquoted keys, single quotes, missing commas, hexadecimal
   numbers, `NaN`, `Infinity`. It reports the first place a file breaks.
+- `extensions.json`, `launch.json`, `settings.json` and `tasks.json` directly in
+  a folder `.vscode`, at the root or below it, are JSONC as well: Visual Studio
+  Code reads them with comments, and the files it and its extensions write carry
+  comments. Every other `.json` file stays strict JSON, in `.vscode` too.
+- `extensions.json` and `launch.json` in the `.vscode` of a unit with the build
+  `platformio` have the layout PlatformIO writes, not Prettier's (see
+  [below](#the-files-platformio-writes-for-visual-studio-code)).
 - `.prettierrc.json5` is JSON5, judged with the same parser and the options
   the tool reads Prettier's configuration with: comments, unquoted keys, single
   quotes, trailing commas and the rest of what JSON5 adds, but no missing comma.
@@ -603,8 +610,8 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
   decides their layout (Composer and pipenv indent with four spaces). Every file
   of the check whose name ends in `.lock` is such a lockfile, as the register
   gives `json` no other.
-- The three extensions and `.prettierrc.json5` are formatted the way Prettier
-  writes them, with the
+- Every file of the check but a lockfile and what PlatformIO writes is formatted
+  the way Prettier writes it, with the
   options the tool reads from the repository's Prettier file and
   `.editorconfig` at the root and hands Prettier, which looks for no
   configuration and no ignore file itself (see
@@ -620,11 +627,11 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
   That is where `serde_json` refuses by default. The finding is for a file
   that is well-formed and too deep: a file the parser cannot read for
   another reason gets the parser's error instead, wherever in the file that
-  error lies, also after the 128th. Only a `.jsonc` or `.prettierrc.json5`
+  error lies, also after the 128th. Only a JSONC or `.prettierrc.json5`
   file deeper than the JSONC parser's own limit, 512, gets this finding
   whatever follows, since the parser stops there. The check reads a strict JSON file without building its value, which
   `serde_json` does without its limit, so the tool counts the lists and
-  objects of a file that parses itself, on its bytes; a `.jsonc` or
+  objects of a file that parses itself, on its bytes; a JSONC or
   `.prettierrc.json5` file it counts on the tokens once the JSONC parser has
   read it or stopped at its own limit, 512. Every other reader of JSON in the
   tool holds the same limit: a linter's configuration, a schema and a file
@@ -639,6 +646,41 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
   that is held, as an editor holds it.
 
 Every part runs even when one before it failed, so one run shows every finding.
+
+#### The files PlatformIO writes for Visual Studio Code
+
+PlatformIO writes two files into the `.vscode` beside `platformio.ini`:
+`extensions.json` and `launch.json`. It writes them anew when it sets up the
+project for the editor (`pio project init --ide vscode`) and when its extension
+rebuilds the index of the code, which it does by itself after a change of
+`platformio.ini`. A file formatted with Prettier would fail again after that. So
+in a unit whose pipeline has the build `platformio`, the check holds these two to
+the layout PlatformIO writes, and everywhere else to Prettier's. `settings.json`
+and `tasks.json` PlatformIO never writes, so Prettier's layout holds for them in
+such a unit too.
+
+What PlatformIO does differently:
+
+| Layout                | PlatformIO                                 | Prettier, without a configuration            |
+| --------------------- | ------------------------------------------ | -------------------------------------------- |
+| Indentation           | four spaces                                | two spaces                                   |
+| A list                | every entry on a line of its own, even one | on one line where it fits                    |
+| An object             | every entry on a line of its own           | on one line where it fits and was written so |
+| A comment             | whole lines starting with `//`             | any, kept where it stands                    |
+| A comment of your own | lost when PlatformIO writes the file anew  | kept                                         |
+
+The check judges the layout alone: the finding names the first line that departs
+from it. A comment that is not a whole line starting with `//` departs from it as
+well, since PlatformIO writes none and cannot read the file with one: it drops
+what the file held and starts from its default. The order of the entries is not
+judged, although PlatformIO sorts the two lists of `extensions.json`.
+
+The layout cannot be set. PlatformIO's templates fix it (seen in PlatformIO Core
+5.2.5 to 6.2.0), and neither `platformio.ini`, `pio settings` nor the settings of
+the extension hold an option for it. The extension's setting
+`platformio-ide.autoRebuildAutocompleteIndex`, set to `false`, only stops the
+rebuilding that starts by itself; the completion of code then stays behind until
+someone rebuilds the index by hand, which writes the two files again.
 
 ### `markdown`
 
@@ -756,8 +798,11 @@ Python write no cache and no bytecode into the checkout.
 The check `rust` executes, in a job of its own per unit; it checks one Cargo
 workspace, the unit's path. Its job sets up cargo-deny and cargo-llvm-cov as
 the register pins them and calls `nebensound-repo run rust`, which runs the steps below in this
-order, each in a group of the log, up to the first that fails (see
-[the tool](docs/tool.md#running-a-check)). The toolchain is
+order, each in a group of the log, and names each one that fails (see
+[the tool](docs/tool.md#the-rust-check)). Every step runs even when one before it
+failed, so one run shows every finding; only without the toolchain of the
+workspace or its packages does the check end early, and the coverage is left out
+when its tools are missing. The toolchain is
 the one the workspace pins in its `rust-toolchain.toml`; the oldest supported
 version is the `rust-version` its packages claim; coverage is measured on the
 nightly toolchain [the register](docs/register.md#checks) pins for the check.
@@ -1348,8 +1393,10 @@ out a Rust file takes out nothing Prettier would have looked at. Taplo's
 that takes out nothing but lockfiles the register names, such as a
 `.prettierignore` naming `composer.lock` or an `exclude` naming `Cargo.lock`,
 takes nothing out of a check: no check hands a lockfile to Prettier, and Taplo
-lints without its configuration. One that takes out another file as well is
-reported at that file only. rustfmt's `ignore` is read in
+lints without its configuration. Nor does a `.prettierignore` that names the files
+of `.vscode` the [`json`](#json) check holds to the
+[layout of PlatformIO](#the-files-platformio-writes-for-visual-studio-code). One that takes
+out another file as well is reported at that file only. rustfmt's `ignore` is read in
 every folder, relative to that folder, since which configuration rustfmt applies
 to a file depends on where it runs; a `.rs` file it takes out cannot be excused
 by an `[[exclude]]` entry of its own, only by one that takes out its whole
