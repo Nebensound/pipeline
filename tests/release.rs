@@ -3081,6 +3081,17 @@ fn a_firmware_archive_unpacks_to_no_more_than_its_limit() {
         refused.starts_with("the firmware in firmware.tar.gz cannot be unpacked: "),
         "{refused}"
     );
+    // Cut where the first file ends: the second is not left out in silence.
+    let plain = tar::EntryType::Regular;
+    let two = packed(&[("a.bin", &[7; 512], plain), ("b.bin", &[7; 512], plain)]);
+    fs::write(&archive.file, two).expect("the archive");
+    let refused = artifacts
+        .firmware(&archive, 1024)
+        .expect_err("more than its limit");
+    assert!(
+        refused.starts_with("the firmware in firmware.tar.gz cannot be unpacked: "),
+        "{refused}"
+    );
     let nowhere = PathBuf::from("/nonexistent/scratch");
     let unwritten = release::Artifacts::new(&settings.github, RUN, &nowhere)
         .firmware(&archive, 1 << 20)

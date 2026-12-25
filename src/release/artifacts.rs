@@ -291,9 +291,12 @@ impl<'a> Artifacts<'a> {
         let label = &archive.name;
         let broken =
             |error: io::Error| format!("the firmware in {label} cannot be unpacked: {error}");
-        // An archive that is larger ends early here, and does not read.
+        // An archive that is larger ends early here, and does not read. The
+        // one byte more keeps the cut off the end of an entry, where the rest
+        // would be missing without an error: entries are aligned to 512 bytes,
+        // and so is the limit.
         let mut tar = File::open(&archive.file)
-            .map(|file| tar::Archive::new(GzDecoder::new(file).take(limit)))
+            .map(|file| tar::Archive::new(GzDecoder::new(file).take(limit + 1)))
             .map_err(broken)?;
         let mut files: Vec<Archive> = Vec::new();
         // The entries of an archive nothing was read of yet are always there.

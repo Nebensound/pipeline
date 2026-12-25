@@ -18,7 +18,10 @@
 //!    The version reaches the code as the definition [`DEFINITION`], a string
 //!    ([`variables`]), so no file of the tree carries it. An error of the
 //!    compiler is a finding at its place, and what `PlatformIO` could not
-//!    fetch without a credential is one that says so ([`failure`]).
+//!    fetch without a credential is one that says so ([`failure`]). What an
+//!    environment left moves out of the folder `PlatformIO` builds in before
+//!    `PlatformIO` starts again: it empties that folder whenever the source
+//!    files of the project changed, and a script of the project can write one.
 //! 3. **The firmware found**: `PlatformIO` names the program of each
 //!    environment (`platformio project metadata`), and its firmware is the
 //!    file beside it that is written to a board ([`FIRMWARE`]). An environment
@@ -46,6 +49,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -238,6 +242,17 @@ fn program(metadata: &[u8], environment: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// The folder what the environment left moves to, in the build's folder.
+fn made(paths: &Paths, environment: &str) -> PathBuf {
+    paths.temp.join("made").join(environment)
+}
+
+/// Moves what the environment left out of the folder `PlatformIO` builds in.
+fn put_aside(paths: &Paths, environment: &str) -> io::Result<()> {
+    fs::create_dir_all(paths.temp.join("made"))
+        .and_then(|()| fs::rename(paths.build().join(environment), made(paths, environment)))
+}
+
 /// The firmware beside the program: the first of [`FIRMWARE`] that is a file
 /// that can be read, with its extension.
 fn firmware(program: &Path) -> Option<(Vec<u8>, &'static str)> {
@@ -304,8 +319,10 @@ fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
             return None;
         }
     };
+    // PlatformIO names paths without links, and the build compares them.
+    let folder = fs::canonicalize(work.path()).unwrap_or(work.path().to_path_buf());
     let (core, found) = log.step("Find the environments of the unit", |log| {
-        find(context, unit, work.path(), log)
+        find(context, unit, &folder, log)
     })?;
     log.step("Compile the firmware", |log| {
         compile(&core, &found, log).then_some(())
@@ -425,6 +442,13 @@ fn compile(core: &Core<'_>, found: &Found<'_>, log: &mut Log<'_>) -> bool {
             printed.push_str(line);
             printed.push('\n');
         }) {
+            if let Err(error) = put_aside(&found.paths, environment) {
+                log.error_on(
+                    &found.project,
+                    &format!("what the environment {environment} left cannot be kept: {error}"),
+                );
+                passed = false;
+            }
             continue;
         }
         passed = false;
@@ -471,7 +495,14 @@ fn collect(core: &Core<'_>, found: &Found<'_>, log: &mut Log<'_>) -> Option<Vec<
             .stream(command, NAME)
             .then(|| fs::read(&named).ok())
             .flatten()
-            .and_then(|metadata| program(&metadata, environment));
+            .and_then(|metadata| program(&metadata, environment))
+            .map(|program| {
+                match program.strip_prefix(found.paths.build().join(environment)) {
+                    Ok(inside) => made(&found.paths, environment).join(inside),
+                    // The project names a place of its own.
+                    Err(_) => program,
+                }
+            });
         let Some(program) = program else {
             log.error_on(
                 &found.project,

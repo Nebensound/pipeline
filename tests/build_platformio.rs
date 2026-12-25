@@ -5,7 +5,8 @@
 //! called and what of its environment it got, answers the configuration the
 //! fixture wrote, and builds an environment the way its name asks for: it
 //! leaves a firmware file of one kind or of several, none, or fails with the
-//! words of the real one. That the real `PlatformIO` compiles firmware is
+//! words of the real one. Every call empties the folder of the builds first, as
+//! the real one does when the source files of the project changed. That the real `PlatformIO` compiles firmware is
 //! shown by the cases of the build, which `cargo xtask check --all` runs
 //! through `build`. Hence Unix only: the gate runs on Linux.
 
@@ -46,7 +47,9 @@ for arg in "$@"; do
     --json-output-path) next=out ;;
   esac
 done
+[ -d "$PLATFORMIO_BUILD_DIR" ] && mv "$PLATFORMIO_BUILD_DIR" "$PLATFORMIO_BUILD_DIR.$$"
 folder="$PLATFORMIO_BUILD_DIR/$environment"
+[ "$environment" = own ] && folder="$(dirname "$PLATFORMIO_BUILD_DIR")/own"
 case "$1 $2" in
   "project config")
     [ -f "$here/config" ] || { echo "Error: Invalid 'platformio.ini'" >&2; exit 1; }
@@ -71,6 +74,8 @@ case "$environment" in
   private) echo "UnknownPackageError: Could not find the package with 'acme/Secret @ ^1' requirements"; exit 1 ;;
   odd) echo "Error: Unknown board ID 'odd'"; exit 1 ;;
   native) ;;
+  gone) mv "$folder" "$folder.$$" ;;
+  own) echo "own" > "$folder/firmware.bin"; mkdir -p "$PLATFORMIO_BUILD_DIR/own" ;;
   uf2) echo "u" > "$folder/firmware.uf2"; echo "b" > "$folder/firmware.bin" ;;
   hex) echo ":00" > "$folder/firmware.hex" ;;
   blocked) echo "b" > "$folder/firmware.bin"; mkdir "$PLATFORMIO_BUILD_DIR/../../firmware.tar.gz" ;;
@@ -147,7 +152,7 @@ impl Fixture {
         let utilities = base.path().join("utilities");
         fs::create_dir_all(&utilities).unwrap();
         let computer = std::env::var_os("PATH").unwrap_or_default();
-        for utility in ["cat", "dirname", "grep", "mkdir"] {
+        for utility in ["cat", "dirname", "grep", "mkdir", "mv"] {
             let found = find::search(utility, &computer, false).unwrap();
             std::os::unix::fs::symlink(found, utilities.join(utility)).unwrap();
         }
@@ -281,7 +286,7 @@ fn has(text: &str, line: &str) {
 
 #[test]
 fn the_firmware_of_every_environment_is_handed_on_in_one_archive() {
-    let fixture = Fixture::new(&["v1_0", "uf2", "hex"]);
+    let fixture = Fixture::new(&["v1_0", "uf2", "hex", "own"]);
     let (code, text) = fixture.run(&Call::default());
     assert_eq!(code, 0, "{text}");
     let commit = Repository::at(fixture.root()).head().unwrap();
@@ -300,6 +305,7 @@ fn the_firmware_of_every_environment_is_handed_on_in_one_archive() {
             pair("fw-1.2.3-pr.4-v1_0.bin", "firmware of v1_0\n"),
             pair("fw-1.2.3-pr.4-uf2.uf2", "u\n"),
             pair("fw-1.2.3-pr.4-hex.hex", ":00\n"),
+            pair("fw-1.2.3-pr.4-own.bin", "own\n"),
         ]
     );
     // The version is a definition, the date the commit's, the folder the
@@ -377,6 +383,18 @@ fn an_environment_without_firmware_fails_by_name() {
         &text,
         "::error file=fw/platformio.ini::PlatformIO does not name the program of the environment \
          unnamed",
+    );
+}
+
+#[test]
+fn an_environment_whose_folder_is_gone_fails_by_name() {
+    let fixture = Fixture::new(&["gone"]);
+    let text = fixture.fails(&Call::default());
+    assert!(
+        text.contains(
+            "::error file=fw/platformio.ini::what the environment gone left cannot be kept: "
+        ),
+        "{text}"
     );
 }
 

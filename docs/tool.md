@@ -1686,7 +1686,10 @@ each in a group of the log, up to the first that fails:
    or Git says that something the project names is not there, or not without
    signing in, the finding at `platformio.ini` quotes the line and says that
    the job holds no credential. Any other failure is a finding at
-   `platformio.ini` that points to the log.
+   `platformio.ini` that points to the log. What an environment left is moved
+   out of the folder PlatformIO builds in before PlatformIO starts again,
+   since it empties that folder when a script of the project wrote a source
+   file.
 3. The firmware found: `platformio project metadata` names the program of each
    environment, and the firmware is the file beside it that is written to a
    board: the first there is of `.uf2`, `.bin` and `.hex`. An environment
