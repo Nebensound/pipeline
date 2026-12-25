@@ -69,6 +69,7 @@ use super::typst::kept;
 use crate::path::RelativePath;
 use crate::repository::{NotRead, Unread, left_out, read_plain, read_text};
 use crate::workflow::{self, Log};
+use crate::workspace;
 
 /// The name the register gives `ESPHome`.
 pub const NAME: &str = "esphome";
@@ -384,6 +385,28 @@ fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
     }
 }
 
+/// Whether the YAML file `holder` names `file` in its text, as `!include`
+/// does: by the path from the folder `holder` lies in. Behind a substitution,
+/// which `ESPHome` alone fills in, the name of the file has to do.
+#[must_use]
+pub fn names(holder: &str, text: &str, file: &str) -> bool {
+    let folder = holder.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let folder = RelativePath::new(folder).unwrap_or_else(|_| RelativePath::root());
+    let name = file.rsplit('/').next();
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .flat_map(|line| line.split([' ', '\t', '"', '\'', ',', '[', ']']))
+        .map(|word| word.trim_start_matches('{').trim_end_matches('}'))
+        .filter(|word| !word.is_empty())
+        .any(|word| {
+            if word.contains('$') {
+                word.rsplit('/').next() == name
+            } else {
+                workspace::resolve(&folder, word).is_some_and(|path| path.to_string() == file)
+            }
+        })
+}
+
 /// The configurations of the unit, with a line for every YAML file that is
 /// none; or nothing, with why written.
 fn configurations(context: &Context<'_>, log: &mut Log<'_>) -> Option<Vec<String>> {
@@ -415,10 +438,9 @@ fn configurations(context: &Context<'_>, log: &mut Log<'_>) -> Option<Vec<String
         }
     }
     for file in others {
-        let name = file.rsplit('/').next().unwrap_or(&file);
         let named = texts
             .iter()
-            .any(|(other, text)| *other != file && text.contains(name));
+            .any(|(other, text)| *other != file && names(other, text, &file));
         let derived = texts
             .iter()
             .any(|(known, text)| *known == file && derives(text));

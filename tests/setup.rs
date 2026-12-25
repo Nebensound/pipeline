@@ -1390,20 +1390,6 @@ fn only_a_package_installed_with_npm_or_unpacked_from_gems_may_be_a_library() {
         "lib names a command, and gems are unpacked as a library, which the tool starts through \
          Ruby with a script of its own"
     );
-    // pip alone takes a package as source.
-    let sourced = Register::parse(&format!(
-        "[version]\n[build]\n[target]\n[preset]\n[ecosystem]\n{}{}",
-        native.replace(
-            "version = \"1.0.0\"\n",
-            "version = \"1.0.0\"\nfrom-source = [\"one\"]\n"
-        ),
-        check(&[])
-    ))
-    .expect_err("a program pip does not install");
-    assert_eq!(
-        sourced.to_string(),
-        "lib names packages in `from-source`, and only pip installs a package from source"
-    );
 }
 
 /// A program on the runtime `py`, and the runtime itself, which acts like
@@ -1512,7 +1498,7 @@ fn a_windows_environment_starts_only_while_its_python_is_there() {
 }
 
 #[test]
-fn pip_takes_wheels_only_but_for_the_packages_the_register_names() {
+fn pip_takes_wheels_only() {
     let _alone = alone();
     let fixture = Fixture::new();
     let runtime = fixture.path("runtime/bin/python3");
@@ -1532,7 +1518,6 @@ printf '%s\n' '#!/bin/sh' 'echo "$*" > "${0%/*}/arguments"' > "$3/bin/python"
         Installer::Pip,
         &runtime,
         std::slice::from_ref(&wheel),
-        &["one".to_owned(), "two".to_owned()],
         &dir,
         &fixture.env(),
     )
@@ -1542,7 +1527,7 @@ printf '%s\n' '#!/bin/sh' 'echo "$*" > "${0%/*}/arguments"' > "$3/bin/python"
         fs::read_to_string(dir.join("bin/arguments")).expect("written"),
         format!(
             "-m pip install --disable-pip-version-check --no-cache-dir --quiet \
-             --only-binary=:all: --no-binary=one --no-binary=two {}\n",
+             --only-binary=:all: {}\n",
             wheel.display()
         )
     );
@@ -2328,7 +2313,6 @@ fn windows_keeps_its_programs_elsewhere() {
     env.windows = true;
     env.platform = Some(Platform::WindowsX86_64);
     let program = nebensound_repo::programs::Program {
-        from_source: Vec::new(),
         version: "1.0.0".to_owned(),
         command: Some("tool".to_owned()),
         version_args: vec![],
@@ -2381,7 +2365,6 @@ fn installers_find_their_runtime_first_on_the_path() {
         Installer::Npm,
         &runtime,
         std::slice::from_ref(&out),
-        &[],
         &fixture.path("dir"),
         &fixture.env(),
     )
@@ -2398,25 +2381,11 @@ fn installers_find_their_runtime_first_on_the_path() {
     let mut env = fixture.env();
     env.windows = true;
     let out = [out];
-    let failure = install::package(
-        Installer::Npm,
-        &runtime,
-        &out,
-        &[],
-        &fixture.path("dir"),
-        &env,
-    )
-    .expect_err("there is no npm.cmd");
+    let failure = install::package(Installer::Npm, &runtime, &out, &fixture.path("dir"), &env)
+        .expect_err("there is no npm.cmd");
     assert!(failure.starts_with("npm cannot be started: "), "{failure}");
-    let failure = install::package(
-        Installer::Pip,
-        &runtime,
-        &out,
-        &[],
-        &fixture.path("dir"),
-        &env,
-    )
-    .expect_err("node makes no virtual environment with a Windows layout");
+    let failure = install::package(Installer::Pip, &runtime, &out, &fixture.path("dir"), &env)
+        .expect_err("node makes no virtual environment with a Windows layout");
     assert!(failure.starts_with("pip cannot be started: "), "{failure}");
 }
 

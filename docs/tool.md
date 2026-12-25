@@ -1750,8 +1750,8 @@ to the first that fails:
    the check `yaml` checks, as `files yaml` lists it, and that holds the key
    `esphome` at its top. One that an `[[exclude]]` takes out of the check is
    left out with a line in the log, and so is every other YAML file. One that
-   holds `packages` or a merge key at its top and no `esphome`, and whose name
-   stands in no other YAML file of the unit, is a finding. A tracked
+   holds `packages` or a merge key at its top and no `esphome`, and which
+   no other YAML file of the unit names by its path, is a finding. A tracked
    `secrets.yaml` is one anywhere in the repository, and a unit without a configuration fails. The commit is
    `HEAD`. The artifact of a unit with a publish target is named
    `firmware-<path>@<version>@<sha>`, that of any other
@@ -1948,11 +1948,12 @@ of it is used then. Downloads go through `curl`, which macOS, Linux and Windows
 bring; a program on a runtime is installed by that runtime's installer: npm
 with `--ignore-scripts`, or pip into a virtual environment of its own, taking
 only wheels, so that no build code of a dependency runs. The one exception is a
-package the register names in `from-source` because the index holds no wheel of
-it, as for two that ESPHome depends on: pip runs the build code of these. The installer gets the
+companion the register pins as source because the index holds no wheel of it:
+pip runs the build code of that file. The installer gets the
 program's companions with it, the packages the register pins beside it that
 are no command (Stylelint's: the configurations the pipeline's default extends
-and the syntax it reads SCSS with; Asciidoctor's: its library), each held
+and the syntax it reads SCSS with; Asciidoctor's: its library; ESPHome's: the
+two packages it depends on that have no wheel), each held
 against its digest as well. The gems of a program on Ruby, Asciidoctor PDF and
 every gem it depends on, have no installer: the tool unpacks the files of each
 gem into a folder of its own, `gems/<name>-<version>`, and writes the folders

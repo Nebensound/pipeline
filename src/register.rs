@@ -18,7 +18,7 @@ use crate::names::{
 };
 use crate::path::RelativePath;
 use crate::programs::{
-    Digest, Installer, Program, Runtime, at_least, download_problem, is_version,
+    Digest, Installer, Program, Runtime, at_least, download_problem, is_exact, is_version,
 };
 
 /// The vocabulary as it stands in `register.toml`.
@@ -421,7 +421,8 @@ fn minimum(
 }
 
 /// Refuses a companion of a program on no runtime, whose installer would put
-/// it in place, and one whose version is not three numbers.
+/// it in place, and one whose version is not numbers between dots. Nothing
+/// compares it, so it needs no third number, which `crcmod` 1.7 has not.
 fn companions(
     name: &ProgramName,
     program: &Program,
@@ -434,16 +435,17 @@ fn companions(
         });
     }
     for companion in &program.companions {
-        pinned(
-            &format!("the companion {} of {name}", companion.name),
-            &companion.version,
-        )?;
+        if !is_exact(&companion.version) {
+            return Err(RegisterError::Download {
+                holder: format!("the companion {} of {name}", companion.name),
+                problem: "pins no version of numbers between dots, such as 1.7 or 1.2.3",
+            });
+        }
     }
     Ok(())
 }
 
-/// Refuses a library that nothing puts in place, gems with a command, and
-/// packages taken as source for a program pip does not install.
+/// Refuses a library that nothing puts in place, and gems with a command.
 ///
 /// A program without a command is a library, which only npm puts where a
 /// check finds it, and the gems the tool unpacks are always one: nothing puts
@@ -454,9 +456,6 @@ fn library(
     installer: Option<Installer>,
 ) -> Result<(), RegisterError> {
     let problem = match (installer, &program.command) {
-        (installer, _) if installer != Some(Installer::Pip) && !program.from_source.is_empty() => {
-            "names packages in `from-source`, and only pip installs a package from source"
-        }
         (Some(Installer::Gem), Some(_)) => {
             "names a command, and gems are unpacked as a library, which the tool starts through \
              Ruby with a script of its own"

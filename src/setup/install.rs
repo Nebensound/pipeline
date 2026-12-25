@@ -7,7 +7,8 @@
 //! package file with `--ignore-scripts`, so nothing of it runs while it is put
 //! in place; pip installs the verified wheel into a virtual environment of its
 //! own, so that the computer's Python packages stay untouched, and takes only
-//! wheels for its dependencies, so that no build code of one runs either. The
+//! wheels for its dependencies, so that no build code of one runs either; a
+//! companion pinned as source is built, since pip gets that file itself. The
 //! gems of a program on Ruby are unpacked by the tool itself ([`gem`]), with
 //! no installer, and only gems that name no native extension.
 
@@ -21,8 +22,7 @@ use super::{Environment, execute, find, gem};
 
 /// Installs the packages `files`, a program and its companions, into `dir`
 /// together, with the installer of the runtime whose executable is `runtime`,
-/// or, for gems, unpacked by the tool. pip takes the packages `from_source`
-/// as source and every other one as a wheel.
+/// or, for gems, unpacked by the tool.
 ///
 /// # Errors
 ///
@@ -32,7 +32,6 @@ pub fn package(
     installer: Installer,
     runtime: &Path,
     files: &[PathBuf],
-    from_source: &[String],
     dir: &Path,
     env: &Environment,
 ) -> Result<(), String> {
@@ -59,7 +58,6 @@ pub fn package(
             pip.args(["-m", "pip", "install"])
                 .args(["--disable-pip-version-check", "--no-cache-dir", "--quiet"])
                 .arg("--only-binary=:all:")
-                .args(from_source.iter().map(|name| format!("--no-binary={name}")))
                 .args(files);
             run(&mut pip, &path, "pip")
         }

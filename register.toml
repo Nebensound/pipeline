@@ -1055,17 +1055,30 @@ executable = "ninja.exe"
 # ESPHome ships a wheel for every system, and PyPI states the digest. It pins
 # most of what it needs, PlatformIO Core among it, and pip resolves the rest.
 # It fetches frameworks, toolchains and components itself while it builds.
-# Two of the packages it needs have no wheel in the index.
+# Two of the packages it needs have no wheel in the index, so pip builds them:
+# each is a companion, which holds the source whose build code runs to its
+# digest.
 [program.esphome]
 version         = "2026.12.2"
 command         = "esphome"
 runtime         = "python"
 runtime-minimum = "3.12.0"
-from-source     = ["crcmod", "esptool"]
 
 [program.esphome.download.any]
 url    = "https://files.pythonhosted.org/packages/fa/9e/037075ea49461875a1ec002d61e8ae150275b1f663441730a093e2294d0f/esphome-2026.12.2-py3-none-any.whl"
 digest = "sha256:cb75144310a3402d48861c8bef8f04c17f06361ee90a5ebe61a6a7ab70c14dc6"
+
+[[program.esphome.companion]]
+name    = "crcmod"
+version = "1.7"
+url     = "https://files.pythonhosted.org/packages/6b/b0/e595ce2a2527e169c3bcd6c33d2473c1918e0b7f6826a043ca1245dd4e5b/crcmod-1.7.tar.gz"
+digest  = "sha256:dc7051a0db5f2bd48665a990d3ec1cc305a466a77358ca4492826f41f283601e"
+
+[[program.esphome.companion]]
+name    = "esptool"
+version = "5.7.0"
+url     = "https://files.pythonhosted.org/packages/5d/73/0b88aaf4e40cd8a18294ac79fe7cbc8730c027f2567dd324d954a814df38/esptool-5.7.0.tar.gz"
+digest  = "sha256:cc5e66bfa7e0e01ac814c12618abf56e2d793d92827820f65755c6c128034da5"
 
 # PlatformIO Core ships a wheel for every system, and PyPI states the digest.
 # What it needs besides, pip resolves. It fetches platforms, toolchains and

@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use nebensound_repo::Register;
 use nebensound_repo::build::esphome::{
-    Read, artifact, configures, derives, failure, steers, variables,
+    Read, artifact, configures, derives, failure, names, steers, variables,
 };
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
@@ -363,10 +363,14 @@ fn a_device_whose_esphome_stands_in_a_package_is_not_left_out_in_silence() {
             ("fw/light.yaml", "packages:\n  more: !include more.yaml\n"),
             ("fw/more.yaml", "logger:\n"),
             ("fw/uses.yaml", "light: !include light.yaml\n"),
+            // Another file of the same name is named, and this one is not.
+            ("fw/porch.yaml", "packages:\n  base: !include base.yaml\n"),
+            ("fw/common/porch.yaml", "logger:\n"),
+            ("fw/also.yaml", "a: !include common/porch.yaml\n"),
         ],
     );
     let text = fixture.fails(&Call::default());
-    for file in ["fw/hall.yaml", "fw/stairs.yaml"] {
+    for file in ["fw/hall.yaml", "fw/stairs.yaml", "fw/porch.yaml"] {
         assert!(
             text.contains(&format!(
                 "::error file={file}::takes its content from other files and holds no key esphome"
@@ -374,7 +378,7 @@ fn a_device_whose_esphome_stands_in_a_package_is_not_left_out_in_silence() {
             "{text}"
         );
     }
-    assert_eq!(text.matches("::error").count(), 2, "{text}");
+    assert_eq!(text.matches("::error").count(), 3, "{text}");
     // A package that another file names is none.
     for file in ["fw/light.yaml", "fw/more.yaml", "fw/uses.yaml"] {
         has(
@@ -382,6 +386,23 @@ fn a_device_whose_esphome_stands_in_a_package_is_not_left_out_in_silence() {
             &format!("{file} holds no key esphome at its top, so it is not compiled on its own."),
         );
     }
+    for (text, named) in [
+        ("a: !include ../lamp.yaml", true),
+        ("a: !include {file: \"../lamp.yaml\", vars: {b: 1}}", true),
+        ("a: {b: !include ../lamp.yaml}", true),
+        ("a: !include ${folder}/lamp.yaml", true),
+        ("a: !include ${folder}/clamp.yaml", false),
+        ("a: !include lamp.yaml", false),
+        ("a: !include ../../lamp.yaml", false),
+        ("# a: !include ../lamp.yaml", false),
+    ] {
+        assert_eq!(
+            names("fw/common/x.yaml", text, "fw/lamp.yaml"),
+            named,
+            "{text}"
+        );
+    }
+    assert!(names("x.yaml", "a: !include lamp.yaml", "lamp.yaml"));
     assert!(derives("<<: {a: 1}\n"));
     assert!(!derives("a:\n  packages: 1\n"));
     assert!(!derives("packages: ["));

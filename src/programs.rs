@@ -55,12 +55,6 @@ pub struct Program {
     /// place together with it.
     #[serde(default, rename = "companion")]
     pub companions: Vec<Companion>,
-    /// The packages a program on Python depends on that the Python Package
-    /// Index holds as source alone, by name. pip takes wheels only, so that no
-    /// build code of a dependency runs while it installs; for these, which
-    /// have no wheel, it runs theirs.
-    #[serde(default)]
-    pub from_source: Vec<String>,
     /// The files a repository writes its configuration of the program in,
     /// each a path from the repository root, in the order the tool looks for
     /// them there (see [`crate::linter_config`]). Empty for a program the tool
@@ -80,7 +74,7 @@ pub struct Program {
 pub struct Companion {
     /// The name its installer knows it by.
     pub name: String,
-    /// The version pinned, three numbers.
+    /// The version pinned, two numbers or more between dots.
     pub version: String,
     /// Where it comes from.
     pub url: String,
@@ -342,6 +336,16 @@ pub fn is_version(value: &str) -> bool {
     parts.len() == 3
         && parts
             .iter()
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Whether a version is two numbers or more between dots, which names one
+/// release of a package and no range.
+#[must_use]
+pub fn is_exact(value: &str) -> bool {
+    value.contains('.')
+        && value
+            .split('.')
             .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
 }
 
