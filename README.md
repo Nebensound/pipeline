@@ -580,7 +580,8 @@ runs even when one before it failed, so one run shows every finding.
 The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of the unit, every `composer.lock`,
 `flake.lock` and `Pipfile.lock`, and every `.prettierrc.json5`:
 
-- `.json` and `.geojson` are strict JSON, exactly one value per file. The tool
+- `.json` and `.geojson` are strict JSON, exactly one value per file, except the
+  four files of `.vscode` below. The tool
   judges it itself, with the JSON parser it links (`serde_json`), and names
   the line and column where a file stops being JSON. A byte order mark at the
   start is passed over.
@@ -589,6 +590,12 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
   judges it with the JSONC parser it links (`jsonc-parser`), which refuses what
   JSON5 would add: unquoted keys, single quotes, missing commas, hexadecimal
   numbers, `NaN`, `Infinity`. It reports the first place a file breaks.
+- `extensions.json`, `launch.json`, `settings.json` and `tasks.json` directly in
+  a folder `.vscode`, at the root or below it, are JSONC as well: Visual Studio
+  Code reads them with comments, and the files it and its extensions write carry
+  comments. Every other `.json` file stays strict JSON, in `.vscode` too.
+  Prettier formats the four with its parser `json`, which it guesses from the
+  extension: it keeps the comments and writes no trailing comma.
 - `.prettierrc.json5` is JSON5, judged with the same parser and the options
   the tool reads Prettier's configuration with: comments, unquoted keys, single
   quotes, trailing commas and the rest of what JSON5 adds, but no missing comma.
@@ -617,11 +624,11 @@ The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of
   That is where `serde_json` refuses by default. The finding is for a file
   that is well-formed and too deep: a file the parser cannot read for
   another reason gets the parser's error instead, wherever in the file that
-  error lies, also after the 128th. Only a `.jsonc` or `.prettierrc.json5`
+  error lies, also after the 128th. Only a JSONC or `.prettierrc.json5`
   file deeper than the JSONC parser's own limit, 512, gets this finding
   whatever follows, since the parser stops there. The check reads a strict JSON file without building its value, which
   `serde_json` does without its limit, so the tool counts the lists and
-  objects of a file that parses itself, on its bytes; a `.jsonc` or
+  objects of a file that parses itself, on its bytes; a JSONC or
   `.prettierrc.json5` file it counts on the tokens once the JSONC parser has
   read it or stopped at its own limit, 512. Every other reader of JSON in the
   tool holds the same limit: a linter's configuration, a schema and a file

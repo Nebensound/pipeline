@@ -1,6 +1,8 @@
 //! The JSON check: every `.json`, `.jsonc` and `.geojson` file parses and is
 //! formatted the way Prettier writes it; every JSON lockfile parses, and so
-//! does `.prettierrc.json5`, which is formatted as well. A file that names its
+//! does `.prettierrc.json5`, which is formatted as well. The files Visual
+//! Studio Code keeps in `.vscode` ([`VSCODE`]) are read with comments, as the
+//! editor reads them. A file that names its
 //! schema by a string `$schema` at its top level matches that one, and
 //! every file matches each schema the declaration assigns to it
 //! ([`schemas`]), unless it is a linter's configuration.
@@ -43,6 +45,28 @@ pub const JSONC: ParseOptions = ParseOptions {
     allow_extended_string_escapes: false,
 };
 
+/// The files of a folder `.vscode` that Visual Studio Code reads as JSON with
+/// comments, although their names end in `.json`, and that it and its
+/// extensions write with comments.
+pub const VSCODE: [&str; 4] = [
+    "extensions.json",
+    "launch.json",
+    "settings.json",
+    "tasks.json",
+];
+
+/// Whether a file, by its path from the repository root, is JSONC: one with
+/// the extension `.jsonc`, or one of [`VSCODE`] directly in a folder
+/// `.vscode`, at the root or below it, since the editor reads that folder in
+/// whichever folder it opens. Every other `.json` file is strict JSON.
+#[must_use]
+pub fn is_commented(file: &str) -> bool {
+    let mut segments = file.rsplit('/');
+    has_extension(file, "jsonc")
+        || segments.next().is_some_and(|name| VSCODE.contains(&name))
+            && segments.next() == Some(".vscode")
+}
+
 /// Runs the check; whether it found nothing.
 pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     // A missing program is named and fails the check, and the parsing, which
@@ -57,8 +81,8 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     parsed && formatted
 }
 
-/// Every file parses: strict JSON, JSONC for a `.jsonc` file, or JSON5 for a
-/// `.json5` file. A finding names the file, and the line and column where the
+/// Every file parses: strict JSON, JSONC for a file that is that
+/// ([`is_commented`]), or JSON5 for a `.json5` file. A finding names the file, and the line and column where the
 /// parser stopped.
 ///
 /// A file that parses and names its schema is held against it.
@@ -69,7 +93,7 @@ fn parsed(session: &mut Session<'_, '_, '_>, files: &[&str]) -> bool {
     // needs them.
     let mut schemas = None;
     for file in files {
-        let jsonc = has_extension(file, "jsonc");
+        let jsonc = is_commented(file);
         commented += usize::from(jsonc);
         let Some(bytes) = session.contents(file) else {
             passed = false;

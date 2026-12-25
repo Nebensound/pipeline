@@ -858,6 +858,60 @@ fn every_kind_of_json_finding_is_reported() {
     );
 }
 
+/// Visual Studio Code reads four files of `.vscode` with comments, wherever
+/// the folder lies; every other `.json` file stays strict JSON.
+#[test]
+fn the_files_of_vscode_are_read_with_comments() {
+    for file in [
+        ".vscode/extensions.json",
+        ".vscode/launch.json",
+        ".vscode/settings.json",
+        ".vscode/tasks.json",
+        "firmware/.vscode/settings.json",
+        "a.jsonc",
+    ] {
+        assert!(run::json::is_commented(file), "{file}");
+    }
+    for file in [
+        "settings.json",
+        "src/settings.json",
+        ".vscode/c_cpp_properties.json",
+        ".vscode/deep/settings.json",
+        "my.vscode/settings.json",
+    ] {
+        assert!(!run::json::is_commented(file), "{file}");
+    }
+
+    let fixture = Fixture::new();
+    let commented = "// written by the editor\n{}\n";
+    fixture
+        .everything()
+        .file(".vscode/extensions.json", commented)
+        .file(".vscode/settings.json", "// nothing but a comment\n")
+        .file("settings.json", commented);
+    let files = [
+        ".vscode/extensions.json",
+        ".vscode/settings.json",
+        "settings.json",
+    ];
+    let (code, text) = fixture.run(Check::Json, &files, true);
+    assert_eq!(code, 1, "{text}");
+    has(&text, "3 file(s) parsed, 2 of them as JSONC.");
+    has(
+        &text,
+        "::error file=.vscode/settings.json::not valid JSONC: the file holds no value, a JSONC \
+         document is exactly one",
+    );
+    has(
+        &text,
+        "::error file=settings.json,line=1,col=1::not valid JSON: expected value",
+    );
+    assert!(
+        !text.contains("::error file=.vscode/extensions.json"),
+        "{text}"
+    );
+}
+
 #[test]
 fn json_is_judged_as_strictly_as_before() {
     let strict = |text: &str| run::json::strict_finding(text.as_bytes()).map(|found| found.message);
