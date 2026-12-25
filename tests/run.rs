@@ -919,12 +919,12 @@ fn the_files_of_vscode_are_read_with_comments() {
     has(&text, "3 file(s) parsed, 2 of them as JSONC.");
     has(
         &text,
-        "::error file=.vscode/settings.json::not valid JSONC: the file holds no value, a JSONC \
-         document is exactly one",
+        "::error file=.vscode/settings.json::.vscode/settings.json: not valid JSONC: the \
+         file holds no value, a JSONC document is exactly one",
     );
     has(
         &text,
-        "::error file=settings.json,line=1,col=1::not valid JSON: expected value",
+        "::error file=settings.json,line=1,col=1::settings.json:1:1: not valid JSON: expected value",
     );
     assert!(
         !text.contains("::error file=.vscode/extensions.json"),
@@ -958,9 +958,9 @@ fn what_platformio_writes_in_its_unit_is_held_to_its_layout() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=fw/.vscode/launch.json,line=4,col=1::not laid out the way PlatformIO \
-         writes it: four spaces for each level, and every entry of an object or a list on a line \
-         of its own",
+        "::error file=fw/.vscode/launch.json,line=4,col=1::fw/.vscode/launch.json:4:1: not laid \
+         out the way PlatformIO writes it: four spaces for each level, and every entry of an \
+         object or a list on a line of its own",
     );
     assert!(!text.contains("::error file=fw/.vscode/ext"), "{text}");
     has(
