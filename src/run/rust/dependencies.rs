@@ -255,7 +255,13 @@ fn deny(
     session.log.lines(&String::from_utf8_lossy(&output.stdout));
     let mut errors = 0_usize;
     for line in String::from_utf8_lossy(&output.stderr).lines() {
-        match reported(line, file, &unit, &policy.registries) {
+        match reported(
+            line,
+            file,
+            &unit,
+            &policy.registries,
+            &exceptions.advisories,
+        ) {
             Reported::Error(text) => {
                 session.log.error(Some(lockfile), None, &text);
                 errors += 1;

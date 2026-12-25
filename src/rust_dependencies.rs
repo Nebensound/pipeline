@@ -62,6 +62,15 @@ pub const POLICY_KEYS: &[&str] = &[
 /// database does, and never passes unchecked.
 pub const INDEX_FAILURE: &str = "index-failure";
 
+/// The codes cargo-deny gives the kinds of advisory of the database, each an
+/// error to it unless the call says otherwise.
+const ADVISORY_KINDS: [&str; 3] = ["vulnerability", "unmaintained", "unsound"];
+
+/// The code cargo-deny gives the line that names an ignored advisory. It is a
+/// note by itself, which cargo-deny leaves out at its default log level, so
+/// the call makes it a warning, and [`reported`] turns it into text.
+const ADVISORY_IGNORED: &str = "advisory-ignored";
+
 /// How a kind of advisory counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -148,15 +157,26 @@ impl Policy {
     }
 
     /// The options of `cargo deny check` that give each kind of advisory its
-    /// severity, and that make an index of a registry cargo-deny cannot read
-    /// an error ([`INDEX_FAILURE`]). cargo-deny lets the call set it, and for
-    /// an unmaintained or unsound package only the call can make it a
-    /// warning.
+    /// severity, that name every ignored advisory in the log, and that make an
+    /// index of a registry cargo-deny cannot read an error
+    /// ([`INDEX_FAILURE`]). cargo-deny lets the call set it, and for an
+    /// unmaintained or unsound package only the call can make it a warning.
+    ///
+    /// A vulnerability, an unmaintained and an unsound package are errors to
+    /// cargo-deny by themselves, so an error among them gets no option: the
+    /// option would win over the exception of an ignored advisory, which
+    /// cargo-deny turns into a note, and fail the check all the same.
     #[must_use]
     pub fn levels(&self) -> Vec<String> {
         self.severities()
             .into_iter()
-            .chain([(INDEX_FAILURE, Severity::Error)])
+            .filter(|(code, severity)| {
+                *severity != Severity::Error || !ADVISORY_KINDS.contains(code)
+            })
+            .chain([
+                (INDEX_FAILURE, Severity::Error),
+                (ADVISORY_IGNORED, Severity::Warning),
+            ])
             .flat_map(|(code, severity)| [severity.option().to_owned(), code.to_owned()])
             .collect()
     }
@@ -669,6 +689,25 @@ pub enum Reported {
     Text(String),
 }
 
+/// What an exception that excepts nothing for the unit is reported as, when
+/// `code` says that `span` names one.
+fn pointless(code: &str, span: &str, file: &str, unit: &str) -> Option<String> {
+    match code {
+        "advisory-not-detected" => Some(format!(
+            "the advisory {span} is ignored, and no package of the unit at `{unit}` carries \
+             it, so the exception excepts nothing there. {}",
+            unless_needed(file)
+        )),
+        "license-exception-not-encountered" => Some(format!(
+            "the exception for the licence of {span} excepts nothing for the unit at \
+             `{unit}`: no package it names there stands under a licence that only the exception \
+             allows. {}",
+            unless_needed(file)
+        )),
+        _ => None,
+    }
+}
+
 /// What a line cargo-deny printed with `--format json` means, with the way
 /// out of a finding: `file` is the repository's file of exceptions, and
 /// `registries` the ones the policy allows. A diagnostic that is an error or
@@ -677,9 +716,18 @@ pub enum Reported {
 /// JSON, as it stands. An exception that excepts nothing for the workspace
 /// of `unit`, an advisory ignored that no package of it carries or an
 /// exception to a licence that no package of it needs, is
-/// [`Reported::Pointless`], with the way out ([`unless_needed`]).
+/// [`Reported::Pointless`], with the way out ([`unless_needed`]). The
+/// diagnostic of an advisory in `ignored`, the ones the file excepts, is text
+/// whatever its severity: an option of the call that makes its kind a warning
+/// wins over the exception in cargo-deny.
 #[must_use]
-pub fn reported(line: &str, file: &str, unit: &str, registries: &[String]) -> Reported {
+pub fn reported(
+    line: &str,
+    file: &str,
+    unit: &str,
+    registries: &[String],
+    ignored: &[Advisory],
+) -> Reported {
     let Ok(object) = serde_json::from_str::<Value>(line) else {
         return Reported::Text(line.to_owned());
     };
@@ -713,28 +761,28 @@ pub fn reported(line: &str, file: &str, unit: &str, registries: &[String]) -> Re
         })
         .unwrap_or_default();
     let first_span = fields["labels"][0]["span"].as_str().unwrap_or_default();
-    let pointless = match code {
-        "advisory-not-detected" => Some(format!(
-            "the advisory {first_span} is ignored, and no package of the unit at `{unit}` carries \
-             it, so the exception excepts nothing there. {}",
-            unless_needed(file)
-        )),
-        "license-exception-not-encountered" => Some(format!(
-            "the exception for the licence of {first_span} excepts nothing for the unit at \
-             `{unit}`: no package it names there stands under a licence that only the exception \
-             allows. {}",
-            unless_needed(file)
-        )),
-        _ => None,
-    };
-    if let Some(text) = pointless {
+    if let Some(text) = pointless(code, first_span, file, unit) {
         return Reported::Pointless(text);
     }
+    let advisory = fields["advisory"]["id"].as_str().unwrap_or_default();
+    if ADVISORY_KINDS.contains(&code) && ignored.iter().any(|entry| entry.id == advisory) {
+        return Reported::Text(format!(
+            "{package}: the advisory {advisory}, {message} ({code}), is ignored in `{file}`"
+        ));
+    }
+    if code == ADVISORY_IGNORED {
+        return Reported::Text(format!(
+            "{package}: the advisory {first_span} is ignored in `{file}`"
+        ));
+    }
     let text = match code {
+        "patched" => format!(
+            "{package}: the advisory {first_span}, ignored in `{file}`, is fixed in a version the \
+             requirements allow: update the package and remove the exception"
+        ),
         "vulnerability" | "unmaintained" | "unsound" | "notice" => format!(
-            "{package}: the advisory {}, {message} ({code}): raise or replace the package, or \
-             ignore the advisory in `{file}` with a reason",
-            fields["advisory"]["id"].as_str().unwrap_or_default()
+            "{package}: the advisory {advisory}, {message} ({code}): raise or replace the \
+             package, or ignore the advisory in `{file}` with a reason"
         ),
         "yanked" => format!(
             "{package} is yanked from its registry: raise the package to a version that is not \
