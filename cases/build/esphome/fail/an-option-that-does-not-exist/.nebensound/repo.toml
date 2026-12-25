@@ -1,0 +1,8 @@
+# ESPHome refuses the configuration before it compiles anything.
+[repo]
+audience = "public"
+pipeline = { check = ["yaml"] }
+
+[component.lamp]
+path     = "lamp"
+pipeline = { build = "esphome" }

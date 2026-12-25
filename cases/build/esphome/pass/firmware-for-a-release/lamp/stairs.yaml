@@ -1,0 +1,16 @@
+substitutions:
+  firmware_version: dev
+
+esphome:
+  name: stairs
+  project:
+    name: example.lamp
+    version: ${firmware_version}
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+packages:
+  common: !include common/lamp.yaml

@@ -471,7 +471,7 @@ fn a_plan_gives_one_build_entry_per_unit_that_builds_and_per_target() {
         .iter_mut()
         .find(|unit| unit.path.to_string() == "fw")
         .unwrap();
-    fw.build = Some(BuildName::new("esphome").unwrap());
+    fw.build = Some(BuildName::new("nothing-like-it").unwrap());
     let register = Register::builtin().unwrap();
     let entries = entry::builds(&plan, &register, false);
     let shown: Vec<Value> = entries.iter().map(Entry::to_json).collect();
@@ -543,12 +543,15 @@ pipeline = "none"
 
 [component.fw]
 path     = "fw"
-pipeline = { check = ["javascript"], version = ["cargo", "asciidoc", "manual"], build = "esphome", publish = ["release-assets", "private-registry"] }
+pipeline = { check = ["javascript"], version = ["cargo", "asciidoc", "manual"], build = "manual", publish = ["release-assets", "private-registry"] }
 "#;
-    // Every version writer of the register is written, so a register with
-    // one more names one that is not.
+    // Every version writer and every build of the register is written, so a
+    // register with one more of each names one that is not.
     let central = nebensound_repo::repository::central_from(
-        &format!("{BUILTIN_REGISTER}\n[version.manual]\ncopy = \"the version in a manual\"\n"),
+        &format!(
+            "{BUILTIN_REGISTER}\n[version.manual]\ncopy = \"the version in a manual\"\n\n\
+             [build.manual]\nproduces = \"firmware\"\n"
+        ),
         BUILTIN_DEFAULTS,
     )
     .unwrap();
@@ -573,7 +576,7 @@ pipeline = { check = ["javascript"], version = ["cargo", "asciidoc", "manual"], 
     assert_eq!(
         found.others,
         [
-            "The build 'esphome' is not written yet, so the component fw is not built.",
+            "The build 'manual' is not written yet, so the component fw is not built.",
             "The version writer 'manual' is not written yet, so the version of the component \
              fw is not written.",
             "The publish target 'private-registry' is not written yet, so the component fw is not \
@@ -718,14 +721,24 @@ fn package_entry() -> Value {
 }
 
 /// A repository whose reading checks find a file unformatted, with a
-/// component whose check and build are not written yet.
+/// component whose check and publish target are not written yet.
 fn unformatted() -> TempDir {
     support::repository(&[
         (
             ".nebensound/repo.toml",
-            "[repo]\naudience = \"public\"\npipeline = \"none\"\n\n[component.fw]\npath = \
-             \"fw\"\npipeline = { check = [\"javascript\"], build = \"esphome\" }\n",
+            "[repo]\naudience = \"internal\"\npipeline = \"none\"\n\n[component.fw]\npath = \
+             \"fw\"\npipeline = { check = [\"javascript\", \"rust\"], version = [\"cargo\"], \
+             build = \"cargo-package\", publish = [\"private-registry\"] }\n",
         ),
+        (
+            "fw/Cargo.toml",
+            "[package]\nname = \"fw\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "fw/Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"fw\"\nversion = \"0.0.0\"\n",
+        ),
+        ("fw/src/lib.rs", "\n"),
         ("unformatted.json", "{}\n"),
         ("fw/main.js", "export {};\n"),
     ])
@@ -765,8 +778,8 @@ fn the_reading_entry_runs_every_reading_check_and_writes_a_table() {
     );
     assert!(
         text.contains(
-            "::error::The build 'esphome' is not written yet, so the component fw is not \
-             built."
+            "::error::The publish target 'private-registry' is not written yet, so the component \
+             fw is not published there."
         ),
         "{text}"
     );
@@ -787,8 +800,8 @@ fn the_reading_entry_runs_every_reading_check_and_writes_a_table() {
     assert_eq!(
         computer.summary(),
         format!(
-            "### Reading checks\n\n{table}\n- The build 'esphome' is not written yet, so \
-             the component fw is not built.\n"
+            "### Reading checks\n\n{table}\n- The publish target 'private-registry' is not \
+             written yet, so the component fw is not published there.\n"
         )
     );
 }
@@ -1255,6 +1268,7 @@ fn every_build_and_version_writer_the_tool_carries_out_brings_its_cases() {
             "cargo-package",
             "cargo-release",
             "docker",
+            "esphome",
             "node-red",
             "platformio",
             "static",

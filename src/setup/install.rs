@@ -7,7 +7,8 @@
 //! package file with `--ignore-scripts`, so nothing of it runs while it is put
 //! in place; pip installs the verified wheel into a virtual environment of its
 //! own, so that the computer's Python packages stay untouched, and takes only
-//! wheels for its dependencies, so that no build code of one runs either. The
+//! wheels for its dependencies, so that no build code of one runs either; a
+//! companion pinned as source is built, since pip gets that file itself. The
 //! gems of a program on Ruby are unpacked by the tool itself ([`gem`]), with
 //! no installer, and only gems that name no native extension.
 

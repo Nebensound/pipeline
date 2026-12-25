@@ -1,0 +1,11 @@
+# Two devices whose configurations need no secret, one with an ESP8266 and one
+# with an ESP32. The unit is published, so the build hands their firmware on.
+# The version of the run reaches them as a substitution, and the default stands
+# for a build on a developer's computer.
+[repo]
+audience = "public"
+pipeline = { check = ["yaml"] }
+
+[component.lamp]
+path     = "lamp"
+pipeline = { build = "esphome", publish = ["release-assets"] }

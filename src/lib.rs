@@ -327,8 +327,8 @@ pub enum Command {
     },
     /// Run one build of one unit, as the job of its entry runs it after the
     /// version writers: for the builds asciidoctor, cargo-package,
-    /// cargo-release, docker, node-red, platformio, static and typst. Names the
-    /// artifact it leaves as outputs of the step.
+    /// cargo-release, docker, esphome, node-red, platformio, static and
+    /// typst. Names the artifact it leaves as outputs of the step.
     // It starts Cargo and the Rust toolchain, Docker and Trivy, Node.js with
     // Asciidoctor.js, or the Typst compiler, and unpacks what it built, so it
     // is part of the feature `program`.
@@ -554,7 +554,7 @@ pub enum Failure {
     #[cfg(feature = "program")]
     #[error(
         "`build` carries out the builds asciidoctor, cargo-package, cargo-release, docker, \
-         node-red, platformio, static and typst; {build:?} is not one of them"
+         esphome, node-red, platformio, static and typst; {build:?} is not one of them"
     )]
     NotBuilt {
         /// What was named.
@@ -2023,6 +2023,10 @@ fn build_unit(
         component: component.as_deref(),
         version: version.as_deref(),
         writers,
+        published: plan
+            .versions
+            .iter()
+            .any(|versioned| versioned.unit.path == *unit && !versioned.targets.is_empty()),
     };
     build::run(&settings, which, unit, out)
 }

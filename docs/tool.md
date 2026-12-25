@@ -77,7 +77,7 @@ nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branc
 | `version`           | The version of every unit that carries one, as a table: current version and the version of the commit at hand. `--markdown` prints it as the preparing job `Declare` writes it. See [The versions](#the-versions).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `files`             | The files one check covers in one unit, less what `[[exclude]]` takes out: exactly what the check checks there. One per line, or each ended by a zero byte with `-z`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `run`               | Runs one check over the files `files` names for it in one unit, with the programs `setup` finds or installs, the way a job of the checks runs it: for the checks `asciidoc`, `css`, `dockerfile`, `dotenv`, `html`, `json`, `markdown`, `node-red`, `platformio`, `python`, `rust`, `shell`, `toml`, `typst` and `yaml`. The rust check writes the versions of `--plan <file>` before its package test, or, without it, the versions resolved from the history, for the pull request the variables of a run name as `declare` reads it. Every finding names its file, and its line and column where the program gives them; in a workflow run it is an annotation. See [Running a check](#running-a-check).     |
-| `build`             | Runs one build of one unit the way the job of its entry runs it, for the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker`, `node-red`, `platformio`, `static` and `typst`, and names its artifact as outputs. Each build but `cargo-package` takes the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `asciidoctor`, `static` and `typst` name the artifact after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it, `platformio` hands it on to the code. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build). |
+| `build`             | Runs one build of one unit as the job of its entry does, for the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker`, `esphome`, `node-red`, `platformio`, `static` and `typst`, and names its artifact as outputs. Each build but `cargo-package` takes the unit's version of `--plan <file>`, or else the version resolved from the history, for the pull request the variables of a run name: `asciidoctor`, `static` and `typst` name the artifact after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it, `esphome` and `platformio` hand it to the code. A unit the plan starts no such build for fails. See [Running a build](#running-a-build). |
 | `excluded-packages` | The Rust packages `[[exclude]]` takes out as a whole, each with its reason, as one line of JSON: what the Rust check leaves out of every step, and what `declare` names in the summary of the run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `write-versions`    | Writes the version of every unit with the version writer `cargo` into its `Cargo.toml`, the path dependencies on it and `Cargo.lock`, and of every unit with the version writer `asciidoc` into the header of its AsciiDoc documents, in the working tree; never committed. With `--plan <file>`, takes the versions from a printed plan instead of the history; without it, resolves them from the history for the pull request the variables of a run name; with `--workspace <path>`, starts from the units of the workspace at that path.                                                                                                                                                                   |
 | `setup`             | Finds or installs the programs that the checks the plan starts call, or those of the checks and builds named, as the register pins them: by default it uses those on the computer and installs the pinned version of what is missing; `--pinned` installs every one into its own folder; `--check` changes nothing. See [Setting up the programs](#setting-up-the-programs).                                                                                                                                                                                                                                                                                                                                    |
@@ -1309,9 +1309,9 @@ stays. Elsewhere nothing saves a cache, and what Cargo built is left alone.
 `build <build> <unit>` carries out one build of one unit the way the job of its
 entry runs it (see [The entries of the checks](#the-entries-of-the-checks)),
 after the version writers the unit selects: the builds `asciidoctor`,
-`cargo-package`, `cargo-release`, `docker`, `node-red`, `platformio`, `static`
-and `typst`. The unit has to be one the plan starts that build for; a repository with errors builds nothing. As
-for `run`, the gate decides, and every call of `build` outside a workflow run
+`cargo-package`, `cargo-release`, `docker`, `esphome`, `node-red`,
+`platformio`, `static` and `typst`. The unit has to be one the plan starts that
+build for; a repository with errors builds nothing. As for `run`, the gate decides, and every call of `build` outside a workflow run
 opens with the same line. A temporary folder a build makes lies in the folder
 `RUNNER_TEMP` names, else in the system's temporary directory.
 
@@ -1741,6 +1741,55 @@ Then it names the artifact and the archive as the outputs `artifact` and
 `actions/upload-artifact`. The archive stays in the build's folder in the
 temporary directory.
 
+`build esphome` compiles the device configurations of the unit with ESPHome, the
+pinned copy in the tool's folder or the one on the computer. The version of the
+run is resolved as for `build typst`. Its steps, each in a group of the log, up
+to the first that fails:
+
+1. The configurations of the unit: every YAML file below the unit's path that
+   the check `yaml` checks, as `files yaml` lists it, and that holds the key
+   `esphome` at its top. One that an `[[exclude]]` takes out of the check is
+   left out with a line in the log, and so is every other YAML file. One that
+   holds `packages` or a merge key at its top and no `esphome`, and which
+   no other YAML file of the unit names by its path, is a finding. A tracked
+   `secrets.yaml` is one anywhere in the repository, and a unit without a configuration fails. The commit is
+   `HEAD`. The artifact of a unit with a publish target is named
+   `firmware-<path>@<version>@<sha>`, that of any other
+   `compiled-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
+2. The sources laid out: a copy of every file Git tracks, in the build's folder,
+   since ESPHome writes beside a configuration, and a configuration can name
+   files outside its unit. A symbolic link is left out with a line in the log,
+   and no `secrets.yaml` is copied. For a unit without a publish target, each
+   `secrets.example.yaml` is copied to `secrets.yaml` beside it as well.
+3. The configurations compiled: `esphome compile` in that copy, once per
+   configuration, every one even when another failed, with the version as the
+   substitution `firmware_version`. Every error ESPHome or the compiler names
+   is a finding at its place, written once however many configurations share
+   it; an error in the source of a component stands at the component's file in
+   the repository, where one file alone can be meant. An error that names no
+   place is a finding at the configuration that points to the log. For a unit
+   with a publish target the firmware of the configuration is read, each file
+   named `<unit>-<version>-<configuration>` with its extension, after the
+   component or, for the repository itself, the repository, a name that has to
+   be one GitHub keeps, as for the PDF of `build typst`. The folder a
+   configuration was compiled in is deleted before the next one.
+4. The product: the firmware files at the top of one tar archive, compressed
+   with gzip; or, for a unit without a publish target, `compiled.json`, which
+   names the unit, its version, the commit and every configuration with the
+   platform it was compiled for. The SHA-256 of each file is printed.
+
+ESPHome runs with the `PATH` of the run, without the variables of the computer
+whose names start with `ESPHOME_`, `PLATFORMIO_`, `IDF_` or `PYTHON` and
+without the ones the workflow hands the tool (`NEBENSOUND_*`). The build sets
+the ones it needs: the folders ESPHome fetches and compiles into, all of them in
+the build's folder; `SOURCE_DATE_EPOCH` with the time of the commit;
+`GIT_TERMINAL_PROMPT` with `0`; and the settings that turn off colours and the
+reports of PlatformIO.
+
+Then it names the artifact and the product as the outputs `artifact` and `path`
+of the step, for the step that uploads it with `actions/upload-artifact`. The
+product stays in the build's folder in the temporary directory.
+
 `build typst` builds the PDF of the unit's one Typst document with the Typst
 compiler, the pinned copy in the tool's folder or the one on the computer, as
 `run` finds it for the check `typst`. Its version is the unit's version of the
@@ -1898,10 +1947,13 @@ A download is refused unless it has the digest the register pins, and nothing
 of it is used then. Downloads go through `curl`, which macOS, Linux and Windows
 bring; a program on a runtime is installed by that runtime's installer: npm
 with `--ignore-scripts`, or pip into a virtual environment of its own, taking
-only wheels, so that no build code of a dependency runs. The installer gets the
+only wheels, so that no build code of a dependency runs. The one exception is a
+companion the register pins as source because the index holds no wheel of it:
+pip runs the build code of that file. The installer gets the
 program's companions with it, the packages the register pins beside it that
 are no command (Stylelint's: the configurations the pipeline's default extends
-and the syntax it reads SCSS with; Asciidoctor's: its library), each held
+and the syntax it reads SCSS with; Asciidoctor's: its library; ESPHome's: the
+two packages it depends on that have no wheel), each held
 against its digest as well. The gems of a program on Ruby, Asciidoctor PDF and
 every gem it depends on, have no installer: the tool unpacks the files of each
 gem into a folder of its own, `gems/<name>-<version>`, and writes the folders

@@ -305,6 +305,7 @@ impl Fixture {
             component: Some("site"),
             version: call.version,
             writers: &writers,
+            published: true,
         };
         let mut out = Vec::new();
         let mut console = Console::new(&mut out, true);

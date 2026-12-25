@@ -79,6 +79,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
         ("cmake", "4.5.1", None),
         ("coverage", "7.17.4", Some(("python", "3.11.0"))),
         ("dockerfmt", "1.0.0", None),
+        ("esphome", "2026.12.2", Some(("python", "3.12.0"))),
         ("hadolint", "2.15.1", None),
         ("lychee", "0.24.2", None),
         ("markdownlint", "0.41.1", Some(("node", "22.0.0"))),
@@ -120,11 +121,30 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
             assert!(download.url.contains(version), "{name} {platform}");
         }
     }
-    assert_eq!(register.program.len(), 25);
+    assert_eq!(register.program.len(), 26);
 
+    let runtimes: Vec<(String, String, Installer)> = register
+        .runtime
+        .iter()
+        .map(|(name, runtime)| (name.to_string(), runtime.version.clone(), runtime.installer))
+        .collect();
+    assert_eq!(
+        runtimes,
+        [
+            ("node".to_owned(), "24.22.3".to_owned(), Installer::Npm),
+            ("python".to_owned(), "3.14.10".to_owned(), Installer::Pip),
+            ("ruby".to_owned(), "3.3.8".to_owned(), Installer::Gem),
+        ]
+    );
+}
+
+#[test]
+fn a_program_brings_the_companions_it_needs_and_no_other() {
+    let register = builtin();
     // Stylelint brings the configurations the pipeline's default extends and
-    // the syntax it reads SCSS with, Asciidoctor its library, and Asciidoctor
-    // PDF every gem it depends on; no other program brings anything.
+    // the syntax it reads SCSS with, Asciidoctor its library, ESPHome the two
+    // packages it needs that have no wheel, and Asciidoctor PDF every gem it
+    // depends on; no other program brings anything.
     for (name, program) in &register.program {
         // Asciidoctor PDF brings its gems: see the test of its own.
         if name.as_str() == "asciidoctor-pdf" {
@@ -142,35 +162,30 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
                 ("postcss-scss", "4.0.9"),
             ],
             "asciidoctor" => &[("@asciidoctor/core", "4.4.0")],
+            "esphome" => &[("crcmod", "1.7"), ("esptool", "5.7.0")],
             _ => &[],
         };
         assert_eq!(companions, expected, "{name}");
         for companion in &program.companions {
             let download = companion.download();
+            assert_eq!(download.executable, None);
+            // PyPI states a SHA-256, npm a SHA-512.
+            if name.as_str() == "esphome" {
+                let source = format!("/{}-{}.tar.gz", companion.name, companion.version);
+                assert!(download.url.starts_with("https://files.pythonhosted.org/"));
+                assert!(download.url.ends_with(&source));
+                assert_eq!(download.digest.algorithm(), Algorithm::Sha256);
+                continue;
+            }
             assert!(download.url.starts_with("https://registry.npmjs.org/"));
             assert!(
                 download
                     .url
                     .ends_with(&format!("-{}.tgz", companion.version))
             );
-            assert_eq!(download.executable, None);
             assert_eq!(download.digest.algorithm(), Algorithm::Sha512);
         }
     }
-
-    let runtimes: Vec<(String, String, Installer)> = register
-        .runtime
-        .iter()
-        .map(|(name, runtime)| (name.to_string(), runtime.version.clone(), runtime.installer))
-        .collect();
-    assert_eq!(
-        runtimes,
-        [
-            ("node".to_owned(), "24.22.3".to_owned(), Installer::Npm),
-            ("python".to_owned(), "3.14.10".to_owned(), Installer::Pip),
-            ("ruby".to_owned(), "3.3.8".to_owned(), Installer::Gem),
-        ]
-    );
 }
 
 /// The smallest register with one program on a runtime and one with builds.
@@ -296,12 +311,16 @@ fn a_program_or_runtime_that_does_not_fit_is_refused() {
                      url = \"https://example.org/extra.tgz\"\ndigest = \"sha256:\
                      0000000000000000000000000000000000000000000000000000000000000000\"\n";
     assert!(Register::parse(&format!("{SOUND}{companion}")).is_ok());
-    let message = refuses(&format!("{SOUND}{}", companion.replace("1.0.0", "1.0")));
-    assert_eq!(
-        message,
-        "the companion extra of package pins \"1.0\", and a version here is three numbers, \
-         such as 1.2.3"
-    );
+    let version = |version: &str| format!("{SOUND}{}", companion.replace("1.0.0", version));
+    assert!(Register::parse(&version("1.7")).is_ok());
+    for loose in ["1", "1.", "1.x", ">=1.7", ""] {
+        assert_eq!(
+            refuses(&version(loose)),
+            "the companion extra of package pins no version of numbers between dots, such as 1.7 \
+             or 1.2.3",
+            "{loose}"
+        );
+    }
     let message = refuses(&format!(
         "{SOUND}{}",
         companion.replace("program.package.", "program.tool.")
