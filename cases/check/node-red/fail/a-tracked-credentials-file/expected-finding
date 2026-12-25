@@ -1,0 +1,1 @@
+::error file=flows_cred.json::the credentials file of Node-RED is never committed: *

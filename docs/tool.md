@@ -76,8 +76,8 @@ nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branc
 | `plan`              | Which unit runs which check and builds what, and which version each unit carries, as one line of JSON for a matrix to read. With `--pull-request <number> --message <message>`, for a pull request, as `version` reads it. See [The plan](#the-plan).                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `version`           | The version of every unit that carries one, as a table: current version and the version of the commit at hand. `--markdown` prints it as the preparing job `Declare` writes it. See [The versions](#the-versions).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `files`             | The files one check covers in one unit, less what `[[exclude]]` takes out: exactly what the check checks there. One per line, or each ended by a zero byte with `-z`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `run`               | Runs one check over the files `files` names for it in one unit, with the programs `setup` finds or installs, the way a job of the checks runs it: for the checks `asciidoc`, `css`, `dockerfile`, `dotenv`, `html`, `json`, `markdown`, `python`, `rust`, `shell`, `toml`, `typst` and `yaml`. The rust check writes the versions of `--plan <file>` before its package test, or, without it, the versions resolved from the history, for the pull request the variables of a run name as `declare` reads it. Every finding names its file, and its line and column where the program gives them; in a workflow run it is an annotation. See [Running a check](#running-a-check).                               |
-| `build`             | Runs one build of one unit the way the job of its entry runs it, for the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker`, `platformio`, `static` and `typst`, and names its artifact as outputs of the step. Each build but `cargo-package` takes the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `asciidoctor`, `static` and `typst` name the artifact after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it, `platformio` hands it on to the code. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build). |
+| `run`               | Runs one check over the files `files` names for it in one unit, with the programs `setup` finds or installs, the way a job of the checks runs it: for the checks `asciidoc`, `css`, `dockerfile`, `dotenv`, `html`, `json`, `markdown`, `node-red`, `python`, `rust`, `shell`, `toml`, `typst` and `yaml`. The rust check writes the versions of `--plan <file>` before its package test, or, without it, the versions resolved from the history, for the pull request the variables of a run name as `declare` reads it. Every finding names its file, and its line and column where the program gives them; in a workflow run it is an annotation. See [Running a check](#running-a-check).                   |
+| `build`             | Runs one build of one unit the way the job of its entry runs it, for the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker`, `node-red`, `platformio`, `static` and `typst`, and names its artifact as outputs. Each build but `cargo-package` takes the unit's version of `--plan <file>`, or, without it, the version resolved from the history, for the pull request the variables of a run name: `asciidoctor`, `static` and `typst` name the artifact after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it, `platformio` hands it on to the code. A unit the plan starts no such build for is refused. See [Running a build](#running-a-build). |
 | `excluded-packages` | The Rust packages `[[exclude]]` takes out as a whole, each with its reason, as one line of JSON: what the Rust check leaves out of every step, and what `declare` names in the summary of the run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `write-versions`    | Writes the version of every unit with the version writer `cargo` into its `Cargo.toml`, the path dependencies on it and `Cargo.lock`, and of every unit with the version writer `asciidoc` into the header of its AsciiDoc documents, in the working tree; never committed. With `--plan <file>`, takes the versions from a printed plan instead of the history; without it, resolves them from the history for the pull request the variables of a run name; with `--workspace <path>`, starts from the units of the workspace at that path.                                                                                                                                                                   |
 | `setup`             | Finds or installs the programs that the checks the plan starts call, or those of the checks and builds named, as the register pins them: by default it uses those on the computer and installs the pinned version of what is missing; `--pinned` installs every one into its own folder; `--check` changes nothing. See [Setting up the programs](#setting-up-the-programs).                                                                                                                                                                                                                                                                                                                                    |
@@ -1309,8 +1309,8 @@ stays. Elsewhere nothing saves a cache, and what Cargo built is left alone.
 `build <build> <unit>` carries out one build of one unit the way the job of its
 entry runs it (see [The entries of the checks](#the-entries-of-the-checks)),
 after the version writers the unit selects: the builds `asciidoctor`,
-`cargo-package`, `cargo-release`, `docker`, `platformio`, `static` and `typst`. The unit has to be
-one the plan starts that build for; a repository with errors builds nothing. As
+`cargo-package`, `cargo-release`, `docker`, `node-red`, `platformio`, `static`
+and `typst`. The unit has to be one the plan starts that build for; a repository with errors builds nothing. As
 for `run`, the gate decides, and every call of `build` outside a workflow run
 opens with the same line. A temporary folder a build makes lies in the folder
 `RUNNER_TEMP` names, else in the system's temporary directory.
@@ -1710,6 +1710,31 @@ the version, as `PLATFORMIO_BUILD_FLAGS` with the definition
 `FIRMWARE_VERSION`, a string; `SOURCE_DATE_EPOCH` with the time of the commit;
 `GIT_TERMINAL_PROMPT` with `0`; and the settings that turn off colours,
 progress bars and the reports to PlatformIO.
+
+Then it names the artifact and the archive as the outputs `artifact` and
+`path` of the step, for the step that uploads it with
+`actions/upload-artifact`. The archive stays in the build's folder in the
+temporary directory.
+
+`build node-red` packs the flow files of the unit and starts no program. The
+version of the run is resolved as for `build typst`. Its steps, each in a group
+of the log, up to the first that fails:
+
+1. The flow files of the unit: every `flows.json` below the unit's path that
+   the check `node-red` checks, as `files node-red` lists it, in path order.
+   One below the unit's path that an `[[exclude]]` takes out of the check is a
+   finding at it, and a unit without one fails. The modules are the ones the
+   files name: those of the nodes in use, which Node-RED writes into the
+   property `modules` of the node `global-config`, and those a function node
+   imports, in its property `libs`. Two files that name one module at two
+   versions fail. The commit is `HEAD`. The artifact is named
+   `flows-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
+2. The archive: `manifest.json` and the flow files, each under its path from
+   the unit's folder, at the top of one tar archive, compressed with gzip and
+   written so that the same commit gives the same bytes. It is named
+   `<unit>-<version>.tar.gz`, after the component or, for the repository
+   itself, the repository, a name that has to be one GitHub keeps, as for the
+   PDF of `build typst`. Its SHA-256 is printed.
 
 Then it names the artifact and the archive as the outputs `artifact` and
 `path` of the step, for the step that uploads it with

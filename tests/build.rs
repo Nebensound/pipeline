@@ -635,7 +635,7 @@ fn the_call_builds_only_what_the_plan_starts() {
             vec!["nonsense", "app"],
             2,
             "`build` carries out the builds asciidoctor, cargo-package, cargo-release, docker, \
-             platformio, static and typst; \"nonsense\" is not one of them",
+             node-red, platformio, static and typst; \"nonsense\" is not one of them",
         ),
         (
             vec!["cargo-package", "../app"],

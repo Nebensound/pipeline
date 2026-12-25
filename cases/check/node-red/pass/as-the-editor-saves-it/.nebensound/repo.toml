@@ -1,0 +1,6 @@
+# A flow file as the editor of Node-RED saves it: an indent of four spaces and
+# no line break at the end. The check json, which is on for every repository,
+# leaves the file to this one.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }

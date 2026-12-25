@@ -49,6 +49,7 @@ fn the_register_this_crate_ships_is_sound() {
         "python-service",
         "platformio-firmware",
         "esphome-firmware",
+        "node-red-flows",
         "asciidoc-site",
         "static-site",
         "typst-document",
@@ -149,6 +150,14 @@ const PRESET_TABLE: &[Row] = &[
         &[],
     ),
     (
+        "node-red-flows",
+        &[],
+        &["node-red"],
+        Some("node-red"),
+        &["release-assets"],
+        &[],
+    ),
+    (
         "asciidoc-site",
         &["asciidoc"],
         &["asciidoc"],
@@ -244,6 +253,7 @@ fn every_check_on_offer_is_here() {
         "asciidoc",
         "typst",
         "dockerfile",
+        "node-red",
     ] {
         let check = CheckName::new(name).expect("a name");
         assert!(
@@ -299,6 +309,7 @@ const COVERAGE_TABLE: &[Coverage] = &[
         ],
     ),
     ("markdown", &[".md", ".markdown"], &[]),
+    ("node-red", &[], &["flows.json", "flows_cred.json"]),
     ("php", &[".php"], &[]),
     ("python", &[".py", ".pyi"], &[]),
     ("qml", &[".qml"], &[]),
@@ -963,6 +974,7 @@ fn every_written_check_names_its_side_and_no_other_does() {
         "html",
         "json",
         "markdown",
+        "node-red",
         "shell",
         "toml",
         "typst",

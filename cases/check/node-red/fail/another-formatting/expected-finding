@@ -1,0 +1,1 @@
+::error file=flows.json,line=2,col=3::not formatted the way Node-RED writes it, *

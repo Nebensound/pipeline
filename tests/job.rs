@@ -1255,6 +1255,7 @@ fn every_build_and_version_writer_the_tool_carries_out_brings_its_cases() {
             "cargo-package",
             "cargo-release",
             "docker",
+            "node-red",
             "platformio",
             "static",
             "typst"

@@ -1,0 +1,5 @@
+# One flow file uses the subflow the other one defines, and an editor added a
+# line break at the end of both.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }
