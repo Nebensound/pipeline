@@ -20,7 +20,9 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use nebensound_repo::Register;
-use nebensound_repo::build::esphome::{Read, artifact, configures, failure, steers, variables};
+use nebensound_repo::build::esphome::{
+    Read, artifact, configures, derives, failure, steers, variables,
+};
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
 use nebensound_repo::path::RelativePath;
@@ -54,6 +56,8 @@ cd "$(dirname "$program")" || exit 1
 case "$stem" in
   host) : ;;
   plain) echo plain > firmware.bin ;;
+  tag) mkdir zephyr; echo u > zephyr/zephyr.uf2; echo h > zephyr/zephyr.hex; echo a > zephyr/app_update.bin; echo z > firmware.zip ;;
+  dongle) mkdir zephyr; echo m > zephyr/merged.hex; echo h > zephyr/zephyr.hex ;;
   pico) echo u > firmware.uf2; echo b > firmware.bin ;;
   blocked) echo b > firmware.bin; mkdir "$ESPHOME_DATA_DIR/../../firmware.tar.gz" ;;
   *) echo "factory $stem" > firmware.factory.bin; echo "ota $stem" > firmware.ota.bin; echo b > firmware.bin ;;
@@ -332,6 +336,58 @@ fn a_published_unit_hands_its_firmware_on_and_sees_no_placeholder() {
 }
 
 #[test]
+fn the_firmware_of_an_nrf52_lies_in_a_folder_of_its_own() {
+    let fixture = Fixture::new(&["dongle", "tag"], &[]);
+    let (code, text) = fixture.run(&Call::default());
+    assert_eq!(code, 0, "{text}");
+    let pair = |name: &str, text: &str| (name.to_owned(), text.to_owned());
+    assert_eq!(
+        unpacked(&fixture.product()),
+        [
+            pair("fw-1.2.3-pr.4-dongle.hex", "m\n"),
+            pair("fw-1.2.3-pr.4-tag.ota.bin", "a\n"),
+            pair("fw-1.2.3-pr.4-tag.dfu.zip", "z\n"),
+            pair("fw-1.2.3-pr.4-tag.uf2", "u\n"),
+        ]
+    );
+}
+
+#[test]
+fn a_device_whose_esphome_stands_in_a_package_is_not_left_out_in_silence() {
+    let fixture = Fixture::new(
+        &["lamp"],
+        &[
+            ("fw/base.yaml", DEVICE),
+            ("fw/hall.yaml", "packages:\n  base: !include base.yaml\n"),
+            ("fw/stairs.yaml", "<<: !include base.yaml\n"),
+            ("fw/light.yaml", "packages:\n  more: !include more.yaml\n"),
+            ("fw/more.yaml", "logger:\n"),
+            ("fw/uses.yaml", "light: !include light.yaml\n"),
+        ],
+    );
+    let text = fixture.fails(&Call::default());
+    for file in ["fw/hall.yaml", "fw/stairs.yaml"] {
+        assert!(
+            text.contains(&format!(
+                "::error file={file}::takes its content from other files and holds no key esphome"
+            )),
+            "{text}"
+        );
+    }
+    assert_eq!(text.matches("::error").count(), 2, "{text}");
+    // A package that another file names is none.
+    for file in ["fw/light.yaml", "fw/more.yaml", "fw/uses.yaml"] {
+        has(
+            &text,
+            &format!("{file} holds no key esphome at its top, so it is not compiled on its own."),
+        );
+    }
+    assert!(derives("<<: {a: 1}\n"));
+    assert!(!derives("a:\n  packages: 1\n"));
+    assert!(!derives("packages: ["));
+}
+
+#[test]
 fn a_unit_that_is_not_published_compiles_with_placeholders_and_hands_no_firmware_on() {
     let fixture = Fixture::new(
         &["lamp", "host", "elsewhere"],
@@ -446,10 +502,16 @@ fn a_unit_the_build_cannot_start_on_fails() {
         &["lamp"],
         &[
             ("fw/secrets.yaml", "broker: real\n"),
+            ("other/secrets.yaml", "broker: real\n"),
             ("fw/broken.yaml", "a: [\n"),
         ],
     );
     let text = tracked.fails(&Call::default());
+    // One outside the unit is as public as one inside.
+    assert!(
+        text.contains("::error file=other/secrets.yaml::is the file ESPHome reads real secrets"),
+        "{text}"
+    );
     assert!(
         text.contains("::error file=fw/secrets.yaml::is the file ESPHome reads real secrets from"),
         "{text}"
@@ -477,13 +539,7 @@ fn a_unit_the_build_cannot_start_on_fails() {
 
 #[test]
 fn a_file_that_is_a_link_is_left_out_and_one_that_is_gone_fails() {
-    let fixture = Fixture::new(
-        &["plain"],
-        &[
-            ("fw/link.yaml", DEVICE),
-            ("other/secrets.yaml", "broker: another unit's\n"),
-        ],
-    );
+    let fixture = Fixture::new(&["plain"], &[("fw/link.yaml", DEVICE)]);
     let link = fixture.root().join("fw/link.yaml");
     fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink("nowhere", &link).unwrap();

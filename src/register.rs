@@ -442,7 +442,8 @@ fn companions(
     Ok(())
 }
 
-/// Refuses a library that nothing puts in place, and gems with a command.
+/// Refuses a library that nothing puts in place, gems with a command, and
+/// packages taken as source for a program pip does not install.
 ///
 /// A program without a command is a library, which only npm puts where a
 /// check finds it, and the gems the tool unpacks are always one: nothing puts
@@ -453,6 +454,9 @@ fn library(
     installer: Option<Installer>,
 ) -> Result<(), RegisterError> {
     let problem = match (installer, &program.command) {
+        (installer, _) if installer != Some(Installer::Pip) && !program.from_source.is_empty() => {
+            "names packages in `from-source`, and only pip installs a package from source"
+        }
         (Some(Installer::Gem), Some(_)) => {
             "names a command, and gems are unpacked as a library, which the tool starts through \
              Ruby with a script of its own"

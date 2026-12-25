@@ -76,7 +76,7 @@ nebensound-repo [-C <directory>] [check [--name <name>] [--default-branch <branc
 | `plan`              | Which unit runs which check and builds what, and which version each unit carries, as one line of JSON for a matrix to read. With `--pull-request <number> --message <message>`, for a pull request, as `version` reads it. See [The plan](#the-plan).                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `version`           | The version of every unit that carries one, as a table: current version and the version of the commit at hand. `--markdown` prints it as the preparing job `Declare` writes it. See [The versions](#the-versions).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `files`             | The files one check covers in one unit, less what `[[exclude]]` takes out: exactly what the check checks there. One per line, or each ended by a zero byte with `-z`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `run`               | Runs one check over the files `files` names for it in one unit, with the programs `setup` finds or installs, the way a job of the checks runs it: for the checks `asciidoc`, `css`, `dockerfile`, `dotenv`, `html`, `json`, `markdown`, `node-red`, `python`, `rust`, `shell`, `toml`, `typst` and `yaml`. The rust check writes the versions of `--plan <file>` before its package test, or, without it, the versions resolved from the history, for the pull request the variables of a run name as `declare` reads it. Every finding names its file, and its line and column where the program gives them; in a workflow run it is an annotation. See [Running a check](#running-a-check).                   |
+| `run`               | Runs one check over the files `files` names for it in one unit, with the programs `setup` finds or installs, the way a job of the checks runs it: for the checks `asciidoc`, `css`, `dockerfile`, `dotenv`, `html`, `json`, `markdown`, `node-red`, `platformio`, `python`, `rust`, `shell`, `toml`, `typst` and `yaml`. The rust check writes the versions of `--plan <file>` before its package test, or, without it, the versions resolved from the history, for the pull request the variables of a run name as `declare` reads it. Every finding names its file, and its line and column where the program gives them; in a workflow run it is an annotation. See [Running a check](#running-a-check).     |
 | `build`             | Runs one build of one unit as the job of its entry does, for the builds `asciidoctor`, `cargo-package`, `cargo-release`, `docker`, `esphome`, `node-red`, `platformio`, `static` and `typst`, and names its artifact as outputs. Each build but `cargo-package` takes the unit's version of `--plan <file>`, or else the version resolved from the history, for the pull request the variables of a run name: `asciidoctor`, `static` and `typst` name the artifact after it, `docker` labels the image with it, `cargo-release` holds the binary's `--version` to it, `esphome` and `platformio` hand it to the code. A unit the plan starts no such build for fails. See [Running a build](#running-a-build). |
 | `excluded-packages` | The Rust packages `[[exclude]]` takes out as a whole, each with its reason, as one line of JSON: what the Rust check leaves out of every step, and what `declare` names in the summary of the run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `write-versions`    | Writes the version of every unit with the version writer `cargo` into its `Cargo.toml`, the path dependencies on it and `Cargo.lock`, and of every unit with the version writer `asciidoc` into the header of its AsciiDoc documents, in the working tree; never committed. With `--plan <file>`, takes the versions from a printed plan instead of the history; without it, resolves them from the history for the pull request the variables of a run name; with `--workspace <path>`, starts from the units of the workspace at that path.                                                                                                                                                                   |
@@ -1726,7 +1726,7 @@ of the log, up to the first that fails:
    finding at it, and a unit without one fails. The modules are the ones the
    files name: those of the nodes in use, which Node-RED writes into the
    property `modules` of the node `global-config`, and those a function node
-   imports, in its property `libs`. Two files that name one module at two
+   imports, in its property `libs`, less those of Node.js itself. Two files that name one module at two
    versions fail. The commit is `HEAD`. The artifact is named
    `flows-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
 2. The archive: `manifest.json` and the flow files, each under its path from
@@ -1749,8 +1749,10 @@ to the first that fails:
 1. The configurations of the unit: every YAML file below the unit's path that
    the check `yaml` checks, as `files yaml` lists it, and that holds the key
    `esphome` at its top. One that an `[[exclude]]` takes out of the check is
-   left out with a line in the log. A tracked `secrets.yaml` below the unit's
-   path is a finding, and a unit without a configuration fails. The commit is
+   left out with a line in the log, and so is every other YAML file. One that
+   holds `packages` or a merge key at its top and no `esphome`, and whose name
+   stands in no other YAML file of the unit, is a finding. A tracked
+   `secrets.yaml` is one anywhere in the repository, and a unit without a configuration fails. The commit is
    `HEAD`. The artifact of a unit with a publish target is named
    `firmware-<path>@<version>@<sha>`, that of any other
    `compiled-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
@@ -1945,7 +1947,9 @@ A download is refused unless it has the digest the register pins, and nothing
 of it is used then. Downloads go through `curl`, which macOS, Linux and Windows
 bring; a program on a runtime is installed by that runtime's installer: npm
 with `--ignore-scripts`, or pip into a virtual environment of its own, taking
-only wheels, so that no build code of a dependency runs. The installer gets the
+only wheels, so that no build code of a dependency runs. The one exception is a
+package the register names in `from-source` because the index holds no wheel of
+it, as for two that ESPHome depends on: pip runs the build code of these. The installer gets the
 program's companions with it, the packages the register pins beside it that
 are no command (Stylelint's: the configurations the pipeline's default extends
 and the syntax it reads SCSS with; Asciidoctor's: its library), each held
@@ -2698,6 +2702,22 @@ without a tag, such as the `<head>` of a page that writes none, has no place,
 so no finding stands there. A file that is not UTF-8 is read with every byte
 that is not replaced. Nothing switches a rule off but an `[[exclude]]` entry:
 the tool reads no configuration for them and no comment in the page.
+
+### The configuration of PlatformIO
+
+The check `platformio` runs `platformio project config --lint` with the options
+`--json-output` and `--project-dir` once per file, with the pinned copy in the
+tool's folder or the one on the computer. PlatformIO ends with 0 whatever its
+lint finds, so the check reads the result, a dictionary the way Python writes
+it, and a call that ends otherwise or prints something else fails at the file.
+An error stands at the file and the line PlatformIO names, which can be a file
+of `extra_configs`, and a warning, which has no line, at `platformio.ini`.
+
+PlatformIO is started in a folder of its own, since it reads a `platformio.ini`
+of the folder it is started in before any command, and keeps its settings there.
+It gets no variable of the computer whose name starts with `PLATFORMIO_` or
+`PYTHON` and none a step of the workflow hands the tool, reports nothing to its
+makers and does not look for a newer version of itself.
 
 ### The example of an environment file
 

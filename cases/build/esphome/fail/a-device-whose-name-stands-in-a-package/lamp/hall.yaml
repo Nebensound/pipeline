@@ -1,0 +1,5 @@
+substitutions:
+  name: hall
+
+packages:
+  base: !include common/base.yaml

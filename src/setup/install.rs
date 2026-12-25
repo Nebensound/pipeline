@@ -21,7 +21,8 @@ use super::{Environment, execute, find, gem};
 
 /// Installs the packages `files`, a program and its companions, into `dir`
 /// together, with the installer of the runtime whose executable is `runtime`,
-/// or, for gems, unpacked by the tool.
+/// or, for gems, unpacked by the tool. pip takes the packages `from_source`
+/// as source and every other one as a wheel.
 ///
 /// # Errors
 ///
@@ -31,6 +32,7 @@ pub fn package(
     installer: Installer,
     runtime: &Path,
     files: &[PathBuf],
+    from_source: &[String],
     dir: &Path,
     env: &Environment,
 ) -> Result<(), String> {
@@ -57,6 +59,7 @@ pub fn package(
             pip.args(["-m", "pip", "install"])
                 .args(["--disable-pip-version-check", "--no-cache-dir", "--quiet"])
                 .arg("--only-binary=:all:")
+                .args(from_source.iter().map(|name| format!("--no-binary={name}")))
                 .args(files);
             run(&mut pip, &path, "pip")
         }

@@ -12,7 +12,10 @@
 //!    that file, since a device would lack it. A unit without a flow file
 //!    fails. The modules of Node-RED the files name are read from them
 //!    ([`modules`]); two files that name one
-//!    module at two versions fail the build. The version is the unit's version
+//!    module at two versions fail the build. The files are judged once more as
+//!    the check judges them ([`judged`]), on their own: the check can run for
+//!    a unit around this one and accept a subflow of a flow file outside it,
+//!    which the device would lack. The version is the unit's version
 //!    of the run, as the plan gives it ([`Context::version`]), and the commit
 //!    the one the checkout holds, `HEAD`.
 //! 2. **The archive**: the manifest ([`MANIFEST`]) and every flow file, under
@@ -28,7 +31,7 @@
 //!
 //! The build starts no program.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -40,7 +43,8 @@ use super::cargo_release::{Entry, archive};
 use super::typst::kept;
 use crate::path::RelativePath;
 use crate::repository::read_plain;
-use crate::run::node_red::{FLOWS, add, modules};
+use crate::run::annotation;
+use crate::run::node_red::{FLOWS, add, judged, modules, subflows};
 use crate::workflow::{self, Log};
 
 /// The name of the manifest in the archive.
@@ -106,6 +110,34 @@ fn flows(files: &[RelativePath]) -> Vec<String> {
         .collect()
 }
 
+/// Whether the flow files, each with its path from the repository root and from
+/// the unit's folder, pass as the check judges them with no other flow file
+/// beside them; with what is wrong written. A subflow has to be among what is
+/// packed.
+fn alone(entries: &[(String, String, Vec<u8>)], log: &mut Log<'_>) -> bool {
+    let defined: BTreeSet<String> = entries
+        .iter()
+        .flat_map(|(_, _, bytes)| subflows(bytes))
+        .collect();
+    let mut passed = true;
+    for (file, _, bytes) in entries {
+        for finding in judged(bytes, &defined) {
+            let place = finding
+                .position
+                .map(|(line, column)| (line.to_string(), column.to_string()));
+            log.annotate(&annotation(
+                Some(file),
+                place
+                    .as_ref()
+                    .map(|(line, column)| (line.as_str(), Some(column.as_str()))),
+                &finding.message,
+            ));
+            passed = false;
+        }
+    }
+    passed
+}
+
 /// The flow files, each under its path from the unit's folder, behind the
 /// manifest; or nothing, with why written.
 fn find(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option<Found> {
@@ -120,6 +152,7 @@ fn find(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option
         );
         usable = false;
     }
+    // Each with its path from the repository root and from the unit's folder.
     let mut entries = Vec::new();
     let mut used = BTreeMap::new();
     for file in flows(&(context.covered)(check)) {
@@ -137,7 +170,7 @@ fn find(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option
                     .strip_prefix(&format!("{shown}/"))
                     .unwrap_or(&file)
                     .to_owned();
-                entries.push((inside, bytes, 0o644));
+                entries.push((file.clone(), inside, bytes));
             }
             Err(message) => {
                 log.error_on(&file, &message);
@@ -146,6 +179,9 @@ fn find(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option
         }
     }
     if !usable {
+        return None;
+    }
+    if !alone(&entries, log) {
         return None;
     }
     if entries.is_empty() {
@@ -182,7 +218,14 @@ fn find(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option
     let text = serde_json::to_string_pretty(&manifest).unwrap_or_default() + "\n";
     log.line("The manifest:");
     log.lines(&text);
-    entries.insert(0, (MANIFEST.to_owned(), text.into_bytes(), 0o644));
+    let manifest = (MANIFEST.to_owned(), text.into_bytes(), 0o644);
+    let entries = std::iter::once(manifest)
+        .chain(
+            entries
+                .into_iter()
+                .map(|(_, inside, bytes)| (inside, bytes, 0o644)),
+        )
+        .collect();
     let archive = format!("{name}-{version}.tar.gz");
     if !kept(&archive) {
         log.error(&format!(

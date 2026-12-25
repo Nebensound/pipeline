@@ -32,6 +32,7 @@ fn this_repository_agrees() {
             "check json",
             "check markdown",
             "check node-red",
+            "check platformio",
             "check python",
             "check rust",
             "check shell",

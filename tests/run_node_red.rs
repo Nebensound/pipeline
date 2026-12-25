@@ -65,6 +65,7 @@ fn a_flow_with_every_kind_of_reference_passes() {
             json!({"id": "m", "type": "mqtt out", "z": TAB, "broker": "bbbbbbbbbbbbbbbb",
                    "server": "example.org", "credentials": null,
                    "env": [{"name": "KEY", "type": "cred", "value": ""},
+                           {"name": "GLOBAL", "type": "cred", "value": "__PWRD__"},
                            {"name": "A", "type": "str", "value": "x"}, 1],
                    "wires": []}),
         ]),
@@ -77,10 +78,17 @@ fn a_flow_with_every_kind_of_reference_passes() {
 #[test]
 fn a_reference_that_leads_nowhere_is_a_finding() {
     let gone = |kind: &str, to: &str, name: &str| {
-        format!(
+        let said = format!(
             "the node \"n\" of the type {kind:?} names {to:?} in {name}, and the file holds no \
              such node"
-        )
+        );
+        // The editor leaves these two behind itself.
+        if ["links", "scope"].contains(&name) {
+            said + "; it may have been deleted: open this node in the editor, correct what it is \
+                    linked to or watches, and deploy again"
+        } else {
+            said
+        }
     };
     for (node, to, name) in [
         (json!({"id": "n", "type": "debug", "z": "t"}), "t", "z"),
@@ -238,7 +246,7 @@ fn the_formatting_is_the_one_node_red_writes() {
 
 #[test]
 fn an_identifier_is_told_by_its_form() {
-    for id in ["0123456789abcdef", "7c8e6f1.2ab", "a.b"] {
+    for id in ["0123456789abcdef", "7c8e6f1.2ab", "4b81f69.0296208", "a.b"] {
         assert!(identifier(id), "{id}");
     }
     for id in [
@@ -247,7 +255,7 @@ fn an_identifier_is_told_by_its_form() {
         "example.org",
         "10.0.0.1",
         "123456789.1",
-        "1.1234567",
+        "1.123456789",
         ".a",
         "a.",
         "",
@@ -266,7 +274,11 @@ fn the_modules_are_those_the_flows_name() {
             {"var": "q", "module": "@acme/q"},
             {"var": "x", "module": "x"},
             {"var": "y", "module": "y@3"},
-            {"var": "z"}
+            {"var": "z"},
+            {"var": "fs", "module": "node:fs/promises"},
+            {"var": "dns", "module": "dns/promises"},
+            {"var": "fp", "module": "w/fp@4"},
+            {"var": "s", "module": "@acme/s/deep/er@5"}
         ]}
     ])
     .to_string();
@@ -280,7 +292,8 @@ fn the_modules_are_those_the_flows_name() {
         [
             ("@acme/p", Some("^2")),
             ("@acme/q", None),
-            ("os", None),
+            ("@acme/s", Some("5")),
+            ("w", Some("4")),
             ("x", Some("1.0.0")),
             ("y", Some("3")),
         ]

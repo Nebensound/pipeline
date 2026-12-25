@@ -18,8 +18,9 @@
 //!   the check knows the usual ones ([`CONFIGURATION`]) and judges a value
 //!   only when it has the form of an identifier ([`identifier`]).
 //! - No node carries a credential: Node-RED takes the `credentials` of a node
-//!   out before it writes the file, and the value of an environment variable
-//!   of the type `cred` as well.
+//!   out before it writes the file. The value of an environment variable of the
+//!   type `cred` it takes out as well, or, where the variable is a global one,
+//!   leaves a fixed text in its place ([`PLACEHOLDER`]).
 //! - The text is what Node-RED writes with its setting `flowFilePretty`,
 //!   `JSON.stringify(flows, null, 4)`. Only white space is judged: the text
 //!   of strings and numbers is taken as it stands. One line break at the end
@@ -45,6 +46,57 @@ pub const FLOWS: &str = "flows.json";
 /// of the nodes Node-RED brings and of its dashboards.
 pub const CONFIGURATION: &[&str] = &[
     "broker", "client", "config", "group", "page", "proxy", "server", "tab", "theme", "tls", "ui",
+];
+
+/// What the editor writes in place of a credential whose value stands in the
+/// credentials file. It says that there is one, and nothing about it.
+pub const PLACEHOLDER: &str = "__PWRD__";
+
+/// The modules that are part of Node.js. A function node can import one, and no
+/// device installs it.
+const BUILT_IN: &[&str] = &[
+    "assert",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "constants",
+    "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "domain",
+    "events",
+    "fs",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "module",
+    "net",
+    "os",
+    "path",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "repl",
+    "stream",
+    "string_decoder",
+    "sys",
+    "timers",
+    "tls",
+    "trace_events",
+    "tty",
+    "url",
+    "util",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+    "zlib",
 ];
 
 /// How a flow file is read: strict JSON, nothing beyond it.
@@ -98,8 +150,8 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
 }
 
 /// Whether text has the form of an identifier Node-RED gives a node: sixteen
-/// hexadecimal digits, or, before Node-RED 2, up to eight, a dot and up to
-/// six; the letters small.
+/// hexadecimal digits, or, before Node-RED 2, up to eight on each side of a
+/// dot; the letters small.
 #[must_use]
 pub fn identifier(text: &str) -> bool {
     let hexadecimal = |part: &str| {
@@ -110,7 +162,7 @@ pub fn identifier(text: &str) -> bool {
     };
     match text.split_once('.') {
         Some((before, after)) => {
-            hexadecimal(before) && before.len() <= 8 && hexadecimal(after) && after.len() <= 6
+            hexadecimal(before) && before.len() <= 8 && hexadecimal(after) && after.len() <= 8
         }
         None => text.len() == 16 && hexadecimal(text),
     }
@@ -306,8 +358,17 @@ impl<'v> Judge<'v> {
         let message = match self.nodes.get(to) {
             None => format!(
                 "the node {:?} of the type {:?} names {to:?} in {name}, and the file holds no \
-                 such node",
-                node.id, node.kind
+                 such node{}",
+                node.id,
+                node.kind,
+                // The editor leaves the id there when the other node is
+                // deleted, and shows nothing of it.
+                if matches!(name, "links" | "scope") {
+                    "; it may have been deleted: open this node in the editor, correct what it \
+                     is linked to or watches, and deploy again"
+                } else {
+                    ""
+                }
             ),
             Some(kind) if !kinds.is_empty() && !kinds.contains(kind) => format!(
                 "the node {:?} of the type {:?} names {to:?} in {name}, which is a node of the \
@@ -335,7 +396,9 @@ impl<'v> Judge<'v> {
             .iter()
             .filter_map(Value::as_object)
             .filter(|variable| text(variable, "type").is_some_and(|kind| kind.value == "cred"))
-            .filter(|variable| text(variable, "value").is_some())
+            .filter(|variable| {
+                text(variable, "value").is_some_and(|value| value.value != PLACEHOLDER)
+            })
             .filter_map(|variable| property(variable, "value"));
         let found: Vec<&Value<'_>> = held.into_iter().chain(variables).collect();
         for value in found {
@@ -455,7 +518,9 @@ fn write(source: &str, value: &Value<'_>, depth: usize, out: &mut String) {
 /// The modules a flow file names, each with its version where the file gives
 /// one: those of the nodes in use, which Node-RED writes into the node
 /// `global-config`, and those a function node imports (`libs`), written
-/// `<name>` or `<name>@<version>`.
+/// `<name>` or `<name>@<version>`. A function node can name a path inside a
+/// module, such as `lodash/fp`, which stands for the module, and a module that
+/// is part of Node.js, which is left out.
 ///
 /// # Errors
 ///
@@ -481,10 +546,25 @@ pub fn modules(bytes: &[u8]) -> Result<BTreeMap<String, Option<String>>, String>
                 Some(at) => (&module[..at], Some(&module[at + 1..])),
                 None => (module, None),
             };
-            add(&mut modules, name, version)?;
+            if let Some(name) = installed(name) {
+                add(&mut modules, name, version)?;
+            }
         }
     }
     Ok(modules)
+}
+
+/// The module a device installs for what a function node imports as `name`:
+/// the first part of a path, or the first two behind a scope; [`None`] for one
+/// of Node.js itself.
+fn installed(name: &str) -> Option<&str> {
+    let parts = if name.starts_with('@') { 2 } else { 1 };
+    let end = name
+        .match_indices('/')
+        .nth(parts - 1)
+        .map_or(name.len(), |(at, _)| at);
+    let module = &name[..end];
+    (!module.starts_with("node:") && !BUILT_IN.contains(&module)).then_some(module)
 }
 
 /// Adds a module to those known, with its version where one is given.

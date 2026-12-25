@@ -55,6 +55,12 @@ pub struct Program {
     /// place together with it.
     #[serde(default, rename = "companion")]
     pub companions: Vec<Companion>,
+    /// The packages a program on Python depends on that the Python Package
+    /// Index holds as source alone, by name. pip takes wheels only, so that no
+    /// build code of a dependency runs while it installs; for these, which
+    /// have no wheel, it runs theirs.
+    #[serde(default)]
+    pub from_source: Vec<String>,
     /// The files a repository writes its configuration of the program in,
     /// each a path from the repository root, in the order the tool looks for
     /// them there (see [`crate::linter_config`]). Empty for a program the tool

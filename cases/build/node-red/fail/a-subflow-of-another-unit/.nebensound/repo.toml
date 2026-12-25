@@ -1,0 +1,11 @@
+# The check runs over the whole repository and finds the subflow the pump uses
+# in the flow file beside it. A device gets the flows of one folder, so the
+# build of the pump fails at the node that uses it.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }
+
+[component.devices]
+path       = "devices"
+pipeline   = { build = "node-red" }
+versioning = "child-folders"

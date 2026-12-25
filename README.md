@@ -703,7 +703,8 @@ Node-RED. The register gives the file to this check by its name, so the check
   usual names, such as `broker`, `server` and `tls`, and judges a value there
   only when it has the form of an `id`.
 - No node carries a credential. Node-RED writes the credentials into a file of
-  its own, and one in the flow file was put there by hand.
+  its own, and one in the flow file was put there by hand. The text `__PWRD__`,
+  which the editor leaves in place of a global credential, is none.
 - The file is formatted the way Node-RED writes it with its setting
   `flowFilePretty`, JSON with an indent of four spaces, so that a deploy on a
   device changes only the lines it is about. A line break at the end of the
@@ -713,6 +714,28 @@ Node-RED. The register gives the file to this check by its name, so the check
 is a finding wherever Git tracks it, encrypted or not. A password in the code
 of a function node, or in a property its node does not treat as a credential,
 is not found.
+
+### The check `platformio`
+
+The check `platformio` reads; it checks every `platformio.ini` of the unit, the
+file that decides what the build [`platformio`](#platformio) compiles, with the
+lint of PlatformIO itself, `platformio project config --lint`:
+
+- Every error is a finding: a line that does not read, a section or an option
+  that stands twice, a value PlatformIO does not take, a default environment
+  that is not defined, a reference to a section that is not there.
+- Every warning is one as well. PlatformIO passes over an option it does not
+  know, so `lib_dep` in place of `lib_deps` leaves the libraries out without a
+  word when it builds. It takes an option of the project's own whose name starts
+  with `custom_` or `board_`.
+
+The lint reads the configuration alone, with the files it names in
+`extra_configs`: it fetches nothing and starts no script of the project. Whether
+a board or a library exists shows when the firmware is built. A file of
+`extra_configs` is covered by no check of its own, so an `[[exclude]]` with that
+reason takes it out. A repository with a `platformio.ini` needs the check in the
+unit that holds the file, whether it builds the firmware or not; the preset
+`platformio-firmware` selects it.
 
 ### `python`
 
@@ -2016,7 +2039,8 @@ group of the log, up to the first that fails, and names the artifact and its
 one file, an archive, as outputs of its step, as
 `nebensound-repo build platformio <unit>` does (see
 [the tool](docs/tool.md#running-a-build)). The preset `platformio-firmware`
-selects it with the check `cpp` and the publish target `release-assets`.
+selects it with the checks [`cpp`](#cpp) and
+[`platformio`](#the-check-platformio) and the publish target `release-assets`.
 
 - The unit is a PlatformIO project: its `platformio.ini` lies at the unit's
   path. The environments `default_envs` names are built, and every one when it
@@ -2062,7 +2086,11 @@ one file as outputs of its step, as `nebensound-repo build esphome <unit>` does
   at its top that the check [`yaml`](#yaml) checks. A file that configurations
   share, a package, leaves that key out. A configuration that an `[[exclude]]`
   takes out of the check, such as that of a device no longer in use, is not
-  compiled, and the log says so.
+  compiled, and the log says so, as it does for every other YAML file. A file
+  with `packages` or a merge key at its top and no `esphome` that no other file
+  names looks like a device whose name stands in a package, and fails the build:
+  write `esphome` with the name into the file of each device, and leave the rest
+  in the package.
 - **A unit with a publish target** hands its firmware on. The preset
   `esphome-firmware` selects the build with the check `yaml` and the target
   `release-assets`, which attaches each file to the unit's release. No
@@ -2075,7 +2103,8 @@ one file as outputs of its step, as `nebensound-repo build esphome <unit>` does
   with a value of the right form that is not the real one. No firmware is
   handed on. The firmware a device runs is compiled where it is flashed, with
   the real `secrets.yaml`.
-- A tracked `secrets.yaml` fails the build of either.
+- A tracked `secrets.yaml` fails the build of either, wherever in the repository
+  it lies.
 - The version reaches a configuration as the substitution `firmware_version`.
   A configuration that uses it gives a default under `substitutions`, for a
   build on a developer's computer.
@@ -2085,7 +2114,8 @@ one file as outputs of its step, as `nebensound-repo build esphome <unit>` does
   the next build where the configuration names no `ref`.
 - The firmware of a device is every file ESPHome leaves for a board:
   `.factory.bin` for an empty one, `.ota.bin` for an update, `.uf2` or `.hex`
-  where the platform writes one, and `.bin` where it writes none of these. It
+  where the platform writes one, `.dfu.zip` for the serial bootloader of an
+  nRF52, and `.bin` where it writes none of these. It
   is named after the unit, the version and the file of the configuration, such
   as `lights-1.2.0-hall.ota.bin`, the unit being the component or, for the
   repository itself, the repository. ESPHome writes the time of the compilation
@@ -2112,14 +2142,18 @@ it with the check [`node-red`](#node-red) and the publish target
 - The flow files are every `flows.json` below the unit's path that the check
   `node-red` checks, so what is published has been checked. One that an
   `[[exclude]]` takes out of the check fails the build at that file, since a
-  device would lack it, and a unit without a flow file fails.
+  device would lack it, and a unit without a flow file fails. A subflow in use
+  has to be defined in one of them, also where the check runs for a unit around
+  this one and finds it outside.
 - The archive is a `.tar.gz` named after the unit and its version, such as
   `pump-1.2.0.tar.gz`, the unit being the component or, for the repository
   itself, the repository. It holds the flow files under their paths from the
   unit's folder, unchanged, and beside them `manifest.json`: the unit, its
   version, the commit, and the modules of Node-RED the flows use, each with its
-  version, or `null` where the flows give none. Two flow files that name one
-  module at two versions fail the build.
+  version, or `null` where the flows give none. For a path inside a module, such
+  as `lodash/fp`, it names the module, and it leaves out the modules of Node.js
+  itself, which no device installs. Two flow files that name one module at two
+  versions fail the build.
 - The same commit gives the same archive.
 - The archive is uploaded as an artifact of the run named
   `flows-<path>@<version>@<sha>`, the path percent-encoded as for a crate. A

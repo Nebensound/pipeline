@@ -628,6 +628,7 @@ impl<'a> Setup<'a, '_> {
             definition.installer,
             &runtime_executable,
             &files,
+            &wanted.program.from_source,
             dir,
             self.env,
         )

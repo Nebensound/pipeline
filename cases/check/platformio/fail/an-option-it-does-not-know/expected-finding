@@ -1,0 +1,1 @@
+::error file=lamp/platformio.ini::Ignore unknown configuration option `lib_dep` in section [env:uno]

@@ -1,0 +1,5 @@
+# A line without "=" stops PlatformIO from reading the file: the finding is at
+# its line.
+[repo]
+audience = "public"
+pipeline = { check = ["platformio"] }

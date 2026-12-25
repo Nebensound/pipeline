@@ -10,8 +10,11 @@
 //!    covers below the unit's path, as `nebensound-repo files` lists it
 //!    ([`Context::covered`]), that holds the key `esphome` at its top
 //!    ([`configures`]). One that an `[[exclude]]` entry takes out of the check
-//!    is left out, with a line in the log. A tracked [`SECRETS`] fails the
-//!    build. The version is the unit's version of the run, as the plan gives
+//!    is left out, with a line in the log, and so is every other YAML file.
+//!    One that takes its content from others and that no other names
+//!    ([`derives`]) looks like a device whose `esphome` stands in a package,
+//!    and fails the build, which would otherwise pass without that device. A
+//!    tracked [`SECRETS`] anywhere in the repository fails the build. The version is the unit's version of the run, as the plan gives
 //!    it ([`Context::version`]), and the commit the one the checkout holds,
 //!    `HEAD`.
 //! 2. **The sources laid out**: a copy of every file Git tracks in the
@@ -83,13 +86,30 @@ pub const PLACEHOLDERS: &str = "secrets.example.yaml";
 /// The product of a unit that is not published.
 pub const REPORT: &str = "compiled.json";
 
-/// The files `ESPHome` leaves of a firmware, by what stands behind
-/// `firmware.`: the image for an empty board, the one for an update, and the
-/// one for a board whose bootloader takes UF2 files or Intel HEX files.
-pub const FIRMWARE: &[&str] = &["factory.bin", "ota.bin", "uf2", "hex"];
+/// The files `ESPHome` leaves of a firmware beside the program, each with the
+/// ending it is published under: the image for an empty board, the one for an
+/// update, and the one for a board whose bootloader takes UF2 files or Intel
+/// HEX files; for an nRF52, the image for an update and the package for its
+/// serial bootloader. Every one there is is published.
+pub const FIRMWARE: &[(&str, &str)] = &[
+    ("firmware.factory.bin", "factory.bin"),
+    ("firmware.ota.bin", "ota.bin"),
+    ("firmware.uf2", "uf2"),
+    ("firmware.hex", "hex"),
+    ("zephyr/app_update.bin", "ota.bin"),
+    ("firmware.zip", "dfu.zip"),
+];
 
-/// The one file of a board that gets none of [`FIRMWARE`].
-const PLAIN: &str = "bin";
+/// The images for the board of an nRF52, in the order `ESPHome` offers them:
+/// the first there is is published.
+pub const ZEPHYR: &[(&str, &str)] = &[
+    ("zephyr/zephyr.uf2", "uf2"),
+    ("zephyr/merged.hex", "hex"),
+    ("zephyr/zephyr.hex", "hex"),
+];
+
+/// The one file of a board that gets none of the others.
+const PLAIN: (&str, &str) = ("firmware.bin", "bin");
 
 /// The name of the artifact of the unit at `path`: see [`encoded`].
 #[must_use]
@@ -140,6 +160,15 @@ pub fn variables(folder: &Path, created: i64) -> Vec<(&'static str, OsString)> {
 /// Returns a sentence when the file is no YAML.
 pub fn configures(text: &str) -> Result<bool, String> {
     crate::run::yaml::holds(text, NAME).map_err(|error| format!("is not valid YAML: {error}"))
+}
+
+/// Whether a YAML file takes content from others at its top: it holds the key
+/// `packages` or a merge key there. A file that does not read holds neither.
+#[must_use]
+pub fn derives(text: &str) -> bool {
+    ["packages", "<<"]
+        .iter()
+        .any(|key| crate::run::yaml::holds(text, key) == Ok(true))
 }
 
 /// A finding read off what a compilation printed.
@@ -256,19 +285,17 @@ fn recorded(data: &Path, name: &str) -> Option<Recorded> {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
 }
 
-/// The firmware beside the program, each file with what stands behind
-/// `firmware.` in its name: every one of [`FIRMWARE`] there is, else the plain
-/// image.
+/// The firmware beside the program, each file with the ending it is published
+/// under: every one of [`FIRMWARE`] there is and the first of [`ZEPHYR`], else
+/// the plain image.
 fn firmware(program: &Path) -> Vec<(Vec<u8>, &'static str)> {
-    let read = |extension: &'static str| {
-        fs::read(program.with_file_name(format!("firmware.{extension}")))
+    let read = |(file, ending): (&'static str, &'static str)| {
+        fs::read(program.with_file_name(file))
             .ok()
-            .map(|bytes| (bytes, extension))
+            .map(|bytes| (bytes, ending))
     };
-    let mut found: Vec<_> = FIRMWARE
-        .iter()
-        .filter_map(|extension| read(extension))
-        .collect();
+    let mut found: Vec<_> = FIRMWARE.iter().copied().filter_map(read).collect();
+    found.extend(ZEPHYR.iter().copied().find_map(read));
     if found.is_empty() {
         found.extend(read(PLAIN));
     }
@@ -357,11 +384,67 @@ fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
     }
 }
 
+/// The configurations of the unit, with a line for every YAML file that is
+/// none; or nothing, with why written.
+fn configurations(context: &Context<'_>, log: &mut Log<'_>) -> Option<Vec<String>> {
+    let mut usable = true;
+    let mut found = Vec::new();
+    let mut others = Vec::new();
+    let mut texts = Vec::new();
+    for file in (context.covered)("yaml") {
+        let file = file.to_string();
+        let judged = match read_text(context.root, &file, "YAML") {
+            Ok(text) => {
+                let judged = configures(&text);
+                texts.push((file.clone(), text));
+                judged
+            }
+            Err(Unread::LeftOut(reason)) => {
+                log.line(&left_out(&file, &reason));
+                continue;
+            }
+            Err(Unread::Failed(message)) => Err(message),
+        };
+        match judged {
+            Ok(true) => found.push(file),
+            Ok(false) => others.push(file),
+            Err(message) => {
+                log.error_on(&file, &message);
+                usable = false;
+            }
+        }
+    }
+    for file in others {
+        let name = file.rsplit('/').next().unwrap_or(&file);
+        let named = texts
+            .iter()
+            .any(|(other, text)| *other != file && text.contains(name));
+        let derived = texts
+            .iter()
+            .any(|(known, text)| *known == file && derives(text));
+        if derived && !named {
+            log.error_on(
+                &file,
+                "takes its content from other files and holds no key esphome at its top, by which \
+                 the build tells a device: write esphome with the name of the device here and \
+                 leave the rest in the package, or take the file out with an [[exclude]] entry \
+                 if it is none",
+            );
+            usable = false;
+        } else {
+            log.line(&format!(
+                "{file} holds no key esphome at its top, so it is not compiled on its own."
+            ));
+        }
+    }
+    usable.then_some(found)
+}
+
 /// The configurations, and what the build says of the unit.
 fn find<'a>(context: &'a Context<'a>, unit: &RelativePath, log: &mut Log<'_>) -> Option<Found<'a>> {
     let shown = unit.to_string();
     let mut usable = true;
-    for file in context.files.iter().map(ToString::to_string) {
+    for file in context.tracked.iter().map(ToString::to_string) {
         if Path::new(&file).ends_with(SECRETS) {
             log.error_on(
                 &file,
@@ -381,29 +464,7 @@ fn find<'a>(context: &'a Context<'a>, unit: &RelativePath, log: &mut Log<'_>) ->
             ));
         }
     }
-    let mut configurations = Vec::new();
-    for file in (context.covered)("yaml") {
-        let file = file.to_string();
-        let judged = match read_text(context.root, &file, "YAML") {
-            Ok(text) => configures(&text),
-            Err(Unread::LeftOut(reason)) => {
-                log.line(&left_out(&file, &reason));
-                Ok(false)
-            }
-            Err(Unread::Failed(message)) => Err(message),
-        };
-        match judged {
-            Ok(true) => configurations.push(file),
-            Ok(false) => {}
-            Err(message) => {
-                log.error_on(&file, &message);
-                usable = false;
-            }
-        }
-    }
-    if !usable {
-        return None;
-    }
+    let configurations = configurations(context, log).filter(|_| usable)?;
     if configurations.is_empty() {
         log.error(&format!(
             "'{shown}' builds esphome but holds no configuration of a device, a YAML file with \
@@ -485,10 +546,6 @@ fn lay_out(context: &Context<'_>, work: &Path, log: &mut Log<'_>) -> Option<()> 
                 continue;
             }
         };
-        // The secrets of another unit are its own build's finding.
-        if Path::new(&file).ends_with(SECRETS) {
-            continue;
-        }
         let beside = file
             .strip_suffix(PLACEHOLDERS)
             .filter(|folder| !context.published && (folder.is_empty() || folder.ends_with('/')));
