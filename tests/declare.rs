@@ -67,6 +67,14 @@ impl Files {
         fs::read_to_string(path).unwrap_or_default()
     }
 
+    /// The summary before the list of the findings, and that list.
+    fn parts(&self) -> (String, String) {
+        let summary = Self::read(&self.summary());
+        let at = summary.find("\n### Findings\n").unwrap_or(summary.len());
+        let (before, findings) = summary.split_at(at);
+        (before.to_owned(), findings.to_owned())
+    }
+
     /// The outputs the step wrote, by name.
     fn outputs(&self) -> Vec<(String, String)> {
         Self::read(&self.output())
@@ -175,9 +183,15 @@ fn phase_0_passes_and_hands_on_the_entries_of_the_checks_and_of_the_builds() {
     // The same table as Markdown into the summary. No pull request, no change
     // of the audience to name.
     assert!(!text.contains("Audience changed"), "{text}");
-    assert_eq!(
-        Files::read(&files.summary()),
-        version(&git, &["--markdown"])
+    let (before, findings) = files.parts();
+    assert_eq!(before, version(&git, &["--markdown"]));
+    // Below it the findings, warnings here.
+    assert!(
+        findings.starts_with(
+            "\n### Findings\n\n0 errors, 8 warnings\n\n- **warning:** \\[missing\\-minimum\\-file\\] \
+             at \\.editorconfig\\: "
+        ),
+        "{findings}"
     );
 
     // Without a summary file, as outside a run, only the log.
@@ -393,7 +407,7 @@ fn a_pull_request_that_changes_the_audience_names_it() {
     let mut markdown = vec!["--markdown"];
     markdown.extend(message);
     assert_eq!(
-        Files::read(&files.summary()),
+        files.parts().0,
         format!("{}\n{line}\n", version(&git, &markdown))
     );
     let plan = text
@@ -492,10 +506,15 @@ fn phase_0_errors_hand_nothing_on() {
     assert!(text.contains("::error"), "{text}");
     assert_eq!(Files::read(&files.output()), "");
     assert!(!text.contains("::group::The plan"), "{text}");
-    // The findings are annotations of the report of phase 0; no table of
-    // versions follows, in the log or in the summary.
+    // The findings are annotations of the report of phase 0, and the summary
+    // lists them; no table of versions follows, in the log or in the summary.
     assert!(!text.contains("there are no versions"), "{text}");
-    assert_eq!(Files::read(&files.summary()), "");
+    let (before, findings) = files.parts();
+    assert_eq!(before, "");
+    assert!(
+        findings.contains("\n1 error, 7 warnings\n\n- **error:** \\[mismatched\\-audience\\] "),
+        "{findings}"
+    );
 }
 
 /// Declare on a repository that phase 0 refuses: it fails, hands nothing on,
@@ -707,7 +726,7 @@ fn a_manifest_the_requirements_cannot_read_fails_the_call() {
     assert_eq!(code, 1, "{text}");
     assert!(text.contains("app/Cargo.toml is not TOML: "), "{text}");
     assert_eq!(Files::read(&files.output()), "");
-    assert_eq!(Files::read(&files.summary()), "");
+    assert_eq!(files.parts().0, "");
 }
 
 #[test]

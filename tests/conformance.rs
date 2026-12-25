@@ -501,7 +501,7 @@ fn in_a_run_every_finding_is_an_annotation() {
         ("src/main.rs", "fn main() {}\n"),
     ]);
     let mut out = Vec::new();
-    let code = nebensound_repo::run_against(
+    let code = nebensound_repo::run_with(
         [
             "nebensound-repo",
             "-C",
@@ -513,6 +513,7 @@ fn in_a_run_every_finding_is_an_annotation() {
         BUILTIN_REGISTER,
         BUILTIN_DEFAULTS,
         Output::Workflow,
+        &|_| None,
         &mut out,
     );
     let text = String::from_utf8(out).expect("the output is UTF-8");
@@ -557,7 +558,7 @@ fn in_a_run_every_finding_is_an_annotation() {
     // Without a finding there is nothing to annotate.
     let clean = repository(MINIMUM);
     let mut out = Vec::new();
-    let code = nebensound_repo::run_against(
+    let code = nebensound_repo::run_with(
         [
             "nebensound-repo",
             "-C",
@@ -569,6 +570,7 @@ fn in_a_run_every_finding_is_an_annotation() {
         BUILTIN_REGISTER,
         BUILTIN_DEFAULTS,
         Output::Workflow,
+        &|_| None,
         &mut out,
     );
     let text = support::printed(&String::from_utf8(out).expect("the output is UTF-8"));

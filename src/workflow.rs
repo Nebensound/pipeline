@@ -30,11 +30,12 @@ use std::fmt::Write as _;
 use std::fs::OpenOptions;
 use std::io::{BufRead as _, BufReader, Write};
 
-use crate::console::Console;
+use crate::console::{Console, Found};
 use std::process::Command;
 
+use crate::report::plural;
 use crate::run::{annotation, data, property};
-use crate::versions::PullRequest;
+use crate::versions::{PullRequest, escaped};
 
 /// How a call reads the variables of the process: by name, [`None`] for one
 /// that is not set. Handed in, so that a test sets the run it needs without
@@ -162,6 +163,72 @@ pub fn summary(variables: Variables<'_>, text: &str) -> Result<(), String> {
     };
     append(&file, text)
         .map_err(|error| format!("the summary of the run cannot be written to {file}: {error}"))
+}
+
+/// How many bytes the list of the findings takes in the summary at most.
+/// GitHub takes 1 MiB from a step and shows nothing of a summary that is
+/// longer; the other half is left to what else the call writes there.
+pub const LISTED: usize = 512 * 1024;
+
+/// The findings of a call as a list in Markdown, for the summary of the run:
+/// how many there are, and each with its message, which names its place, the
+/// errors first. Empty without a finding.
+///
+/// GitHub shows the first ten annotations of a step alone, so this is where a
+/// reader sees every finding without opening the log. A finding that would
+/// take the list over [`LISTED`] is left out, and the last line says how many
+/// are.
+///
+/// What a message holds, such as the name of a file, comes from the
+/// repository, so all of it is escaped, and Markdown shows it as it stands.
+#[must_use]
+pub fn findings(found: &[Found]) -> String {
+    if found.is_empty() {
+        return String::new();
+    }
+    let (errors, warnings): (Vec<&Found>, Vec<&Found>) =
+        found.iter().partition(|finding| finding.error);
+    let mut text = format!(
+        "\n### Findings\n\n{}, {}\n\n",
+        plural(errors.len(), "error", "errors"),
+        plural(warnings.len(), "warning", "warnings")
+    );
+    let mut left_out = 0;
+    for finding in errors.into_iter().chain(warnings) {
+        let level = if finding.error { "error" } else { "warning" };
+        let message: Vec<String> = finding.message.lines().map(escaped).collect();
+        let line = format!("- **{level}:** {}\n", message.join("<br>"));
+        if text.len() + line.len() > LISTED {
+            left_out += 1;
+        } else {
+            text.push_str(&line);
+        }
+    }
+    if left_out > 0 {
+        let _ = writeln!(
+            text,
+            "\n{} left out here, since the summary of a step is limited. The log names every one.",
+            plural(left_out, "finding is", "findings are")
+        );
+    }
+    text
+}
+
+/// Lists the findings of a call in the summary of the run ([`findings`]):
+/// whether it could be written. When not, a finding says so, unless the call
+/// has said it already.
+pub fn list_findings(variables: Variables<'_>, log: &mut Log<'_>) -> bool {
+    let text = findings(log.findings());
+    if text.is_empty() {
+        return true;
+    }
+    let Err(message) = summary(variables, &text) else {
+        return true;
+    };
+    if log.findings().iter().all(|found| found.message != message) {
+        log.error(&message);
+    }
+    false
 }
 
 fn append(file: &str, text: &str) -> std::io::Result<()> {

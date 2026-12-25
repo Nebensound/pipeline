@@ -564,15 +564,10 @@ pipeline = { check = ["javascript"], version = ["cargo", "asciidoc", "manual"], 
     let plan = plan::plan(&analysis, &central);
     let found = entry::unwritten(&plan, &analysis.units, central.register());
     assert_eq!(
-        found.checks,
+        found,
         [
             "The check 'javascript' is not written yet, so the component fw is not checked for \
-          it."
-        ]
-    );
-    assert_eq!(
-        found.others,
-        [
+             it.",
             "The build 'platformio' is not written yet, so the component fw is not built.",
             "The version writer 'manual' is not written yet, so the version of the component \
              fw is not written.",
@@ -580,8 +575,6 @@ pipeline = { check = ["javascript"], version = ["cargo", "asciidoc", "manual"], 
              published there.",
         ]
     );
-    assert!(!found.is_empty());
-    assert_eq!(found.iter().count(), 4);
     let checks: Vec<String> = entry::reading_checks(&plan, central.register())
         .iter()
         .map(ToString::to_string)
@@ -620,9 +613,8 @@ pipeline = { check = ["asciidoc"], build = "asciidoctor", publish = ["pages"] }
     );
     let plan = plan::plan(&analysis, &support::central());
     let found = entry::unwritten(&plan, &analysis.units, &Register::builtin().unwrap());
-    assert!(found.checks.is_empty(), "{:?}", found.checks);
     assert_eq!(
-        found.others,
+        found,
         [
             "The publish target 'pages' takes one site per repository, and the component \
              guide publishes its site there already, so the component log is not published \
@@ -638,7 +630,7 @@ pipeline = { check = ["asciidoc"], build = "asciidoctor", publish = ["pages"] }
     let analysis = support::analysis(one, &[".nebensound/repo.toml", "guide/index.adoc"]);
     let plan = plan::plan(&analysis, &support::central());
     let found = entry::unwritten(&plan, &analysis.units, &Register::builtin().unwrap());
-    assert!(found.is_empty(), "{:?}", found.others);
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
@@ -787,8 +779,12 @@ fn the_reading_entry_runs_every_reading_check_and_writes_a_table() {
     assert_eq!(
         computer.summary(),
         format!(
-            "### Reading checks\n\n{table}\n- The build 'platformio' is not written yet, so \
-             the component fw is not built.\n"
+            "### Reading checks\n\n{table}\n### Findings\n\n3 errors, 0 warnings\n\n\
+             - **error:** The check \\'javascript\\' is not written yet\\, so the component fw is \
+             not checked for it\\.\n\
+             - **error:** The build \\'platformio\\' is not written yet\\, so the component fw \
+             is not built\\.\n\
+             - **error:** unformatted\\.json\\: not formatted the way Prettier writes it\n"
         )
     );
 }

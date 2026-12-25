@@ -673,6 +673,13 @@ where
             if error.use_stderr() { MISUSE } else { OK }
         }
     };
+    // Every finding of the call, whatever it did, in one list.
+    #[cfg(feature = "program")]
+    let code = if workflow::list_findings(variables, &mut console) {
+        code
+    } else {
+        code.max(FOUND)
+    };
     console.end(code)
 }
 

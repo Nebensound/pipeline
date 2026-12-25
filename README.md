@@ -306,7 +306,8 @@ gives them: as an annotation in a workflow run, whose message starts with
 with it elsewhere. A finding that fails nothing, such as a Hadolint
 finding below the failure threshold, is a warning. What the programs print
 stands in the output as well. `Check files` groups its log by check and writes
-a table of check by unit into the log and into the summary of the run.
+a table of check by unit into the log and into the summary of the run, and
+below it the list of every finding.
 
 The same `run` checks on a developer's computer, on Linux and macOS alike,
 once `nebensound-repo setup` has put the programs in place. `run` installs

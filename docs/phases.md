@@ -206,8 +206,10 @@ at a file, as an annotation on it, shown on the pull request's Files tab and in
 the summary of the run. `Check files` writes its log in one group per check
 and a table of every reading check by unit into the summary of the run:
 `passed`, `failed`, `not written yet`, or `not run` when its programs could not
-be set up. What else is not written yet stands in a list below the table. A
-failure of the preparing job is in `nebensound / Declare`, which lists every
+be set up. The summary also lists every finding of each job with its place (see
+[the output of a call](tool.md#the-calls-of-a-workflow-run)), so a reader sees
+them all without opening the log, although GitHub shows ten error annotations
+of a step at most. A failure of the preparing job is in `nebensound / Declare`, which lists every
 finding. The closing job `nebensound / Check` does not repeat any of it (see
 [The summary](#the-summary)).
 
@@ -421,7 +423,7 @@ works in this order:
    marked as the latest release or not in the same call: GitHub honours that
    mark only there. When the published release shows that it is not
    immutable, because the repository has immutable releases switched off, the
-   job writes a warning and a line in the summary of the run, and goes on.
+   job writes a warning, which the summary of the run lists, and goes on.
 
 A re-run completes what an earlier attempt left undone and changes nothing
 else: a tag that stands on the pushed commit is kept, a draft the attempt left

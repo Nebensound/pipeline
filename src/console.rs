@@ -32,6 +32,10 @@
 //! ([`Console::annotate`]). So what a program printed stands as one stretch,
 //! and the findings the tool read off it follow it together.
 //!
+//! The console keeps every finding it is handed in a workflow run
+//! ([`Console::findings`]), so that the call can list them in the summary of
+//! the run when it ends.
+//!
 //! The runner reads a step's standard error before its standard output within
 //! a batch, and both share the one stopped state, so the tool writes
 //! everything to one output, and every program it starts writes into a pipe
@@ -77,6 +81,17 @@ pub struct Console<'o> {
     unstopped: bool,
     /// The annotations that wait for the next other command.
     waiting: Vec<String>,
+    /// The findings of the call so far.
+    found: Vec<Found>,
+}
+
+/// A finding as it went into the log of a workflow run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// Whether it is an error, and not a warning.
+    pub error: bool,
+    /// Its message, unescaped, which names the place of the finding.
+    pub message: String,
 }
 
 impl<'o> Console<'o> {
@@ -96,6 +111,7 @@ impl<'o> Console<'o> {
             at_start: true,
             unstopped: false,
             waiting: Vec::new(),
+            found: Vec::new(),
         }
     }
 
@@ -104,6 +120,26 @@ impl<'o> Console<'o> {
     #[must_use]
     pub fn workflow(&self) -> bool {
         self.workflow
+    }
+
+    /// The findings of the call so far, in the order they came: every error
+    /// and every warning the tool wrote as an annotation, none outside a
+    /// workflow run. A notice is no finding.
+    #[must_use]
+    pub fn findings(&self) -> &[Found] {
+        &self.found
+    }
+
+    /// Keeps a command that is a finding.
+    fn keep(&mut self, command: &str) {
+        if self.workflow
+            && let Some((level @ ("error" | "warning"), _, message)) = annotation(command)
+        {
+            self.found.push(Found {
+                error: level == "error",
+                message: unescape(message),
+            });
+        }
     }
 
     /// Writes text: in a workflow run inside a stopped stretch, which opens
@@ -161,6 +197,7 @@ impl<'o> Console<'o> {
     ///
     /// The annotations that wait are written first.
     pub fn command(&mut self, command: &str) {
+        self.keep(command);
         self.release();
         self.write_command(command);
     }
@@ -169,6 +206,7 @@ impl<'o> Console<'o> {
     /// as [`Console::command`] does, once the tool writes its next other
     /// command or the call ends: see [the module](self).
     pub fn annotate(&mut self, annotation: &str) {
+        self.keep(annotation);
         self.waiting.push(annotation.to_owned());
     }
 
