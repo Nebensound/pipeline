@@ -61,8 +61,9 @@ Its checks come on top of the base set.
 
 ## Checks
 
-A check covers every file with one of its extensions or file names. A file
-that no check covers has to be excluded. The programs are what the check calls
+A check covers every file with one of its extensions or file names, in which
+`*` stands for one character or more. A file that no check covers has to be
+excluded. The programs are what the check calls
 (see [Programs](#programs)). The coverage toolchain is the Rust toolchain a
 check measures coverage on, on top of the one the workspace pins; the tool
 installs it through rustup. The side says whether a check only reads the
@@ -83,7 +84,7 @@ then the check fails by name.
 | `javascript` | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`             | none                                                               | none                                 | none                 | not written yet |
 | `json`       | `.json`, `.jsonc`, `.geojson`                            | `composer.lock`, `flake.lock`, `Pipfile.lock`, `.prettierrc.json5` | `prettier`                           | none                 | `reading`       |
 | `markdown`   | `.md`, `.markdown`                                       | none                                                               | `lychee`, `markdownlint`, `prettier` | none                 | `reading`       |
-| `node-red`   | none                                                     | `flows.json`, `flows_cred.json`                                    | none                                 | none                 | `reading`       |
+| `node-red`   | none                                                     | `flows.json`, `flows_*.json`                                       | none                                 | none                 | `reading`       |
 | `php`        | `.php`                                                   | none                                                               | none                                 | none                 | not written yet |
 | `platformio` | none                                                     | `platformio.ini`                                                   | `platformio`                         | none                 | `reading`       |
 | `python`     | `.py`, `.pyi`                                            | none                                                               | `coverage`, `pyright`, `ruff`, `uv`  | none                 | `executing`     |

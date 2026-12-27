@@ -1,5 +1,5 @@
-//! The Node-RED check: every `flows.json`, the file Node-RED keeps its flows
-//! in, is a list of nodes whose references lead somewhere, holds no
+//! The Node-RED check: every flow file, `flows.json` or, as Node-RED names it
+//! without its setting `flowFile`, `flows_<hostname>.json`, is a list of nodes whose references lead somewhere, holds no
 //! credential, and is formatted the way Node-RED writes it. The tool reads the
 //! file itself and starts no Node-RED.
 //!
@@ -26,8 +26,9 @@
 //!   of strings and numbers is taken as it stands. One line break at the end
 //!   of the file passes, since editors add it.
 //!
-//! The credentials file beside it, `flows_cred.json`, is a finding wherever
-//! Git tracks it. A secret in the text of a function node is not found. The
+//! The credentials file beside it, `flows_cred.json` or
+//! `flows_<hostname>_cred.json` ([`credentials`]), is a finding wherever Git
+//! tracks it. A secret in the text of a function node is not found. The
 //! check changes no file.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,8 +40,16 @@ use jsonc_parser::{CollectOptions, ParseOptions, parse_to_ast};
 use super::{BOM, Finding, Session, name_of};
 use crate::finding::Position;
 
-/// The name Node-RED gives its flow file.
-pub const FLOWS: &str = "flows.json";
+/// Whether a file of this path is the one Node-RED keeps the credentials of
+/// its flows in: the name of the flow file with `_cred` behind it. Such a name
+/// fits `flows_<hostname>.json` as well, so this is asked first.
+#[must_use]
+pub fn credentials(path: &str) -> bool {
+    name_of(path)
+        .strip_prefix("flows")
+        .and_then(|rest| rest.strip_suffix("_cred.json"))
+        .is_some_and(|host| host.is_empty() || host.starts_with('_'))
+}
 
 /// The properties by which nodes usually name their configuration node: those
 /// of the nodes Node-RED brings and of its dashboards.
@@ -116,7 +125,7 @@ pub(super) fn run(session: &mut Session<'_, '_, '_>) -> bool {
     let mut passed = true;
     let mut flows = Vec::new();
     for file in &files {
-        if name_of(file) != FLOWS {
+        if credentials(file) {
             session.finding(
                 file,
                 &Finding {

@@ -1,0 +1,5 @@
+# The flow file and the credentials file by the names Node-RED gives them without
+# its setting flowFile, with the name of the computer; Git tracks both.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }

@@ -209,6 +209,8 @@ fn the_flow_files_and_the_manifest_are_handed_on_in_one_archive() {
             ("pump/flows.json", FLOW),
             ("pump/night/flows.json", "[]\n"),
             ("pump/flows_cred.json", "{}\n"),
+            ("pump/old/flows_attic.json", "[]\n"),
+            ("pump/old/flows_attic_cred.json", "{}\n"),
         ],
     );
     let (code, text) = fixture.run(&Call::default());
@@ -226,7 +228,15 @@ fn the_flow_files_and_the_manifest_are_handed_on_in_one_archive() {
     let files = unpacked(&archive);
     // Never the credentials file, whatever the check says of it.
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["manifest.json", "flows.json", "night/flows.json"]);
+    assert_eq!(
+        names,
+        [
+            "manifest.json",
+            "flows.json",
+            "night/flows.json",
+            "old/flows_attic.json"
+        ]
+    );
     assert_eq!(files[1].1, FLOW);
     let manifest: Value = serde_json::from_str(&files[0].1).unwrap();
     assert_eq!(
@@ -305,7 +315,8 @@ fn a_unit_that_cannot_be_built_fails_by_name() {
     let empty = Fixture::new(DECLARATION, &[("pump/README.md", "# Pump\n")]);
     has(
         &empty.fails(&Call::default()),
-        "::error::'pump' builds node-red but holds no flows.json the check node-red checks.",
+        "::error::'pump' builds node-red but holds no flow file the check node-red checks, \
+         flows.json or flows_<hostname>.json.",
     );
     let fixture = Fixture::new(DECLARATION, &[("pump/flows.json", FLOW)]);
     has(

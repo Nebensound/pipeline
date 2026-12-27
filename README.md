@@ -579,8 +579,8 @@ runs even when one before it failed, so one run shows every finding.
 
 The check `json` reads; it checks every `.json`, `.jsonc` and `.geojson` file of the unit, every `composer.lock`,
 `flake.lock` and `Pipfile.lock`, and every `.prettierrc.json5`, but no
-`flows.json`, the flow file of Node-RED, which is the check
-[`node-red`](#node-red)'s:
+`flows.json` and no `flows_<hostname>.json`, the flow files of Node-RED, which
+are the check [`node-red`](#node-red)'s:
 
 - `.json` and `.geojson` are strict JSON, exactly one value per file. The tool
   judges it itself, with the JSON parser it links (`serde_json`), and names
@@ -688,10 +688,12 @@ unit:
 
 ### `node-red`
 
-The check `node-red` reads; it checks every `flows.json` of the unit, the file
-Node-RED keeps its flows in. The tool reads the file itself and starts no
-Node-RED. The register gives the file to this check by its name, so the check
-[`json`](#json) leaves it alone. A flow file passes when all of this holds:
+The check `node-red` reads; it checks every flow file of the unit, the file
+Node-RED keeps its flows in: `flows.json`, the name the settings of a current
+installation give it, and `flows_<hostname>.json`, the name Node-RED uses
+without that setting, as in older installations. The tool reads the file itself
+and starts no Node-RED. The register gives both names to this check, so the
+check [`json`](#json) leaves them alone. A flow file passes when all of this holds:
 
 - It is strict JSON and an array of nodes, each an object with an `id` and a
   `type`. No `id` stands twice.
@@ -710,8 +712,8 @@ Node-RED. The register gives the file to this check by its name, so the check
   device changes only the lines it is about. A line break at the end of the
   file passes, since editors add one.
 
-`flows_cred.json`, the credentials file Node-RED writes beside the flow file,
-is a finding wherever Git tracks it, encrypted or not. A password in the code
+`flows_cred.json` or `flows_<hostname>_cred.json`, the credentials file Node-RED
+writes beside the flow file, is a finding wherever Git tracks it, encrypted or not. A password in the code
 of a function node, or in a property its node does not treat as a credential,
 is not found.
 
@@ -2081,8 +2083,8 @@ outputs of its step, as `nebensound-repo build node-red <unit>` does (see
 it with the check [`node-red`](#node-red) and the publish target
 `release-assets`, which attaches the archive to the unit's release.
 
-- The flow files are every `flows.json` below the unit's path that the check
-  `node-red` checks, so what is published has been checked. One that an
+- The flow files are every `flows.json` and `flows_<hostname>.json` below the
+  unit's path that the check `node-red` checks, so what is published has been checked. One that an
   `[[exclude]]` takes out of the check fails the build at that file, since a
   device would lack it, and a unit without a flow file fails. A subflow in use
   has to be defined in one of them, also where the check runs for a unit around

@@ -1,0 +1,5 @@
+# A flow file by the name Node-RED gives it without its setting flowFile, with
+# the name of the computer.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }

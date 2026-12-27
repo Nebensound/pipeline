@@ -1720,8 +1720,8 @@ temporary directory.
 version of the run is resolved as for `build typst`. Its steps, each in a group
 of the log, up to the first that fails:
 
-1. The flow files of the unit: every `flows.json` below the unit's path that
-   the check `node-red` checks, as `files node-red` lists it, in path order.
+1. The flow files of the unit: every `flows.json` and `flows_<hostname>.json`
+   below the unit's path that the check `node-red` checks, as `files node-red` lists it, in path order.
    One below the unit's path that an `[[exclude]]` takes out of the check is a
    finding at it, and a unit without one fails. The modules are the ones the
    files name: those of the nodes in use, which Node-RED writes into the
