@@ -5,8 +5,9 @@
 //! The steps run in this order, each in a group of the log, and the first that
 //! fails ends the build:
 //!
-//! 1. **The flow files of the unit**: every `flows.json` below the unit's path
-//!    that the check `node-red` checks, as `nebensound-repo files` lists it
+//! 1. **The flow files of the unit**: every `flows.json` and
+//!    `flows_<hostname>.json` below the unit's path that the check `node-red`
+//!    checks, as `nebensound-repo files` lists it
 //!    ([`Context::covered`]), so that what is published has been checked. One
 //!    that an `[[exclude]]` entry takes out of the check fails the build at
 //!    that file, since a device would lack it. A unit without a flow file
@@ -44,7 +45,7 @@ use super::typst::kept;
 use crate::path::RelativePath;
 use crate::repository::read_plain;
 use crate::run::annotation;
-use crate::run::node_red::{FLOWS, add, judged, modules, subflows};
+use crate::run::node_red::{add, credentials, judged, modules, subflows};
 use crate::workflow::{self, Log};
 
 /// The name of the manifest in the archive.
@@ -101,12 +102,13 @@ fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
     }
 }
 
-/// The flow files among these paths.
+/// The flow files among these paths, which the check `node-red` covers: all but
+/// the credentials files, which the check refuses and no archive holds.
 fn flows(files: &[RelativePath]) -> Vec<String> {
     files
         .iter()
         .map(ToString::to_string)
-        .filter(|path| path.rsplit('/').next() == Some(FLOWS))
+        .filter(|path| !credentials(path))
         .collect()
 }
 
@@ -186,7 +188,8 @@ fn find(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Option
     }
     if entries.is_empty() {
         log.error(&format!(
-            "'{shown}' builds node-red but holds no {FLOWS} the check node-red checks."
+            "'{shown}' builds node-red but holds no flow file the check node-red checks, \
+             flows.json or flows_<hostname>.json."
         ));
         return None;
     }

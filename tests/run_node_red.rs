@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use nebensound_repo::run::node_red::{identifier, judged, modules, subflows};
+use nebensound_repo::run::node_red::{credentials, identifier, judged, modules, subflows};
 use serde_json::{Value, json};
 
 /// A tab, the node every fixture lies on.
@@ -315,4 +315,24 @@ fn the_modules_are_those_the_flows_name() {
             .unwrap_err()
             .starts_with("no flow file of Node-RED: ")
     );
+}
+
+#[test]
+fn a_credentials_file_is_told_from_a_flow_file_by_its_name() {
+    for path in [
+        "flows_cred.json",
+        "pump/flows_attic_cred.json",
+        "flows_my_host_cred.json",
+    ] {
+        assert!(credentials(path), "{path}");
+    }
+    for path in [
+        "flows.json",
+        "flows_attic.json",
+        "flows_cred/flows.json",
+        "flowsx_cred.json",
+        "flows_credible.json",
+    ] {
+        assert!(!credentials(path), "{path}");
+    }
 }

@@ -133,7 +133,7 @@ pub enum Check {
     Json,
     /// `.md` and `.markdown` files.
     Markdown,
-    /// `flows.json` and `flows_cred.json`.
+    /// `flows.json` and `flows_*.json`.
     NodeRed,
     /// `platformio.ini`.
     Platformio,

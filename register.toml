@@ -178,14 +178,16 @@ kind       = "reading"
 [check.dotenv.not-committed]
 ".env" = "an environment file is not committed: it holds the settings and credentials of one computer. Name its variables, without real values, in an example beside it, .env.example, which the dotenv check covers"
 
-# The flow file Node-RED writes, by the name it gives it. The tool reads it
-# itself and starts no Node-RED. `flows.json` is JSON as well, and a name goes
-# before an extension, so the check `json` leaves the file to this one, which
-# holds it to the formatting Node-RED writes. The credentials file beside it is
-# covered so that one that Git tracks is a finding of this check.
+# The flow file Node-RED writes, by the names it gives it: `flows.json`, which
+# its settings name today, and `flows_<hostname>.json`, which it uses without
+# that setting. The tool reads it itself and starts no Node-RED. A flow file is
+# JSON as well, and a name goes before an extension, so the check `json` leaves
+# it to this one, which holds it to the formatting Node-RED writes. The
+# credentials file beside it, `flows_cred.json` or `flows_<hostname>_cred.json`,
+# fits the second name, so that one that Git tracks is a finding of this check.
 [check.node-red]
 extensions = []
-filenames  = ["flows.json", "flows_cred.json"]
+filenames  = ["flows.json", "flows_*.json"]
 kind       = "reading"
 
 # A build names the version writers it needs: what it produces carries the

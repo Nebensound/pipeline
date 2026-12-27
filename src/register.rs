@@ -139,7 +139,7 @@ pub struct Check {
     /// The extensions it promises to cover completely.
     pub extensions: Vec<Extension>,
     /// Whole file names it covers, for the files that no extension tells
-    /// apart.
+    /// apart. A `*` in one stands for one character or more.
     #[serde(default)]
     pub filenames: Vec<String>,
     /// Whole file names that are never committed, each with the words of
@@ -162,6 +162,22 @@ pub struct Check {
     /// when it is written.
     #[serde(default)]
     pub kind: Option<Side>,
+}
+
+impl Check {
+    /// Whether it covers files of this whole name by one of its
+    /// [`Check::filenames`].
+    fn names(&self, name: &str) -> bool {
+        self.filenames
+            .iter()
+            .any(|known| match known.split_once('*') {
+                Some((before, after)) => name
+                    .strip_prefix(before)
+                    .and_then(|rest| rest.strip_suffix(after))
+                    .is_some_and(|between| !between.is_empty()),
+                None => known == name,
+            })
+    }
 }
 
 /// Which side a check is on. The two never share a job.
@@ -702,10 +718,7 @@ impl Register {
         // Matched as exactly as the names are, so `.LOCK` is no lockfile.
         name.rsplit_once('.')
             .is_some_and(|(_, ending)| ending == "lock")
-            && self
-                .check
-                .values()
-                .any(|definition| definition.filenames.iter().any(|known| known == name))
+            && self.check.values().any(|definition| definition.names(name))
     }
 
     /// The words of the finding on a file that is never committed, if a
@@ -722,7 +735,7 @@ impl Register {
 
     /// The check that covers a file, if any check does: the one that names
     /// it by its whole name, else the one that covers its extension. So the
-    /// flow file of Node-RED, `flows.json`, is the business of the check
+    /// flow file of Node-RED, such as `flows.json`, is the business of the check
     /// `node-red` and not of `json`.
     #[must_use]
     pub fn check_for(&self, path: &str) -> Option<&CheckName> {
@@ -730,7 +743,7 @@ impl Register {
         let by_name = self
             .check
             .iter()
-            .find(|(_, definition)| definition.filenames.iter().any(|known| known == name));
+            .find(|(_, definition)| definition.names(name));
         let covering = by_name.or_else(|| {
             let extension = Extension::of(path)?;
             self.check
