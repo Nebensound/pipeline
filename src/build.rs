@@ -22,8 +22,9 @@
 //! Asciidoctor PDF ([`asciidoctor_pdf`]); the build of a site from files as
 //! they are and the build of Node-RED flows start no program; the build of a
 //! document starts the Typst compiler as the check `typst` starts it; the
-//! builds of firmware start `PlatformIO` Core and `ESPHome`, each under a rule
-//! of its own ([`platformio::steers`], [`esphome::steers`]).
+//! build of firmware from a `PlatformIO` project starts `PlatformIO` Core under a
+//! rule of its own ([`platformio::steers`]); and the build of firmware from
+//! `ESPHome` configurations starts Docker, with the image of `ESPHome`.
 //!
 //! The builds are `asciidoctor` ([`asciidoctor`](mod@asciidoctor)),
 //! `cargo-package` ([`cargo_package`]), `cargo-release` ([`cargo_release`]),

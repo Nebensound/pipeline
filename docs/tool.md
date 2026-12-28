@@ -1748,9 +1748,10 @@ Then it names the artifact and the archive as the outputs `artifact` and
 `actions/upload-artifact`. The archive stays in the build's folder in the
 temporary directory.
 
-`build esphome` compiles the device configurations of the unit with ESPHome, the
-pinned copy in the tool's folder or the one on the computer. The version of the
-run is resolved as for `build typst`. Its steps, each in a group of the log, up
+`build esphome` compiles the device configurations of the unit with ESPHome, in
+containers of its official image, the one the register pins by its digest. It
+needs Docker on Linux or macOS. The version of the run is resolved as for
+`build typst`. Its steps, each in a group of the log, up
 to the first that fails:
 
 1. The configurations of the unit: every YAML file below the unit's path that
@@ -1768,8 +1769,10 @@ to the first that fails:
    files outside its unit. A symbolic link is left out with a line in the log,
    and no `secrets.yaml` is copied. For a unit without a publish target, each
    `secrets.example.yaml` is copied to `secrets.yaml` beside it as well.
-3. The configurations compiled: `esphome compile` in that copy, once per
-   configuration, every one even when another failed, with the version as the
+3. ESPHome fetched: `docker pull` of the image by its digest.
+4. The configurations compiled: `esphome compile` in that copy, once per
+   configuration, each in a container of its own that goes when it ends, every
+   one even when another failed, with the version as the
    substitution `firmware_version`. Every error ESPHome or the compiler names
    is a finding at its place, written once however many configurations share
    it; an error in the source of a component stands at the component's file in
@@ -1780,18 +1783,17 @@ to the first that fails:
    component or, for the repository itself, the repository, a name that has to
    be one GitHub keeps, as for the PDF of `build typst`. The folder a
    configuration was compiled in is deleted before the next one.
-4. The product: the firmware files at the top of one tar archive, compressed
+5. The product: the firmware files at the top of one tar archive, compressed
    with gzip; or, for a unit without a publish target, `compiled.json`, which
    names the unit, its version, the commit and every configuration with the
    platform it was compiled for. The SHA-256 of each file is printed.
 
-ESPHome runs with the `PATH` of the run, without the variables of the computer
-whose names start with `ESPHOME_`, `PLATFORMIO_`, `IDF_` or `PYTHON` and
-without the ones the workflow hands the tool (`NEBENSOUND_*`). The build sets
-the ones it needs: the folders ESPHome fetches and compiles into, all of them in
-the build's folder; `SOURCE_DATE_EPOCH` with the time of the commit;
-`GIT_TERMINAL_PROMPT` with `0`; and the settings that turn off colours and the
-reports of PlatformIO.
+The container sees one folder of the computer, that of the build, at the same
+path, and ESPHome runs as the user who owns it, not as root. It gets no variable
+of the computer. The build sets the ones it needs: the home and the folders
+ESPHome fetches and compiles into, all of them in the build's folder;
+`SOURCE_DATE_EPOCH` with the time of the commit; `GIT_TERMINAL_PROMPT` with `0`;
+and the settings that turn off colours and the reports of PlatformIO.
 
 Then it names the artifact and the product as the outputs `artifact` and `path`
 of the step, for the step that uploads it with `actions/upload-artifact`. The
@@ -1954,13 +1956,10 @@ A download is refused unless it has the digest the register pins, and nothing
 of it is used then. Downloads go through `curl`, which macOS, Linux and Windows
 bring; a program on a runtime is installed by that runtime's installer: npm
 with `--ignore-scripts`, or pip into a virtual environment of its own, taking
-only wheels, so that no build code of a dependency runs. The one exception is a
-companion the register pins as source because the index holds no wheel of it:
-pip runs the build code of that file. The installer gets the
+only wheels, so that no build code of a dependency runs. The installer gets the
 program's companions with it, the packages the register pins beside it that
 are no command (Stylelint's: the configurations the pipeline's default extends
-and the syntax it reads SCSS with; Asciidoctor's: its library; ESPHome's: the
-two packages it depends on that have no wheel), each held
+and the syntax it reads SCSS with; Asciidoctor's: its library), each held
 against its digest as well. The gems of a program on Ruby, Asciidoctor PDF and
 every gem it depends on, have no installer: the tool unpacks the files of each
 gem into a folder of its own, `gems/<name>-<version>`, and writes the folders

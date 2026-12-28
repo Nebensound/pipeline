@@ -1,10 +1,10 @@
 //! `nebensound-repo build esphome`: the device configurations of one unit, run
 //! from the tool.
 //!
-//! No real `ESPHome` runs here. It is a shell script that prints how it was
-//! called and what of its environment it got, and compiles a configuration the
-//! way its name asks for: it leaves the files of one platform or of another,
-//! none, or fails with the words of the real one. That the real `ESPHome`
+//! No real Docker runs here, and so no real `ESPHome`. Docker is a shell
+//! script that reads its arguments as the real one does, and compiles a
+//! configuration the way its name asks for: it leaves the files of one
+//! platform or of another, none, or fails with the words of the real one. That the real `ESPHome`
 //! compiles firmware is shown by the cases of the build, which `cargo xtask
 //! check --all` runs through `build`. Hence Unix only: the gate runs on Linux.
 
@@ -17,11 +17,12 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Read as _;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use nebensound_repo::Register;
 use nebensound_repo::build::esphome::{
-    Read, artifact, configures, derives, failure, names, steers, variables,
+    Read, arguments, artifact, configures, derives, failure, names, variables,
 };
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
@@ -31,13 +32,30 @@ use nebensound_repo::setup::{Environment, find};
 use support::{Git, program::executable};
 use tempfile::TempDir;
 
-/// `ESPHome`: how it was called, then what the configuration's name asks for.
-const ESPHOME: &str = r#"#!/bin/sh
+/// Docker: the image pulled, or a container of it started, in which `ESPHome`
+/// says how it was called, then does what the configuration's name asks for.
+const DOCKER: &str = r#"#!/bin/sh
+here=$(cd "$(dirname "$0")/.." && pwd -P)
+if [ "$1" = pull ]; then
+  [ -f "$here/offline" ] && { echo "Error response from daemon: no route"; exit 1; }
+  exit 0
+fi
+[ "$1" = run ] || exit 9
+shift
+while :; do
+  case "$1" in
+    --env) export "$2"; shift 2 ;;
+    --workdir) cd "$2" || exit 9; shift 2 ;;
+    --entrypoint | --mount | --user) shift 2 ;;
+    --rm | --init) shift ;;
+    *) break ;;
+  esac
+done
+shift
 for last in "$@"; do :; done
 name=$(basename "$last")
 stem=${name%.yaml}
 echo "esphome $*, dated $SOURCE_DATE_EPOCH"
-echo "with $(export -p | grep -c 'ESPHOME_API_KEY\|NEBENSOUND_') variable(s) of the job"
 [ -f "$last" ] || { echo "$last: error: not there"; exit 2; }
 [ -f fw/secrets.yaml ] && echo "secrets: $(cat fw/secrets.yaml)"
 folder="$ESPHOME_DATA_DIR/build/$stem"
@@ -83,7 +101,7 @@ const DEVICE: &str = "esphome:\n  name: lamp\nmqtt:\n  broker: !secret broker\n"
 /// When the fixture commits, as a Unix timestamp: 2026-01-01T00:00:00Z.
 const COMMITTED: i64 = 1_767_225_600;
 
-/// A repository with one commit, and `ESPHome` on the search path.
+/// A repository with one commit, and Docker on the search path.
 struct Fixture {
     base: TempDir,
     git: Git,
@@ -96,6 +114,8 @@ struct Call {
     component: Option<&'static str>,
     version: Option<&'static str>,
     published: bool,
+    /// Whether the register pins no image.
+    unpinned: bool,
     /// What an `[[exclude]]` takes out of the check `yaml`.
     excluded: &'static [&'static str],
     root: Option<PathBuf>,
@@ -110,6 +130,7 @@ impl Default for Call {
             component: Some("fw"),
             version: Some("1.2.3-pr.4"),
             published: true,
+            unpinned: false,
             excluded: &[],
             root: None,
             temp: None,
@@ -122,13 +143,11 @@ impl Fixture {
     /// The unit `fw` with a configuration of each name, and these files.
     fn new(devices: &[&str], files: &[(&str, &str)]) -> Self {
         let base = tempfile::tempdir().unwrap();
-        executable(&base.path().join("bin/esphome"), ESPHOME);
+        executable(&base.path().join("bin/docker"), DOCKER);
         let utilities = base.path().join("utilities");
         fs::create_dir_all(&utilities).unwrap();
         let computer = std::env::var_os("PATH").unwrap_or_default();
-        for utility in [
-            "basename", "cat", "dirname", "grep", "ls", "mkdir", "tr", "wc",
-        ] {
+        for utility in ["basename", "cat", "dirname", "ls", "mkdir", "tr", "wc"] {
             let found = find::search(utility, &computer, false).unwrap();
             std::os::unix::fs::symlink(found, utilities.join(utility)).unwrap();
         }
@@ -176,10 +195,11 @@ impl Fixture {
         let read = |name: &str| variables.get(name).cloned();
         let mut env = Environment::current();
         env.search_path.clone_from(&search_path);
-        // An empty folder of the tool: no pinned copy is found, so the one on
-        // the search path is.
         env.folder = Some(self.base().join("cache"));
-        let register = Register::builtin().unwrap();
+        let mut register = Register::builtin().unwrap();
+        if call.unpinned {
+            register.image.clear();
+        }
         let machine = Machine::current();
         let unit = RelativePath::new(call.unit).unwrap();
         let tracked: Vec<RelativePath> = self
@@ -318,7 +338,15 @@ fn a_published_unit_hands_its_firmware_on_and_sees_no_placeholder() {
              dated {COMMITTED}"
         ),
     );
-    has(&text, "with 0 variable(s) of the job");
+    let image = Register::builtin()
+        .unwrap()
+        .image
+        .into_iter()
+        .find(|(name, _)| name.as_str() == "esphome")
+        .map(|(_, image)| image.reference())
+        .unwrap();
+    has(&text, &format!("> docker pull --quiet {image}"));
+    assert_eq!(text.matches("> docker run --rm ").count(), 3, "{text}");
     assert!(!text.contains("secrets: "), "{text}");
     // The folder of one compilation is gone before the next.
     assert_eq!(
@@ -550,12 +578,21 @@ fn a_unit_the_build_cannot_start_on_fails() {
         "::error::The plan gives 'fw' no version of this run, so there is no version for its \
          firmware to carry.",
     );
-    fs::remove_file(fixture.base().join("bin/esphome")).unwrap();
+    has(
+        &fixture.fails(&Call {
+            unpinned: true,
+            ..Call::default()
+        }),
+        "::error::The register pins no image esphome, so no container can be started from it.",
+    );
+    fs::write(fixture.base().join("offline"), "").unwrap();
     let text = fixture.fails(&Call::default());
+    has(&text, "Error response from daemon: no route");
     assert!(
-        text.contains("`nebensound-repo setup esphome` installs it"),
+        text.contains("cannot be pulled: the build esphome needs Docker, running,"),
         "{text}"
     );
+    assert!(!text.contains("docker run"), "{text}");
 }
 
 #[test]
@@ -701,27 +738,64 @@ fn the_errors_of_esphome_and_of_the_compiler_stand_at_their_place() {
 }
 
 #[test]
-fn the_variables_of_the_computer_that_steer_are_kept_away() {
-    for name in [
-        "ESPHOME_API_KEY",
-        "PLATFORMIO_AUTH_TOKEN",
-        "IDF_PATH",
-        "PYTHONPATH",
-        "NEBENSOUND_PULL_REQUEST",
-    ] {
-        assert!(steers(OsStr::new(name)), "{name}");
-    }
-    assert!(!steers(OsStr::new("HOME")));
+fn the_container_sees_the_folder_of_the_build_and_nothing_of_the_job() {
     assert_eq!(Build::of("esphome").map(Build::name), Some("esphome"));
-    let set = variables(Path::new("/w"), 5);
+    let work = tempfile::tempdir().unwrap();
+    let owner = fs::metadata(work.path()).unwrap();
+    let owner = format!("{}:{}", owner.uid(), owner.gid());
+    let shown = work.path().to_str().unwrap();
+    let args = arguments("esphome/esphome:1@sha256:0", work.path(), 5);
+    let args: Vec<&str> = args.iter().map(|arg| arg.to_str().unwrap()).collect();
+    let mount = format!("type=bind,source={shown},target={shown}");
+    let sources = format!("{shown}/sources");
+    assert_eq!(
+        args[..11],
+        [
+            "run",
+            "--rm",
+            "--init",
+            "--entrypoint",
+            "esphome",
+            "--mount",
+            &mount,
+            "--workdir",
+            &sources,
+            "--user",
+            &owner,
+        ]
+    );
+    // The variables are the build's own, each with its value: a name alone
+    // would take the value of the job.
+    let set = variables(work.path(), 5);
+    let given: Vec<String> = set
+        .iter()
+        .map(|(name, value)| format!("{name}={}", value.to_str().unwrap()))
+        .collect();
+    let expected: Vec<&str> = given
+        .iter()
+        .flat_map(|given| ["--env", given.as_str()])
+        .chain(["esphome/esphome:1@sha256:0"])
+        .collect();
+    assert_eq!(args[11..], expected);
     let value = |name: &str| {
         set.iter()
             .find(|(known, _)| *known == name)
             .map(|(_, value)| value.clone())
     };
-    assert_eq!(value("ESPHOME_DATA_DIR"), Some(OsString::from("/w/data")));
+    assert_eq!(value("HOME"), Some(OsString::from(shown)));
+    assert_eq!(
+        value("ESPHOME_DATA_DIR"),
+        Some(OsString::from(format!("{shown}/data")))
+    );
     assert_eq!(value("SOURCE_DATE_EPOCH"), Some(OsString::from("5")));
     assert_eq!(value("GIT_TERMINAL_PROMPT"), Some(OsString::from("0")));
+    // Who owns a folder that is not there is not known.
+    let gone = arguments("x", &work.path().join("gone"), 5);
+    assert!(!gone.contains(&OsString::from("--user")));
+}
+
+#[test]
+fn the_artifact_is_named_after_what_it_holds() {
     assert_eq!(
         artifact("a/b", "1.0.0", "c", true),
         "firmware-a%2Fb@1.0.0@c"

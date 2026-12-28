@@ -392,16 +392,26 @@ fn find(
     })
 }
 
-/// A builder of its own, with the `BuildKit` the register pins.
-fn builder(context: &Context<'_>, found: &Found, log: &mut Log<'_>) -> bool {
-    let Some(image) = context
+/// The reference of the image the register pins as `name`; or nothing, with
+/// why written.
+pub(super) fn pinned(context: &Context<'_>, name: &str, log: &mut Log<'_>) -> Option<String> {
+    let image = context
         .register
         .image
         .iter()
-        .find(|(name, _)| name.as_str() == "buildkit")
-        .map(|(_, image)| image.reference())
-    else {
-        log.error("The register pins no image buildkit, so no builder can be started.");
+        .find(|(known, _)| known.as_str() == name)
+        .map(|(_, image)| image.reference());
+    if image.is_none() {
+        log.error(&format!(
+            "The register pins no image {name}, so no container can be started from it."
+        ));
+    }
+    image
+}
+
+/// A builder of its own, with the `BuildKit` the register pins.
+fn builder(context: &Context<'_>, found: &Found, log: &mut Log<'_>) -> bool {
+    let Some(image) = pinned(context, "buildkit", log) else {
         return false;
     };
     call(

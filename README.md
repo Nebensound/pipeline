@@ -2134,11 +2134,12 @@ cached, for the same reason as for a crate.
 
 The build `esphome` compiles every device configuration of one unit with
 ESPHome, in the unit's job of the Build phase, with the unit's version of the
-run resolved from the history. The call sets up the program the register pins
-for the build first, ESPHome 2026.12.2, then runs each of the steps below in a
-group of the log, up to the first that fails, and names the artifact and its
-one file as outputs of its step, as `nebensound-repo build esphome <unit>` does
-(see [the tool](docs/tool.md#running-a-build)).
+run resolved from the history. ESPHome runs from its official container image,
+the version the register pins by its digest, so the build needs Docker, which
+the runner image of GitHub Actions brings. It runs its steps each in a group of
+the log, up to the first that fails, and names the artifact and its one file as
+outputs of its step, as `nebensound-repo build esphome <unit>` does (see
+[the tool](docs/tool.md#running-a-build)).
 
 - A configuration is a YAML file below the unit's path with the key `esphome`
   at its top that the check [`yaml`](#yaml) checks. A file that configurations

@@ -1,5 +1,6 @@
 //! The build `esphome` of one unit: every device configuration of the unit,
-//! compiled with the `ESPHome` the register pins. A unit that is published
+//! compiled with `ESPHome`, which runs from its official container image, the
+//! one the register pins. A unit that is published
 //! hands its firmware on in one archive; one that is not shows that its
 //! configurations compile, with placeholders for their secrets.
 //!
@@ -23,15 +24,17 @@
 //!    published, each [`PLACEHOLDERS`] is copied to [`SECRETS`] beside it. For
 //!    one that is published it is not, so no firmware with a placeholder can
 //!    reach a release, and a configuration that needs a secret fails.
-//! 3. **The configurations compiled**: `esphome compile`, once per
-//!    configuration, each one even when another failed. The version reaches a
+//! 3. **`ESPHome` fetched**: its image pulled by its digest.
+//! 4. **The configurations compiled**: `esphome compile`, once per
+//!    configuration, each one even when another failed, in a container of its
+//!    own ([`arguments`]). The version reaches a
 //!    configuration as the substitution [`SUBSTITUTION`]. Every error
 //!    `ESPHome` or the compiler names is a finding at its place
 //!    ([`failure`]). For a unit that is published, the firmware is taken from
 //!    what `ESPHome` recorded of the compilation ([`FIRMWARE`]). The folder a
 //!    configuration was compiled in goes before the next one, since the
 //!    folders of many devices would fill the machine.
-//! 4. **The product**: the firmware, each file under a name that carries the
+//! 5. **The product**: the firmware, each file under a name that carries the
 //!    unit, the version and the configuration, at the top of one archive; or
 //!    [`REPORT`], which names what was compiled.
 //!
@@ -44,18 +47,17 @@
 //!
 //! A configuration is code: its lambdas and the components it names are
 //! compiled, and the Python of those components runs while it is read. So the
-//! build runs in a job that holds no secret, and it takes every variable that
-//! could carry a setting or a password of `ESPHome` away ([`steers`]). What
-//! `ESPHome` fetches goes with the build's folder. No cache. `ESPHome` writes
+//! build runs in a job that holds no secret, and the container gets the
+//! variables of [`variables`] and none of the job's. It sees the build's
+//! folder alone, and what `ESPHome` fetches goes with that. No cache. `ESPHome` writes
 //! the time of the compilation into the firmware, so two builds of one commit
 //! differ in it.
 
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -64,6 +66,7 @@ use serde::{Deserialize, Serialize};
 use super::Context;
 use super::cargo_package::{encoded, sha256};
 use super::cargo_release::{Entry, archive};
+use super::docker::command;
 use super::platformio::PRODUCES;
 use super::typst::kept;
 use crate::path::RelativePath;
@@ -71,7 +74,8 @@ use crate::repository::{NotRead, Unread, left_out, read_plain, read_text};
 use crate::workflow::{self, Log};
 use crate::workspace;
 
-/// The name the register gives `ESPHome`.
+/// The name the register gives the image of `ESPHome`, the command in it, and
+/// the key that tells a configuration.
 pub const NAME: &str = "esphome";
 
 /// The substitution that carries the version of the run.
@@ -119,29 +123,17 @@ pub fn artifact(path: &str, version: &str, commit: &str, published: bool) -> Str
     format!("{kind}-{}@{version}@{commit}", encoded(path))
 }
 
-/// Whether a variable of this process is kept from `ESPHome`: its own settings
-/// and the passwords it takes from there (`ESPHOME_*`), those of `PlatformIO`
-/// and of the ESP-IDF, which it starts (`PLATFORMIO_*`, `IDF_*`), the ones
-/// that steer the Python it runs on (`PYTHON*`), and what the workflow hands
-/// the tool ([`workflow::handed_in`]).
-#[must_use]
-pub fn steers(name: &OsStr) -> bool {
-    let shown = name.to_string_lossy();
-    ["ESPHOME_", "PLATFORMIO_", "IDF_", "PYTHON"]
-        .iter()
-        .any(|start| shown.starts_with(start))
-        || workflow::handed_in(name)
-}
-
-/// The variables the build sets for `ESPHome`, with `folder` the build's
-/// folder and `created` when the commit was committed, in seconds since 1970:
-/// everything it fetches and compiles goes into `folder`; a compiler that
-/// knows `SOURCE_DATE_EPOCH` dates by the commit rather than the clock; Git
-/// asks for no credential; and nothing is coloured or reported.
+/// The variables `ESPHome` gets, with `folder` the build's folder and
+/// `created` when the commit was committed, in seconds since 1970: everything
+/// it fetches and compiles goes into `folder`, which is its home as well,
+/// since the user it runs as has none in the image; a compiler that knows
+/// `SOURCE_DATE_EPOCH` dates by the commit rather than the clock; Git asks for
+/// no credential; and nothing is coloured or reported.
 #[must_use]
 pub fn variables(folder: &Path, created: i64) -> Vec<(&'static str, OsString)> {
     let within = |name: &str| folder.join(name).into_os_string();
     vec![
+        ("HOME", folder.into()),
         ("ESPHOME_DATA_DIR", within("data")),
         ("XDG_CACHE_HOME", within("cache")),
         ("PLATFORMIO_CORE_DIR", within("platformio")),
@@ -151,6 +143,52 @@ pub fn variables(folder: &Path, created: i64) -> Vec<(&'static str, OsString)> {
         ("SOURCE_DATE_EPOCH", created.to_string().into()),
         ("GIT_TERMINAL_PROMPT", "0".into()),
     ]
+}
+
+/// Who owns a folder, as `docker run --user` takes it: the user the tool runs
+/// as, for a folder it made. Nothing where the system knows no such numbers.
+fn owner(folder: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        fs::metadata(folder)
+            .ok()
+            .map(|folder| format!("{}:{}", folder.uid(), folder.gid()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        None
+    }
+}
+
+/// The arguments of `docker` that start `esphome` from `image`, in a container
+/// that goes when it ends, before the ones of `esphome` itself. The build's
+/// folder `work` is all it sees of the computer. It stands at the same path in
+/// the container, so that a path `ESPHome` prints or records is one of the
+/// computer too, and `ESPHome` runs as the folder's owner, who can delete what
+/// it writes. The command stands in for the entry point of the image, which
+/// would move the folders of [`variables`] and which else starts a server.
+#[must_use]
+pub fn arguments(image: &str, work: &Path, created: i64) -> Vec<OsString> {
+    let mut mount = OsString::from("type=bind,source=");
+    mount.push(work);
+    mount.push(",target=");
+    mount.push(work);
+    let mut args: Vec<OsString> = ["run", "--rm", "--init", "--entrypoint", NAME, "--mount"]
+        .map(OsString::from)
+        .into();
+    args.extend([mount, "--workdir".into(), sources(work).into_os_string()]);
+    if let Some(owner) = owner(work) {
+        args.extend(["--user".into(), owner.into()]);
+    }
+    for (name, value) in variables(work, created) {
+        let mut set = OsString::from(format!("{name}="));
+        set.push(value);
+        args.extend(["--env".into(), set]);
+    }
+    args.push(image.into());
+    args
 }
 
 /// Whether a YAML file is the configuration of a device: it holds the key
@@ -317,7 +355,8 @@ struct Report<'a> {
 /// The unit, as the build carries it from step to step.
 struct Found<'a> {
     context: &'a Context<'a>,
-    program: PathBuf,
+    /// The reference of the image of `ESPHome`.
+    image: String,
     /// The component, or the repository by its name.
     name: String,
     /// The configurations, from the repository root.
@@ -355,14 +394,17 @@ fn steps(context: &Context<'_>, unit: &RelativePath, log: &mut Log<'_>) -> Optio
             return None;
         }
     };
+    // Docker takes the folder at its path without links.
+    let folder = fs::canonicalize(work.path()).unwrap_or(work.path().to_path_buf());
     let found = log.step("Find the configurations of the unit", |log| {
         find(context, unit, log)
     })?;
-    log.step("Lay out the sources", |log| {
-        lay_out(context, work.path(), log)
+    log.step("Lay out the sources", |log| lay_out(context, &folder, log))?;
+    log.step("Fetch ESPHome", |log| {
+        fetch(&found, &folder, log).then_some(())
     })?;
     let compiled = log.step("Compile the configurations", |log| {
-        compile(&found, work.path(), log)
+        compile(&found, &folder, log)
     })?;
     let path = log.step("Pack the product", |log| {
         pack(&found, &compiled, product.path(), log)
@@ -512,7 +554,7 @@ fn find<'a>(context: &'a Context<'a>, unit: &RelativePath, log: &mut Log<'_>) ->
             return None;
         }
     };
-    let program = super::program(context, NAME, "nebensound-repo setup esphome", log)?;
+    let image = super::docker::pinned(context, NAME, log)?;
     let artifact = artifact(&shown, version, &commit, context.published);
     log.line(&format!(
         "'{shown}' compiles {} at {version}; its artifact is '{artifact}'.",
@@ -526,7 +568,7 @@ fn find<'a>(context: &'a Context<'a>, unit: &RelativePath, log: &mut Log<'_>) ->
     });
     Some(Found {
         context,
-        program,
+        image,
         name: context.component.map_or_else(
             || super::docker::repository_name(context),
             ToOwned::to_owned,
@@ -585,30 +627,39 @@ fn lay_out(context: &Context<'_>, work: &Path, log: &mut Log<'_>) -> Option<()> 
     complete.then_some(())
 }
 
+/// The image of `ESPHome`, pulled by its digest: whether it is there.
+fn fetch(found: &Found<'_>, work: &Path, log: &mut Log<'_>) -> bool {
+    let mut command = command("docker", work, found.context.search_path);
+    command.args(["pull", "--quiet", &found.image]);
+    let pulled = log.stream(command, "docker");
+    if !pulled {
+        log.error(&format!(
+            "The image of ESPHome, {}, cannot be pulled: the build esphome needs Docker, running, \
+             and the registry the image comes from.",
+            found.image
+        ));
+    }
+    pulled
+}
+
 /// Every configuration compiled, and the firmware of each for a unit that is
 /// published; or nothing, with why written.
 fn compile(found: &Found<'_>, work: &Path, log: &mut Log<'_>) -> Option<Compiled> {
     let context = found.context;
-    let folder = sources(work);
     let data = work.join("data");
     let tracked: Vec<String> = context.tracked.iter().map(ToString::to_string).collect();
     let mut written: Vec<Read> = Vec::new();
     let mut compiled = Compiled::default();
     let mut passed = true;
     for configuration in &found.configurations {
-        let mut command = Command::new(&found.program);
+        let mut command = command("docker", work, context.search_path);
         command
-            .env_clear()
-            .envs(std::env::vars_os().filter(|(name, _)| !steers(name)))
-            .env("PATH", context.search_path)
-            .envs(variables(work, found.created))
-            .current_dir(&folder)
-            .stdin(Stdio::null())
+            .args(arguments(&found.image, work, found.created))
             .args(["--error-format", "line"])
             .args(["-s", SUBSTITUTION, found.version])
             .args(["compile", configuration]);
         let mut printed = Vec::new();
-        let done = log.follow(command, NAME, &mut |line| printed.push(line.to_owned()));
+        let done = log.follow(command, "docker", &mut |line| printed.push(line.to_owned()));
         if !done {
             passed = false;
             for finding in failure(configuration, &tracked, context.published, &printed) {
