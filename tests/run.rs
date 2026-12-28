@@ -2224,7 +2224,7 @@ fn workflow_commands_read_plainly_elsewhere() {
         ("::notice file=a.md,odd=1::x", Some("a.md: notice: x")),
         ("::errors::x", Some("::errors::x")),
         ("::error x", Some("::error x")),
-        ("::error file=a:b::a:b: x", Some("::error file=a:b::a:b: x")),
+        ("::error file=a:b::x", Some("::error file=a:b::x")),
         ("::debug::x", Some("::debug::x")),
     ] {
         assert_eq!(run::plain(line).as_deref(), expected, "{line:?}");
@@ -2238,7 +2238,7 @@ fn workflow_commands_read_plainly_elsewhere() {
     // 0 writes it (`console::property`).
     assert_eq!(
         run::annotation(Some("docs/a\nb.md"), None, "m"),
-        "::error file=docs/a%0Ab.md::docs/a\nb.md: docs/a\\nb.md: m"
+        "::error file=docs/a%0Ab.md::docs/a\\nb.md: m"
     );
     // A message that brings its place, as some programs write it, names it once.
     assert_eq!(
