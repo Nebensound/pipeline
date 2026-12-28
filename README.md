@@ -2088,7 +2088,9 @@ selects it with the checks [`cpp`](#cpp) and
   (`esptool write-flash 0x0 <file>`). It covers the flash from its start, so it
   erases what a used board has stored there, such as its settings. An update
   takes `lamp-1.2.0-esp32dev.bin`, the firmware alone. An image that is
-  missing or has no address fails the build.
+  missing or has no address fails the build. The file does not hold the file
+  system image PlatformIO builds from the folder `data`, such as the pages of a
+  web interface: the build makes none.
 - The files are uploaded in one archive as an artifact of the run named
   `firmware-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
   A second attempt of the same job replaces it.
