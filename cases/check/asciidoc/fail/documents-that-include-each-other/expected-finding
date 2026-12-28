@@ -1,1 +1,1 @@
-::error file=a.adoc,line=3::maximum include depth of 64 exceeded
+::error file=a.adoc,line=3::a.adoc:3: maximum include depth of 64 exceeded

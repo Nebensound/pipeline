@@ -945,14 +945,14 @@ fn an_unformatted_file_is_a_finding_on_it_and_the_differences_follow() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=src/lib.rs::not formatted the way cargo fmt writes it",
+        "::error file=src/lib.rs::src/lib.rs: not formatted the way cargo fmt writes it",
     );
     // A file that is not one of the check's is named as it is.
     has(&text, &format!("{}/target/generated.rs", root.display()));
     has(&text, "/elsewhere/lib.rs");
     has(
         &text,
-        "::error file=vendor/old/kept/src/lib.rs::not formatted the way cargo fmt writes it",
+        "::error file=vendor/old/kept/src/lib.rs::vendor/old/kept/src/lib.rs: not formatted the way cargo fmt writes it",
     );
     has(
         &text,
@@ -1022,19 +1022,19 @@ fn what_lowers_todo_unimplemented_or_dbg_fails_beside_clippy() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=src/lib.rs,line=2,col=4::#![allow(clippy::todo)] covers the whole crate or \
+        "::error file=src/lib.rs,line=2,col=4::src/lib.rs:2:4: #![allow(clippy::todo)] covers the whole crate or \
          module, and the Rust check holds todo!, unimplemented! and dbg! as errors there; exempt \
          the one item with #[expect(…, reason = \"…\")] on it",
     );
     has(
         &text,
-        "::error file=inner/tests/t.rs,line=1,col=18::allow(clippy::dbg_macro) lowers what the \
+        "::error file=inner/tests/t.rs,line=1,col=18::inner/tests/t.rs:1:18: allow(clippy::dbg_macro) lowers what the \
          Rust check holds as errors; exempt the one item with #[expect(…, reason = \"…\")] on \
          it, written as it stands",
     );
     has(
         &text,
-        "::error file=crates/clippy.toml,line=1,col=22::allow-dbg-in-tests = true lets dbg! pass \
+        "::error file=crates/clippy.toml,line=1,col=22::crates/clippy.toml:1:22: allow-dbg-in-tests = true lets dbg! pass \
          in every test, and the Rust check holds it as an error there; exempt the one item with \
          #[expect(clippy::dbg_macro, reason = \"…\")] on it",
     );
@@ -1060,11 +1060,11 @@ fn a_file_the_search_cannot_read_is_a_finding_and_one_without_tokens_is_left_to_
     let (code, text) = fixture.run();
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=inner/src/gone.rs::cannot be read: "),
+        text.contains("::error file=inner/src/gone.rs::inner/src/gone.rs: cannot be read: "),
         "{text}"
     );
     assert!(
-        text.contains("::error file=clippy.toml::cannot be read: "),
+        text.contains("::error file=clippy.toml::clippy.toml: cannot be read: "),
         "{text}"
     );
     assert!(!text.contains("file=third/src/gone.rs"), "{text}");
@@ -1396,7 +1396,9 @@ fn what_keeps_the_package_test_from_its_end_fails_it_and_the_manifests_go_back()
     let (code, text) = fixture.run();
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=Cargo.toml::cannot be put back as it is committed: "),
+        text.contains(
+            "::error file=Cargo.toml::Cargo.toml: cannot be put back as it is committed: "
+        ),
         "{text}"
     );
     has(&text, "Verified 2 package(s) outside the source tree.");
@@ -1827,7 +1829,7 @@ fn a_path_dependency_outside_the_repository_is_formatted_and_then_a_finding() {
     has(
         &text,
         &format!(
-            "::error file=Cargo.lock::outside at {outside} is a dependency by path outside the \
+            "::error file=Cargo.lock::Cargo.lock: outside at {outside} is a dependency by path outside the \
              repository, and the policy allows packages from its registries only: take the \
              package from there, or move it into the repository"
         ),
@@ -1860,13 +1862,13 @@ fn each_finding_of_cargo_deny_is_one_of_the_tool_on_the_lockfile() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=Cargo.lock::smallvec 1.0.0: the advisory RUSTSEC-2021-0003, said \
+        "::error file=Cargo.lock::Cargo.lock: smallvec 1.0.0: the advisory RUSTSEC-2021-0003, said \
          (vulnerability): raise or replace the package, or ignore the advisory in \
          `rust-dependencies.toml` with a reason",
     );
     has(
         &text,
-        "::warning file=Cargo.lock::old 1.0.0: the advisory RUSTSEC-2021-0003, said \
+        "::warning file=Cargo.lock::Cargo.lock: old 1.0.0: the advisory RUSTSEC-2021-0003, said \
          (unmaintained): raise or replace the package, or ignore the advisory in \
          `rust-dependencies.toml` with a reason",
     );
@@ -1891,7 +1893,7 @@ fn each_finding_of_cargo_deny_is_one_of_the_tool_on_the_lockfile() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=Cargo.lock::cfg-if 1.0.0: the index of its registry could not be read, so \
+        "::error file=Cargo.lock::Cargo.lock: cfg-if 1.0.0: the index of its registry could not be read, so \
          whether the version is yanked is not checked (said): run the check again once the \
          registry can be reached",
     );
@@ -1928,7 +1930,7 @@ fn the_exceptions_are_read_and_handed_over_and_one_that_excepts_nothing_is_named
     // The way out names the file the repository writes.
     has(
         &text,
-        "::error file=Cargo.lock::option-ext 1.0.0 stands under a licence, which the policy does not \
+        "::error file=Cargo.lock::Cargo.lock: option-ext 1.0.0 stands under a licence, which the policy does not \
          allow: raise or replace the package, or except its licence in `rust-dependencies.toml` \
          with a reason",
     );
@@ -1937,13 +1939,13 @@ fn the_exceptions_are_read_and_handed_over_and_one_that_excepts_nothing_is_named
     // the lockfile does not hold.
     has(
         &text,
-        "::warning file=rust-dependencies.toml::the advisory RUSTSEC-2021-0003 is ignored, and no \
+        "::warning file=rust-dependencies.toml::rust-dependencies.toml: the advisory RUSTSEC-2021-0003 is ignored, and no \
          package of the unit at `.` carries it, so the exception excepts nothing there. Remove \
          it from `rust-dependencies.toml` if no other unit that runs the Rust check needs it",
     );
     has(
         &text,
-        "::warning file=rust-dependencies.toml::the clarification of the licence of gone excepts \
+        "::warning file=rust-dependencies.toml::rust-dependencies.toml: the clarification of the licence of gone excepts \
          nothing for the unit at `.`: no package of `Cargo.lock` is gone. Remove it from \
          `rust-dependencies.toml` if no other unit that runs the Rust check needs it",
     );
@@ -1959,7 +1961,7 @@ fn the_exceptions_are_read_and_handed_over_and_one_that_excepts_nothing_is_named
     let (_, text) = fixture.run_in("inner");
     has(
         &text,
-        "::warning file=rust-dependencies.toml::the clarification of the licence of demo excepts \
+        "::warning file=rust-dependencies.toml::rust-dependencies.toml: the clarification of the licence of demo excepts \
          nothing for the unit at `inner`: no package of `inner/Cargo.lock` is demo. Remove it \
          from `rust-dependencies.toml` if no other unit that runs the Rust check needs it",
     );
@@ -1984,12 +1986,12 @@ fn a_file_of_exceptions_that_does_not_read_ends_the_step_before_cargo_deny() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=rust-dependencies.toml::the exception for the advisory RUSTSEC-2021-0003 \
+        "::error file=rust-dependencies.toml::rust-dependencies.toml: the exception for the advisory RUSTSEC-2021-0003 \
          has no `reason`: an exception holds only with one",
     );
     has(
         &text,
-        "::error file=rust-dependencies.toml::`licenses` would change the policy, which the \
+        "::error file=rust-dependencies.toml::rust-dependencies.toml: `licenses` would change the policy, which the \
          pipeline holds for every repository; the file holds exceptions only: `[[advisory]]`, \
          `[[license]]` and `[[clarify]]`, each with a reason",
     );
@@ -2005,7 +2007,9 @@ fn a_file_of_exceptions_that_does_not_read_ends_the_step_before_cargo_deny() {
     let (code, text) = fixture.run();
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=rust-dependencies.toml::cannot be read: "),
+        text.contains(
+            "::error file=rust-dependencies.toml::rust-dependencies.toml: cannot be read: "
+        ),
         "{text}"
     );
 }
@@ -2039,7 +2043,7 @@ fn a_file_cargo_deny_would_read_by_itself_is_refused() {
         has(
             &text,
             &format!(
-                "::error file={file}::not read: the tool reads the configuration of cargo-deny \
+                "::error file={file}::{file}: not read: the tool reads the configuration of cargo-deny \
                  from one file at the root of the repository (`rust-dependencies.toml`) and \
                  never this one, which cargo-deny would read by itself"
             ),
@@ -2085,15 +2089,17 @@ fn a_cargo_configuration_that_replaces_a_source_is_refused() {
                 crates.io, and the policy takes the dependencies from crates.io only: remove it";
     has(
         &text,
-        &format!("::error file=.cargo/config.toml::a table `[source]` {rest}"),
+        &format!("::error file=.cargo/config.toml::.cargo/config.toml: a table `[source]` {rest}"),
     );
     has(
         &text,
-        &format!("::error file=.cargo/config.toml::the key `paths` {rest}"),
+        &format!("::error file=.cargo/config.toml::.cargo/config.toml: the key `paths` {rest}"),
     );
     has(
         &text,
-        &format!("::error file=inner/.cargo/config::a table `[source]` {rest}"),
+        &format!(
+            "::error file=inner/.cargo/config::inner/.cargo/config: a table `[source]` {rest}"
+        ),
     );
     assert!(!text.contains("third/.cargo"), "{text}");
     assert!(!text.contains("inner/.cargo/config.toml"), "{text}");
@@ -2117,7 +2123,7 @@ fn a_cargo_configuration_that_replaces_a_source_is_refused() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=.cargo/config.toml::the key `paths` replaces where Cargo takes packages \
+        "::error file=.cargo/config.toml::.cargo/config.toml: the key `paths` replaces where Cargo takes packages \
          from, while `Cargo.lock` still names crates.io, and the policy takes the dependencies \
          from crates.io only: remove it",
     );
@@ -2148,14 +2154,14 @@ fn a_cargo_configuration_the_tool_cannot_read_as_a_plain_file_is_refused() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=.cargo/config.toml::Cargo reads this configuration for the workspace, and \
+        "::error file=.cargo/config.toml::.cargo/config.toml: Cargo reads this configuration for the workspace, and \
          the tool cannot read it as a plain file of the repository to see whether it replaces \
          where Cargo takes packages from: it is a symbolic link or lies behind one, and only a \
          file as it stands in the repository is read; a link could point out of it",
     );
     has(
         &text,
-        "::error file=.cargo/config::the key `paths` replaces where Cargo takes packages from, \
+        "::error file=.cargo/config::.cargo/config: the key `paths` replaces where Cargo takes packages from, \
          while `Cargo.lock` still names crates.io, and the policy takes the dependencies from \
          crates.io only: remove it",
     );
@@ -2176,7 +2182,7 @@ fn a_cargo_configuration_the_tool_cannot_read_as_a_plain_file_is_refused() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=.cargo/config.toml::Cargo reads this configuration for the workspace, and \
+        "::error file=.cargo/config.toml::.cargo/config.toml: Cargo reads this configuration for the workspace, and \
          the tool cannot read it as a plain file of the repository to see whether it replaces \
          where Cargo takes packages from: it is a symbolic link or lies behind one, and only a \
          file as it stands in the repository is read; a link could point out of it",

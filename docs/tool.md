@@ -1136,6 +1136,17 @@ from the variables the step hands them through its `env`, never inside a
 script, and from those the runner sets for every step. Each writes its
 findings as annotations in a workflow run and as lines elsewhere.
 
+In a workflow run every call, those of `check` and `run` included, ends by
+listing its findings in the summary of the run, below what else it writes there:
+the errors first, then the warnings, each with its message, which names its
+place. GitHub shows ten error annotations of a step at most, so
+this list and the log are where every finding stands. A step's summary may
+hold 1 MiB, so the list takes 512 KiB at most, and its last line says how many
+findings it leaves out; the log names those too. The list is a block of code and
+holds every message as it stands, so the runner masks a secret in it as it does
+in the log. A call without a finding writes
+no list, and one that cannot write it fails.
+
 | Variable                                                                | What it says                                                                                                                                                                                                     |
 | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NEBENSOUND_EVENT`, `NEBENSOUND_REF`                                    | The event that started the run and the ref it runs on, handed in for the whole run. Outside a pull request a run on any ref but `main` resolves no version and builds nothing, and `declare` says so.            |
@@ -1254,7 +1265,8 @@ The reading entry writes its log in one group per check, with every unit in
 it, and then a table of check by unit, into the log and into the summary of the
 run: `passed`, `failed`, `not written yet`, or `not run` when the programs
 could not be set up, and an empty cell where the plan does not start the check.
-What else is not written yet stands in a list below the table. The entry has
+What else is not written yet is a finding, and stands in the list of the
+findings below the table. The entry has
 the checkout and not the history, so a build that is not written yet fails it
 whether or not its unit builds in this run, as a publish target does.
 
@@ -2136,8 +2148,13 @@ they stand, and none of them starts a command: a name that starts with `=`
 that ends in white space when `file=` comes last (the runner trims it), and
 a name with a control character it has no escape for, which the tool writes
 as `\t` or `\u{1b}`, as the report shows it (the annotation sits on no file).
-A finding of phase 0 names the file in its message as well; a check's finding
-does where the program's message does.
+The message of an annotation names the place as well: a finding of phase 0
+behind its code, `[uncovered-file] at src/main.rs: …`, every other one at its
+start, `src/drive.c:12:3: not covered by the tests: …`. The log of a run prints
+an annotation without its properties, as `##[error]` and the message, and GitHub
+shows at most ten error annotations per step, so the log is where a reader finds
+the place of every finding, whatever their number, and so is the list in the
+[summary of the run](#the-calls-of-a-workflow-run).
 
 Only the tool writes workflow commands. In a workflow run everything else it
 prints, what the programs print and every text from the repository, stands in

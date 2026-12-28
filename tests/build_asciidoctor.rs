@@ -895,15 +895,15 @@ fn every_message_asciidoctor_logs_for_a_document_built_fails_the_build() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=site/report.adoc::possible invalid reference: nowhere",
+        "::error file=site/report.adoc::site/report.adoc: possible invalid reference: nowhere",
     );
     has(
         &text,
-        "::error file=site/report.adoc::image to embed not found or not readable: site/pond.png",
+        "::error file=site/report.adoc::site/report.adoc: image to embed not found or not readable: site/pond.png",
     );
     has(
         &text,
-        "::error file=site/report.adoc,line=4::unterminated listing block",
+        "::error file=site/report.adoc,line=4::site/report.adoc:4: unterminated listing block",
     );
     has(&text, "Build the pages: failed");
     assert_eq!(fixture.outputs(), "");
@@ -919,7 +919,7 @@ fn a_document_asciidoctor_cannot_load_fails_the_build() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=site/report.adoc::Asciidoctor cannot load it: broken",
+        "::error file=site/report.adoc::site/report.adoc: Asciidoctor cannot load it: broken",
     );
 }
 
@@ -1030,12 +1030,12 @@ fn the_documents_are_read_as_the_check_reads_them() {
     let (code, text) = fixture.build();
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=site/gone.adoc::cannot be read: "),
+        text.contains("::error file=site/gone.adoc::site/gone.adoc: cannot be read: "),
         "{text}"
     );
     assert!(
         text.contains(
-            "::error file=site/latin.adoc::not valid AsciiDoc: it is not UTF-8 (invalid utf-8 \
+            "::error file=site/latin.adoc::site/latin.adoc: not valid AsciiDoc: it is not UTF-8 (invalid utf-8 \
              sequence"
         ),
         "{text}"
@@ -1105,13 +1105,13 @@ fn a_document_that_asks_for_what_only_the_network_serves_fails_the_build() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=site/report.adoc::it asks for icons from a font (:icons: font), which its \
+        "::error file=site/report.adoc::site/report.adoc: it asks for icons from a font (:icons: font), which its \
          page could only load by an address: set :icons: without a value and keep the icon \
          images beside it, where they are embedded, or leave the icons out.",
     );
     has(
         &text,
-        "::error file=site/report.adoc::it asks for formulas (:stem:), which its page could only \
+        "::error file=site/report.adoc::site/report.adoc: it asks for formulas (:stem:), which its page could only \
          show with MathJax loaded by an address: leave :stem: out and show the formulas another \
          way, such as images beside it.",
     );
@@ -1157,13 +1157,13 @@ fn a_page_that_loads_by_an_address_or_runs_a_script_fails_the_build() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=site/report.adoc::its page index.html would load <img src> by the address \
+        "::error file=site/report.adoc::site/report.adoc: its page index.html would load <img src> by the address \
          https://example.org/pond.png: a page of the site loads nothing by an address, so embed \
          what it names or leave it out.",
     );
     has(
         &text,
-        "::error file=site/report.adoc::its page index.html holds a script, <script>: a page of \
+        "::error file=site/report.adoc::site/report.adoc: its page index.html holds a script, <script>: a page of \
          the site runs no script, since the build cannot judge what a script loads.",
     );
     // Nothing is placed, and nothing is handed on.
@@ -1358,7 +1358,7 @@ fn a_page_that_would_state_another_version_or_none_fails_the_build_at_its_docume
     ] {
         assert!(
             text.contains(&format!(
-                "::error file=site/{file}.adoc::{found}, and the version of this run is \
+                "::error file=site/{file}.adoc::site/{file}.adoc: {found}, and the version of this run is \
                  1.2.3-pr.4, so its page would not state the version it was built from. "
             )),
             "{file}: {text}"
@@ -1366,7 +1366,7 @@ fn a_page_that_would_state_another_version_or_none_fails_the_build_at_its_docume
     }
     has(
         &text,
-        "::error file=site/warned.adoc::section title out of sequence",
+        "::error file=site/warned.adoc::site/warned.adoc: section title out of sequence",
     );
     assert!(!text.contains("file=site/index.adoc"), "{text}");
     assert!(!text.contains("file=site/untitled.adoc"), "{text}");
@@ -1444,18 +1444,21 @@ fn every_message_asciidoctor_pdf_logs_and_a_document_it_cannot_convert_fail_the_
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=site/index.adoc::Asciidoctor PDF cannot convert it: Arial (normal) is not a \
+        "::error file=site/index.adoc::site/index.adoc: Asciidoctor PDF cannot convert it: Arial (normal) is not a \
          known font.",
     );
     has(
         &text,
-        "::error file=site/report.adoc::Asciidoctor PDF cannot convert it: orchard.ttf not found \
+        "::error file=site/report.adoc::site/report.adoc: Asciidoctor PDF cannot convert it: orchard.ttf not found \
          in site or GEM_FONTS_DIR",
     );
-    has(&text, "::error file=site/report.adoc::a note");
     has(
         &text,
-        "::error file=site/report.adoc,line=2::could not locate or load the pdf theme `hive' in \
+        "::error file=site/report.adoc::site/report.adoc: a note",
+    );
+    has(
+        &text,
+        "::error file=site/report.adoc,line=2::site/report.adoc:2: could not locate or load the pdf theme `hive' in \
          site",
     );
     has(&text, "Build the PDFs: failed");
@@ -1487,7 +1490,7 @@ fn a_pdf_that_would_state_another_version_fails_the_build_at_its_document() {
     has(&text, "report.adoc -> index.html");
     assert!(
         text.contains(
-            "::error file=site/report.adoc::Its PDF would show the version 1.2.3-pr.4 on a title \
+            "::error file=site/report.adoc::site/report.adoc: Its PDF would show the version 1.2.3-pr.4 on a title \
              page and the version 0.1 in running content that a theme fills with the version, and \
              the version of this run is 1.2.3-pr.4, so its PDF would not state the version it was built from. Outside a \
              job, write the versions first (nebensound-repo write-versions). Where the title \
@@ -1520,7 +1523,7 @@ fn a_file_asciidoctor_pdf_reads_outside_the_folder_of_the_document_fails_the_bui
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=site/report.adoc::Asciidoctor PDF reads orchard-theme.yml for it, which \
+        "::error file=site/report.adoc::site/report.adoc: Asciidoctor PDF reads orchard-theme.yml for it, which \
          lies outside the folder of the document: a PDF is built from what lies below that \
          folder, where safe mode lets the document read, and from what the converter carries, \
          so keep the theme, its fonts and the images beside the document.",
@@ -1653,7 +1656,7 @@ fn a_character_asciidoctor_pdf_does_not_draw_fails_the_build_at_its_document() {
     has(&text, "report.adoc -> index.html");
     has(
         &text,
-        "::error file=site/report.adoc::Asciidoctor PDF cannot draw → (U+2192) in Helvetica, the \
+        "::error file=site/report.adoc::site/report.adoc: Asciidoctor PDF cannot draw → (U+2192) in Helvetica, the \
          font it is set in, so its PDF would show another character in its place: the fonts \
          every PDF reader carries, Helvetica, Times-Roman and Courier, hold only the characters \
          of Windows-1252. Set it in a font that holds it, from a font file tracked in the \
@@ -1662,7 +1665,7 @@ fn a_character_asciidoctor_pdf_does_not_draw_fails_the_build_at_its_document() {
     );
     has(
         &text,
-        "::error file=site/report.adoc::Asciidoctor PDF cannot draw 漢 (U+6F22) in Orchard, the \
+        "::error file=site/report.adoc::site/report.adoc: Asciidoctor PDF cannot draw 漢 (U+6F22) in Orchard, the \
          font it is set in, from site/fonts/orchard.ttf, which has no glyph for it, so its PDF \
          would show a box or nothing in its place. Set it in a font that holds it, from a font \
          file tracked in the repository that the theme names, or name a fallback font that \

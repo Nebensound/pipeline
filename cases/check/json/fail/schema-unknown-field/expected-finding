@@ -1,1 +1,1 @@
-::error file=item.json,line=1,col=1::$: Additional properties are not allowed ('extra' was unexpected)
+::error file=item.json,line=1,col=1::item.json:1:1: $: Additional properties are not allowed ('extra' was unexpected)

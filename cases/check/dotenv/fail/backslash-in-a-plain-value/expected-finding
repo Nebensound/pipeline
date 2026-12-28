@@ -1,1 +1,1 @@
-::error file=.env.example,line=1,col=4::the value holds a backslash outside single quotes*
+::error file=.env.example,line=1,col=4::.env.example:1:4: the value holds a backslash outside single quotes*

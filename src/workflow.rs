@@ -30,9 +30,10 @@ use std::fmt::Write as _;
 use std::fs::OpenOptions;
 use std::io::{BufRead as _, BufReader, Write};
 
-use crate::console::Console;
+use crate::console::{Console, Found};
 use std::process::Command;
 
+use crate::report::plural;
 use crate::run::{annotation, data, property};
 use crate::versions::PullRequest;
 
@@ -162,6 +163,96 @@ pub fn summary(variables: Variables<'_>, text: &str) -> Result<(), String> {
     };
     append(&file, text)
         .map_err(|error| format!("the summary of the run cannot be written to {file}: {error}"))
+}
+
+/// How many bytes the list of the findings takes in the summary at most.
+/// GitHub takes 1 MiB from a step and shows nothing of a summary that is
+/// longer; the other half is left to what else the call writes there.
+pub const LISTED: usize = 512 * 1024;
+
+/// The findings of a call as a list in Markdown, for the summary of the run:
+/// how many there are, and each with its message, which names its place, the
+/// errors first. Empty without a finding.
+///
+/// GitHub shows ten error annotations of a step at most, so this is where a
+/// reader sees every finding without opening the log. A finding that would
+/// take the list over [`LISTED`] is left out, and the last line says how many
+/// are.
+///
+/// The list is a block of code, so Markdown reads nothing in a message, which
+/// may hold the name of a file or what a server answered, and every message
+/// stands as it is. An escaped one would not do: the runner masks a secret in
+/// the summary where it finds it letter for letter, and a backslash in front of
+/// its punctuation would hide it from the runner and not from the reader. Only
+/// a control character is written out.
+#[must_use]
+pub fn findings(found: &[Found]) -> String {
+    if found.is_empty() {
+        return String::new();
+    }
+    let (errors, warnings): (Vec<&Found>, Vec<&Found>) =
+        found.iter().partition(|finding| finding.error);
+    let counts = format!(
+        "{}, {}",
+        plural(errors.len(), "error", "errors"),
+        plural(warnings.len(), "warning", "warnings")
+    );
+    let mut list = String::new();
+    let mut left_out = 0;
+    for finding in errors.into_iter().chain(warnings) {
+        let level = if finding.error { "error" } else { "warning" };
+        let message: Vec<String> = finding.message.lines().map(literal).collect();
+        // The lines after the first are indented, so that none passes for a
+        // finding of its own.
+        let entry = format!("{level}: {}\n", message.join("\n  "));
+        if list.len() + entry.len() > LISTED {
+            left_out += 1;
+        } else {
+            list.push_str(&entry);
+        }
+    }
+    // One longer than the longest run in the list, so nothing in it ends the
+    // block.
+    let longest = list.split(|character| character != '`').map(str::len).max();
+    let fence = "`".repeat(longest.map_or(3, |longest| (longest + 1).max(3)));
+    let mut text = format!("\n### Findings\n\n{counts}\n\n{fence}text\n{list}{fence}\n");
+    if left_out > 0 {
+        let _ = writeln!(
+            text,
+            "\n{} left out here, since the summary of a step is limited. The log names every one.",
+            plural(left_out, "finding is", "findings are")
+        );
+    }
+    text
+}
+
+/// A line as it stands, only its control characters written out.
+fn literal(line: &str) -> String {
+    line.chars().fold(String::new(), |mut out, character| {
+        if character.is_control() {
+            out.extend(character.escape_debug());
+        } else {
+            out.push(character);
+        }
+        out
+    })
+}
+
+/// Lists the findings of a call in the summary of the run ([`findings`]):
+/// whether it could be written. When not, a finding says so, unless the call
+/// has said it already.
+pub fn list_findings(variables: Variables<'_>, log: &mut Log<'_>) -> bool {
+    let text = findings(log.findings());
+    if text.is_empty() {
+        return true;
+    }
+    let Err(message) = summary(variables, &text) else {
+        return true;
+    };
+    if log.findings().iter().all(|found| found.message != message) {
+        log.error(&message);
+    }
+    false
 }
 
 fn append(file: &str, text: &str) -> std::io::Result<()> {

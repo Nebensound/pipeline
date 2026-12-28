@@ -1,2 +1,2 @@
 # Formatted with `useTabs`, which the tool hands over: no finding at the file.
-::error file=data.json::*
+::error file=data.json::data.json: *
