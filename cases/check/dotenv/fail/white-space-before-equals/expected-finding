@@ -1,1 +1,1 @@
-::error file=.env.example,line=1,col=5::white space between the name and =*
+::error file=.env.example,line=1,col=5::.env.example:1:5: white space between the name and =*

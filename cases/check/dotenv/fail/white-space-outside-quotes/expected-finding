@@ -1,1 +1,1 @@
-::error file=.env.example,line=1,col=9::the value holds white space outside quotes*
+::error file=.env.example,line=1,col=9::.env.example:1:9: the value holds white space outside quotes*

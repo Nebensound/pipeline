@@ -364,14 +364,14 @@ fn every_environment_is_compiled_and_a_shared_finding_is_written_once() {
     assert_eq!(
         errors,
         [
-            "::error file=fw/src/main.cpp,line=2,col=7::the build fails: 'x' was not declared in \
+            "::error file=fw/src/main.cpp,line=2,col=7::fw/src/main.cpp:2:7: the build fails: 'x' was not declared in \
              this scope",
-            "::error file=fw/platformio.ini::the environment private names something PlatformIO \
+            "::error file=fw/platformio.ini::fw/platformio.ini: the environment private names something PlatformIO \
              cannot fetch without a credential, or that does not exist (UnknownPackageError: \
              Could not find the package with 'acme/Secret @ ^1' requirements): a build runs code \
              of the repository, so its job holds no credential, and everything the project names \
              has to be public",
-            "::error file=fw/platformio.ini::the environment odd does not build, and what \
+            "::error file=fw/platformio.ini::fw/platformio.ini: the environment odd does not build, and what \
              PlatformIO printed names no place in the code: its lines above say why",
         ]
     );
@@ -385,13 +385,13 @@ fn an_environment_without_firmware_fails_by_name() {
     let text = fixture.fails(&Call::default());
     has(
         &text,
-        "::error file=fw/platformio.ini::the environment native leaves no firmware, a file \
+        "::error file=fw/platformio.ini::fw/platformio.ini: the environment native leaves no firmware, a file \
          ending in .uf2, .bin, .hex beside its program: leave it out of default_envs when it \
          builds for the computer rather than for a board",
     );
     has(
         &text,
-        "::error file=fw/platformio.ini::PlatformIO does not name the program of the environment \
+        "::error file=fw/platformio.ini::fw/platformio.ini: PlatformIO does not name the program of the environment \
          unnamed",
     );
 }
@@ -438,13 +438,13 @@ fn a_board_without_all_of_its_images_fails_by_name() {
     let text = fixture.fails(&Call::default());
     has(
         &text,
-        "::error file=fw/platformio.ini::the environment esp_old names no address in the flash \
+        "::error file=fw/platformio.ini::fw/platformio.ini: the environment esp_old names no address in the flash \
          for firmware.bin (\"\"), so there is no file for an empty board: a newer version of its \
          platform may name one",
     );
     has(
         &text,
-        "::error file=fw/platformio.ini::the environment esp_bare names bootloader.bin for the \
+        "::error file=fw/platformio.ini::fw/platformio.ini: the environment esp_bare names bootloader.bin for the \
          flash of an empty board, and it cannot be read: No such file or directory (os error 2)",
     );
 }
@@ -495,7 +495,7 @@ fn an_environment_whose_folder_is_gone_fails_by_name() {
     let text = fixture.fails(&Call::default());
     assert!(
         text.contains(
-            "::error file=fw/platformio.ini::what the environment gone left cannot be kept: "
+            "::error file=fw/platformio.ini::fw/platformio.ini: what the environment gone left cannot be kept: "
         ),
         "{text}"
     );
@@ -565,7 +565,7 @@ fn a_project_that_does_not_read_fails_at_its_file() {
     let text = fixture.fails(&Call::default());
     has(
         &text,
-        "::error file=fw/platformio.ini::defines no environment, a section [env:<name>], so \
+        "::error file=fw/platformio.ini::fw/platformio.ini: defines no environment, a section [env:<name>], so \
          there is no firmware to build",
     );
     fs::remove_file(fixture.base().join("config")).unwrap();
@@ -573,7 +573,7 @@ fn a_project_that_does_not_read_fails_at_its_file() {
     has(&text, "Error: Invalid 'platformio.ini'");
     has(
         &text,
-        "::error file=fw/platformio.ini::PlatformIO cannot read it: its lines say why",
+        "::error file=fw/platformio.ini::fw/platformio.ini: PlatformIO cannot read it: its lines say why",
     );
 }
 

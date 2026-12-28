@@ -1,1 +1,1 @@
-::error file=config.yaml::not formatted the way Prettier writes it
+::error file=config.yaml::config.yaml: not formatted the way Prettier writes it

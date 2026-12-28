@@ -152,7 +152,7 @@ fn an_xtask_without_a_pin_or_a_toolchain_does_not_run() {
     assert!(!passed);
     assert_eq!(
         text,
-        "::error file=xtask/Cargo.toml::The xtask pins no toolchain: neither xtask/ nor the \
+        "::error file=xtask/Cargo.toml::xtask/Cargo.toml: The xtask pins no toolchain: neither xtask/ nor the \
          repository root holds a rust-toolchain.toml.\n"
     );
 

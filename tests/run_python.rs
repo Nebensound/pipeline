@@ -613,7 +613,7 @@ fn a_unit_below_the_root_finds_its_workspace_and_its_configurations_above_it() {
     has(&text, "service/app.py:2:1: unformatted Would reformat");
     has(
         &text,
-        "::error file=service/app.py,line=2,col=1::not formatted the way Ruff writes it; 'ruff \
+        "::error file=service/app.py,line=2,col=1::service/app.py:2:1: not formatted the way Ruff writes it; 'ruff \
          format' fixes it",
     );
     has(&text, "Every line and branch of 1 file(s) is covered.");
@@ -692,7 +692,7 @@ fn the_interpreter_comes_from_a_pin_beside_a_lockfile() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=pyproject.toml::uv finds no uv.lock at '.' or above it: check-python \
+        "::error file=pyproject.toml::pyproject.toml: uv finds no uv.lock at '.' or above it: check-python \
          installs the project as its lockfile pins it (uv sync --locked); write it with 'uv \
          lock' and commit it",
     );
@@ -704,7 +704,7 @@ fn the_interpreter_comes_from_a_pin_beside_a_lockfile() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=pyproject.toml::neither '.' nor the root of its uv workspace holds a \
+        "::error file=pyproject.toml::pyproject.toml: neither '.' nor the root of its uv workspace holds a \
          .python-version: it names the interpreter check-python installs, as \
          rust-toolchain.toml names the toolchain of check-rust; write it with 'uv python pin' \
          and commit it",
@@ -732,7 +732,7 @@ fn the_interpreter_comes_from_a_pin_beside_a_lockfile() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=.python-version::check-python measures coverage with coverage.py 7.17.4, \
+        "::error file=.python-version::.python-version: check-python measures coverage with coverage.py 7.17.4, \
          which runs on Python 3.11.0 or later, and this names Python 3.10.12",
     );
 }
@@ -742,34 +742,34 @@ fn ruff_configurations_that_cannot_be_laid_over_the_default() {
     for (files, finding) in [
         (
             vec![("ruff.toml", "extend = \"missing.toml\"\n")],
-            "::error file=ruff.toml::Ruff's `extend` names missing.toml, which does not exist",
+            "::error file=ruff.toml::ruff.toml: Ruff's `extend` names missing.toml, which does not exist",
         ),
         (
             vec![("ruff.toml", "extend = \"${NEBENSOUND_NOT_SET}/r.toml\"\n")],
-            "::error file=ruff.toml::Ruff's `extend` names ${NEBENSOUND_NOT_SET}/r.toml, which \
+            "::error file=ruff.toml::ruff.toml: Ruff's `extend` names ${NEBENSOUND_NOT_SET}/r.toml, which \
              does not exist",
         ),
         (
             vec![("ruff.toml", "extend = 1\n")],
-            "::error file=ruff.toml::Ruff's `extend` names 1, which does not exist",
+            "::error file=ruff.toml::ruff.toml: Ruff's `extend` names 1, which does not exist",
         ),
         (
             vec![
                 ("ruff.toml", "extend = \"other.toml\"\n"),
                 ("other.toml", "extend = \"ruff.toml\"\n"),
             ],
-            "::error file=other.toml::Ruff's `extend` comes back round to ruff.toml",
+            "::error file=other.toml::other.toml: Ruff's `extend` comes back round to ruff.toml",
         ),
         (
             vec![(".ruff.toml", "not toml")],
-            "::error file=.ruff.toml::Ruff's configuration cannot be read: ",
+            "::error file=.ruff.toml::.ruff.toml: Ruff's configuration cannot be read: ",
         ),
         (
             vec![
                 ("ruff.toml", "extend = \"broken.toml\"\n"),
                 ("broken.toml", "["),
             ],
-            "::error file=broken.toml::Ruff's configuration cannot be read: ",
+            "::error file=broken.toml::broken.toml: Ruff's configuration cannot be read: ",
         ),
     ] {
         let fixture = Fixture::new();
@@ -791,7 +791,7 @@ fn ruff_configurations_that_cannot_be_laid_over_the_default() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=ruff.toml::Ruff's configuration cannot be read: ",
+        "::error file=ruff.toml::ruff.toml: Ruff's configuration cannot be read: ",
     );
 
     // The project's own pyproject.toml, with a target and an extend that
@@ -870,11 +870,11 @@ fn ruff_that_reports_nothing_readable_fails_by_name() {
     has(&text, "src/sample/cli.py:3:1: error Failed to parse");
     has(
         &text,
-        "::error file=src/sample/cli.py,line=3,col=1::Ruff cannot format it: Failed to parse",
+        "::error file=src/sample/cli.py,line=3,col=1::src/sample/cli.py:3:1: Ruff cannot format it: Failed to parse",
     );
     has(
         &text,
-        "::error file=src/sample/cli.py,line=9,col=12::Ruff UP031: Use format specifiers",
+        "::error file=src/sample/cli.py,line=9,col=12::src/sample/cli.py:9:12: Ruff UP031: Use format specifiers",
     );
 
     // An exit status alone fails the formatter, without a finding.
@@ -906,7 +906,7 @@ fn the_project_that_does_not_install_leaves_out_what_needs_it() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=pyproject.toml::uv cannot install the project as its uv.lock pins it (uv \
+        "::error file=pyproject.toml::pyproject.toml: uv cannot install the project as its uv.lock pins it (uv \
          sync --locked); its message stands in the log",
     );
     assert_eq!(groups(&text), ALL[..5]);
@@ -949,19 +949,19 @@ fn pyright_lowered_and_its_findings() {
     );
     has(
         &text,
-        "::error file=pyrightconfig.json::typeCheckingMode \"basic\" lowers Pyright's strict \
+        "::error file=pyrightconfig.json::pyrightconfig.json: typeCheckingMode \"basic\" lowers Pyright's strict \
          mode, which check-python holds every file to; remove it, and switch single rules off \
          where they have to be",
     );
     has(
         &text,
-        "::error file=src/sample/cli.py,line=1::'# pyright: basic' lowers Pyright's strict mode \
+        "::error file=src/sample/cli.py,line=1::src/sample/cli.py:1: '# pyright: basic' lowers Pyright's strict mode \
          for this file, which check-python holds every file to; remove it, and switch single \
          rules off where they have to be ('# pyright: reportX=false')",
     );
     has(
         &text,
-        "::error file=tests/test_cli.py,line=1::'# type: ignore' before the first statement \
+        "::error file=tests/test_cli.py,line=1::tests/test_cli.py:1: '# type: ignore' before the first statement \
          takes the whole file out of Pyright, which check-python holds every file to; remove \
          it, and switch single rules off where they have to be ('# pyright: ignore[reportX]' \
          on the line)",
@@ -972,11 +972,11 @@ fn pyright_lowered_and_its_findings() {
     );
     has(
         &text,
-        "::error file=src/sample/cli.py,line=9,col=12::Pyright reportReturnType: Type is wrong",
+        "::error file=src/sample/cli.py,line=9,col=12::src/sample/cli.py:9:12: Pyright reportReturnType: Type is wrong",
     );
     has(
         &text,
-        "::warning file=src/sample/gone.py,line=1,col=1::Pyright: Import cycle",
+        "::warning file=src/sample/gone.py,line=1,col=1::src/sample/gone.py:1:1: Pyright: Import cycle",
     );
     has(&text, ".:1:1: information: Something to know");
     has(&text, "Pyright: 4 file(s), 1 error(s), 1 warning(s)");
@@ -1002,7 +1002,7 @@ fn a_file_pyright_leaves_out_is_named() {
     );
     has(
         &text,
-        "::error file=.typings/extra.pyi::Pyright did not analyse it, although check-python \
+        "::error file=.typings/extra.pyi::.typings/extra.pyi: Pyright did not analyse it, although check-python \
          handed it over by name, as Pyright does with a file in a folder whose name starts with \
          a dot; move it out of such a folder, or take it out with an [[exclude]] entry and its \
          reason",
@@ -1025,7 +1025,7 @@ fn pyright_that_cannot_run_or_read_its_configuration() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=pyrightconfig.json::Pyright's configuration is not a table of settings",
+        "::error file=pyrightconfig.json::pyrightconfig.json: Pyright's configuration is not a table of settings",
     );
 
     let fixture = Fixture::new();
@@ -1034,7 +1034,7 @@ fn pyright_that_cannot_run_or_read_its_configuration() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=pyrightconfig.json::Pyright's configuration cannot be read: ",
+        "::error file=pyrightconfig.json::pyrightconfig.json: Pyright's configuration cannot be read: ",
     );
 
     let fixture = Fixture::new();
@@ -1046,7 +1046,7 @@ fn pyright_that_cannot_run_or_read_its_configuration() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=pyrightconfig.json::Pyright's configuration cannot be read: ",
+        "::error file=pyrightconfig.json::pyrightconfig.json: Pyright's configuration cannot be read: ",
     );
 
     let fixture = Fixture::new();
@@ -1132,12 +1132,12 @@ fn tests_that_fail_are_named_on_their_files() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=tests/test_cli.py,line=8::pytest: tests.test_cli.test_greet failed: assert \
+        "::error file=tests/test_cli.py,line=8::tests/test_cli.py:8: pytest: tests.test_cli.test_greet failed: assert \
          'a' == 'b'",
     );
     has(
         &text,
-        "::error file=tests/test_cli.py,line=11::pytest: tests.test_cli.test_other errored",
+        "::error file=tests/test_cli.py,line=11::tests/test_cli.py:11: pytest: tests.test_cli.test_other errored",
     );
     has(&text, "::error::pytest: test_nowhere failed");
     lacks(&text, "test_passes");
@@ -1154,7 +1154,7 @@ fn tests_that_name_nothing_say_why_by_the_exit_status() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=pyproject.toml::pytest failed with exit status 5: it collected no test; \
+        "::error file=pyproject.toml::pyproject.toml: pytest failed with exit status 5: it collected no test; \
          its output stands in the log",
     );
 
@@ -1172,7 +1172,7 @@ fn tests_that_name_nothing_say_why_by_the_exit_status() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=pyproject.toml::pytest is not in the project's environment: check-python \
+        "::error file=pyproject.toml::pyproject.toml: pytest is not in the project's environment: check-python \
          runs the tests with the pytest the project locks; add it to its dev dependency group \
          (uv add --dev pytest)",
     );
@@ -1207,12 +1207,12 @@ fn coverage_names_every_line_and_branch_and_every_file_it_did_not_measure() {
     has(&text, "src/sample/cli.py: 80% covered");
     has(
         &text,
-        "::error file=src/sample/cli.py,line=12::coverage.py: not covered: line(s) 14-16, 20 and \
+        "::error file=src/sample/cli.py,line=12::src/sample/cli.py:12: coverage.py: not covered: line(s) 14-16, 20 and \
          branch(es) 12->14, 18->exit",
     );
     has(
         &text,
-        "::error file=tests/test_cli.py::coverage.py: measured none of it: no test runs it, or \
+        "::error file=tests/test_cli.py::tests/test_cli.py: coverage.py: measured none of it: no test runs it, or \
          an `omit` setting leaves it out; every line and branch of every file counts",
     );
     lacks(&text, "file=src/sample/__init__.py");
@@ -1264,7 +1264,7 @@ fn the_wheel_is_installed_and_tried() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=pyproject.toml::smoke test of the wheel: 'import sample' failed in a clean \
+        "::error file=pyproject.toml::pyproject.toml: smoke test of the wheel: 'import sample' failed in a clean \
          environment; its output stands in the log",
     );
 
@@ -1275,7 +1275,7 @@ fn the_wheel_is_installed_and_tried() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=pyproject.toml::smoke test of the wheel: 'sample --help' cannot be started \
+        "::error file=pyproject.toml::pyproject.toml: smoke test of the wheel: 'sample --help' cannot be started \
          in a clean environment:",
     );
 
@@ -1285,7 +1285,7 @@ fn the_wheel_is_installed_and_tried() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=pyproject.toml::smoke test of the wheel: 'sample --help' failed with exit \
+        "::error file=pyproject.toml::pyproject.toml: smoke test of the wheel: 'sample --help' failed with exit \
          status 3 in a clean environment; its output stands in the log",
     );
 
@@ -1298,7 +1298,7 @@ fn the_wheel_is_installed_and_tried() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=pyproject.toml::smoke test of the wheel: it holds no command and no \
+        "::error file=pyproject.toml::pyproject.toml: smoke test of the wheel: it holds no command and no \
          package to try",
     );
 
@@ -1308,7 +1308,7 @@ fn the_wheel_is_installed_and_tried() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=pyproject.toml::the wheel cannot be read:",
+        "::error file=pyproject.toml::pyproject.toml: the wheel cannot be read:",
     );
 }
 
@@ -1317,14 +1317,14 @@ fn a_wheel_that_cannot_be_built() {
     for (manifest, finding) in [
         (
             "[project]\nname = \"sample\"\n",
-            "::error file=pyproject.toml::pyproject.toml declares no build backend \
+            "::error file=pyproject.toml::pyproject.toml: declares no build backend \
              ([build-system]), or `tool.uv.package = false`, so no wheel can be built: \
              check-python checks every Python unit as an installable package; declare one, such \
              as uv_build",
         ),
         (
             "project = { name = \"sample\" }\n[build-system]\nrequires = []\n",
-            "::error file=pyproject.toml::check-python cannot give the wheel its placeholder \
+            "::error file=pyproject.toml::pyproject.toml: check-python cannot give the wheel its placeholder \
              version: it writes `version` into the [project] table, and this pyproject.toml \
              does not hold its project's fields in one",
         ),
@@ -1343,7 +1343,7 @@ fn a_wheel_that_cannot_be_built() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=pyproject.toml::pyproject.toml cannot be read: ",
+        "::error file=pyproject.toml::pyproject.toml: cannot be read: ",
     );
 
     // A manifest that cannot be read is named with the I/O error, not taken
@@ -1357,7 +1357,7 @@ fn a_wheel_that_cannot_be_built() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        &format!("::error file=pyproject.toml::pyproject.toml cannot be read: {error}"),
+        &format!("::error file=pyproject.toml::pyproject.toml: cannot be read: {error}"),
     );
     lacks(&text, "TOML parse error");
     lacks(&text, "declares no build backend");
@@ -1372,7 +1372,7 @@ fn a_wheel_that_cannot_be_built() {
         if failing == "uv build" {
             has(
                 &text,
-                "::error file=pyproject.toml::uv build cannot build the wheel; its message \
+                "::error file=pyproject.toml::pyproject.toml: uv build cannot build the wheel; its message \
                  stands in the log",
             );
             assert_eq!(
@@ -1393,7 +1393,7 @@ fn a_wheel_that_cannot_be_built() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=pyproject.toml::cannot be put back as it is committed: ",
+        "::error file=pyproject.toml::pyproject.toml: cannot be put back as it is committed: ",
     );
     lacks(&text, "uv build cannot build");
 
@@ -1410,7 +1410,7 @@ fn a_wheel_that_cannot_be_built() {
     assert_eq!(code, 1, "{text}");
     starts(
         &text,
-        "::error file=pyproject.toml::cannot be given the placeholder version 0.0.0: ",
+        "::error file=pyproject.toml::pyproject.toml: cannot be given the placeholder version 0.0.0: ",
     );
     has(&text, "The wheel installs and runs: failed");
     lacks(&text, "The wheel gets the placeholder version");

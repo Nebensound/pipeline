@@ -1,1 +1,1 @@
-::error file=Dockerfile::not formatted the way dockerfmt writes it*
+::error file=Dockerfile::Dockerfile: not formatted the way dockerfmt writes it*

@@ -32,6 +32,10 @@
 //! ([`Console::annotate`]). So what a program printed stands as one stretch,
 //! and the findings the tool read off it follow it together.
 //!
+//! The console keeps every finding it is handed in a workflow run
+//! ([`Console::findings`]), so that the call can list them in the summary of
+//! the run when it ends.
+//!
 //! The runner reads a step's standard error before its standard output within
 //! a batch, and both share the one stopped state, so the tool writes
 //! everything to one output, and every program it starts writes into a pipe
@@ -77,6 +81,17 @@ pub struct Console<'o> {
     unstopped: bool,
     /// The annotations that wait for the next other command.
     waiting: Vec<String>,
+    /// The findings of the call so far.
+    found: Vec<Found>,
+}
+
+/// A finding as it went into the log of a workflow run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// Whether it is an error, and not a warning.
+    pub error: bool,
+    /// Its message, unescaped, which names the place of the finding.
+    pub message: String,
 }
 
 impl<'o> Console<'o> {
@@ -96,6 +111,7 @@ impl<'o> Console<'o> {
             at_start: true,
             unstopped: false,
             waiting: Vec::new(),
+            found: Vec::new(),
         }
     }
 
@@ -104,6 +120,26 @@ impl<'o> Console<'o> {
     #[must_use]
     pub fn workflow(&self) -> bool {
         self.workflow
+    }
+
+    /// The findings of the call so far, in the order they came: every error
+    /// and every warning the tool wrote as an annotation, none outside a
+    /// workflow run. A notice is no finding.
+    #[must_use]
+    pub fn findings(&self) -> &[Found] {
+        &self.found
+    }
+
+    /// Keeps a command that is a finding.
+    fn keep(&mut self, command: &str) {
+        if self.workflow
+            && let Some((level @ ("error" | "warning"), _, message)) = annotation(command)
+        {
+            self.found.push(Found {
+                error: level == "error",
+                message: unescape(message),
+            });
+        }
     }
 
     /// Writes text: in a workflow run inside a stopped stretch, which opens
@@ -161,6 +197,7 @@ impl<'o> Console<'o> {
     ///
     /// The annotations that wait are written first.
     pub fn command(&mut self, command: &str) {
+        self.keep(command);
         self.release();
         self.write_command(command);
     }
@@ -169,6 +206,7 @@ impl<'o> Console<'o> {
     /// as [`Console::command`] does, once the tool writes its next other
     /// command or the call ends: see [the module](self).
     pub fn annotate(&mut self, annotation: &str) {
+        self.keep(annotation);
         self.waiting.push(annotation.to_owned());
     }
 
@@ -254,7 +292,8 @@ impl Write for Console<'_> {
 ///
 /// An annotation (`::error`, `::warning` or `::notice`) becomes
 /// `file:line:col: error: message`, with the parts it does not give left
-/// out, its title in brackets behind the level and every escape undone. A
+/// out, its title in brackets behind the level and every escape undone. The
+/// place a check's finding repeats in its message stands there once. A
 /// group (`::group::name`) becomes its name, and its end nothing, [`None`],
 /// as does a mask (`::add-mask::value`), whose value is a secret and means
 /// nothing to a reader. Every other line stays as it is.
@@ -282,11 +321,12 @@ pub fn plain(line: &str) -> Option<String> {
         }
     }
     let message = unescape(message);
-    Some(if place.is_empty() {
-        format!("{level}{title}: {message}")
-    } else {
-        format!("{}: {level}{title}: {message}", place.join(":"))
-    })
+    if place.is_empty() {
+        return Some(format!("{level}{title}: {message}"));
+    }
+    let place = format!("{}: ", place.join(":"));
+    let message = message.strip_prefix(&place).unwrap_or(&message);
+    Some(format!("{place}{level}{title}: {message}"))
 }
 
 /// An annotation, taken apart: its level, its properties (empty when it has
@@ -328,8 +368,8 @@ pub fn annotation(line: &str) -> Option<(&str, &str, &str)> {
 ///   it (`\t`, `\u{1b}`) and the annotation sits on no file. Phase 0 refuses
 ///   a tracked name that holds one (`control-character`).
 ///
-/// The message of a finding of phase 0 names the file as well; the message
-/// of a check's finding names it only where the program's message does.
+/// The message of every finding with a file names the place as well, a
+/// control character written as [`shown`] writes it.
 #[must_use]
 pub fn property(text: &str) -> String {
     let mut written = String::with_capacity(text.len());

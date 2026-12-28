@@ -1205,6 +1205,8 @@ pub(crate) fn tool_with(
         .env("CI", "true")
         .env("GITHUB_ACTIONS", "true")
         .env("RUNNER_TEMP", temp)
+        // The findings of a case are none of the run that runs it.
+        .env("GITHUB_STEP_SUMMARY", "")
         .envs(variables.iter().copied())
         .current_dir(workspace);
     process::stream(command, out)

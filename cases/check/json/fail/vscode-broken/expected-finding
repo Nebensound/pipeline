@@ -1,1 +1,1 @@
-::error file=.vscode/extensions.json,line=3,col=3::not valid JSONC: Single-quoted strings are not allowed
+::error file=.vscode/extensions.json,line=3,col=3::.vscode/extensions.json:3:3: not valid JSONC: Single-quoted strings are not allowed

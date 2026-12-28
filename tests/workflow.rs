@@ -8,6 +8,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::process::Command;
 
+use nebensound_repo::console::Found;
 use nebensound_repo::workflow::{self, Log};
 
 /// The variables of a run, from pairs.
@@ -208,6 +209,110 @@ fn the_summary_is_appended_to_and_absent_outside_a_run() {
     );
 }
 
+/// A finding of a call.
+fn finding(error: bool, message: &str) -> Found {
+    Found {
+        error,
+        message: message.to_owned(),
+    }
+}
+
+#[test]
+fn the_summary_lists_every_finding_with_its_place_and_the_errors_first() {
+    assert_eq!(workflow::findings(&[]), "");
+    // What a message holds starts nothing in Markdown, and a line break in it
+    // starts no finding.
+    assert_eq!(
+        workflow::findings(&[
+            finding(false, "a.md:3: long"),
+            finding(true, "b|<b>.md: [x](y)\nerror: two\u{1b}"),
+        ]),
+        "\n### Findings\n\n1 error, 1 warning\n\n```text\n\
+         error: b|<b>.md: [x](y)\n  error: two\\u{1b}\n\
+         warning: a.md:3: long\n```\n"
+    );
+    // A fence in a message ends no block.
+    assert_eq!(
+        workflow::findings(&[finding(true, "a\n````\n# b")]),
+        "\n### Findings\n\n1 error, 0 warnings\n\n`````text\nerror: a\n  ````\n  # b\n`````\n"
+    );
+}
+
+/// The runner masks a secret in the summary only where it stands letter for
+/// letter.
+#[test]
+fn a_secret_in_a_finding_stands_in_the_list_as_the_runner_looks_for_it() {
+    for secret in ["ghs_AbC-12.xyz_9", "a+b/c==", "p*s'\"\\#s"] {
+        // Also beside a character that is written out.
+        let message = format!("the server answered: {secret}\u{1b}");
+        let text = workflow::findings(&[finding(true, &message)]);
+        assert!(text.contains(secret), "{text}");
+    }
+}
+
+/// GitHub shows nothing of a summary that is too long, so the list ends
+/// before that and says how much it leaves out.
+#[test]
+fn a_list_of_findings_that_would_be_too_long_says_what_it_leaves_out() {
+    let long = "x".repeat(workflow::LISTED / 2);
+    let last = finding(true, "short");
+    let text = workflow::findings(&[finding(true, &long), finding(true, &long), last.clone()]);
+    assert!(text.starts_with("\n### Findings\n\n3 errors, 0 warnings\n\n```text\nerror: xxx"));
+    assert!(text.ends_with(
+        "\nerror: short\n```\n\n1 finding is left out here, since the summary of a step is \
+         limited. The log names every one.\n"
+    ));
+    assert!(text.len() < workflow::LISTED + 200);
+
+    let text = workflow::findings(&vec![finding(true, &long); 4]);
+    assert!(
+        text.contains("\n3 findings are left out here, "),
+        "{}",
+        text.len()
+    );
+}
+
+/// The call lists what it wrote as an annotation, at once or waiting, and no
+/// notice; outside a run nothing is an annotation, and nothing is listed.
+#[test]
+fn the_findings_of_a_call_are_listed_when_it_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("summary");
+    let variables = run(&[("GITHUB_STEP_SUMMARY", file.to_str().unwrap())]);
+    let read = |name: &str| variables.get(name).cloned();
+    let write = |log: &mut Log<'_>| {
+        log.command("::warning file=a%2Cb.md::a,b.md: 50%25");
+        log.command(&workflow::notice("A", "b"));
+        log.line("::error::text of a program");
+        log.error_on("c.md", "broken");
+        assert!(workflow::list_findings(&read, log));
+    };
+    logged(false, write);
+    assert!(!file.exists());
+    logged(true, write);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "\n### Findings\n\n1 error, 1 warning\n\n```text\nerror: c.md: broken\n\
+         warning: a,b.md: 50%\n```\n"
+    );
+
+    // A summary that cannot be written is one finding, however often the call
+    // meets it.
+    let variables = run(&[("GITHUB_STEP_SUMMARY", dir.path().to_str().unwrap())]);
+    let read = |name: &str| variables.get(name).cloned();
+    let text = logged(true, |log| {
+        log.error("x");
+        assert!(!workflow::list_findings(&read, log));
+        assert!(!workflow::list_findings(&read, log));
+    });
+    assert_eq!(
+        text.matches("::error::the summary of the run cannot be written to ")
+            .count(),
+        1,
+        "{text}"
+    );
+}
+
 #[test]
 fn a_notice_is_escaped_the_way_the_runner_reads_it() {
     assert_eq!(
@@ -229,7 +334,7 @@ fn a_log_writes_workflow_commands_in_a_run_and_plain_lines_elsewhere() {
         logged(true, write),
         format!(
             "::group::A group\n::stop-commands::{TOKEN}\none\n::warning::two\n::{TOKEN}::\n\
-             ::error::broken\n::error file=a/file::broken there\n::endgroup::\n"
+             ::error::broken\n::error file=a/file::a/file: broken there\n::endgroup::\n"
         )
     );
     assert_eq!(

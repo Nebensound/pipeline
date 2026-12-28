@@ -1,1 +1,1 @@
-::error file=tests/test_calc.c,line=3,col=*::not covered by the tests: * regions *
+::error file=tests/test_calc.c,line=3,col=*::tests/test_calc.c:3:*: not covered by the tests: * regions *

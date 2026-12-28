@@ -301,11 +301,13 @@ new enough, and `nebensound-repo run <check> <unit path>` runs the check over
 exactly the files `files` names. `run` starts the programs the register pins
 with the flags described below, each part even when one before it failed, and
 reports every finding with its file, and its line and column where the program
-gives them: as an annotation in a workflow run, and as a line that starts with
-`file:line:col:` elsewhere. A finding that fails nothing, such as a Hadolint
+gives them: as an annotation in a workflow run, whose message starts with
+`file:line:col:`, so that the log names the place too, and as a line that starts
+with it elsewhere. A finding that fails nothing, such as a Hadolint
 finding below the failure threshold, is a warning. What the programs print
 stands in the output as well. `Check files` groups its log by check and writes
-a table of check by unit into the log and into the summary of the run.
+a table of check by unit into the log and into the summary of the run, and
+below it the list of every finding.
 
 The same `run` checks on a developer's computer, on Linux and macOS alike,
 once `nebensound-repo setup` has put the programs in place. `run` installs
@@ -2121,7 +2123,9 @@ selects it with the checks [`cpp`](#cpp) and
   (`esptool write-flash 0x0 <file>`). It covers the flash from its start, so it
   erases what a used board has stored there, such as its settings. An update
   takes `lamp-1.2.0-esp32dev.bin`, the firmware alone. An image that is
-  missing or has no address fails the build.
+  missing or has no address fails the build. The file does not hold the file
+  system image PlatformIO builds from the folder `data`, such as the pages of a
+  web interface: the build makes none.
 - The files are uploaded in one archive as an artifact of the run named
   `firmware-<path>@<version>@<sha>`, the path percent-encoded as for a crate.
   A second attempt of the same job replaces it.
@@ -2268,7 +2272,7 @@ own `.nebensound/repo.toml`. A failing case also holds a file
 `expected-finding`, which names what it must report: every line that is not empty and is no comment (it starts
 with `#`, but not with `##[`) must match a whole line the tool prints, with `*`
 standing for any text, for example
-`::error file=data.json::not formatted the way Prettier writes it`. That file is
+`::error file=data.json::data.json: not formatted the way Prettier writes it`. That file is
 not part of the case's repository.
 
 A passing case of a version writer holds a folder `expected-files`, which
