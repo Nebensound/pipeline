@@ -1,0 +1,6 @@
+# Two projects, one at the root with an option of its own, which PlatformIO
+# leaves to the scripts of a project when its name starts with "custom_", and one
+# in a folder that takes what both its boards share from a section of its own.
+[repo]
+audience = "public"
+pipeline = { check = ["platformio"] }

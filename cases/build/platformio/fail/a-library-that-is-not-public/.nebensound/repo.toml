@@ -1,0 +1,6 @@
+# A library nobody without a credential finds in the registry of PlatformIO,
+# which answers for a private one as for one that does not exist. The build
+# holds no credential, and says so.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp", "platformio"], build = "platformio" }

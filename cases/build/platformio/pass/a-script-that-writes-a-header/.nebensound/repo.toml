@@ -1,0 +1,10 @@
+# A script of the project writes a header while it builds, one Git does not
+# track. PlatformIO empties the folder it builds in when it finds such a file
+# new, and the firmware of both boards has to survive that.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[component.lamp]
+path     = "lamp"
+pipeline = { check = ["cpp", "platformio", "python"], build = "platformio" }

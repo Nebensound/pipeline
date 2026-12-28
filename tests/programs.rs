@@ -83,6 +83,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
         ("lychee", "0.24.2", None),
         ("markdownlint", "0.41.1", Some(("node", "22.0.0"))),
         ("ninja", "1.13.2", None),
+        ("platformio", "6.2.0", Some(("python", "3.9.0"))),
         ("prettier", "3.9.6", Some(("node", "14.0.0"))),
         ("pyright", "1.1.414", Some(("node", "14.0.0"))),
         ("ruff", "0.17.6", None),
@@ -119,7 +120,7 @@ fn every_program_is_pinned_to_the_version_its_building_block_installs() {
             assert!(download.url.contains(version), "{name} {platform}");
         }
     }
-    assert_eq!(register.program.len(), 24);
+    assert_eq!(register.program.len(), 25);
 
     // Stylelint brings the configurations the pipeline's default extends and
     // the syntax it reads SCSS with, Asciidoctor its library, and Asciidoctor

@@ -151,6 +151,15 @@ filenames  = ["Dockerfile", "Containerfile"]
 programs   = ["dockerfmt", "hadolint"]
 kind       = "reading"
 
+# The project file of PlatformIO decides what its build compiles, and PlatformIO
+# passes over an option it does not know. Its own lint reads the file, fetches
+# nothing and starts no script of the project.
+[check.platformio]
+extensions = []
+filenames  = ["platformio.ini"]
+programs   = ["platformio"]
+kind       = "reading"
+
 # The example of an environment file names every variable a program reads when
 # it starts, one `NAME=value` on each line, without a real value. The tool reads
 # it itself and holds it to the core that every reader of the format reads the
@@ -204,8 +213,15 @@ requires-file = ["deploy/Dockerfile"]
 programs      = ["trivy"]
 images        = ["buildkit"]
 
+# The firmware of every environment the unit's platformio.ini builds by default,
+# compiled by PlatformIO Core. PlatformIO fetches the platform, the toolchain
+# and the libraries the project names while it builds, from their public
+# sources alone: the job holds no credential. Only PlatformIO itself is pinned
+# here; the versions of what it fetches are the project's to pin.
 [build.platformio]
-produces = "firmware"
+produces      = "firmware"
+requires-file = ["platformio.ini"]
+programs      = ["platformio"]
 
 [build.esphome]
 produces = "firmware"
@@ -357,7 +373,7 @@ publish    = ["ghcr"]
 dependabot = ["uv", "docker"]
 
 [preset.platformio-firmware]
-check      = ["cpp"]
+check      = ["cpp", "platformio"]
 build      = "platformio"
 publish    = ["release-assets"]
 dependabot = []
@@ -1006,6 +1022,19 @@ executable = "ninja.exe"
 url        = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-winarm64.zip"
 digest     = "sha256:e52f0bdef9dfb1003229dbd6508a508c4073fd017247002adc66e5e806cb0391"
 executable = "ninja.exe"
+
+# PlatformIO Core ships a wheel for every system, and PyPI states the digest.
+# What it needs besides, pip resolves. It fetches platforms, toolchains and
+# libraries itself while it builds; the register pins PlatformIO alone.
+[program.platformio]
+version         = "6.2.0"
+command         = "platformio"
+runtime         = "python"
+runtime-minimum = "3.9.0"
+
+[program.platformio.download.any]
+url    = "https://files.pythonhosted.org/packages/bf/98/6c5cc249129c72b076ca238a435c48b48568d866c12890e01ee50fb8f322/platformio-6.2.0-py3-none-any.whl"
+digest = "sha256:c3de675539f90cbd51466dd326f2fb64c7b83a54c7229b6c30c55865a85eddc2"
 
 # The npm registry's `dist.integrity`, in hexadecimal; `engines.node` is
 # ">=14".

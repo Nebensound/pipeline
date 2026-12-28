@@ -65,6 +65,7 @@ pub mod html;
 pub mod json;
 mod links;
 pub mod markdown;
+pub mod platformio;
 pub mod python;
 pub mod rust;
 pub mod schemas;
@@ -130,6 +131,8 @@ pub enum Check {
     Json,
     /// `.md` and `.markdown` files.
     Markdown,
+    /// `platformio.ini`.
+    Platformio,
     /// `.py` and `.pyi` files, the uv project at the unit's path.
     Python,
     /// `.rs` files, the Cargo workspace at the unit's path.
@@ -157,6 +160,7 @@ impl Check {
             "html" => Some(Self::Html),
             "json" => Some(Self::Json),
             "markdown" => Some(Self::Markdown),
+            "platformio" => Some(Self::Platformio),
             "python" => Some(Self::Python),
             "rust" => Some(Self::Rust),
             "shell" => Some(Self::Shell),
@@ -179,6 +183,7 @@ impl Check {
             Self::Html => "html",
             Self::Json => "json",
             Self::Markdown => "markdown",
+            Self::Platformio => "platformio",
             Self::Python => "python",
             Self::Rust => "rust",
             Self::Shell => "shell",
@@ -199,6 +204,7 @@ impl Check {
             Self::Html => "HTML file",
             Self::Json => "JSON file",
             Self::Markdown => "Markdown file",
+            Self::Platformio => "PlatformIO configuration",
             Self::Python => "Python file",
             Self::Rust => "Rust file",
             Self::Shell => "shell script",
@@ -320,6 +326,7 @@ pub fn run(
         Check::Html => html::run(&mut session),
         Check::Json => json::run(&mut session),
         Check::Markdown => markdown::run(&mut session),
+        Check::Platformio => platformio::run(&mut session),
         Check::Python => python::run(&mut session),
         Check::Rust => rust::run(&mut session),
         Check::Shell => shell::run(&mut session),

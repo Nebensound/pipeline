@@ -288,7 +288,7 @@ fn read_json(file: &Path, log: &mut Log<'_>) -> Option<Value> {
 
 /// The repository's name: what the variables of a workflow run give, else
 /// the name of the folder it lies in.
-fn repository_name(context: &Context<'_>) -> String {
+pub(super) fn repository_name(context: &Context<'_>) -> String {
     workflow::given(context.variables, "GITHUB_REPOSITORY").map_or_else(
         || {
             context

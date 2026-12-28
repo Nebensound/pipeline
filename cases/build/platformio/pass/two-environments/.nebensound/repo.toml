@@ -1,0 +1,11 @@
+# Firmware for two boards, from one project below the root. The third
+# environment is not among the default ones and names a board that does not
+# exist, so the build passes only when it leaves it out. The code needs the
+# version of the run as a string to compile.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[component.lamp]
+path     = "lamp"
+pipeline = { check = ["cpp", "platformio"], build = "platformio" }

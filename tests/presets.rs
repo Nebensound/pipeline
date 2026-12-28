@@ -490,7 +490,7 @@ fn a_check_a_build_or_a_version_writer_that_is_not_written_is_seen() {
     assert!(!runs("javascript"));
     assert!(!runs("nothing-like-it"));
     assert!(builds("docker"));
-    assert!(!builds("platformio"));
+    assert!(!builds("esphome"));
     assert!(writes("cargo"));
     assert!(writes("asciidoc"));
     assert!(!writes("nothing-like-it"));
