@@ -1,0 +1,7 @@
+esphome:
+  name: hall
+
+host:
+
+logger:
+  levle: DEBUG

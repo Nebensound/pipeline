@@ -196,9 +196,10 @@ Every container image a build starts, pinned to the digest the registry states
 for its tag. It is pulled by that digest, so the tag only says which version it
 is.
 
-| Image      | Repository      | Tag       | Digest                                                                    |
-| ---------- | --------------- | --------- | ------------------------------------------------------------------------- |
-| `buildkit` | `moby/buildkit` | `v0.34.2` | `sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe` |
+| Image      | Repository        | Tag         | Digest                                                                    |
+| ---------- | ----------------- | ----------- | ------------------------------------------------------------------------- |
+| `buildkit` | `moby/buildkit`   | `v0.34.2`   | `sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe` |
+| `esphome`  | `esphome/esphome` | `2026.12.2` | `sha256:eea26faa83dd28f3ae78484ffad7c2b60fb4816fdb3a976e91a8a19aa8537ec7` |
 
 ## Builds
 
@@ -227,7 +228,7 @@ times, owners and modes (see [Running a build](tool.md#running-a-build)).
 | `cargo-package` | `crate`      | `cargo`               | none                | none                             | none       | none                                                                                                                                |
 | `cargo-release` | `executable` | `cargo`               | none                | none                             | none       | `aarch64-apple-darwin` on `macos-latest`, `x86_64-apple-darwin` on `macos-26-intel`, `x86_64-unknown-linux-musl` on `ubuntu-latest` |
 | `docker`        | `container`  | none                  | `deploy/Dockerfile` | `trivy`                          | `buildkit` | none                                                                                                                                |
-| `esphome`       | `firmware`   | none                  | none                | none                             | none       | none                                                                                                                                |
+| `esphome`       | `firmware`   | none                  | none                | none                             | `esphome`  | none                                                                                                                                |
 | `node-red`      | `flows`      | none                  | none                | none                             | none       | none                                                                                                                                |
 | `platformio`    | `firmware`   | none                  | `platformio.ini`    | `platformio`                     | none       | none                                                                                                                                |
 | `static`        | `site`       | none                  | none                | none                             | none       | none                                                                                                                                |

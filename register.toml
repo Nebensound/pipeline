@@ -242,8 +242,16 @@ produces      = "firmware"
 requires-file = ["platformio.ini"]
 programs      = ["platformio"]
 
+# Every device configuration of the unit, compiled by ESPHome, which fetches
+# the platforms, the toolchains and the components a configuration names from
+# their public sources: the job holds no credential. A unit with a publish
+# target hands its firmware on; one without shows that its configurations
+# compile, with placeholders for their secrets. ESPHome runs from its official
+# container image, the one pinned under [image.esphome]: two of the packages it
+# needs have no wheel, and no package is built from its source here.
 [build.esphome]
 produces = "firmware"
+images   = ["esphome"]
 
 # A page of HTML for every AsciiDoc document of the unit that no other
 # document of the unit includes, built with the Asciidoctor.js the check
@@ -484,6 +492,13 @@ manifests         = []
 repository = "moby/buildkit"
 tag        = "v0.34.2"
 digest     = "sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe"
+
+# The digest Docker Hub states for esphome/esphome:2026.12.2, the image the
+# ESPHome project publishes for Linux on x86-64 and on ARM.
+[image.esphome]
+repository = "esphome/esphome"
+tag        = "2026.12.2"
+digest     = "sha256:eea26faa83dd28f3ae78484ffad7c2b60fb4816fdb3a976e91a8a19aa8537ec7"
 
 # The programs the checks and builds call, each pinned to the version its
 # building block installs, and where that version comes from on each platform:

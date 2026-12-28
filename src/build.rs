@@ -20,13 +20,16 @@
 //! build of a site from `AsciiDoc` documents starts Node.js with
 //! Asciidoctor.js as the check `asciidoc` starts it, and Ruby with
 //! Asciidoctor PDF ([`asciidoctor_pdf`]); the build of a site from files as
-//! they are and the build of Node-RED flows start no program; the build of a document starts the Typst
-//! compiler as the check `typst` starts it; the build of firmware starts
-//! `PlatformIO` Core under a rule of its own ([`platformio::steers`]).
+//! they are and the build of Node-RED flows start no program; the build of a
+//! document starts the Typst compiler as the check `typst` starts it; the
+//! build of firmware from a `PlatformIO` project starts `PlatformIO` Core under a
+//! rule of its own ([`platformio::steers`]); and the build of firmware from
+//! `ESPHome` configurations starts Docker, with the image of `ESPHome`.
 //!
 //! The builds are `asciidoctor` ([`asciidoctor`](mod@asciidoctor)),
 //! `cargo-package` ([`cargo_package`]), `cargo-release` ([`cargo_release`]),
-//! `docker` ([`docker`](mod@docker)), `node-red` ([`node_red`]), `platformio`
+//! `docker` ([`docker`](mod@docker)), `esphome` ([`esphome`](mod@esphome)),
+//! `node-red` ([`node_red`]), `platformio`
 //! ([`platformio`](mod@platformio)), `static` (the module `r#static`, as
 //! `static` is a keyword of Rust) and `typst` ([`typst`](mod@typst)).
 
@@ -35,6 +38,7 @@ pub mod asciidoctor_pdf;
 pub mod cargo_package;
 pub mod cargo_release;
 pub mod docker;
+pub mod esphome;
 pub mod node_red;
 pub mod platformio;
 pub mod r#static;
@@ -68,6 +72,9 @@ pub enum Build {
     /// The image of the unit's `deploy/Dockerfile`, built, started, held to a
     /// user other than root and scanned.
     Docker,
+    /// Every device configuration of the unit, compiled with `ESPHome`: the
+    /// firmware in one archive, or the proof that they compile.
+    Esphome,
     /// The Node-RED flow files of the unit with a manifest, in one archive.
     NodeRed,
     /// The firmware of every environment the unit's `platformio.ini` builds
@@ -90,6 +97,7 @@ impl Build {
             "cargo-package" => Some(Self::CargoPackage),
             "cargo-release" => Some(Self::CargoRelease),
             "docker" => Some(Self::Docker),
+            "esphome" => Some(Self::Esphome),
             "node-red" => Some(Self::NodeRed),
             "platformio" => Some(Self::Platformio),
             "static" => Some(Self::Static),
@@ -106,6 +114,7 @@ impl Build {
             Self::CargoPackage => "cargo-package",
             Self::CargoRelease => "cargo-release",
             Self::Docker => "docker",
+            Self::Esphome => "esphome",
             Self::NodeRed => "node-red",
             Self::Platformio => "platformio",
             Self::Static => "static",
@@ -127,6 +136,7 @@ impl Build {
             Self::Asciidoctor
                 | Self::Docker
                 | Self::CargoRelease
+                | Self::Esphome
                 | Self::NodeRed
                 | Self::Platformio
                 | Self::Static
@@ -219,6 +229,10 @@ pub struct Context<'a> {
     /// job the writers run before the build, and outside one
     /// `write-versions` does that. The build does not run them itself.
     pub writers: &'a [VersionWriterName],
+    /// Whether the unit names a publish target. The build `esphome` hands
+    /// firmware on for such a unit alone, and compiles any other with
+    /// placeholders for its secrets.
+    pub published: bool,
 }
 
 /// A program of the register that a build calls, `name` as the register names
@@ -256,6 +270,7 @@ pub fn run(context: &Context<'_>, build: Build, unit: &RelativePath, log: &mut L
         Build::CargoPackage => cargo_package::run(context, unit, log),
         Build::CargoRelease => cargo_release::run(context, unit, log),
         Build::Docker => docker::run(context, unit, log),
+        Build::Esphome => esphome::run(context, unit, log),
         Build::NodeRed => node_red::run(context, unit, log),
         Build::Platformio => platformio::run(context, unit, log),
         Build::Static => r#static::run(context, unit, log),

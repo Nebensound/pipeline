@@ -420,6 +420,7 @@ impl Run<'_> {
             component: self.component,
             version: self.version,
             writers: &[],
+            published: true,
         };
         let mut out = Vec::new();
         let mut console = Console::new(&mut out, self.workflow);
@@ -1265,7 +1266,7 @@ fn a_register_without_the_pinned_images_or_programs_starts_nothing() {
         &fixture,
         &run,
         "Start a builder of its own",
-        "::error::The register pins no image buildkit, so no builder can be started.",
+        "::error::The register pins no image buildkit, so no container can be started from it.",
     );
     assert!(!text.contains("> docker"), "{text}");
 

@@ -1,0 +1,10 @@
+# A device takes everything from a shared file, its name included. The build tells
+# a device by the key "esphome" at the top of its own file, so it fails at this
+# one rather than passing without its firmware.
+[repo]
+audience = "public"
+pipeline = { check = ["yaml"] }
+
+[component.lamp]
+path     = "lamp"
+pipeline = { build = "esphome", publish = ["release-assets"] }

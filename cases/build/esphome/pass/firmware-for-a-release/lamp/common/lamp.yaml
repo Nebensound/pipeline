@@ -1,0 +1,11 @@
+logger:
+
+output:
+  - platform: gpio
+    id: relay
+    pin: GPIO4
+
+light:
+  - platform: binary
+    name: Lamp
+    output: relay

@@ -1,0 +1,9 @@
+substitutions:
+  name: base
+
+esphome:
+  name: ${name}
+
+host:
+
+logger:

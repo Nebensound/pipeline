@@ -1,0 +1,8 @@
+# The configuration is valid, and the C++ in its lambda does not compile.
+[repo]
+audience = "public"
+pipeline = { check = ["yaml"] }
+
+[component.lamp]
+path     = "lamp"
+pipeline = { build = "esphome" }
