@@ -1,0 +1,11 @@
+# Firmware for an ESP32, which takes a bootloader and a partition table while
+# it is empty. The build passes only when PlatformIO names an address for each
+# image and every one can be read: the one of the package of the framework and
+# the ones the environment compiled.
+[repo]
+audience = "public"
+pipeline = "none"
+
+[component.lamp]
+path     = "lamp"
+pipeline = { check = ["cpp", "platformio"], build = "platformio" }

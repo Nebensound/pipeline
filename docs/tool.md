@@ -1696,7 +1696,14 @@ each in a group of the log, up to the first that fails:
    without one, such as one of the platform `native`, fails by name. Each
    file is named `<unit>-<version>-<environment>` with its extension, after
    the component or, for the repository itself, the repository. That name has
-   to be one GitHub keeps, as for the PDF of `build typst`.
+   to be one GitHub keeps, as for the PDF of `build typst`. Where the metadata
+   names more images for the flash (`extra.flash_images`), such as the
+   bootloader and the partition table of an ESP32, a second file ending in
+   `.factory.bin` holds the content of the flash from address 0: each image at
+   its address, the `.bin` beside the program at `extra.application_offset`,
+   and `0xff` in between. The log lists the images with their addresses. An
+   image that cannot be read, an address that is missing, two images at the
+   same place and an end beyond 64 MiB are findings at `platformio.ini`.
 4. The archive: the firmware files at the top of one tar archive, compressed
    with gzip and written so that the same files give the same bytes. The
    SHA-256 of each file and of the archive is printed.

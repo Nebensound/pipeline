@@ -26,7 +26,9 @@
 //!    environment (`platformio project metadata`), and its firmware is the
 //!    file beside it that is written to a board ([`FIRMWARE`]). An environment
 //!    that leaves none, such as one of the platform `native`, whose program
-//!    runs on the computer, fails by name.
+//!    runs on the computer, fails by name. A board that takes more than that
+//!    file while it is empty, such as an ESP32 with its bootloader and its
+//!    partition table, gets a second one that holds all of it ([`whole`]).
 //! 4. **The archive**: every firmware file under a name that carries the
 //!    unit, the version and the environment ([`file_name`]), at the top of
 //!    one archive whose bytes depend on the files alone
@@ -76,6 +78,14 @@ pub const DEFINITION: &str = "FIRMWARE_VERSION";
 /// firmware. A platform writes a UF2 file only for a board whose bootloader
 /// takes one, and an Intel HEX file alone where it writes no plain image.
 pub const FIRMWARE: &[&str] = &["uf2", "bin", "hex"];
+
+/// The extension of the file for an empty board, which holds the firmware and
+/// every other image `PlatformIO` writes to the flash beside it.
+pub const FACTORY: &str = "factory.bin";
+
+/// The most flash a file for an empty board spans, in bytes: more than any
+/// board the platforms name, and little enough to be held in memory.
+pub const FLASH: usize = 64 * 1024 * 1024;
 
 /// The kind of artifact the build produces, as the register names it.
 pub const PRODUCES: &str = "firmware";
@@ -232,19 +242,112 @@ pub fn failure(paths: &Paths, environment: &str, printed: &str) -> Vec<Read> {
     }]
 }
 
-/// The program of the environment, from what `platformio project metadata`
-/// writes: an object with an entry per environment, whose `prog_path` names
-/// the program.
-fn program(metadata: &[u8], environment: &str) -> Option<PathBuf> {
+/// What `PlatformIO` says about an environment it built.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Described {
+    /// The program, beside which the firmware lies.
+    pub program: PathBuf,
+    /// The images it writes to the flash beside the firmware, each with its
+    /// address as the platform words it. Empty for a board that takes the
+    /// firmware alone.
+    pub images: Vec<(String, PathBuf)>,
+    /// The address of the firmware in the flash, as the platform words it;
+    /// empty when it names none.
+    pub address: String,
+}
+
+/// The entry of the environment in what `platformio project metadata` writes,
+/// an object with an entry per environment: `prog_path` names the program,
+/// `extra.flash_images` the other images and `extra.application_offset` the
+/// address of the firmware. Nothing when it names no program.
+#[must_use]
+pub fn described(metadata: &[u8], environment: &str) -> Option<Described> {
+    // A platform gives an address as a text, a board's file as a number too.
+    let text = |value: &Value| match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        _ => String::new(),
+    };
     let metadata: Value = serde_json::from_slice(metadata).unwrap_or_default();
-    metadata[environment]["prog_path"]
-        .as_str()
-        .map(PathBuf::from)
+    let entry = &metadata[environment];
+    let extra = &entry["extra"];
+    Some(Described {
+        program: PathBuf::from(entry["prog_path"].as_str()?),
+        images: extra["flash_images"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|image| (text(&image["offset"]), PathBuf::from(text(&image["path"]))))
+            .collect(),
+        address: text(&extra["application_offset"]),
+    })
+}
+
+/// The address a text names, hexadecimal after `0x` and decimal otherwise.
+fn address(text: &str) -> Option<usize> {
+    text.strip_prefix("0x").map_or_else(
+        || text.parse().ok(),
+        |digits| usize::from_str_radix(digits, 16).ok(),
+    )
+}
+
+/// The content of the flash from its address 0 up to the end of the last
+/// image, from every image with its name and its address: what no image covers
+/// is `0xff`, as in an erased flash.
+///
+/// # Errors
+///
+/// Returns the end of a sentence that starts with the environment, when an
+/// address does not read, an image ends beyond [`FLASH`], or two images cover
+/// the same place.
+pub fn whole(images: &[(String, String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    let mut placed = Vec::new();
+    for (name, text, bytes) in images {
+        let Some(start) = address(text) else {
+            return Err(format!(
+                "names no address in the flash for {name} (\"{text}\"), so there is no file for \
+                 an empty board: a newer version of its platform may name one"
+            ));
+        };
+        let end = start.saturating_add(bytes.len());
+        if end > FLASH {
+            return Err(format!(
+                "places {name} at {text}, and it ends beyond the {} MiB a file for an empty board \
+                 spans at most",
+                FLASH / 1024 / 1024
+            ));
+        }
+        placed.push((start, name, bytes));
+    }
+    placed.sort_by_key(|(start, ..)| *start);
+    let mut flash = Vec::new();
+    let mut before = "";
+    for (start, name, bytes) in placed {
+        if start < flash.len() {
+            return Err(format!(
+                "places {before} and {name} at the same place of the flash"
+            ));
+        }
+        flash.resize(start, 0xff);
+        flash.extend_from_slice(bytes);
+        before = name;
+    }
+    Ok(flash)
 }
 
 /// The folder what the environment left moves to, in the build's folder.
 fn made(paths: &Paths, environment: &str) -> PathBuf {
     paths.temp.join("made").join(environment)
+}
+
+/// Where a file `PlatformIO` names is now: what lay in the environment's
+/// folder was moved, and anything else, such as a file of a package or of a
+/// place the project names itself, is where it was.
+fn moved(paths: &Paths, environment: &str, file: PathBuf) -> PathBuf {
+    match file.strip_prefix(paths.build().join(environment)) {
+        Ok(inside) => made(paths, environment).join(inside),
+        Err(_) => file,
+    }
 }
 
 /// Moves what the environment left out of the folder `PlatformIO` builds in.
@@ -481,63 +584,92 @@ fn collect(core: &Core<'_>, found: &Found<'_>, log: &mut Log<'_>) -> Option<Vec<
     let mut entries = Vec::new();
     let mut complete = true;
     for environment in &found.environments {
-        let named = found.paths.temp.join(format!("{environment}.json"));
-        let mut command = core.command(
-            &found.paths,
-            &[
-                "project",
-                "metadata",
-                &format!("--environment={environment}"),
-            ],
-        );
-        command.arg("--json-output-path").arg(&named);
-        let program = log
-            .stream(command, NAME)
-            .then(|| fs::read(&named).ok())
-            .flatten()
-            .and_then(|metadata| program(&metadata, environment))
-            .map(|program| {
-                match program.strip_prefix(found.paths.build().join(environment)) {
-                    Ok(inside) => made(&found.paths, environment).join(inside),
-                    // The project names a place of its own.
-                    Err(_) => program,
-                }
-            });
-        let Some(program) = program else {
-            log.error_on(
-                &found.project,
-                &format!("PlatformIO does not name the program of the environment {environment}"),
-            );
-            complete = false;
-            continue;
+        let files = match files(core, found, environment, log) {
+            Ok(files) => files,
+            Err(message) => {
+                log.error_on(&found.project, &message);
+                complete = false;
+                continue;
+            }
         };
-        let Some((bytes, extension)) = firmware(&program) else {
-            log.error_on(
-                &found.project,
-                &format!(
-                    "the environment {environment} leaves no firmware, a file ending in .{} \
-                     beside its program: leave it out of default_envs when it builds for the \
-                     computer rather than for a board",
-                    FIRMWARE.join(", .")
-                ),
-            );
-            complete = false;
-            continue;
-        };
-        let name = file_name(&unit, found.version, environment, extension);
-        if !kept(&name) {
-            log.error(&format!(
-                "The firmware would be named {name}, which GitHub would not keep as the name of a \
-                 release asset as it is: a name of ASCII letters, digits, '.', '-' and '_' that \
-                 does not start with a dot is kept."
-            ));
-            complete = false;
-            continue;
+        for (extension, bytes) in files {
+            let name = file_name(&unit, found.version, environment, extension);
+            if !kept(&name) {
+                log.error(&format!(
+                    "The firmware would be named {name}, which GitHub would not keep as the name \
+                     of a release asset as it is: a name of ASCII letters, digits, '.', '-' and \
+                     '_' that does not start with a dot is kept."
+                ));
+                complete = false;
+                continue;
+            }
+            log.line(&format!("{}  {name}", sha256(&bytes)));
+            entries.push((name, bytes, 0o644));
         }
-        log.line(&format!("{}  {name}", sha256(&bytes)));
-        entries.push((name, bytes, 0o644));
     }
     complete.then_some(entries)
+}
+
+/// The files of one environment, each with its extension: its firmware, and
+/// for a board that takes more while it is empty the file with all of it; or
+/// the finding that says why there is none.
+fn files(
+    core: &Core<'_>,
+    found: &Found<'_>,
+    environment: &str,
+    log: &mut Log<'_>,
+) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    let named = found.paths.temp.join(format!("{environment}.json"));
+    let mut command = core.command(
+        &found.paths,
+        &[
+            "project",
+            "metadata",
+            &format!("--environment={environment}"),
+        ],
+    );
+    command.arg("--json-output-path").arg(&named);
+    let described = log
+        .stream(command, NAME)
+        .then(|| fs::read(&named).ok())
+        .flatten()
+        .and_then(|metadata| described(&metadata, environment))
+        .ok_or_else(|| {
+            format!("PlatformIO does not name the program of the environment {environment}")
+        })?;
+    let program = moved(&found.paths, environment, described.program);
+    let (bytes, extension) = firmware(&program).ok_or_else(|| {
+        format!(
+            "the environment {environment} leaves no firmware, a file ending in .{} beside its \
+             program: leave it out of default_envs when it builds for the computer rather than \
+             for a board",
+            FIRMWARE.join(", .")
+        )
+    })?;
+    let mut files = vec![(extension, bytes)];
+    if described.images.is_empty() {
+        return Ok(files);
+    }
+    // The flash takes the plain image, also where a UF2 file is the firmware.
+    let mut images = vec![(described.address, program.with_extension("bin"))];
+    images.extend(described.images);
+    let mut read = Vec::new();
+    for (address, path) in images {
+        let path = moved(&found.paths, environment, path);
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let bytes = fs::read(&path).map_err(|error| {
+            format!(
+                "the environment {environment} names {name} for the flash of an empty board, and \
+                 it cannot be read: {error}"
+            )
+        })?;
+        log.line(&format!("{name} at {address}"));
+        read.push((name.into_owned(), address, bytes));
+    }
+    let flash =
+        whole(&read).map_err(|message| format!("the environment {environment} {message}"))?;
+    files.push((FACTORY, flash));
+    Ok(files)
 }
 
 /// The archive of the firmware, in the folder of the product: its path; or
