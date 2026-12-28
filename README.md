@@ -443,7 +443,10 @@ as its finding.
   repository; a leak stands at the first frame of its report in the
   repository, with the bytes and allocations LeakSanitizer counted.
 - Every line, region and function is covered, each at 100 %, counted with
-  `llvm-cov export` from the profiles of the test run. A region counts for the
+  `llvm-cov export` from the profiles of the test run. Each test program is
+  read alone, with the profiles of its own runs, and what ran in any of them is
+  covered; a program whose profile does not fit its code, which llvm-cov only
+  warns about, fails the check. A region counts for the
   file it lies in, and the tool counts every measure from the regions
   themselves, never from llvm-cov's summary of a file. The code of a macro
   lies in the file that defines it, so the branch of `assert` a passing test
@@ -2322,7 +2325,10 @@ failure of the step.
 The cases run wherever the tool does, on Linux and macOS alike, except those of
 `docker`, which need an `x86_64` Linux machine with Docker, and those of
 `cargo-release`, which need a machine the register lists a target for (see
-above).
+above), and two failing cases of `cpp`, which need Linux:
+`a-helper-that-never-ran`, since a profile holds no build ID on macOS, and
+`two-programs-with-one-build-id`, which sets that ID with an option Apple's
+linker does not know. On macOS these two fail `cargo xtask check --all`.
 
 `cargo xtask setup` calls `nebensound-repo setup` for this repository with the
 tool of this commit, built from the package at the root of this repository
