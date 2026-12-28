@@ -1,0 +1,18 @@
+[
+    {
+        "id": "5d1c6f0a2b3e4d7f",
+        "type": "tab",
+        "label": "Tank",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "e0f1a2b3c4d5e6f7",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-contrib-modbus": "5.44.1"
+        }
+    }
+]

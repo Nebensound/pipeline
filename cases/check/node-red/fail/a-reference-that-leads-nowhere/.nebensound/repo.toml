@@ -1,0 +1,4 @@
+# A node is wired to one that is gone, and names a broker that is gone.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }

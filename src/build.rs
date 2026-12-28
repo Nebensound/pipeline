@@ -20,13 +20,13 @@
 //! build of a site from `AsciiDoc` documents starts Node.js with
 //! Asciidoctor.js as the check `asciidoc` starts it, and Ruby with
 //! Asciidoctor PDF ([`asciidoctor_pdf`]); the build of a site from files as
-//! they are starts no program; the build of a document starts the Typst
+//! they are and the build of Node-RED flows start no program; the build of a document starts the Typst
 //! compiler as the check `typst` starts it; the build of firmware starts
 //! `PlatformIO` Core under a rule of its own ([`platformio::steers`]).
 //!
 //! The builds are `asciidoctor` ([`asciidoctor`](mod@asciidoctor)),
 //! `cargo-package` ([`cargo_package`]), `cargo-release` ([`cargo_release`]),
-//! `docker` ([`docker`](mod@docker)), `platformio`
+//! `docker` ([`docker`](mod@docker)), `node-red` ([`node_red`]), `platformio`
 //! ([`platformio`](mod@platformio)), `static` (the module `r#static`, as
 //! `static` is a keyword of Rust) and `typst` ([`typst`](mod@typst)).
 
@@ -35,6 +35,7 @@ pub mod asciidoctor_pdf;
 pub mod cargo_package;
 pub mod cargo_release;
 pub mod docker;
+pub mod node_red;
 pub mod platformio;
 pub mod r#static;
 pub mod typst;
@@ -67,6 +68,8 @@ pub enum Build {
     /// The image of the unit's `deploy/Dockerfile`, built, started, held to a
     /// user other than root and scanned.
     Docker,
+    /// The Node-RED flow files of the unit with a manifest, in one archive.
+    NodeRed,
     /// The firmware of every environment the unit's `platformio.ini` builds
     /// by default, in one archive.
     Platformio,
@@ -87,6 +90,7 @@ impl Build {
             "cargo-package" => Some(Self::CargoPackage),
             "cargo-release" => Some(Self::CargoRelease),
             "docker" => Some(Self::Docker),
+            "node-red" => Some(Self::NodeRed),
             "platformio" => Some(Self::Platformio),
             "static" => Some(Self::Static),
             "typst" => Some(Self::Typst),
@@ -102,6 +106,7 @@ impl Build {
             Self::CargoPackage => "cargo-package",
             Self::CargoRelease => "cargo-release",
             Self::Docker => "docker",
+            Self::NodeRed => "node-red",
             Self::Platformio => "platformio",
             Self::Static => "static",
             Self::Typst => "typst",
@@ -111,8 +116,9 @@ impl Build {
     /// Whether it takes the unit's version of the run from the plan: the
     /// image build labels the image with it, the release build holds what
     /// the binary's `--version` prints to it, the firmware build hands it to
-    /// the code and names the firmware after it, and the builds of a site and
-    /// of a document name their artifacts after it. A crate carries the version
+    /// the code and names the firmware after it, the build of flows writes it
+    /// into the manifest, and the builds of a site and of a document name
+    /// their artifacts after it. A crate carries the version
     /// the writer wrote into its manifest instead.
     #[must_use]
     pub fn takes_version(self) -> bool {
@@ -121,6 +127,7 @@ impl Build {
             Self::Asciidoctor
                 | Self::Docker
                 | Self::CargoRelease
+                | Self::NodeRed
                 | Self::Platformio
                 | Self::Static
                 | Self::Typst
@@ -249,6 +256,7 @@ pub fn run(context: &Context<'_>, build: Build, unit: &RelativePath, log: &mut L
         Build::CargoPackage => cargo_package::run(context, unit, log),
         Build::CargoRelease => cargo_release::run(context, unit, log),
         Build::Docker => docker::run(context, unit, log),
+        Build::NodeRed => node_red::run(context, unit, log),
         Build::Platformio => platformio::run(context, unit, log),
         Build::Static => r#static::run(context, unit, log),
         Build::Typst => typst::run(context, unit, log),

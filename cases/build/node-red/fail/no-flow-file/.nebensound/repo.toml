@@ -1,0 +1,9 @@
+# The unit builds flows, and its flow file has another name than the one
+# Node-RED gives it, so the check does not know it as one.
+[repo]
+audience = "public"
+pipeline = { check = [] }
+
+[component.pump]
+path     = "pump"
+pipeline = { build = "node-red" }

@@ -49,6 +49,7 @@ fn the_register_this_crate_ships_is_sound() {
         "python-service",
         "platformio-firmware",
         "esphome-firmware",
+        "node-red-flows",
         "asciidoc-site",
         "static-site",
         "typst-document",
@@ -149,6 +150,14 @@ const PRESET_TABLE: &[Row] = &[
         &[],
     ),
     (
+        "node-red-flows",
+        &[],
+        &["node-red"],
+        Some("node-red"),
+        &["release-assets"],
+        &[],
+    ),
+    (
         "asciidoc-site",
         &["asciidoc"],
         &["asciidoc"],
@@ -244,6 +253,7 @@ fn every_check_on_offer_is_here() {
         "asciidoc",
         "typst",
         "dockerfile",
+        "node-red",
         "platformio",
     ] {
         let check = CheckName::new(name).expect("a name");
@@ -300,6 +310,7 @@ const COVERAGE_TABLE: &[Coverage] = &[
         ],
     ),
     ("markdown", &[".md", ".markdown"], &[]),
+    ("node-red", &[], &["flows.json", "flows_*.json"]),
     ("php", &[".php"], &[]),
     ("platformio", &[], &["platformio.ini"]),
     ("python", &[".py", ".pyi"], &[]),
@@ -407,6 +418,18 @@ fn a_check_is_found_by_extension_or_by_whole_name() {
     assert_eq!(register.check_for("Cargo.lock"), Some(&named("toml")));
     assert_eq!(register.check_for("api/uv.lock"), Some(&named("toml")));
     assert_eq!(register.check_for("composer.lock"), Some(&named("json")));
+    // Node-RED puts the name of the computer into the name of a flow file.
+    for (file, check) in [
+        ("flows.json", "node-red"),
+        ("pump/flows_attic.json", "node-red"),
+        ("flows_attic_cred.json", "node-red"),
+        ("flows_cred.json", "node-red"),
+        ("flows_.json", "json"),
+        ("myflows_attic.json", "json"),
+        ("flows_attic/package.json", "json"),
+    ] {
+        assert_eq!(register.check_for(file), Some(&named(check)), "{file}");
+    }
     assert_eq!(register.check_for("sub/flake.lock"), Some(&named("json")));
     assert_eq!(register.check_for("poetry.lock"), Some(&named("toml")));
     assert_eq!(register.check_for("api/pdm.lock"), Some(&named("toml")));
@@ -965,6 +988,7 @@ fn every_written_check_names_its_side_and_no_other_does() {
         "html",
         "json",
         "markdown",
+        "node-red",
         "platformio",
         "shell",
         "toml",

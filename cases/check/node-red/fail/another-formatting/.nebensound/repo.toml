@@ -1,0 +1,5 @@
+# A flow file formatted the way Prettier writes JSON: Node-RED would write every
+# line of it anew at the next deploy.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }

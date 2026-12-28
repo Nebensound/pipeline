@@ -284,6 +284,14 @@ name              = "build_asciidoctor"
 required-features = ["program"]
 
 [[test]]
+name              = "build_node_red"
+required-features = ["program"]
+
+[[test]]
+name              = "run_node_red"
+required-features = ["program"]
+
+[[test]]
 name              = "build_platformio"
 required-features = ["program"]
 

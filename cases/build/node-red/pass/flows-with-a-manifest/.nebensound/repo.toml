@@ -1,0 +1,11 @@
+# Two devices in one repository, each a folder with flows of its own, and so a
+# unit with an archive and a version of its own. The repository checks the
+# flow files of both.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }
+
+[component.devices]
+path       = "devices"
+pipeline   = { build = "node-red" }
+versioning = "child-folders"

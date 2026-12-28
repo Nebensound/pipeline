@@ -1,0 +1,4 @@
+# A node carries its password in the flow file.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }

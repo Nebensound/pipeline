@@ -1,0 +1,4 @@
+# The credentials file Node-RED writes beside the flow file, tracked by Git.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }

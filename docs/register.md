@@ -45,6 +45,7 @@ Its checks come on top of the base set.
 | ----------------------------- | ---------- | ---------------------- | --------------- | ------------------ | ----------------- |
 | `asciidoc-site`               | `asciidoc` | `asciidoc`             | `asciidoctor`   | `pages`            | none              |
 | `esphome-firmware`            | none       | `yaml`                 | `esphome`       | `release-assets`   | none              |
+| `node-red-flows`              | none       | `node-red`             | `node-red`      | `release-assets`   | none              |
 | `none`                        | none       | none                   | none            | nothing            | none              |
 | `platformio-firmware`         | none       | `cpp`, `platformio`    | `platformio`    | `release-assets`   | none              |
 | `python-service`              | none       | `python`, `dockerfile` | `docker`        | `ghcr`             | `uv`, `docker`    |
@@ -60,8 +61,9 @@ Its checks come on top of the base set.
 
 ## Checks
 
-A check covers every file with one of its extensions or file names. A file
-that no check covers has to be excluded. The programs are what the check calls
+A check covers every file with one of its extensions or file names, in which
+`*` stands for one character or more. A file that no check covers has to be
+excluded. The programs are what the check calls
 (see [Programs](#programs)). The coverage toolchain is the Rust toolchain a
 check measures coverage on, on top of the one the workspace pins; the tool
 installs it through rustup. The side says whether a check only reads the
@@ -82,6 +84,7 @@ then the check fails by name.
 | `javascript` | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`             | none                                                               | none                                 | none                 | not written yet |
 | `json`       | `.json`, `.jsonc`, `.geojson`                            | `composer.lock`, `flake.lock`, `Pipfile.lock`, `.prettierrc.json5` | `prettier`                           | none                 | `reading`       |
 | `markdown`   | `.md`, `.markdown`                                       | none                                                               | `lychee`, `markdownlint`, `prettier` | none                 | `reading`       |
+| `node-red`   | none                                                     | `flows.json`, `flows_*.json`                                       | none                                 | none                 | `reading`       |
 | `php`        | `.php`                                                   | none                                                               | none                                 | none                 | not written yet |
 | `platformio` | none                                                     | `platformio.ini`                                                   | `platformio`                         | none                 | `reading`       |
 | `python`     | `.py`, `.pyi`                                            | none                                                               | `coverage`, `pyright`, `ruff`, `uv`  | none                 | `executing`     |
@@ -225,6 +228,7 @@ times, owners and modes (see [Running a build](tool.md#running-a-build)).
 | `cargo-release` | `executable` | `cargo`               | none                | none                             | none       | `aarch64-apple-darwin` on `macos-latest`, `x86_64-apple-darwin` on `macos-26-intel`, `x86_64-unknown-linux-musl` on `ubuntu-latest` |
 | `docker`        | `container`  | none                  | `deploy/Dockerfile` | `trivy`                          | `buildkit` | none                                                                                                                                |
 | `esphome`       | `firmware`   | none                  | none                | none                             | none       | none                                                                                                                                |
+| `node-red`      | `flows`      | none                  | none                | none                             | none       | none                                                                                                                                |
 | `platformio`    | `firmware`   | none                  | `platformio.ini`    | `platformio`                     | none       | none                                                                                                                                |
 | `static`        | `site`       | none                  | none                | none                             | none       | none                                                                                                                                |
 | `typst`         | `document`   | none                  | none                | `typst`                          | none       | none                                                                                                                                |
@@ -238,13 +242,13 @@ published there requires by path, and a pull request does not touch, must
 have a release already, or the pull request fails (see
 [`unreleased-requirement`](declaration.md#unreleased-requirement)).
 
-| Target             | Accepts                              | Requires check | Dependencies by version |
-| ------------------ | ------------------------------------ | -------------- | ----------------------- |
-| `crates.io`        | `crate`                              | `rust`         | yes                     |
-| `ghcr`             | `container`                          | none           | no                      |
-| `pages`            | `site`                               | none           | no                      |
-| `private-registry` | `crate`                              | none           | yes                     |
-| `release-assets`   | `executable`, `firmware`, `document` | none           | no                      |
+| Target             | Accepts                                       | Requires check | Dependencies by version |
+| ------------------ | --------------------------------------------- | -------------- | ----------------------- |
+| `crates.io`        | `crate`                                       | `rust`         | yes                     |
+| `ghcr`             | `container`                                   | none           | no                      |
+| `pages`            | `site`                                        | none           | no                      |
+| `private-registry` | `crate`                                       | none           | yes                     |
+| `release-assets`   | `executable`, `firmware`, `document`, `flows` | none           | no                      |
 
 ## Version writers
 

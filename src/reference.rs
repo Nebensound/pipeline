@@ -135,8 +135,9 @@ fn checks(register: &Register) -> String {
         .collect();
     section(
         "Checks",
-        "A check covers every file with one of its extensions or file names. A file\n\
-         that no check covers has to be excluded. The programs are what the check calls\n\
+        "A check covers every file with one of its extensions or file names, in which\n\
+         `*` stands for one character or more. A file that no check covers has to be\n\
+         excluded. The programs are what the check calls\n\
          (see [Programs](#programs)). The coverage toolchain is the Rust toolchain a\n\
          check measures coverage on, on top of the one the workspace pins; the tool\n\
          installs it through rustup. The side says whether a check only reads the\n\
