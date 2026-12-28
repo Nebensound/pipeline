@@ -401,7 +401,7 @@ fn a_device_whose_esphome_stands_in_a_package_is_not_left_out_in_silence() {
     for file in ["fw/hall.yaml", "fw/stairs.yaml", "fw/porch.yaml"] {
         assert!(
             text.contains(&format!(
-                "::error file={file}::takes its content from other files and holds no key esphome"
+                "::error file={file}::{file}: takes its content from other files and holds no key esphome"
             )),
             "{text}"
         );
@@ -496,11 +496,11 @@ fn every_configuration_that_does_not_compile_is_a_finding() {
     let fixture = Fixture::new(&["lamp", "odd", "unnamed", "host", "wrong"], &[]);
     let text = fixture.fails(&Call::default());
     for line in [
-        "::error file=fw/wrong.yaml,line=2,col=3::'name' is a required option for [esphome].",
-        "::error file=fw/odd.yaml::does not compile, and what ESPHome printed names no place: its \
+        "::error file=fw/wrong.yaml,line=2,col=3::fw/wrong.yaml:2:3: 'name' is a required option for [esphome].",
+        "::error file=fw/odd.yaml::fw/odd.yaml: does not compile, and what ESPHome printed names no place: its \
          lines above say why",
-        "::error file=fw/unnamed.yaml::compiled, and ESPHome does not name its program",
-        "::error file=fw/host.yaml::leaves no firmware for a board: it compiles for the platform \
+        "::error file=fw/unnamed.yaml::fw/unnamed.yaml: compiled, and ESPHome does not name its program",
+        "::error file=fw/host.yaml::fw/host.yaml: leaves no firmware for a board: it compiles for the platform \
          host. Move it out of the unit that is published",
     ] {
         has(&text, line);
@@ -523,11 +523,11 @@ fn names_that_collide_or_that_github_would_change_are_findings() {
     let text = fixture.fails(&Call::default());
     has(
         &text,
-        "::error file=fw/b/plain.yaml::its firmware would be named fw-1.2.3-pr.4-plain.bin, as \
+        "::error file=fw/b/plain.yaml::fw/b/plain.yaml: its firmware would be named fw-1.2.3-pr.4-plain.bin, as \
          that of another configuration of the unit is: give one of the two files another name",
     );
     assert!(
-        text.contains("::error file=fw/böse.yaml::its firmware would be named fw-1.2.3-pr.4-böse"),
+        text.contains("::error file=fw/böse.yaml::fw/böse.yaml: its firmware would be named fw-1.2.3-pr.4-böse"),
         "{text}"
     );
 }
@@ -544,7 +544,7 @@ fn a_unit_the_build_cannot_start_on_fails() {
     fs::write(bytes.root().join("fw/lamp.yaml"), b"esphome: \xff").unwrap();
     let text = bytes.fails(&Call::default());
     assert!(
-        text.contains("::error file=fw/lamp.yaml::not valid YAML: it is not UTF-8"),
+        text.contains("::error file=fw/lamp.yaml::fw/lamp.yaml: not valid YAML: it is not UTF-8"),
         "{text}"
     );
     let tracked = Fixture::new(
@@ -558,15 +558,15 @@ fn a_unit_the_build_cannot_start_on_fails() {
     let text = tracked.fails(&Call::default());
     // One outside the unit is as public as one inside.
     assert!(
-        text.contains("::error file=other/secrets.yaml::is the file ESPHome reads real secrets"),
+        text.contains("::error file=other/secrets.yaml::other/secrets.yaml: is the file ESPHome reads real secrets"),
         "{text}"
     );
     assert!(
-        text.contains("::error file=fw/secrets.yaml::is the file ESPHome reads real secrets from"),
+        text.contains("::error file=fw/secrets.yaml::fw/secrets.yaml: is the file ESPHome reads real secrets from"),
         "{text}"
     );
     assert!(
-        text.contains("::error file=fw/broken.yaml::is not valid YAML: "),
+        text.contains("::error file=fw/broken.yaml::fw/broken.yaml: is not valid YAML: "),
         "{text}"
     );
     let fixture = Fixture::new(&["lamp"], &[]);
@@ -625,9 +625,12 @@ fn a_file_that_is_a_link_is_left_out_and_one_that_is_gone_fails() {
         published: false,
         ..Call::default()
     });
-    assert!(text.contains("::error file=a::cannot be read: "), "{text}");
     assert!(
-        text.contains("::error file=b/secrets.yaml/c::cannot be copied: "),
+        text.contains("::error file=a::a: cannot be read: "),
+        "{text}"
+    );
+    assert!(
+        text.contains("::error file=b/secrets.yaml/c::b/secrets.yaml/c: cannot be copied: "),
         "{text}"
     );
 }

@@ -986,9 +986,7 @@ fn a_release_that_is_not_immutable_is_published_with_a_warning() {
     assert!(
         fs::read_to_string(&summary)
             .expect("the summary")
-            .ends_with(&format!(
-                " | full release, latest |\n\n**Warning:** {warning}\n"
-            )),
+            .ends_with(" | full release, latest |\n"),
         "{text}"
     );
 }

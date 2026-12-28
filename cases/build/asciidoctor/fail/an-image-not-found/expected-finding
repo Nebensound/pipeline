@@ -1,1 +1,1 @@
-::error file=index.adoc::image to embed not found or not readable: pond.png
+::error file=index.adoc::index.adoc: image to embed not found or not readable: pond.png

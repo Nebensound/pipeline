@@ -1,2 +1,2 @@
-::error file=.env.example,line=1,col=3::allowance-without-reason: nebensound:allow(R0017) gives no reason why*
-::error file=.env.example,line=2,col=1::the name "databaseUrl" breaks R0017*
+::error file=.env.example,line=1,col=3::.env.example:1:3: allowance-without-reason: nebensound:allow(R0017) gives no reason why*
+::error file=.env.example,line=2,col=1::.env.example:2:1: the name "databaseUrl" breaks R0017*

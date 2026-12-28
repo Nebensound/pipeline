@@ -1,1 +1,1 @@
-::error file=src/calc.c,line=5,col=22::not covered by the tests: 1 of 2 lines, 1 of 2 regions and 1 of 2 functions
+::error file=src/calc.c,line=5,col=22::src/calc.c:5:22: not covered by the tests: 1 of 2 lines, 1 of 2 regions and 1 of 2 functions

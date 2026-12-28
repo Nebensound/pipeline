@@ -1,1 +1,1 @@
-::error file=src/calc.c,line=3,col=4::nebensound:allow(format) gives no reason why clang-format may leave the stretch as written*
+::error file=src/calc.c,line=3,col=4::src/calc.c:3:4: nebensound:allow(format) gives no reason why clang-format may leave the stretch as written*

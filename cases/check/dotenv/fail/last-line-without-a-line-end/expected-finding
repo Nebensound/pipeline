@@ -1,1 +1,1 @@
-::error file=.env.example,line=1,col=7::the last line has no line end*
+::error file=.env.example,line=1,col=7::.env.example:1:7: the last line has no line end*

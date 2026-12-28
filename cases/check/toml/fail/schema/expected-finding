@@ -1,1 +1,1 @@
-::error file=Cargo.toml*::fails taplo lint*
+::error file=Cargo.toml*::Cargo.toml*: fails taplo lint*

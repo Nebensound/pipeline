@@ -1,1 +1,1 @@
-::error file=guide/sowing.adoc::Asciidoctor PDF reads garden-theme.yml for it, which lies outside the folder of the document: *
+::error file=guide/sowing.adoc::guide/sowing.adoc: Asciidoctor PDF reads garden-theme.yml for it, which lies outside the folder of the document: *
