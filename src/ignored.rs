@@ -71,8 +71,10 @@
 //! file taking out a Rust file takes out nothing Prettier would have looked at.
 //! Nor does a lockfile the register names: the blocks never hand a lockfile to
 //! Prettier and lint with Taplo without its configuration, so taking one out
-//! takes nothing out of a check. A setting that takes out a lockfile and
-//! another file is reported at the other file only.
+//! takes nothing out of a check. Nor does a file in `.vscode` that the JSON check
+//! holds to the layout of `PlatformIO` count for Prettier ([`vscode`]). A setting
+//! that takes out one of these and another file is reported at the other file
+//! only.
 
 use std::fmt::Display;
 
@@ -84,6 +86,7 @@ use crate::nesting;
 use crate::path::RelativePath;
 use crate::register::Register;
 use crate::ruff_config::{self, Next};
+use crate::vscode;
 use globset::{GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -1594,7 +1597,8 @@ fn remedy(tool: Tool) -> &'static str {
 
 /// Every file a tool's own setting takes out and no `[[exclude]]` entry
 /// does, and every setting that could not be read. A lockfile `register`
-/// names is never one of those files.
+/// names is never one of those files, and one held to the layout of
+/// `PlatformIO` never is for Prettier.
 #[must_use]
 pub fn findings(analysis: &Analysis, register: &Register, read: &Read<'_>) -> Vec<Finding> {
     let nodes = analysis.tree.files();
@@ -1658,10 +1662,16 @@ pub fn findings(analysis: &Analysis, register: &Register, read: &Read<'_>) -> Ve
         // No building block hands a lockfile to Prettier, and Taplo lints
         // without its configuration, so taking one out takes nothing out of a
         // check.
-        if register.is_lockfile(&node.path.to_string()) {
+        let path = node.path.to_string();
+        if register.is_lockfile(&path) {
             continue;
         }
+        // Nor does one hand Prettier what PlatformIO writes.
+        let unformatted = vscode::is_of_platformio(&analysis.units, &path);
         for setting in &settings {
+            if unformatted && setting.tool == Tool::Prettier {
+                continue;
+            }
             if let Some(why) = setting.out(&node.path, coverage) {
                 let message = if let Matcher::Itself { .. } = setting.matcher {
                     // Ruff honours the line in the block as well, and single

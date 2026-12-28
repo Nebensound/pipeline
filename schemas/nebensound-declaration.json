@@ -252,7 +252,7 @@
           "pattern": "^(?:\\.|(?:[^/\\\\.\\x00-\\x1F\\x7F-\\x9F][^/\\\\\\x00-\\x1F\\x7F-\\x9F]*|\\.[^/\\\\.\\x00-\\x1F\\x7F-\\x9F][^/\\\\\\x00-\\x1F\\x7F-\\x9F]*|\\.\\.[^/\\\\\\x00-\\x1F\\x7F-\\x9F]+)(?:/(?:[^/\\\\.\\x00-\\x1F\\x7F-\\x9F][^/\\\\\\x00-\\x1F\\x7F-\\x9F]*|\\.[^/\\\\.\\x00-\\x1F\\x7F-\\x9F][^/\\\\\\x00-\\x1F\\x7F-\\x9F]*|\\.\\.[^/\\\\\\x00-\\x1F\\x7F-\\x9F]+))*/?)$"
         }
       ],
-      "description": "A path inside the repository, a type ('*.png') or a name anywhere ('**/LICENSE'), without a control character.",
+      "description": "A path inside the repository, a type ('*.png'), a name anywhere ('**/LICENSE') or the start of a file name anywhere ('**/LICENSE-*'), without a control character.",
       "type": "string"
     },
     "Pipeline": {

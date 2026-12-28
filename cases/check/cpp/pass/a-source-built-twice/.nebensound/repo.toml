@@ -1,0 +1,7 @@
+# One source built into two libraries with different definitions, each linked
+# into a test program of its own. Only the second program calls `scale`, and
+# there every line of it runs. Read together, llvm-cov reads the source once,
+# as the first library has it, where `scale` never ran.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

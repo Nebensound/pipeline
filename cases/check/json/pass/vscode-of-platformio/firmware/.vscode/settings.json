@@ -1,0 +1,4 @@
+{
+  // PlatformIO does not write this file, so Prettier's layout holds.
+  "files.associations": { "*.tpp": "cpp" }
+}

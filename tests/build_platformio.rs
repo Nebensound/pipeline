@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use nebensound_repo::Register;
 use nebensound_repo::build::platformio::{
-    artifact, environments, failure, file_name, steers, variables,
+    FLASH, artifact, described, environments, failure, file_name, steers, variables, whole,
 };
 use nebensound_repo::build::{self, Build, Context, Machine};
 use nebensound_repo::console::Console;
@@ -58,6 +58,11 @@ case "$1 $2" in
   "project metadata")
     case "$environment" in
       unnamed) echo '{}' > "$out" ;;
+      esp*)
+        offset=0x10
+        [ "$environment" = esp_old ] && offset=
+        printf '{"%s":{"prog_path":"%s/firmware.elf","extra":{"application_offset":"%s","flash_images":[{"offset":"0x4","path":"%s/bootloader.bin"},{"offset":"0xa","path":"%s/packages/boot_app0.bin"}]}}}' \
+          "$environment" "$folder" "$offset" "$folder" "$PLATFORMIO_CORE_DIR" > "$out" ;;
       *) printf '{"%s":{"prog_path":"%s/firmware.elf"}}' "$environment" "$folder" > "$out" ;;
     esac
     exit 0 ;;
@@ -78,6 +83,11 @@ case "$environment" in
   own) echo "own" > "$folder/firmware.bin"; mkdir -p "$PLATFORMIO_BUILD_DIR/own" ;;
   uf2) echo "u" > "$folder/firmware.uf2"; echo "b" > "$folder/firmware.bin" ;;
   hex) echo ":00" > "$folder/firmware.hex" ;;
+  esp*)
+    mkdir -p "$PLATFORMIO_CORE_DIR/packages"
+    printf 'app of %s' "$environment" > "$folder/firmware.bin"
+    [ "$environment" = esp_bare ] || printf 'boot' > "$folder/bootloader.bin"
+    printf 'ota' > "$PLATFORMIO_CORE_DIR/packages/boot_app0.bin" ;;
   blocked) echo "b" > "$folder/firmware.bin"; mkdir "$PLATFORMIO_BUILD_DIR/../../firmware.tar.gz" ;;
   *) echo "firmware of $environment" > "$folder/firmware.bin" ;;
 esac
@@ -384,6 +394,99 @@ fn an_environment_without_firmware_fails_by_name() {
         "::error file=fw/platformio.ini::PlatformIO does not name the program of the environment \
          unnamed",
     );
+}
+
+#[test]
+fn a_board_that_takes_more_while_it_is_empty_gets_one_file_with_all_of_it() {
+    let fixture = Fixture::new(&["esp32", "a"]);
+    let (code, text) = fixture.run(&Call::default());
+    assert_eq!(code, 0, "{text}");
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(
+        fs::File::open(fixture.archive()).unwrap(),
+    ));
+    let files: Vec<(String, Vec<u8>)> = tar
+        .entries()
+        .unwrap()
+        .map(|entry| {
+            let mut entry = entry.unwrap();
+            let name = entry.path().unwrap().to_string_lossy().into_owned();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            (name, bytes)
+        })
+        .collect();
+    let pair = |name: &str, bytes: &[u8]| (name.to_owned(), bytes.to_vec());
+    assert_eq!(
+        files,
+        [
+            pair("fw-1.2.3-pr.4-esp32.bin", b"app of esp32"),
+            pair(
+                "fw-1.2.3-pr.4-esp32.factory.bin",
+                b"\xff\xff\xff\xffboot\xff\xffota\xff\xff\xffapp of esp32",
+            ),
+            pair("fw-1.2.3-pr.4-a.bin", b"firmware of a\n"),
+        ]
+    );
+    has(&text, "firmware.bin at 0x10");
+    has(&text, "bootloader.bin at 0x4");
+    has(&text, "boot_app0.bin at 0xa");
+}
+
+#[test]
+fn a_board_without_all_of_its_images_fails_by_name() {
+    let fixture = Fixture::new(&["esp_old", "esp_bare"]);
+    let text = fixture.fails(&Call::default());
+    has(
+        &text,
+        "::error file=fw/platformio.ini::the environment esp_old names no address in the flash \
+         for firmware.bin (\"\"), so there is no file for an empty board: a newer version of its \
+         platform may name one",
+    );
+    has(
+        &text,
+        "::error file=fw/platformio.ini::the environment esp_bare names bootloader.bin for the \
+         flash of an empty board, and it cannot be read: No such file or directory (os error 2)",
+    );
+}
+
+#[test]
+fn the_images_lie_at_their_addresses_and_never_on_each_other() {
+    let image = |name: &str, address: &str, bytes: &[u8]| {
+        (name.to_owned(), address.to_owned(), bytes.to_vec())
+    };
+    assert_eq!(
+        whole(&[image("b", "3", b"BB"), image("a", "0x0", b"AAA")]).unwrap(),
+        b"AAABB"
+    );
+    assert_eq!(
+        whole(&[image("b", "0x2", b"BB"), image("a", "0", b"AAA")]).unwrap_err(),
+        "places a and b at the same place of the flash"
+    );
+    let last = format!("{:#x}", FLASH - 1);
+    assert_eq!(whole(&[image("a", &last, b"A")]).unwrap().len(), FLASH);
+    for beyond in [last.as_str(), "0xffffffffffffffff"] {
+        assert_eq!(
+            whole(&[image("a", beyond, b"AA")]).unwrap_err(),
+            format!(
+                "places a at {beyond}, and it ends beyond the 64 MiB a file for an empty board \
+                 spans at most"
+            )
+        );
+    }
+}
+
+#[test]
+fn an_address_reads_as_a_text_and_as_a_number() {
+    let metadata = br#"{"a": {"prog_path": "/b/firmware.elf", "extra": {
+        "application_offset": 65536, "flash_images": [{"offset": "0x1000", "path": "/b/x.bin"}]
+    }}}"#;
+    let found = described(metadata, "a").unwrap();
+    assert_eq!(found.address, "65536");
+    assert_eq!(
+        found.images,
+        [("0x1000".to_owned(), PathBuf::from("/b/x.bin"))]
+    );
+    assert_eq!(described(metadata, "b"), None);
 }
 
 #[test]

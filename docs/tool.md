@@ -1696,7 +1696,14 @@ each in a group of the log, up to the first that fails:
    without one, such as one of the platform `native`, fails by name. Each
    file is named `<unit>-<version>-<environment>` with its extension, after
    the component or, for the repository itself, the repository. That name has
-   to be one GitHub keeps, as for the PDF of `build typst`.
+   to be one GitHub keeps, as for the PDF of `build typst`. Where the metadata
+   names more images for the flash (`extra.flash_images`), such as the
+   bootloader and the partition table of an ESP32, a second file ending in
+   `.factory.bin` holds the content of the flash from address 0: each image at
+   its address, the `.bin` beside the program at `extra.application_offset`,
+   and `0xff` in between. The log lists the images with their addresses. An
+   image that cannot be read, an address that is missing, two images at the
+   same place and an end beyond 64 MiB are findings at `platformio.ini`.
 4. The archive: the firmware files at the top of one tar archive, compressed
    with gzip and written so that the same files give the same bytes. The
    SHA-256 of each file and of the archive is printed.
@@ -2194,9 +2201,9 @@ tool's own that refuses every request, with no font of the computer and no
 package ([`typst`](../README.md#typst)).
 
 Every part of a check runs even when one before it failed, so one run reports
-every finding; the Rust check is the exception ([below](#the-rust-check)), and
-the Python check and the C and C++ check leave out what needs a step that
-failed ([below](#the-python-check), [below](#the-c-and-c-check)). What the programs print stands in the output. A
+every finding; the Rust check, the Python check and the C and C++ check leave
+out what needs a step that failed ([below](#the-rust-check),
+[below](#the-python-check), [below](#the-c-and-c-check)). What the programs print stands in the output. A
 finding names
 its file, and its line and column where the program gives them: in a workflow
 run (`GITHUB_ACTIONS=true` without a terminal) as an annotation, elsewhere as a
@@ -2245,8 +2252,17 @@ where the parser marks it.
 
 `run rust` checks the Cargo workspace at the unit's path, and unlike the other
 checks it runs code of the repository. It runs these steps in this order, each
-in a group of the log (`::group::` in a workflow run, its name elsewhere), up to
-the first that fails, which it names below the group as `<step>: failed`:
+in a group of the log (`::group::` in a workflow run, its name elsewhere), and
+names every step that fails below its group as `<step>: failed`. Every step runs
+even when one before it failed, so one run reports every finding; only the first
+two end the check when they fail, since every later step needs the toolchain and
+the packages, and the coverage needs its tools. Code that does not compile fails
+every step that builds it, and each repeats the error. A test that fails also
+fails the coverage, which then measures nothing, and may fail the package test.
+From Rust 1.74 on, Clippy, the documentation and the release build run with
+`--keep-going`, so that a package that fails keeps only the packages that depend
+on it from being judged; an older Cargo refuses the option and starts no further
+package once one has failed:
 
 1. Install the toolchain the workspace pins: `rustup toolchain install` from its
    `rust-toolchain.toml`, with rustfmt and Clippy.
@@ -2265,13 +2281,15 @@ the first that fails, which it names below the group as `<step>: failed`:
    ([`todo!`, `unimplemented!` and `dbg!`](#todo-unimplemented-and-dbg)).
 5. Dependencies: sources, licences and advisories, held to the policy of the
    defaults by cargo-deny as the register pins it
-   ([Dependencies](#dependencies)).
+   ([Dependencies](#dependencies)). What this step refuses is still compiled by
+   the later steps, its build scripts included.
 6. Clippy with all features and with no default features, `--no-deps` and
    `-D warnings`, and with the lints for `todo!`, `unimplemented!` and `dbg!`
    as errors: `-D clippy::todo`, `-D clippy::unimplemented` and
    `-D clippy::dbg_macro`.
 7. Tests with all features, the doc tests included, and with no default
-   features.
+   features, both with `--no-fail-fast`, so that a test program that fails keeps
+   no other from running.
 8. Documentation with `RUSTDOCFLAGS=-D warnings`.
 9. A release build.
 10. The oldest `rust-version` a checked package claims, compared as numbers,
@@ -2281,13 +2299,15 @@ the first that fails, which it names below the group as `<step>: failed`:
     cargo-llvm-cov as the register pins it, found as for every other program,
     at 100% of regions, lines and functions. An excluded package's folder is
     left uncounted, or its own `.rs` files one by one where another package
-    lies inside it.
+    lies inside it. Installing the toolchain and finding cargo-llvm-cov is a
+    step of its own, and where it fails, the coverage is left out.
 12. The package test: the versions written as
     `write-versions --workspace <unit>` writes them, from the plan `--plan`
     names or, without it, resolved from the history; every published package
     that is checked packaged in one `cargo package`, each copied out of the
     workspace and tested there with its siblings' copies and the other local
-    packages it reaches in place of crates.io. Every `Cargo.toml` and
+    packages it reaches in place of crates.io, each even when one before it
+    failed. Every `Cargo.toml` and
     `Cargo.lock` Git tracks is put back as it was, byte for byte, so a
     developer's working tree keeps what it held.
 
@@ -2578,8 +2598,8 @@ it before the tests, and a unit that registers no test before the tests run:
    `CMAKE_MAKE_PROGRAM`, `CMAKE_C_COMPILER`, `CMAKE_CXX_COMPILER`,
    `CMAKE_BUILD_TYPE=Debug` and the flags in `CMAKE_C_FLAGS` and
    `CMAKE_CXX_FLAGS`: `-fsanitize=address,undefined -fno-sanitize-recover=all
--fno-omit-frame-pointer -fprofile-instr-generate -fcoverage-mapping -mllvm
--system-headers-coverage`, then `cmake --build`. An error of the compiler
+-fno-omit-frame-pointer -fprofile-instr-generate -fcoverage-mapping
+-funique-internal-linkage-names -mllvm -system-headers-coverage`, then `cmake --build`. An error of the compiler
    (`file:line[:column]: error:`) and of CMake (`CMake Error at file:line`) is a
    finding there; one outside the repository names its place in the message.
    A Clang that refuses `-system-headers-coverage` gets a finding of its own
@@ -2596,9 +2616,26 @@ it before the tests, and a unit that registers no test before the tests run:
    passes is not read: with the flags the tool sets, a report ends the program
    it is in, so one in a test that passes comes from a program the test
    started on purpose to see it fail.
-5. Coverage: the profiles merged with `llvm-profdata merge -sparse`, and
-   `llvm-cov export` over the programs CTest starts that CMake built, each
-   once. The tool reads the regions of every function the report names and
+5. Coverage: the programs CTest starts that CMake built, each once and one by
+   one: its own profiles merged with `llvm-profdata merge -sparse`, and
+   `llvm-cov export` over that program alone; the tool adds the reports up
+   place by place. One report of several programs would not count right:
+   llvm-cov finds the counts of a function by its name and the shape of its
+   code, so a helper no test ran would count as run where another program ran
+   one of the same name and shape, a source built twice with different
+   definitions would be read once, and a function of a header that one program
+   calls and another only includes would be left out with the warning
+   `functions have mismatched data`. That warning for a program read with its
+   own profiles is a finding, since the coverage of the program is not known
+   then. A profile belongs to the program that holds the build ID the profile
+   names (`llvm-profdata show --binary-ids`), which the linker writes into a
+   program on Linux where Clang asks for it, as the one of the runner image
+   does. One that names no ID, as on macOS, or that of no program of the
+   tests, as from a program a test started, counts for every program, in a
+   second reading, and the log says how many do; so there a helper of the same
+   name and shape in another program can still hide one that never ran. One
+   gap stays within a program: a `static` function of a source that is linked
+   into it twice with different definitions is read once. The tool reads the regions of every function the report names and
    counts each for the file it lies in: a region of code counts, an expansion
    and a gap do not; a line counts where a region covers it and is covered
    where a region that starts on it ran, or, where none starts on it, the
