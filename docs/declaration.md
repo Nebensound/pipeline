@@ -402,18 +402,19 @@ file it names and everything below the folder it names. Neither a path nor a
 pattern holds a control character (see
 [`control-character`](#control-character)).
 
-`[[include]]` takes a **pattern** as well, in one of two forms:
+`[[include]]` takes a **pattern** as well, in one of three forms:
 
-| Form        | Example      | Matches                                                                  |
-| ----------- | ------------ | ------------------------------------------------------------------------ |
-| `*.<ext>`   | `*.svg`      | Every file with that extension, anywhere.                                |
-| `**/<name>` | `**/LICENSE` | Every file of that name, and everything below every folder of that name. |
+| Form          | Example        | Matches                                                                                                                                                                                                                  |
+| ------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `*.<ext>`     | `*.svg`        | Every file with that extension, anywhere.                                                                                                                                                                                |
+| `**/<name>`   | `**/LICENSE`   | Every file of that name, and everything below every folder of that name.                                                                                                                                                 |
+| `**/<start>*` | `**/LICENSE-*` | Every file whose name starts this way, goes on and has no extension, such as `LICENSE-MIT` but not `LICENSE-MIT.md`, anywhere. The end of a version is no extension: `LICENSE-APACHE-2.0` matches. It matches no folder. |
 
 When several entries match a file, the central ones and the declaration's
 together, the **most specific** entry decides: a path beats every pattern, a
-longer path beats a shorter one, and `**/<name>` beats `*.<ext>`. At equal
-specificity the inclusion wins: adding work is always allowed, excusing it is
-not.
+longer path beats a shorter one, `**/<name>` beats `**/<start>*`, and that beats
+`*.<ext>`. At equal specificity the inclusion wins: adding work is always
+allowed, excusing it is not.
 
 ## Versioning
 

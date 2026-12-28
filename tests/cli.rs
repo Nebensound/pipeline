@@ -184,6 +184,28 @@ fn explain_names_the_rule_a_template_of_github_is_not_held_to() {
 }
 
 #[test]
+fn explain_names_why_a_licence_text_named_after_its_licence_is_unchecked() {
+    let dir = repository(&[
+        (".nebensound/repo.toml", QUIET),
+        ("README.md", "# x\n"),
+        ("LICENSE-MIT", "MIT\n"),
+        ("crates/thing/LICENSE-APACHE", "Apache\n"),
+    ]);
+    let (text, code) = call(&["nebensound-repo", "-C", root(&dir)]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("4 files, 0 gaps, 0 errors"), "{text}");
+
+    for file in ["LICENSE-MIT", "crates/thing/LICENSE-APACHE"] {
+        let (text, code) = call(&["nebensound-repo", "-C", root(&dir), "explain", file]);
+        assert_eq!(code, 0, "{text}");
+        assert!(
+            text.contains("**/LICENSE-*: legal text, taken over unchanged"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn explain_only_knows_what_is_in_the_tree() {
     let dir = clean();
     let (text, code) = call(&["nebensound-repo", "-C", root(&dir), "explain", "nowhere.md"]);
