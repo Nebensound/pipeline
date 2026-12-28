@@ -1,0 +1,6 @@
+# An inline function in a header: one test program only includes it, for which
+# Clang writes a stand-in that never ran, and the other calls it. Read
+# together, llvm-cov keeps the stand-in and no line of the function counts.
+[repo]
+audience = "public"
+pipeline = { check = ["cpp"] }

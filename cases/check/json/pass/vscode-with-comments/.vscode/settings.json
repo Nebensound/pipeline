@@ -1,0 +1,4 @@
+{
+  /* The formatter of the check. */
+  "editor.defaultFormatter": "esbenp.prettier-vscode"
+}
