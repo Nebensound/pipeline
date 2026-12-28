@@ -429,7 +429,7 @@ fn a_symbolic_link_fails_the_build_by_its_name() {
     // Each link once, the folder too, whatever lies behind it.
     for link in ["brand/current.svg", "brand/fonts"] {
         let finding = format!(
-            "::error file={link}::is a symbolic link, and a site holds no link: GitHub Pages \
+            "::error file={link}::{link}: is a symbolic link, and a site holds no link: GitHub Pages \
              takes a tar of nothing but files and folders, so keep the file itself here."
         );
         let found = text.lines().filter(|line| *line == finding).count();
@@ -451,11 +451,11 @@ fn what_is_no_file_fails_the_build_by_its_name() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=brand/.well-known/brand.json::is no regular file, and a site holds nothing \
+        "::error file=brand/.well-known/brand.json::brand/.well-known/brand.json: is no regular file, and a site holds nothing \
          but files and folders.",
     );
     assert!(
-        text.contains("::error file=brand/logo.svg::cannot be read: "),
+        text.contains("::error file=brand/logo.svg::brand/logo.svg: cannot be read: "),
         "{text}"
     );
     has(&text, "Find the files of the unit: failed");
@@ -471,7 +471,7 @@ fn a_file_that_cannot_be_read_fails_the_build_by_its_name() {
     fs::set_permissions(&logo, fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("::error file=brand/logo.svg::cannot be read: "),
+        text.contains("::error file=brand/logo.svg::brand/logo.svg: cannot be read: "),
         "{text}"
     );
     has(&text, "Find the files of the unit: failed");
@@ -538,7 +538,7 @@ fn a_pointer_of_git_lfs_fails_the_build_by_its_name() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=brand/fonts/open-sans-bold.woff2::is a pointer of Git LFS rather than the \
+        "::error file=brand/fonts/open-sans-bold.woff2::brand/fonts/open-sans-bold.woff2: is a pointer of Git LFS rather than the \
          file it stands for: the file is kept in Git LFS, and the checkout of the build does not \
          fetch it.",
     );

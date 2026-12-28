@@ -192,7 +192,6 @@ pub fn run(
         ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", OsStr::new(asking)),
         ("NEBENSOUND_PAGES_WAIT", OsStr::new(PAGES_WAIT)),
         ("NEBENSOUND_GHCR_REGISTRY", OsStr::new(&double.address)),
-        ("GITHUB_STEP_SUMMARY", OsStr::new("")),
     ];
     variables.extend(event.iter().copied());
     let (passed, log) = tool_with(at.bench, place, &["release"], &variables, out)?;

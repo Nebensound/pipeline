@@ -1,1 +1,1 @@
-::error file=lychee.toml::`exclude_paths` is not a setting the link check knows, so it is not handed to lychee
+::error file=lychee.toml::lychee.toml: `exclude_paths` is not a setting the link check knows, so it is not handed to lychee

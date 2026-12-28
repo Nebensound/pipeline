@@ -1,1 +1,1 @@
-::error file=src/device.c::no test builds it, so nothing of it was measured*
+::error file=src/device.c::src/device.c: no test builds it, so nothing of it was measured*

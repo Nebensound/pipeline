@@ -1,1 +1,1 @@
-::error file=index.adoc::could not locate or load the pdf theme `hive' in *; reverting to default theme
+::error file=index.adoc::index.adoc: could not locate or load the pdf theme `hive' in *; reverting to default theme

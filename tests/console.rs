@@ -156,7 +156,7 @@ fn outside_a_workflow_run_nothing_is_a_command() {
     let (text, code) = written(false, none, 0, |console| {
         console.command("::group::A step");
         console.line("::warning::x stays as it is");
-        console.annotate("::error file=a.md,line=3::wrong");
+        console.annotate("::error file=a.md,line=3::a.md:3: wrong");
         console.command("::endgroup::");
         console.command("plain");
         assert!(!console.workflow());
@@ -179,7 +179,7 @@ fn an_annotation_is_taken_apart() {
         Some(("notice", "", "m"))
     );
     assert_eq!(console::annotation("::debug::m"), None);
-    assert_eq!(console::annotation("::error file=a:b::m"), None);
+    assert_eq!(console::annotation("::error file=a:b::a:b: m"), None);
     assert_eq!(console::annotation("plain"), None);
     assert_eq!(console::unescape("a%0Ab%0Dc%3Ad%2Ce%25"), "a\nb\rc:d,e%");
 }

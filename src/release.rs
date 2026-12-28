@@ -835,7 +835,6 @@ fn write(
     report
         .summary
         .push_str("\n### Published\n\n| Unit | Release | Kind |\n| ---- | ------- | ---- |\n");
-    let mut warnings = Vec::new();
     for (unit, draft) in drafts {
         let label = &unit.name;
         let tag = &unit.tag;
@@ -850,20 +849,12 @@ fn write(
         report.line(&format!("{label}: published {tag}, {kind}: {url}"));
         let _ = writeln!(report.summary, "| {label} | [{tag}]({url}) | {kind} |");
         if !shown.immutable {
-            let message = format!(
+            report.warning(&format!(
                 "The release {tag} is published and is not immutable: immutable releases are \
                  switched off in {}, so its tag can still be moved or deleted and its assets \
                  changed. Switch them on in the settings of the repository.",
                 github.repository
-            );
-            report.warning(&message);
-            warnings.push(message);
-        }
-    }
-    if !warnings.is_empty() {
-        report.summary.push('\n');
-        for warning in warnings {
-            let _ = writeln!(report.summary, "**Warning:** {warning}");
+            ));
         }
     }
     Ok(())

@@ -1,1 +1,1 @@
-::error file=brand/current.svg::is a symbolic link, and a site holds no link: GitHub Pages takes a tar of nothing but files and folders, so keep the file itself here.
+::error file=brand/current.svg::brand/current.svg: is a symbolic link, and a site holds no link: GitHub Pages takes a tar of nothing but files and folders, so keep the file itself here.

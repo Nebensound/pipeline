@@ -674,7 +674,22 @@ where
             if error.use_stderr() { MISUSE } else { OK }
         }
     };
+    #[cfg(feature = "program")]
+    let code = listed(code, variables, &mut console);
     console.end(code)
+}
+
+/// Lists every finding of the call, whatever it did, in the summary of the
+/// run: the exit code of the call, which fails when that cannot be written.
+///
+/// Not generic, for the reason [`dispatch`] is not.
+#[cfg(feature = "program")]
+fn listed(code: u8, variables: workflow::Variables<'_>, console: &mut Console<'_>) -> u8 {
+    if workflow::list_findings(variables, console) {
+        code
+    } else {
+        code.max(FOUND)
+    }
 }
 
 /// Everything after the arguments were read.
