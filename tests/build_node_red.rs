@@ -291,21 +291,23 @@ fn a_flow_file_that_cannot_be_packed_fails_at_it() {
     let text = fixture.fails(&Call::default());
     has(
         &text,
-        "::error file=pump/draft/flows.json::is taken out of the check node-red by an \
+        "::error file=pump/draft/flows.json::pump/draft/flows.json: is taken out of the check node-red by an \
          [[exclude]] entry, and the build packs only flow files that were checked: remove the \
          entry, or move the file out of the unit",
     );
     has(
         &text,
-        "::error file=pump/b/flows.json::names the module x at 2.0.0, and the flows of the unit \
+        "::error file=pump/b/flows.json::pump/b/flows.json: names the module x at 2.0.0, and the flows of the unit \
          name it at 1.0.0 as well; a device holds one version of a module",
     );
     assert!(
-        text.contains("::error file=pump/c/flows.json::no flow file of Node-RED: "),
+        text.contains(
+            "::error file=pump/c/flows.json::pump/c/flows.json: no flow file of Node-RED: "
+        ),
         "{text}"
     );
     assert!(
-        text.contains("::error file=pump/d/flows.json::cannot be read: "),
+        text.contains("::error file=pump/d/flows.json::pump/d/flows.json: cannot be read: "),
         "{text}"
     );
 }
@@ -397,7 +399,7 @@ fn what_is_packed_is_judged_on_its_own() {
     assert_eq!(code, 1, "{text}");
     has(
         &text,
-        "::error file=pump/flows.json,line=4,col=17::the node \"n\" is an instance of the subflow \
+        "::error file=pump/flows.json,line=4,col=17::pump/flows.json:4:17: the node \"n\" is an instance of the subflow \
          \"s\", which no flow file of the unit defines",
     );
     let fixture = Fixture::new(

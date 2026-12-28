@@ -4555,7 +4555,7 @@ fn flow_files_are_judged_by_the_tool_itself() {
     for start in [
         "::error file=gone/flows.json::",
         "::error file=tank/flows.json,line=1,col=2::",
-        "::error file=tank/flows_cred.json::the credentials file of Node-RED is never committed",
+        "::error file=tank/flows_cred.json::tank/flows_cred.json: the credentials file of Node-RED is never committed",
     ] {
         assert!(
             text.lines().any(|line| line.starts_with(start)),
