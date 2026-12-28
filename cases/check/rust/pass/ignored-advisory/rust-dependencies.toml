@@ -1,0 +1,4 @@
+# Ignores the advisory of smallvec, with the reason.
+[[advisory]]
+id     = "RUSTSEC-2021-0003"
+reason = "a test case: the exception with a reason holds"
