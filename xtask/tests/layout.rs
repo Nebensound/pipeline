@@ -53,6 +53,7 @@ fn this_repository_agrees() {
             "publish target crates.io",
             "publish target ghcr",
             "publish target pages",
+            "publish target release-assets",
         ]
     );
 }
