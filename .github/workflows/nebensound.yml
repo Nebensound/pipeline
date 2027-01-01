@@ -453,8 +453,14 @@ jobs:
       # API redirects to. It pushes an image with the same token
       # (`packages: write`), which it sends to the registry's host alone, to
       # fetch the registry's own token for the push.
+      #
+      # The one secret a job of this workflow reads, and the one step that
+      # gets it: the private key that signs the assets of a signed build. It
+      # is empty in a repository the organization does not open it to, and the
+      # tool fails by name there when a release needs it.
       - name: Release
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CRATES_IO_TOKEN: ${{ steps.crates-io.outputs.token }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: nebensound-repo -C "$GITHUB_WORKSPACE" release

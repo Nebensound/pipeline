@@ -228,9 +228,13 @@ images        = ["buildkit"]
 # The flow files of the unit, the ones the check `node-red` reads, and a
 # manifest that names the unit, its version, the commit and the modules of
 # Node-RED the flows use, in one archive a device can fetch. It starts no
-# program and no code of the repository.
+# program and no code of the repository. The device that fetches it runs what
+# the flows say, so the release carries a signature of the archive, which the
+# device holds against the public key it was given: `signed` asks the release
+# stage for it.
 [build.node-red]
 produces = "flows"
+signed   = true
 
 # The firmware of every environment the unit's platformio.ini builds by default,
 # compiled by PlatformIO Core. PlatformIO fetches the platform, the toolchain

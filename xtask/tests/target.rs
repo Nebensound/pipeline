@@ -56,6 +56,7 @@ case "$1" in
     echo "oidc=$ACTIONS_ID_TOKEN_REQUEST_URL asking=$ACTIONS_ID_TOKEN_REQUEST_TOKEN wait=$NEBENSOUND_PAGES_WAIT"
     echo "release event=$NEBENSOUND_EVENT pr=$NEBENSOUND_PULL_REQUEST"
     echo "registry=$NEBENSOUND_GHCR_REGISTRY"
+    echo "key=$(echo "$RELEASE_SIGNING_KEY" | wc -l | tr -d ' ')"
     curl -s "$GITHUB_API_URL/repos/case/case/actions/runs/$GITHUB_RUN_ID/artifacts"; echo
     curl -sL "$GITHUB_API_URL/repos/case/case/actions/artifacts/1/zip" | grep -a -o 'the crate'
     curl -s "$NEBENSOUND_CRATES_IO_INDEX/1/a"; echo
@@ -128,6 +129,7 @@ fn the_release_stage_runs_on_the_artifact_against_the_double() {
         "    | build event= pr=\n",
         "    | release event= pr=\n",
         "    | registry=http://127.0.0.1:",
+        "    | key=4\n",
         "    | {\"artifacts\":[{\"digest\":\"sha256:",
         "\"expired\":false,\"id\":1,\"name\":\"crate-a@1.0.0@x\",\"size_in_bytes\":",
         "    | the crate\n",
@@ -174,6 +176,22 @@ fn a_case_may_run_without_the_token_and_expect_a_finding() {
     assert_eq!(
         verdict.unwrap().as_deref(),
         Some("it fails on a case that is meant to pass"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_case_may_run_without_the_signing_key_and_name_the_assets() {
+    let double = format!("signing-key = false\nassets = []\n{KNOWN}");
+    let (verdict, out) = run(&[], Some(&double), Expect::Pass);
+    assert_eq!(verdict.unwrap(), None, "{out}");
+    assert!(out.contains("    | key=1\n"), "{out}");
+
+    let double = format!("assets = [\"a\"]\n{KNOWN}");
+    let (verdict, out) = run(&[], Some(&double), Expect::Pass);
+    assert_eq!(
+        verdict.unwrap().as_deref(),
+        Some("the releases hold the assets [], and the case names [\"a\"]"),
         "{out}"
     );
 }

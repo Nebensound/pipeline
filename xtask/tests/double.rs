@@ -208,6 +208,67 @@ fn the_github_api_keeps_the_releases_the_stage_writes() {
 }
 
 #[test]
+fn the_releases_hold_the_assets_that_go_up_and_their_signatures() {
+    let double = Double::start(KNOWN, &artifacts()).unwrap();
+    let releases = "/github/repos/case/case/releases";
+    for _ in 0..2 {
+        assert_eq!(http(&double, "POST", releases, "", b"{}").0, 201);
+    }
+    let held = get(&double, &format!("{releases}/1/assets?per_page=100&page=1"));
+    assert_eq!(held, (200, "[]".to_owned()));
+    assert_eq!(double.holds(&[]), None);
+
+    let (status, answer) = http(&double, "POST", "/uploads/1?name=a", "", b"the asset");
+    assert_eq!(status, 201);
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(
+        answer,
+        json!({
+            "id": 1,
+            "name": "a",
+            "state": "uploaded",
+            "digest": format!("sha256:{}", sha256(b"the asset")),
+        })
+    );
+    // No release, no number and no name.
+    for path in [
+        "/uploads/3?name=a",
+        "/uploads/0?name=a",
+        "/uploads/x?name=a",
+        "/uploads/1",
+    ] {
+        assert_eq!(http(&double, "POST", path, "", b"x").0, 404, "{path}");
+    }
+    assert_eq!(double.holds(&["a"]), None);
+    assert_eq!(
+        double.holds(&["b"]).as_deref(),
+        Some("the releases hold the assets [\"a\"], and the case names [\"b\"]")
+    );
+
+    // A signature is one of 64 bytes, of the asset of its own release.
+    assert_eq!(
+        http(&double, "POST", "/uploads/1?name=a.sig", "", &[0; 64]).0,
+        201
+    );
+    assert_eq!(
+        double.holds(&["a", "a.sig"]).as_deref(),
+        Some("a.sig is no signature of an asset a of its release")
+    );
+    let double = Double::start(KNOWN, &artifacts()).unwrap();
+    assert_eq!(http(&double, "POST", releases, "", b"{}").0, 201);
+    assert_eq!(
+        http(&double, "POST", "/uploads/1?name=a.sig", "", b"x").0,
+        201
+    );
+    assert_eq!(
+        double.holds(&["a.sig"]).as_deref(),
+        Some("a.sig is no signature of an asset a of its release")
+    );
+    assert_eq!(http(&double, "POST", "/uploads/1?name=a", "", b"y").0, 201);
+    assert!(double.holds(&["a.sig", "a"]).is_some());
+}
+
+#[test]
 fn the_environment_is_what_the_file_says() {
     let repo = "/github/repos/case/case/environments/stable";
     let none = BTreeMap::new();

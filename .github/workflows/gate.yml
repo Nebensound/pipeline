@@ -16,7 +16,8 @@ name: gate
 # repository, while one granted too much can be taken out later without
 # breaking a caller. Today only the job Publish asks for more than a read
 # token: `contents: write`, after a push to main. The job hands on the
-# repository's secrets as well, and the workflow reads none of them.
+# repository's secrets as well, of which the workflow reads one, in Publish alone: the key
+# that signs release assets.
 
 on:
   pull_request:

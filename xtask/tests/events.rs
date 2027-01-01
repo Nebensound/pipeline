@@ -80,10 +80,12 @@ fn a_scheduled_run_has_a_group_of_its_own_outside_the_release_queue() {
 }
 
 #[test]
-fn no_job_reads_a_secret() {
+fn only_the_call_of_the_release_stage_reads_a_secret_and_only_the_signing_key() {
     // The caller hands the repository's secrets on, and a secret reaches a
-    // job only where the workflow names it. The word does not occur in the
-    // workflow or in an action it calls, in any spelling or case: that rules
+    // job only where the workflow names it. Apart from the one line that
+    // hands the step `Release` of Publish the key it signs with, the word does
+    // not occur in the workflow or in an action it calls, in any spelling or
+    // case: that rules
     // out `secrets.X`, `secrets[..]`, `toJSON(secrets)`, a bare `secrets` and
     // a `secrets:` key that hands everything on to a further workflow.
     let mut files = vec![".github/workflows/nebensound.yml".to_owned()];
@@ -93,8 +95,15 @@ fn no_job_reads_a_secret() {
         let name = action.unwrap().file_name().into_string().unwrap();
         files.push(format!(".github/actions/{name}/action.yml"));
     }
+    let key = "${{ secrets.RELEASE_SIGNING_KEY }}";
+    let allowed = format!("          RELEASE_SIGNING_KEY: {key}");
+    let mut read = 0;
     for file in &files {
         for (number, line) in text(file).lines().enumerate() {
+            if line == allowed {
+                read += 1;
+                continue;
+            }
             assert!(
                 !line.to_lowercase().contains("secrets"),
                 "{file}:{}: {line}",
@@ -103,6 +112,15 @@ fn no_job_reads_a_secret() {
         }
     }
     assert!(files.len() > 1, "{files:?}");
+    assert_eq!(read, 1);
+    let workflow = workflow();
+    let release = workflow["jobs"]["publish"]["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find(|step| step["name"].as_str() == Some("Release"))
+        .unwrap();
+    assert_eq!(release["env"]["RELEASE_SIGNING_KEY"].as_str(), Some(key));
 }
 
 /// The jobs a job of `nebensound.yml` waits for.

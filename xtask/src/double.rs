@@ -8,7 +8,8 @@
 //! and the repository hold, and it keeps what the stage writes:
 //!
 //! - under `/github/repos/case/case/`: the releases (listed, created as a
-//!   draft, published, shown), the tags, the notes, the environment `stable`
+//!   draft, published, shown), the assets uploaded to them, under `/uploads/`,
+//!   the tags, the notes, the environment `stable`
 //!   with its deployment branch policy, and the artifacts of the run [`RUN`]
 //!   alone: listed page by page (`page`, `per_page`), each with the size and
 //!   the SHA-256 of its archive, and each archive's address, a redirect to
@@ -41,6 +42,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
@@ -78,6 +80,10 @@ pub const REGISTRY_TOKEN: &str = "registry-token-of-the-case";
 /// The image of the case's repository in the registry.
 pub const IMAGE: &str = "case/case";
 
+/// The public key of the cases, in hexadecimal digits: the one the first test
+/// vector of RFC 8032 (section 7.1) gives for the private key of the cases.
+pub const PUBLIC_KEY: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+
 /// What the case's [`DOUBLE`] says, and what the double keeps.
 #[derive(Debug, Default)]
 struct State {
@@ -90,6 +96,9 @@ struct State {
     crates: BTreeMap<String, Vec<Value>>,
     /// The releases, as GitHub lists them.
     releases: Vec<Value>,
+    /// The assets of the releases, in the order they went up, each with the
+    /// number of its release, its name and its bytes.
+    assets: Vec<(usize, String, Vec<u8>)>,
     /// The artifacts of the run, each with the ZIP archive of its file, the
     /// first numbered 1.
     artifacts: Vec<(String, Vec<u8>)>,
@@ -178,6 +187,41 @@ impl Double {
             .clone()
     }
 
+    /// What is wrong with the assets of the releases, which are to be
+    /// `names`, in the order they went up; [`None`] for nothing. An asset
+    /// named like another with `.sig` behind it is the signature of that one:
+    /// the 64 bytes of an Ed25519 signature for [`PUBLIC_KEY`].
+    #[must_use]
+    pub fn holds(&self, names: &[&str]) -> Option<String> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let held: Vec<&str> = state
+            .assets
+            .iter()
+            .map(|(_, name, _)| name.as_str())
+            .collect();
+        if held != names {
+            return Some(format!(
+                "the releases hold the assets {held:?}, and the case names {names:?}"
+            ));
+        }
+        for (release, name, signature) in &state.assets {
+            let Some(signed) = name.strip_suffix(".sig") else {
+                continue;
+            };
+            let verified = state
+                .assets
+                .iter()
+                .find(|(of, name, _)| of == release && name == signed)
+                .is_some_and(|(_, _, bytes)| verified(bytes, signature));
+            if !verified {
+                return Some(format!(
+                    "{name} is no signature of an asset {signed} of its release"
+                ));
+            }
+        }
+        None
+    }
+
     /// Every call it answered, as `METHOD path`.
     #[must_use]
     pub fn calls(&self) -> Vec<String> {
@@ -197,6 +241,17 @@ impl Double {
             .artifacts
             .push((name.to_owned(), zipped(file, bytes)));
     }
+}
+
+/// Whether `signature` is the one of these bytes for [`PUBLIC_KEY`].
+fn verified(bytes: &[u8], signature: &[u8]) -> bool {
+    let mut key = [0; 32];
+    for (index, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&PUBLIC_KEY[2 * index..2 * index + 2], 16).unwrap_or(0);
+    }
+    VerifyingKey::from_bytes(&key)
+        .and_then(|key| key.verify_strict(bytes, &Signature::from_slice(signature)?))
+        .is_ok()
 }
 
 /// A ZIP archive that holds one file at its top, stored as it is, a plain
@@ -277,6 +332,10 @@ fn crc32(bytes: &[u8]) -> u32 {
 /// token = false              # the run holds no token (read by the case)
 /// oidc = false               # the run cannot ask for an OIDC token (read
 ///                            # by the case)
+/// signing-key = false        # the run holds no key to sign with (read by
+///                            # the case)
+/// assets = ["a.tar.gz"]      # what the releases hold after the stage, in
+///                            # the order it went up (read by the case)
 /// pull-request = true        # the builds run as a pull request's (read by
 ///                            # the case)
 ///
@@ -667,6 +726,9 @@ fn route(state: &mut State, request: &Request) -> (u16, String) {
         }
         return github(state, &request.method, rest, &request.body);
     }
+    if let Some(rest) = path.strip_prefix("/uploads/") {
+        return upload(state, request, rest);
+    }
     if request.method == "GET" && path == "/oidc" {
         if request.authorization != format!("Bearer {OIDC_REQUEST}") {
             return (401, json!({ "message": "Unauthorized" }).to_string());
@@ -691,6 +753,28 @@ fn route(state: &mut State, request: &Request) -> (u16, String) {
         return publish(state, request);
     }
     (404, json!({ "message": "Not Found" }).to_string())
+}
+
+/// The upload of an asset, below `/uploads/`: `rest` is the number of the
+/// release and the name of the asset.
+fn upload(state: &mut State, request: &Request, rest: &str) -> (u16, String) {
+    let asked = rest
+        .split_once("?name=")
+        .and_then(|(id, name)| Some((id.parse::<usize>().ok()?, name)))
+        .filter(|(id, _)| (1..=state.releases.len()).contains(id));
+    let Some((release, name)) = asked else {
+        return (404, json!({ "message": "Not Found" }).to_string());
+    };
+    let answer = json!({
+        "id": state.assets.len() + 1,
+        "name": name,
+        "state": "uploaded",
+        "digest": format!("sha256:{}", sha256(&request.body)),
+    });
+    state
+        .assets
+        .push((release, name.to_owned(), request.body.clone()));
+    (201, answer.to_string())
 }
 
 /// The publish call of crates.io.
@@ -857,7 +941,7 @@ fn github(state: &mut State, method: &str, path: &str, body: &[u8]) -> (u16, Str
             let id = state.releases.len() + 1;
             let mut release = body;
             release["id"] = json!(id);
-            release["upload_url"] = json!(format!("http://127.0.0.1:9/uploads/{id}{{?name}}"));
+            release["upload_url"] = json!(format!("{}/uploads/{id}{{?name}}", state.address));
             release["html_url"] = json!(format!("https://github.example/{REPOSITORY}/{id}"));
             release["immutable"] = json!(true);
             state.releases.push(release.clone());
@@ -881,6 +965,9 @@ fn github(state: &mut State, method: &str, path: &str, body: &[u8]) -> (u16, Str
                 json!({ "total_count": policies.len(), "branch_policies": policies }).to_string(),
             )
         }
+        // The stage asks for what a draft holds before it uploads to it, and
+        // the double's drafts are all of this run, so they hold nothing yet.
+        ("GET", assets) if assets.ends_with("/assets") => (200, "[]".to_owned()),
         (method, release) => {
             let id = release
                 .strip_prefix("releases/")

@@ -132,8 +132,11 @@ The job hands the workflow the secrets of the calling repository
 (`secrets: inherit`), so that parts that need a credential, such as the
 credentials of a registry, need no change to the caller file. A called
 workflow sees a secret only when its caller hands it on, and a job sees one
-only where the workflow names it. `nebensound.yml` names none: no job reads a
-secret, so none reaches a step. A run of a pull request from a fork gets none of
+only where the workflow names it. `nebensound.yml` names one,
+`RELEASE_SIGNING_KEY`, for one step: the call of the release stage in the job
+`Publish`, after a push to `main` (see
+[Signed release assets](#signed-release-assets)). No other job receives it, and
+no job reads any other secret. A run of a pull request from a fork gets none of
 the repository's secrets at all; GitHub hands them only to runs of the
 repository's own branches. A job that runs code of the repository never reads
 one (see [the trust model](principles.md#the-trust-model-today)).
@@ -275,6 +278,51 @@ The image's SBOM and its provenance are not written yet
 no image to another registry; what reaches a staging or production system
 belongs to the deployment
 ([#37](https://github.com/Nebensound/pipeline/issues/37)).
+
+## Signed release assets
+
+The register marks a build as [signed](register.md#builds) when what it hands on
+runs on a device that fetches it by itself: today `node-red`. The release stage
+then signs every asset a release takes from that build and attaches the
+signature beside it, under the asset's name with `.sig` behind it, such as
+`pump-1.2.0.tar.gz.sig`. A device that knows the public key can tell that the
+pipeline released the file, whatever it fetched it through.
+
+The signature is an Ed25519 signature (RFC 8032) of the bytes of the asset, and
+its file holds its 64 bytes and nothing else.
+
+The one-time setup is the owner's of the organization: the repository has to be
+among those the secret `RELEASE_SIGNING_KEY` is open to (see
+[the organization's secrets](organization/secrets.md)). Without the key, or with
+one that does not read, a release that needs it fails by name before anything
+is written, and nothing is released unsigned. A repository without a signed
+build needs no key.
+
+To verify a signature, take the public key from
+[the organization's secrets](organization/secrets.md#the-public-key), never from
+the place the asset came from. With the cryptography Node.js carries:
+
+```js
+const { createPublicKey, verify } = require("node:crypto");
+const { readFileSync } = require("node:fs");
+
+const [publicKey, file] = process.argv.slice(2);
+const key = createPublicKey({
+  key: {
+    kty: "OKP",
+    crv: "Ed25519",
+    x: Buffer.from(publicKey, "base64").toString("base64url"),
+  },
+  format: "jwk",
+});
+const good = verify(null, readFileSync(file), key, readFileSync(`${file}.sig`));
+console.log(good ? "signed by the pipeline" : "NOT signed by the pipeline");
+process.exitCode = good ? 0 : 1;
+```
+
+The signature says that the pipeline released this file, not that it is the
+newest one or the one for this device: the device reads the unit and the version
+off the manifest in the archive.
 
 ## The schema line runs ahead of the pin
 

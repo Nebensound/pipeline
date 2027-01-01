@@ -1,0 +1,9 @@
+# The flows of one device, whose build is a signed one: the release carries the
+# archive and, beside it, the signature of the archive.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }
+
+[component.pump]
+path     = "devices/pump"
+pipeline = { build = "node-red", publish = ["release-assets"] }

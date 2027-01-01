@@ -1,0 +1,9 @@
+# The flows of one device, whose build is a signed one, in a run without the
+# key to sign with: the release fails by name, and nothing is written.
+[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }
+
+[component.pump]
+path     = "devices/pump"
+pipeline = { build = "node-red", publish = ["release-assets"] }

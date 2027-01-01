@@ -68,6 +68,7 @@ pub mod ghcr;
 pub mod github;
 pub mod oci;
 pub mod pages;
+pub mod signature;
 
 use std::cell::{OnceCell, RefCell};
 use std::ffi::OsString;
@@ -88,6 +89,7 @@ pub use crates_io::Registry;
 pub use ghcr::Ghcr;
 pub use github::GitHub;
 pub use pages::Pages;
+pub use signature::Signer;
 
 /// The stage did what it had to.
 const OK: u8 = 0;
@@ -112,6 +114,10 @@ pub struct Settings {
     pub pages: Pages,
     /// How to reach the container registry, for the publish target `ghcr`.
     pub ghcr: Ghcr,
+    /// The private key the assets of a signed build are signed with, as the
+    /// run hands it in ([`signature::KEY`]); [`None`] when it hands in none.
+    /// It is read only when a unit to release asks for a signature.
+    pub signing_key: Option<String>,
 }
 
 impl Settings {
@@ -136,7 +142,8 @@ impl Settings {
     /// of the run, [`ghcr::ACTOR`], the user it belongs to, which may be
     /// missing, and the address [`ghcr::REGISTRY`], unless
     /// [`ghcr::REGISTRY_VARIABLE`] names a double of it on a loopback address
-    /// ([`ghcr::Ghcr::read`]).
+    /// ([`ghcr::Ghcr::read`]). For the assets of a signed build, the private
+    /// key [`signature::KEY`], which may be missing.
     ///
     /// # Errors
     ///
@@ -232,6 +239,9 @@ impl Settings {
             crates_io,
             pages,
             ghcr,
+            // A key in PEM form has several lines, so no control character is
+            // refused here: the key is held to its form where it is used.
+            signing_key: variable(signature::KEY).filter(|key| !key.trim().is_empty()),
         })
     }
 }
@@ -394,6 +404,7 @@ pub fn run(
     let artifacts = Artifacts::new(&settings.github, settings.run, &settings.scratch);
     let handed = Handed {
         declared: declared.assets,
+        signing_key: settings.signing_key.as_deref(),
         crates: declared.crates,
         sites: declared.sites,
         images: declared.images,
@@ -429,6 +440,8 @@ pub fn run(
 struct Handed<'a> {
     /// The units that publish to `release-assets`.
     declared: &'a [Declared],
+    /// The private key for the units among them whose build is signed.
+    signing_key: Option<&'a str>,
     /// The units that publish to `crates.io`.
     crates: &'a [Declared],
     /// The units that publish to `pages`.
@@ -690,7 +703,8 @@ fn published(existing: &[github::Listed], tag: &str) -> bool {
 type Attached<'p> = Vec<(&'p UnitName, Vec<Archive>)>;
 
 /// The archives of every unit to release that publishes to
-/// `release-assets`, held against what its release needs; [`None`] when they
+/// `release-assets`, each with its signature where the register asks for one,
+/// held against what its release needs; [`None`] when they
 /// are not the ones, each reason named.
 ///
 /// The releases are read first, still writing nothing: a release published
@@ -725,8 +739,27 @@ fn archives<'p>(
             ));
             continue;
         }
-        match assets::found(handed.artifacts, declared, &unit.version.to_string(), head)? {
+        let signer = match declared
+            .signed
+            .then(|| Signer::read(handed.signing_key, &declared.build))
+            .transpose()
+        {
+            Ok(signer) => signer,
+            Err(problem) => {
+                report.error(&format!("{label}: {problem}."));
+                refused = true;
+                continue;
+            }
+        };
+        let version = unit.version.to_string();
+        match assets::found(handed.artifacts, declared, &version, head, signer.as_ref())? {
             Ok(found) => {
+                if let Some(signer) = &signer {
+                    report.line(&format!(
+                        "{label}: the archives are signed, for the public key {}.",
+                        signer.public()
+                    ));
+                }
                 let names: Vec<&str> = found.iter().map(|archive| archive.name.as_str()).collect();
                 report.line(&format!(
                     "{label}: the archives for {} are {}.",

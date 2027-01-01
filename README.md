@@ -177,8 +177,8 @@ The job grants `contents: write`, `pull-requests: read`, `id-token: write`,
 `packages: write`, `attestations: write`, `deployments: write`,
 `pages: write` and `actions: read`, and hands on the repository's secrets
 (`secrets: inherit`): what the planned parts of the pipeline need, not only
-what today's jobs ask for. No job reads a secret (see
-[Calling the workflow](docs/calling.md#secrets)). Today
+what today's jobs ask for. One job reads one secret: `Publish`, the key that signs
+release assets (see [Calling the workflow](docs/calling.md#secrets)). Today
 only the job `Publish` asks for more than a read token, `contents: write` to
 write tags and releases after a push to `main`, `id-token: write` for the
 publish targets `crates.io` and `pages`, `pages: write` for the publish target
@@ -2218,6 +2218,9 @@ it with the check [`node-red`](#node-red) and the publish target
   itself, which no device installs. Two flow files that name one module at two
   versions fail the build.
 - The same commit gives the same archive.
+- The build is a signed one: the release carries the signature of the archive
+  beside it, and fails without the key (see
+  [Signed release assets](docs/calling.md#signed-release-assets)).
 - The archive is uploaded as an artifact of the run named
   `flows-<path>@<version>@<sha>`, the path percent-encoded as for a crate. A
   second attempt of the same job replaces it.
@@ -2444,8 +2447,12 @@ its digest (`[registry.tags]`), and the digest it answers every push of a
 manifest with instead of the manifest's own (`[registry]`, `answered`). The
 registry hands out its token for the token of the run alone, takes a blob
 only under the digest of its bytes and a manifest only when it holds every
-blob the manifest names. With `token = false` the run holds no token for
+blob the manifest names. Where `assets` names what the releases hold after the
+stage, they hold these files and no other, and each signature among them is one of
+its asset for the public key of the cases. With `token = false` the run holds no token for
 crates.io, with `oidc = false` it cannot ask for the OIDC token of the job,
+with `signing-key = false` it holds no key to sign release assets with, where it
+else holds one everybody knows,
 with `artifact = false` nothing is built and no artifact handed on, and with
 `pull-request = true` the builds and the stage run with the variables of the
 run of a pull request, number 1. A case waits one second for a deployment

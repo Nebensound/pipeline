@@ -535,7 +535,7 @@ fn crates_of(
     // The build `cargo-package` has no targets, so its one artifact holds
     // one file: the crate.
     let found =
-        assets::found(given.artifacts, declared, version, given.head)?.and_then(|archives| {
+        assets::found(given.artifacts, declared, version, given.head, None)?.and_then(|archives| {
             archives
                 .iter()
                 .map(|archive| crate_file::read(&archive.file, version))

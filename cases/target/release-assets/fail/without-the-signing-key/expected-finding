@@ -1,0 +1,1 @@
+::error::component pump: the build node-red asks for a signature of what it hands on, and the run holds no key to sign with: RELEASE_SIGNING_KEY is not set*

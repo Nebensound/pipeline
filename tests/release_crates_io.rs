@@ -166,6 +166,7 @@ impl Double {
         self.state().run = artifacts.run.borrow().clone();
         let path = std::env::var_os("PATH").unwrap_or_default();
         Settings {
+            signing_key: None,
             github: GitHub {
                 api: format!("{}/github", self.address),
                 repository: REPOSITORY.to_owned(),
@@ -463,6 +464,7 @@ fn declared(name: &str) -> Declared {
         produces: "crate".to_owned(),
         targets: Vec::new(),
         package: Some(name.to_owned()),
+        signed: false,
         limit: Some(crate_file::Limits::RUN.file),
     }
 }

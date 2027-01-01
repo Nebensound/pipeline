@@ -215,24 +215,26 @@ what the build calls (see [Programs](#programs)), the images what it starts
 in a job of its own on the runner named beside it (see
 [the Build phase](phases.md#build)). A build may run code of the repository,
 so every build is executing, as an executing check is, and names no side,
-even one that runs none, such as `static`.
+even one that runs none, such as `static`. What a signed build hands on
+goes to a release with a signature beside each file (see
+[Signed release assets](calling.md#signed-release-assets)).
 
 Whatever it produces, a build hands on one file. A `site` is one plain tar
 file of its files, `artifact.tar`, in the form GitHub Pages documents for a
 site: nothing but files and folders, below the root of the site, with fixed
 times, owners and modes (see [Running a build](tool.md#running-a-build)).
 
-| Build           | Produces     | Needs version writers | Needs files         | Programs                         | Images     | Targets                                                                                                                             |
-| --------------- | ------------ | --------------------- | ------------------- | -------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `asciidoctor`   | `site`       | none                  | none                | `asciidoctor`, `asciidoctor-pdf` | none       | none                                                                                                                                |
-| `cargo-package` | `crate`      | `cargo`               | none                | none                             | none       | none                                                                                                                                |
-| `cargo-release` | `executable` | `cargo`               | none                | none                             | none       | `aarch64-apple-darwin` on `macos-latest`, `x86_64-apple-darwin` on `macos-26-intel`, `x86_64-unknown-linux-musl` on `ubuntu-latest` |
-| `docker`        | `container`  | none                  | `deploy/Dockerfile` | `trivy`                          | `buildkit` | none                                                                                                                                |
-| `esphome`       | `firmware`   | none                  | none                | none                             | `esphome`  | none                                                                                                                                |
-| `node-red`      | `flows`      | none                  | none                | none                             | none       | none                                                                                                                                |
-| `platformio`    | `firmware`   | none                  | `platformio.ini`    | `platformio`                     | none       | none                                                                                                                                |
-| `static`        | `site`       | none                  | none                | none                             | none       | none                                                                                                                                |
-| `typst`         | `document`   | none                  | none                | `typst`                          | none       | none                                                                                                                                |
+| Build           | Produces     | Needs version writers | Needs files         | Programs                         | Images     | Targets                                                                                                                             | Signed |
+| --------------- | ------------ | --------------------- | ------------------- | -------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `asciidoctor`   | `site`       | none                  | none                | `asciidoctor`, `asciidoctor-pdf` | none       | none                                                                                                                                | no     |
+| `cargo-package` | `crate`      | `cargo`               | none                | none                             | none       | none                                                                                                                                | no     |
+| `cargo-release` | `executable` | `cargo`               | none                | none                             | none       | `aarch64-apple-darwin` on `macos-latest`, `x86_64-apple-darwin` on `macos-26-intel`, `x86_64-unknown-linux-musl` on `ubuntu-latest` | no     |
+| `docker`        | `container`  | none                  | `deploy/Dockerfile` | `trivy`                          | `buildkit` | none                                                                                                                                | no     |
+| `esphome`       | `firmware`   | none                  | none                | none                             | `esphome`  | none                                                                                                                                | no     |
+| `node-red`      | `flows`      | none                  | none                | none                             | none       | none                                                                                                                                | yes    |
+| `platformio`    | `firmware`   | none                  | `platformio.ini`    | `platformio`                     | none       | none                                                                                                                                | no     |
+| `static`        | `site`       | none                  | none                | none                             | none       | none                                                                                                                                | no     |
+| `typst`         | `document`   | none                  | none                | `typst`                          | none       | none                                                                                                                                | no     |
 
 ## Publish targets
 
