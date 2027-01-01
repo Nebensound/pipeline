@@ -238,6 +238,12 @@ pub struct Build {
     /// build.
     #[serde(default)]
     pub targets: BTreeMap<String, String>,
+    /// Whether the release stage signs what the build hands on: every asset a
+    /// release takes from it gets its signature beside it
+    /// ([`crate::release::signature`]), and without the key nothing is
+    /// released.
+    #[serde(default)]
+    pub signed: bool,
 }
 
 /// The builds that read their targets and build once for each: the others

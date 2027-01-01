@@ -232,6 +232,7 @@ impl Double {
                 scratch: std::env::temp_dir(),
                 times: release::ghcr::Times::RUN,
             },
+            signing_key: None,
         }
     }
 }
@@ -2857,6 +2858,7 @@ fn the_units_that_take_archives_are_those_that_publish_them_and_build() {
             produces: "executable".to_owned(),
             targets: TARGETS.iter().map(|target| (*target).to_owned()).collect(),
             package: None,
+            signed: false,
             limit: None,
         }]
     );
@@ -2877,13 +2879,14 @@ fn a_build_without_targets_hands_on_one_archive() {
         produces: "document".to_owned(),
         targets: Vec::new(),
         package: None,
+        signed: false,
         limit: None,
     };
     let double = Double::new();
     let settings = double.settings(None);
     let found = || {
         let artifacts = release::Artifacts::new(&settings.github, RUN, &settings.scratch);
-        release::assets::found(&artifacts, &unit, "1.0.0", "c").expect("a listing")
+        release::assets::found(&artifacts, &unit, "1.0.0", "c", None).expect("a listing")
     };
 
     assert_eq!(
@@ -2912,7 +2915,7 @@ fn a_build_without_targets_hands_on_one_archive() {
     let settings = double.settings(None);
     double.artifact("document-.@1.0.0@c", &[("manual.pdf", b"the manual")]);
     let artifacts = release::Artifacts::new(&settings.github, RUN, &settings.scratch);
-    let found = release::assets::found(&artifacts, &unit, "1.0.0", "c")
+    let found = release::assets::found(&artifacts, &unit, "1.0.0", "c", None)
         .expect("a listing")
         .expect("the archive");
     assert_eq!(found.len(), 1);
@@ -2939,6 +2942,187 @@ fn a_build_without_targets_hands_on_one_archive() {
     );
     drop(artifacts);
     assert!(!folder.exists(), "the folder goes with the stage");
+}
+
+// The signatures of the assets of a signed build.
+
+/// The repository of [`flows`]: one device, whose build the register signs.
+const FLOWS: &str = r#"[repo]
+audience = "public"
+pipeline = { check = ["node-red"] }
+
+[component.pump]
+path     = "pump"
+pipeline = { build = "node-red", publish = ["release-assets"] }
+"#;
+
+/// The bytes of the one archive of [`flows`].
+const PACKED: &[u8] = b"the flows of the pump\n";
+
+/// The repository of [`FLOWS`], one commit on `main`, and its archive handed
+/// on.
+fn flows() -> (Git, String, Double) {
+    let git = Git::new();
+    git.write(&[
+        (".nebensound/repo.toml", FLOWS),
+        ("README.md", "# x\n"),
+        ("LICENSE", "The licence.\n"),
+        ("pump/flows.json", "[]\n"),
+    ]);
+    let head = git.commit("fix: start");
+    let double = Double::new();
+    double.artifact(
+        &format!("flows-pump@0.0.1@{head}"),
+        &[("pump-0.0.1.tar.gz", PACKED)],
+    );
+    (git, head, double)
+}
+
+/// A private key in PEM form, with the kind its label names. The label is put
+/// together here, so that no scanner takes this file for one with a secret.
+fn pem(kind: &str, key: &str) -> String {
+    let label = [kind, "KEY"].join(" ");
+    format!("-----BEGIN {label}-----\n{key}\n-----END {label}-----\n")
+}
+
+/// The key of the second test vector of RFC 8032 (section 7.1), as `openssl
+/// genpkey` writes one.
+fn signing_key() -> String {
+    pem(
+        "PRIVATE",
+        "MC4CAQAwBQYDK2VwBCIEIEzNCJso/5banbbDRuwRTg9bijGfNaumJNqM9u1PuKb7",
+    )
+}
+
+/// Its public key, in Base64.
+const PUBLIC: &str = "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=";
+
+/// The signature of [`PACKED`] with that key, in hexadecimal digits, as openssl makes it.
+const SIGNED: &str = "7f89f635f95ed5d15360f1cbbe2fbaaa3cde181bc048b746753b58cc91c8b735fafdfb7efa6bc2e0effb55901e02f823c4cfd50f7babe64c9ce453778fa46a0f";
+
+#[test]
+fn a_signed_build_gets_the_signature_of_its_archive_beside_it() {
+    let (git, _, double) = flows();
+    let mut settings = double.settings(None);
+    // As an editor may leave it behind in the secret.
+    settings.signing_key = Some(format!("\n{}\n", signing_key()));
+
+    let (text, code) = stage(&git, &settings);
+
+    assert_eq!(code, 0, "{text}");
+    let uploads: Vec<Vec<u8>> = double
+        .requests()
+        .into_iter()
+        .filter(|request| request.path.starts_with("/uploads/"))
+        .map(|request| request.raw)
+        .collect();
+    assert_eq!(uploads.len(), 2);
+    assert_eq!(uploads[0], PACKED);
+    let signature: String = uploads[1]
+        .iter()
+        .fold(String::new(), |hex, byte| format!("{hex}{byte:02x}"));
+    assert_eq!(signature, SIGNED);
+    assert_eq!(
+        // The release 1 is the repository's.
+        double.assets(2),
+        [
+            (
+                "pump-0.0.1.tar.gz".to_owned(),
+                format!("sha256:{}", sha256(PACKED))
+            ),
+            (
+                "pump-0.0.1.tar.gz.sig".to_owned(),
+                format!("sha256:{}", sha256(&uploads[1]))
+            ),
+        ]
+    );
+    for line in [
+        format!("component pump: the archives are signed, for the public key {PUBLIC}.\n"),
+        "component pump: the archives for pump-v0.0.1 are pump-0.0.1.tar.gz, \
+         pump-0.0.1.tar.gz.sig.\n"
+            .to_owned(),
+    ] {
+        assert!(text.contains(&line), "{line}\n{text}");
+    }
+    assert!(!text.contains("MC4C"), "{text}");
+}
+
+#[test]
+fn without_a_key_that_signs_a_signed_build_releases_nothing() {
+    let asked = "::error::component pump: the build node-red asks for a signature of what it \
+                 hands on, and ";
+    let form = "RELEASE_SIGNING_KEY holds no Ed25519 private key in the PEM form of PKCS#8, as \
+                `openssl genpkey -algorithm ed25519` writes it.";
+    for (key, said) in [
+        (
+            None,
+            "the run holds no key to sign with: RELEASE_SIGNING_KEY is not set. It is a secret \
+             of the organization, which has to be open to this repository.",
+        ),
+        (Some("garbage".to_owned()), form),
+        (Some(pem("PUBLIC", "MC4CAQ==")), form),
+    ] {
+        let (git, _, double) = flows();
+        let mut settings = double.settings(None);
+        settings.signing_key = key;
+
+        let (text, code) = stage(&git, &settings);
+
+        assert_eq!(code, 1, "{text}");
+        assert!(text.contains(&format!("{asked}{said}\n")), "{text}");
+        assert!(
+            !text.contains("garbage") && !text.contains("MC4C"),
+            "{text}"
+        );
+        // The releases are read, and nothing is fetched or written.
+        assert_eq!(double.calls(), [LISTED]);
+    }
+}
+
+#[test]
+fn a_build_that_is_not_signed_needs_no_key_and_does_not_read_it() {
+    let (git, head) = binary();
+    let double = Double::new();
+    double.all("0.0.1", &head);
+    let mut settings = double.settings(None);
+    settings.signing_key = Some("garbage".to_owned());
+
+    let (text, code) = stage(&git, &settings);
+
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(double.assets(1).len(), TARGETS.len());
+}
+
+#[test]
+fn an_archive_that_cannot_be_signed_fails_by_name() {
+    let (_, head, double) = flows();
+    let settings = double.settings(None);
+    let unit = release::Declared {
+        name: UnitName::Repository,
+        path: nebensound_repo::path::RelativePath::root(),
+        build: "node-red".to_owned(),
+        produces: "flows".to_owned(),
+        targets: Vec::new(),
+        package: None,
+        signed: true,
+        limit: None,
+    };
+    let signer = release::Signer::read(Some(&signing_key()), "node-red")
+        .unwrap_or_else(|problem| panic!("{problem}"));
+    // The name of its signature is longer than a file system takes.
+    let long = "x".repeat(253);
+    double.artifact(&format!("flows-.@0.0.1@{head}"), &[(&long, PACKED)]);
+    let artifacts = release::Artifacts::new(&settings.github, RUN, &settings.scratch);
+
+    let problems = release::assets::found(&artifacts, &unit, "0.0.1", &head, Some(&signer))
+        .expect("a listing")
+        .expect_err("refused");
+
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with(&format!("{long} cannot be signed: ")),
+        "{problems:?}"
+    );
 }
 
 /// The tar archive of these entries, each with its name as it stands and its
@@ -2972,13 +3156,14 @@ fn firmware(archive: &[u8]) -> Taken {
         produces: "firmware".to_owned(),
         targets: Vec::new(),
         package: None,
+        signed: false,
         limit: None,
     };
     let double = Double::new();
     let settings = double.settings(None);
     double.artifact("firmware-.@1.0.0@c", &[("firmware.tar.gz", archive)]);
     let artifacts = release::Artifacts::new(&settings.github, RUN, &settings.scratch);
-    release::assets::found(&artifacts, &unit, "1.0.0", "c")
+    release::assets::found(&artifacts, &unit, "1.0.0", "c", None)
         .expect("a listing")
         .map(|files| {
             files
@@ -3433,6 +3618,7 @@ fn the_settings_come_from_the_variables_of_a_run() {
                 scratch: std::env::temp_dir(),
                 times: release::ghcr::Times::RUN,
             },
+            signing_key: None,
         }
     );
 
@@ -3540,6 +3726,16 @@ fn the_settings_of_crates_io_come_from_the_variables_of_a_run() {
         Settings::read(&variables(&broken), OsString::new()).expect_err("refused"),
         "NEBENSOUND_CRATES_IO_API holds a control character"
     );
+}
+
+#[test]
+fn the_key_to_sign_with_comes_from_its_variable_with_all_its_lines() {
+    for (value, expected) in [("a\nb\n", Some("a\nb\n")), ("", None), (" \n", None)] {
+        let mut pairs = VARIABLES.to_vec();
+        pairs.push(("RELEASE_SIGNING_KEY", value));
+        let settings = Settings::read(&variables(&pairs), OsString::new()).expect("the settings");
+        assert_eq!(settings.signing_key.as_deref(), expected, "{value:?}");
+    }
 }
 
 #[test]

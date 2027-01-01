@@ -363,7 +363,9 @@ works in this order:
    a target of the build, each by its name in the listing of the run, and only
    then each artifact the release takes is fetched, with its size and its
    digest checked against the listing, and holds exactly one plain file at
-   the top of its archive, the archive, named for its target. Anything else
+   the top of its archive, the archive, named for its target. Each archive
+   of a signed build is signed then, with the key the job holds
+   ([Signed release assets](calling.md#signed-release-assets)). Anything else
    fails the job here, each by name, before anything is written. Artifacts of
    other units or of other kinds are passed over and not fetched. For each
    unit to release that publishes to
@@ -395,7 +397,8 @@ works in this order:
    release carries one fixed sentence instead.
 3. **The publish targets**, while the releases are drafts: an immutable release
    takes no file once it is published. For `release-assets`, every archive is
-   attached to the unit's draft under its own name. An asset of that name the
+   attached to the unit's draft under its own name, and that of a signed build is
+   followed by its signature. An asset of that name the
    draft holds already with the same digest is kept; one with another digest,
    or whose upload broke off, is deleted and the archive uploaded again. For
    `pages`, the site is deployed to the repository's GitHub Pages: the tool
@@ -469,7 +472,10 @@ before that one runs `rust-lang/crates-io-auth-action`, pinned to a full commit
 SHA, which exchanges the job's OIDC token for a token of Trusted Publishing
 that crates.io accepts for 30 minutes and revokes it in its post step when the
 job ends. That token reaches only the step that calls the tool, as
-`CRATES_IO_TOKEN`, and the tool hands it to curl the same way. No step of
+`CRATES_IO_TOKEN`, and the tool hands it to curl the same way. The key that signs
+the assets of a signed build, a secret of the organization, reaches that step
+alone as well, as `RELEASE_SIGNING_KEY`: the tool signs with it itself, and
+writes nothing of it into a file, a command line or the log. No step of
 Publish installs a toolchain or starts Cargo in such a run: the crate is the
 file the build packaged and tested, Cargo, run in the repository's tree, would
 obey files of the repository that name programs to start, and the tool is the
@@ -589,7 +595,8 @@ newer release and releases nothing (see [Publish](#publish)).
 The caller's job grants `contents: write`, `pull-requests: read`,
 `id-token: write`, `packages: write`, `attestations: write`,
 `deployments: write`, `pages: write` and `actions: read`, and hands on the
-repository's secrets, which no job reads. Only Publish asks for more than a
+repository's secrets, of which Publish alone reads one, the key that signs release
+assets. Only Publish asks for more than a
 read token,
 `contents: write`, `id-token: write` for crates.io and GitHub Pages,
 `pages: write` for GitHub Pages, `packages: write` for the container registry,

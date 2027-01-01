@@ -652,6 +652,14 @@ unit:
      more than 256 MiB in all;
    - no two archives carry the same name.
 
+   Before the names are read, the key for a build the register marks as signed
+   is: without `RELEASE_SIGNING_KEY`, or with one that is no Ed25519 private key
+   in the PEM form of PKCS#8, the unit is refused, and no message repeats any of
+   the key. Each archive is then followed by its signature, a file of 64 bytes
+   named like it with `.sig` behind, and the log names the public key it is for
+   ([Signed release assets](calling.md#signed-release-assets)). The same archive
+   and key give the same signature, so a re-run keeps the one a draft holds.
+
    Artifacts of other units and of other kinds are passed over and not
    fetched.
 
@@ -686,7 +694,7 @@ unit:
    a release that is published already is left as it is.
 5. The publish targets, while the releases are drafts that still take files:
    the archives of `release-assets` attached to the unit's draft, each under
-   the name of its file. An asset of that name the draft holds with the same
+   the name of its file, and its signature after it. An asset of that name the draft holds with the same
    SHA-256 is kept; one with another, or whose upload broke off, is deleted
    and the archive uploaded again. An upload that GitHub does not hold under
    that name, uploaded and with that digest, fails the call (an answer without
@@ -715,7 +723,9 @@ only to a run that publishes to crates.io, `ACTIONS_ID_TOKEN_REQUEST_URL`
 and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, where to ask for the OIDC token of the
 job, which the runner sets for a job that asks for `id-token: write`, and
 `GITHUB_ACTOR`, the user the token of the run belongs to, which the runner
-sets for every step; without it the owner of the repository stands in. Without one of the first four the
+sets for every step; without it the owner of the repository stands in, and
+`RELEASE_SIGNING_KEY`, the private key for the assets of a signed build, which
+the workflow hands to this one step. Without one of the first four the
 call is wrong (exit code `2`), and so it is with a control character in any
 of them, or with a `GITHUB_RUN_ID` that is no number of a run, digits alone.
 Phase 0 errors release nothing. The addresses of crates.io stand
@@ -1160,6 +1170,7 @@ no list, and one that cannot write it fails.
 | `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`                                  | Set by the runner: where the outputs and the summary go.                                                                                                                                                         |
 | `GITHUB_API_URL`, `GITHUB_REPOSITORY`, `GITHUB_TOKEN`                   | For `declare` to ask GitHub for the visibility when the event names none.                                                                                                                                        |
 | `CRATES_IO_TOKEN`                                                       | For `release`: the token of Trusted Publishing, which `Publish` hands on only in a run that publishes to crates.io.                                                                                              |
+| `RELEASE_SIGNING_KEY`                                                   | For `release`: the private key the assets of a signed build are signed with, which `Publish` hands to this call alone.                                                                                           |
 | `ACTIONS_ID_TOKEN_REQUEST_URL`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`        | Set by the runner for a job that asks for `id-token: write`: for `release`, where to ask for the OIDC token of the job that a deployment to GitHub Pages takes.                                                  |
 | `NEBENSOUND_CRATES_IO_API`, `NEBENSOUND_CRATES_IO_INDEX`                | For `release`, in the test cases only: a double of crates.io, a loopback address with a port; anything else stops the call.                                                                                      |
 | `NEBENSOUND_PAGES_WAIT`                                                 | For `release`, in the test cases only: the seconds the stage waits for a deployment to GitHub Pages, only for a double of GitHub on a loopback address; anything else stops the call.                            |

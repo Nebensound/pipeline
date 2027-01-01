@@ -302,7 +302,7 @@ pub(super) fn prepare(
             continue;
         }
         let version = unit.version.to_string();
-        match assets::found(given.artifacts, declared, &version, given.head)? {
+        match assets::found(given.artifacts, declared, &version, given.head, None)? {
             Err(found) => problems.extend(
                 found
                     .into_iter()

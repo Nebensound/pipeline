@@ -133,6 +133,7 @@ fn the_page_names_what_the_register_says() {
             "`trivy`",
             "`buildkit`",
             "none",
+            "no",
         ],
         &[
             "`buildkit`",
@@ -148,6 +149,7 @@ fn the_page_names_what_the_register_says() {
             "none",
             "none",
             "none",
+            "no",
         ],
         &["`crates.io`", "`crate`", "`rust`", "yes"],
         &["`private-registry`", "`crate`", "none", "yes"],
@@ -170,6 +172,26 @@ fn the_page_names_what_the_register_says() {
             "no row {expected:?}:\n{text}"
         );
     }
+}
+
+#[test]
+fn the_page_says_which_builds_are_signed() {
+    let (text, _) = call(&["nebensound-repo", "register"]);
+
+    assert!(
+        rows(&text).iter().any(|row| row
+            == &[
+                "`node-red`",
+                "`flows`",
+                "none",
+                "none",
+                "none",
+                "none",
+                "none",
+                "yes",
+            ]),
+        "{text}"
+    );
 }
 
 #[test]

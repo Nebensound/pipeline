@@ -84,6 +84,11 @@ include = [
 # and come with the feature `program`. semver (already in the tree through the
 # build of rustc_version) orders the versions crates.io holds and matches the
 # version requirements of a crate the release stage uploads there.
+# ed25519-dalek (pure Rust, with the sha2 of the tree) signs the assets of a
+# signed build in the release stage, and its feature pem reads the private key
+# in the form openssl writes it, so that no key passes through a file or a
+# command line of another program; zeroize wipes the key from memory. Without
+# its default features it leaves out the tables that only make it faster.
 [dependencies]
 clap         = { version = "4", features = ["derive"] }
 flate2       = { version = "1", optional = true }
@@ -105,6 +110,12 @@ thiserror    = "2"
 toml         = "1"
 toml_edit    = "0.25"
 yaml-rust2   = "0.13"
+
+[dependencies.ed25519-dalek]
+version          = "3"
+default-features = false
+features         = ["pem", "zeroize"]
+optional         = true
 
 [dependencies.jsonschema]
 version          = "0.63"
@@ -165,6 +176,7 @@ features         = ["std", "xz", "encoder"]
 [features]
 default = ["program"]
 program = [
+  "dep:ed25519-dalek",
   "dep:flate2",
   "dep:html5ever",
   "dep:jsonschema",

@@ -11,8 +11,8 @@ Organization rulesets and the repository properties are not repository
 settings: they are described, as files that can be applied, in
 [the organization's rulesets and properties](organization/README.md). Which
 repository properties remain, and why, is summed up under
-[Repository properties](#repository-properties). Organization secrets get
-their own document with the issue that introduces them.
+[Repository properties](#repository-properties). Organization secrets have
+[their own document](organization/secrets.md).
 
 ## Immutable releases
 

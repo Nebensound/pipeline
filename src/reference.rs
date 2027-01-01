@@ -311,6 +311,7 @@ fn builds(register: &Register) -> String {
                 codes(&build.programs),
                 codes(&build.images),
                 targets_of(&build.targets),
+                if build.signed { "yes" } else { "no" }.to_owned(),
             ]
         })
         .collect();
@@ -328,7 +329,9 @@ fn builds(register: &Register) -> String {
          in a job of its own on the runner named beside it (see\n\
          [the Build phase](phases.md#build)). A build may run code of the repository,\n\
          so every build is executing, as an executing check is, and names no side,\n\
-         even one that runs none, such as `static`.\n\
+         even one that runs none, such as `static`. What a signed build hands on\n\
+         goes to a release with a signature beside each file (see\n\
+         [Signed release assets](calling.md#signed-release-assets)).\n\
          \n\
          Whatever it produces, a build hands on one file. A `site` is one plain tar\n\
          file of its files, `artifact.tar`, in the form GitHub Pages documents for a\n\
@@ -342,6 +345,7 @@ fn builds(register: &Register) -> String {
             "Programs",
             "Images",
             "Targets",
+            "Signed",
         ],
         &rows,
     )

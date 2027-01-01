@@ -415,7 +415,7 @@ fn storage(api: &str, address: &str) -> Option<&'static str> {
 }
 
 /// Bytes in small hexadecimal digits.
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     let mut hex = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         let _ = write!(hex, "{byte:02x}");

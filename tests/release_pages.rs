@@ -161,6 +161,7 @@ impl Double {
     fn settings(&self, wait: Wait) -> Settings {
         let path = std::env::var_os("PATH").unwrap_or_default();
         Settings {
+            signing_key: None,
             github: GitHub {
                 api: format!("{}/github", self.address),
                 repository: REPOSITORY.to_owned(),
@@ -367,6 +368,7 @@ fn declared() -> Declared {
         produces: "site".to_owned(),
         targets: Vec::new(),
         package: None,
+        signed: false,
         limit: None,
     }
 }

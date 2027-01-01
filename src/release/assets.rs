@@ -24,6 +24,9 @@
 //!   board takes the one file for it;
 //! - no two archives of one release carry the same name.
 //!
+//! Where the register asks for it, each archive then gets its signature, a
+//! file of its own that goes to the release beside it ([`super::signature`]).
+//!
 //! Anything else is named, and nothing is written. Artifacts of other units, or
 //! of other kinds, are not this target's, are passed over and are not fetched.
 
@@ -32,6 +35,7 @@ use std::path::PathBuf;
 
 use super::artifacts::{Artifacts, FIRMWARE_SIZE};
 use super::github::Artifact;
+use super::signature::Signer;
 use crate::build::cargo_package::encoded;
 use crate::build::platformio;
 use crate::finding::UnitName;
@@ -61,6 +65,9 @@ pub struct Declared {
     /// ([`super::crates_io::with_packages`]); [`None`] where that was not
     /// read or names none.
     pub package: Option<String>,
+    /// Whether the register asks for a signature of every asset of its build
+    /// ([`super::signature`]).
+    pub signed: bool,
     /// The largest archive it takes, in bytes, refused before it is read;
     /// [`None`] for no bound.
     pub limit: Option<u64>,
@@ -101,6 +108,7 @@ pub fn declared_for(analysis: &Analysis, central: &Central, target: &str) -> Vec
                     produces: entry.produces.to_string(),
                     targets: entry.targets.keys().cloned().collect(),
                     package: None,
+                    signed: entry.signed,
                     limit: None,
                 })
         })
@@ -143,7 +151,8 @@ pub struct Archive {
 /// The archives of the unit for its release of `version` from `commit`, from
 /// the artifacts of the run, in the order of the targets. The names of the
 /// listing decide first, and only when they give nothing to refuse are the
-/// artifacts the release takes fetched.
+/// artifacts the release takes fetched. With a `signer`, each archive is
+/// followed by its signature.
 ///
 /// # Errors
 ///
@@ -154,6 +163,7 @@ pub fn found(
     unit: &Declared,
     version: &str,
     commit: &str,
+    signer: Option<&Signer>,
 ) -> Result<Result<Vec<Archive>, Vec<String>>, String> {
     let taken = match named(artifacts.listing()?, unit, version, commit) {
         Ok(taken) => taken,
@@ -181,6 +191,16 @@ pub fn found(
             },
             Err(problem) => problems.push(problem),
         }
+    }
+    if let Some(signer) = signer {
+        let mut both = Vec::new();
+        for archive in archives {
+            match signer.sign(&archive) {
+                Ok(signature) => both.extend([archive, signature]),
+                Err(problem) => problems.push(problem),
+            }
+        }
+        archives = both;
     }
     for (index, archive) in archives.iter().enumerate() {
         if archives[..index]

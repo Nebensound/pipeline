@@ -17,6 +17,10 @@
 //! for an OIDC token, with `artifact = false` nothing is built and no
 //! artifact handed on, and with `pull-request = true` the builds and the
 //! stage run with the variables of a pull request's run, [`PULL_REQUEST`].
+//! The run holds the private key of the cases, [`signing_key`], unless
+//! `signing-key = false`. Where the case names the assets its releases hold,
+//! `assets`, they hold these and no other after the stage, and every
+//! signature among them is one of its asset ([`Double::holds`]).
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -39,6 +43,17 @@ pub const PULL_REQUEST: [(&str, &str); 4] = [
     ("NEBENSOUND_PULL_REQUEST", "1"),
     ("NEBENSOUND_TITLE", "feat: change the case"),
 ];
+
+/// The private key of the cases, as `openssl genpkey` writes one: the key of
+/// the first test vector of RFC 8032 (section 7.1), which everybody knows and
+/// which signs nothing but cases. Its label is put together here, so that no
+/// scanner takes this file for one that holds a secret.
+#[must_use]
+pub fn signing_key() -> String {
+    let label = ["PRIVATE", "KEY"].join(" ");
+    let key = "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g";
+    format!("-----BEGIN {label}-----\n{key}\n-----END {label}-----\n")
+}
 
 /// Where a case runs.
 pub struct At<'a> {
@@ -175,6 +190,11 @@ pub fn run(
     let index = format!("{}/index", double.address);
     let oidc = format!("{}/oidc", double.address);
     let given = if off("token") { "" } else { TOKEN };
+    let key = if off("signing-key") {
+        String::new()
+    } else {
+        signing_key()
+    };
     let (oidc, asking) = if off("oidc") {
         ("", "")
     } else {
@@ -186,6 +206,7 @@ pub fn run(
         ("GITHUB_TOKEN", OsStr::new(GITHUB_TOKEN)),
         ("GITHUB_RUN_ID", OsStr::new(RUN)),
         ("CRATES_IO_TOKEN", OsStr::new(given)),
+        ("RELEASE_SIGNING_KEY", OsStr::new(&key)),
         ("NEBENSOUND_CRATES_IO_API", OsStr::new(&double.address)),
         ("NEBENSOUND_CRATES_IO_INDEX", OsStr::new(&index)),
         ("ACTIONS_ID_TOKEN_REQUEST_URL", OsStr::new(oidc)),
@@ -195,7 +216,11 @@ pub fn run(
     ];
     variables.extend(event.iter().copied());
     let (passed, log) = tool_with(at.bench, place, &["release"], &variables, out)?;
-    Ok(judge(&case.expect, &case.forbidden, passed, &log))
+    let assets = table.get("assets").and_then(toml::Value::as_array);
+    let assets: Option<Vec<&str>> =
+        assets.map(|names| names.iter().filter_map(toml::Value::as_str).collect());
+    Ok(judge(&case.expect, &case.forbidden, passed, &log)
+        .or_else(|| assets.and_then(|assets| double.holds(&assets))))
 }
 
 /// The artifact a build named in its outputs: its name and its file.

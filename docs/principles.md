@@ -200,8 +200,11 @@ The caller file in [the README](../README.md#calling-the-pipeline) hands the
 workflow the repository's secrets (`secrets: inherit`): every secret of the
 repository and every secret of its organization the repository may use, so
 that a later part that needs a credential needs no change to the caller. A secret reaches a job only where the workflow names it, and
-`nebensound.yml` names none, in no job and in no action it calls: no job reads
-a secret, and no job that runs code of the repository ever does. A run of a
+`nebensound.yml` names one, `RELEASE_SIGNING_KEY`, for one step: the call of the
+release stage in `Publish`, which signs the assets of a
+[signed build](calling.md#signed-release-assets) and compiles and starts no code
+of the repository. No other job receives it, no job reads any other secret,
+and no job that runs code of the repository ever does. A run of a
 pull request from a fork gets none of them: GitHub hands the secrets only to
 runs of the repository's own branches, and Dependabot's runs get only the
 secrets kept for Dependabot.
@@ -233,7 +236,8 @@ gate calls the workflow at its own commit, so on a pull request every job runs
 code of the pull request: the tool is built from its source and every step is
 its own. Each of those jobs asks only for the read token. On a pull request
 from a branch of this repository the workflow of that pull request is the one
-that runs, so it could name any secret the repository may use. None does: a test
+that runs, so it could name any secret the repository may use. None does but
+`Publish`, which runs on no pull request, for the one above: a test
 holds that for `nebensound.yml` and its actions, and the review of the change is
 what holds it for the pull request.
 
@@ -284,7 +288,7 @@ no job uses them today.
 The jobs of the checks hold no secret and no token that can write, in every
 repository and for every pull request, a fork's included, whatever the
 repository's settings for forks: each asks for `contents: read` only, and the
-workflow declares no secret and hands none to a step. Whether a fork's run
+workflow hands none to a step of theirs. Whether a fork's run
 waits for a maintainer's approval is the repository's setting (this
 repository's is in
 [its settings](repository-settings.md#workflow-runs-from-forks)); the workflow
