@@ -266,6 +266,21 @@ fn the_releases_hold_the_assets_that_go_up_and_their_signatures() {
     );
     assert_eq!(http(&double, "POST", "/uploads/1?name=a", "", b"y").0, 201);
     assert!(double.holds(&["a.sig", "a"]).is_some());
+
+    // The signature the same test vector of RFC 8032 gives for no bytes.
+    let signature = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33b\
+                     acc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
+    let signature: Vec<u8> = (0..64)
+        .map(|index| u8::from_str_radix(&signature[2 * index..2 * index + 2], 16).unwrap())
+        .collect();
+    let double = Double::start(KNOWN, &artifacts()).unwrap();
+    assert_eq!(http(&double, "POST", releases, "", b"{}").0, 201);
+    assert_eq!(http(&double, "POST", "/uploads/1?name=a", "", b"").0, 201);
+    assert_eq!(
+        http(&double, "POST", "/uploads/1?name=a.sig", "", &signature).0,
+        201
+    );
+    assert_eq!(double.holds(&["a", "a.sig"]), None);
 }
 
 #[test]
